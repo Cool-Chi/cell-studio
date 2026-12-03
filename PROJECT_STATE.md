@@ -1,8 +1,8 @@
 # PROJECT_STATE.md — CellStudio
 
 - **專案名稱**：CellStudio（Repo：`cell-studio`）
-- **目前版本**：`v0.4.0`（M1–M4 核心功能全數完成並通過自動化驗收）
-- **當前階段**：M4 已結案 — 準備進入 M5 規劃與發想
+- **目前版本**：`v0.5.0`（M1–M5 核心功能全數完成並通過自動化驗收）
+- **當前階段**：M5 已結案 — 準備進入 M6 規劃與發想
 - **最後更新**：2026-12-03
 
 ---
@@ -44,6 +44,12 @@
 - [x] Phase 2（`src/renderer/` + `src/components/` + `src/App.tsx`）：雙通道半透明多面體渲染（Two-Pass Convex Transparency）、GPU 安全鉗制之高解析 PNG `captureSnapshot`（含無底圓透明 `AxisGizmo` 離屏合成）、`PolyhedraSection`、`SymmetryPanel`（延遲載入＋300ms 防抖）、`Select Equivalent` 與 `SnapshotModal`
 - [x] `npm.cmd run check`（`tsc --noEmit && vitest run && vite build`）100% 通過（14 個測試檔、140 個案例全數通過，PWA SW 收錄 `moyo_wasm_bg.wasm`）
 
+### M5：多格式互通（CIF / XYZ）與專案存檔（Multi-Format I/O & Project Archive）— `[已完成 · v0.5.0]`
+- 規格書：`docs/M5_SPEC.md`
+- [x] Phase 1（`src/io/` + `tests/io/`）：純 TS 無頭格式自動偵測（`detectFormat.ts`）、CIF 1.1 詞法解析與安全純數學仿射對稱展開／P1 匯出（`cifParser.ts` / `cifWriter.ts`，含 `Cartn` 退回、Wyckoff 靜默去重、重複列合併與部分佔位防呆）、標準／Extended XYZ 讀寫與自動包圍盒（`xyzParser.ts` / `xyzWriter.ts`）、`.cellstudio.json`（`ProjectArchiveV1`）序列化與執行期校驗（`projectArchive.ts`）
+- [x] Phase 2（`src/renderer/` + `src/components/` + `src/App.tsx`）：`CrystalViewport` / `ViewportCanvasHandle` 相機狀態讀寫（`getCameraState` / `setCameraState`）、`WarningBanner` 支援 `IoWarning`、`ImportModal` 支援 XYZ 真空緩衝且維持無 `accept` 限制、`ExportModal` 四格式分頁（`POSCAR` / `CIF (P1)` / `XYZ` / `Project (.cellstudio.json)` 且匯出成功觸發 `markClean()`）、`App.tsx` 統一匯入分流與 `pendingCameraStateRef` 防 `resetView()` 覆蓋視角還原
+- [x] `npm.cmd run check`（`tsc --noEmit && vitest run && vite build`）100% 通過（18 個測試檔、161 個案例全數通過，PWA SW 預快取建置正常）
+
 ---
 
 ## 3. 目前檔案結構
@@ -64,7 +70,8 @@ cell-studio/
 │   ├── M1_SPEC.md
 │   ├── M2_SPEC.md
 │   ├── M3_SPEC.md
-│   └── M4_SPEC.md
+│   ├── M4_SPEC.md
+│   └── M5_SPEC.md
 ├── public/
 │   └── icons/ (icon.svg, pwa-192x192.png, pwa-512x512.png, pwa-maskable-512x512.png)
 ├── src/
@@ -73,13 +80,15 @@ cell-studio/
 │   ├── main.tsx
 │   ├── core/       (M1 無頭核心引擎，唯讀穩定)
 │   ├── editor/     (M3 純 TS 編輯狀態、Undo/Redo、批次選取與輔助)
+│   ├── io/         (M5 純 TS 多格式 CIF/XYZ/.cellstudio.json 互通與專案存檔)
 │   ├── symmetry/   (M4 @spglib/moyo-wasm 隔離適配與對稱操作)
 │   ├── viewer/     (M2–M4 純 TS 視覺投影、3D 凸包與配位多面體)
-│   ├── renderer/   (M2–M4 Three.js 渲染、雙通道多面體、Snapshot 與 AxisGizmo)
-│   └── components/ (M2–M4 跨平台響應式 React UI)
+│   ├── renderer/   (M2–M5 Three.js 渲染、雙通道多面體、Snapshot、相機狀態與 AxisGizmo)
+│   └── components/ (M2–M5 跨平台響應式 React UI)
 └── tests/
     ├── core/       (4 test files, 75 tests, 11 fixtures)
     ├── editor/     (3 test files, 22 tests)
+    ├── io/         (4 test files, 21 tests, 8 fixtures)
     ├── symmetry/   (2 test files, 6 tests)
     └── viewer/     (5 test files, 37 tests)
 ```
@@ -87,5 +96,5 @@ cell-studio/
 ---
 
 ## 4. 下一步行動（Next Actions）
-1. 進行實機與行動裝置瀏覽器總驗收（`POSCAR`/`CONTCAR` 編輯、配位多面體、`moyo-wasm` 離線對稱性與透明 4K PNG 匯出）。
-2. 構思並撰寫 `docs/M5_SPEC.md`，規劃下一階段功能方向。
+1. 進行實機與行動裝置瀏覽器總驗收（`.cif` / `.xyz` / `Extended XYZ` / `.cellstudio.json` 拖放匯入、多格式匯出與 3D 相機視角還原）。
+2. 構思並撰寫 `docs/M6_SPEC.md`（`(hkl)` 密勒指數晶面、Slab Builder、3D 原子向量場）。
