@@ -1,0 +1,12 @@
+Selective dynamics + comments + Fortran D + out-of-bounds
+1.0D+00
+  5.87D+00	0.00D+00	0.00D+00
+  0.00D+00	5.87D+00	0.00D+00
+  0.00D+00	0.00D+00	5.87D+00
+Cs Pb
+1 2
+Selective dynamics
+Direct
+  -1.20D-04	 1.23D-05	 0.00d+00   F F F ! atom_1
+   5.00d-01	 5.00D-01	 5.00E-01   T T F # site_2
+   1.00045	 0.250000	 0.750000   t f T ! Pb_extra
