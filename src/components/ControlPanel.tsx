@@ -114,6 +114,24 @@ export function ControlPanel({
             className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500 dark:border-slate-700 dark:bg-slate-950"
           />
         </label>
+        <label className="flex cursor-pointer items-center justify-between gap-3 py-0.5">
+          <span className="text-slate-700 dark:text-slate-300">Show Bonds</span>
+          <input
+            type="checkbox"
+            checked={settings.showBonds}
+            onChange={(e) => onUpdateSettings({ showBonds: e.target.checked })}
+            className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500 dark:border-slate-700 dark:bg-slate-950"
+          />
+        </label>
+        <label className="flex cursor-pointer items-center justify-between gap-3 py-0.5">
+          <span className="text-slate-700 dark:text-slate-300">Selective Dynamics Markers</span>
+          <input
+            type="checkbox"
+            checked={settings.showSelectiveDynamics}
+            onChange={(e) => onUpdateSettings({ showSelectiveDynamics: e.target.checked })}
+            className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500 dark:border-slate-700 dark:bg-slate-950"
+          />
+        </label>
       </section>
 
       {/* Sliders */}

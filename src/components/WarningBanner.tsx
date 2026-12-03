@@ -11,12 +11,20 @@ export interface WarningBannerProps {
   readonly warnings: readonly ParseWarning[];
   readonly parseError: ParseErrorState | null;
   readonly onDismissError: () => void;
+  readonly operationError?: string | null;
+  readonly onDismissOperationError?: () => void;
+  readonly infoNotice?: string | null;
+  readonly onDismissInfoNotice?: () => void;
 }
 
 export function WarningBanner({
   warnings,
   parseError,
   onDismissError,
+  operationError = null,
+  onDismissOperationError,
+  infoNotice = null,
+  onDismissInfoNotice,
 }: WarningBannerProps) {
   const [expanded, setExpanded] = useState(false);
   const [dismissedWarnings, setDismissedWarnings] = useState(false);
@@ -27,7 +35,7 @@ export function WarningBanner({
   }, [warnings]);
 
   const showWarnings = warnings.length > 0 && !dismissedWarnings;
-  if (!parseError && !showWarnings) return null;
+  if (!parseError && !operationError && !infoNotice && !showWarnings) return null;
 
   const isInfoOnly =
     warnings.length > 0 && warnings.every((w) => w.code === 'VELOCITY_BLOCK_STRIPPED');
@@ -40,7 +48,10 @@ export function WarningBanner({
           className="flex items-start justify-between gap-3 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-900 shadow-sm dark:border-rose-800 dark:bg-rose-950/95 dark:text-rose-100"
         >
           <div className="flex items-start gap-2">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+            <AlertCircle
+              className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400"
+              aria-hidden="true"
+            />
             <div>
               <span className="font-semibold">
                 {parseError.lineNumber !== undefined
@@ -58,6 +69,59 @@ export function WarningBanner({
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
+        </div>
+      )}
+
+      {operationError && (
+        <div
+          role="alert"
+          className="flex items-start justify-between gap-3 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-900 shadow-sm dark:border-rose-800 dark:bg-rose-950/95 dark:text-rose-100"
+        >
+          <div className="flex items-start gap-2">
+            <AlertCircle
+              className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400"
+              aria-hidden="true"
+            />
+            <div>
+              <span className="font-semibold">Operation Error: </span>
+              <span>{operationError}</span>
+            </div>
+          </div>
+          {onDismissOperationError && (
+            <button
+              type="button"
+              onClick={onDismissOperationError}
+              aria-label="Dismiss operation error"
+              className="rounded p-0.5 text-rose-700 hover:bg-rose-200/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 dark:text-rose-300 dark:hover:bg-rose-900"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      )}
+
+      {infoNotice && (
+        <div
+          role="status"
+          className="flex items-start justify-between gap-3 rounded-lg border border-sky-300 bg-sky-50 px-3 py-2 text-xs text-sky-950 shadow-sm dark:border-sky-800/90 dark:bg-sky-950/95 dark:text-sky-100"
+        >
+          <div className="flex items-start gap-2">
+            <Info
+              className="mt-0.5 h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400"
+              aria-hidden="true"
+            />
+            <span>{infoNotice}</span>
+          </div>
+          {onDismissInfoNotice && (
+            <button
+              type="button"
+              onClick={onDismissInfoNotice}
+              aria-label="Dismiss notice"
+              className="rounded p-0.5 text-sky-700 hover:bg-sky-200/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 dark:text-sky-300 dark:hover:bg-sky-900"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          )}
         </div>
       )}
 
