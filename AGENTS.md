@@ -31,7 +31,7 @@
   - `docs/`：各里程碑規格書（如 `M1_SPEC.md`）。動工前必須先閱讀對應里程碑規格。
   - `src/core/`：無頭物理與幾何核心引擎。
   - `tests/core/`：Vitest 單元測試與 `fixtures/` 邊界測試樣本。
-- **Git 提交**：採用 Conventional Commits（如 `feat(core): ...`, `fix(parser): ...`, `test(core): ...`, `docs: ...`）。
+- **Git 提交**：採用 Conventional Commits（如 `feat(core): ...`, `fix(parser): ...`, `test(core): ...`, `docs: ...`）。執行任何提交、合併或打 tag 前，**必須先讀取 `git-workflow-and-versioning` skill**，嚴格落實**原子化提交**（每個 commit 只做單一邏輯變更、說明「為什麼」、提交前執行敏感關鍵字掃描）。
 
 ## 5. 驗收與狀態同步
 - 任何程式碼變更完成後，必須確保以下檢查 100% 通過：
