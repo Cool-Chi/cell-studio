@@ -21,13 +21,21 @@ import {
   perspectiveDistanceFromOrtho,
   type AxisPreset,
   type HitCandidate,
+  type LatticePlaneRule,
   type ProjectionMode,
   type RenderAtomInstance,
+  type RenderLatticePlanesData,
   type RenderSceneData,
+  type RenderVectorFieldData,
   type ThemeMode,
 } from '../viewer';
 
 import type { AxisGizmo } from './AxisGizmo';
+import { LatticePlaneLayer } from './LatticePlaneLayer';
+import { PolyhedraLayer, type PolyhedraStyleUpdate } from './PolyhedraLayer';
+import { VectorFieldLayer, type VectorLayerStyle } from './VectorFieldLayer';
+
+export type { PolyhedraStyleUpdate, VectorLayerStyle };
 
 export type SnapshotBackground = 'transparent' | 'white' | 'current';
 
@@ -38,12 +46,6 @@ export interface SnapshotOptions {
   readonly includeGizmo: boolean;
   readonly includeSelection: boolean;
   readonly includeMeasurements: boolean;
-}
-
-export interface PolyhedraStyleUpdate {
-  readonly visible: boolean;
-  readonly opacity: number;
-  readonly showEdges: boolean;
 }
 
 export interface PickScreenPoint {
@@ -129,19 +131,17 @@ export class CrystalViewport {
   private readonly selectedHighlightMaterial: THREE.MeshBasicMaterial;
   private readonly measureHighlightMaterial: THREE.MeshBasicMaterial;
   private readonly selectiveDynamicsMaterial: THREE.LineBasicMaterial;
-  private readonly polyhedraBackMaterial: THREE.MeshStandardMaterial;
-  private readonly polyhedraFrontMaterial: THREE.MeshStandardMaterial;
-  private readonly polyhedraEdgeMaterial: THREE.LineBasicMaterial;
+
+  // Modular rendering layers
+  private readonly polyhedraLayer: PolyhedraLayer;
+  private readonly latticePlaneLayer: LatticePlaneLayer;
+  private readonly vectorFieldLayer: VectorFieldLayer;
 
   // Per-scene replaceable meshes
   private atomMesh: THREE.InstancedMesh | null = null;
   private bondMesh: THREE.InstancedMesh | null = null;
   private selectedHighlightMesh: THREE.InstancedMesh | null = null;
   private selectiveDynamicsLines: THREE.LineSegments | null = null;
-  private polyhedraGeometry: THREE.BufferGeometry | null = null;
-  private polyhedraBackMesh: THREE.Mesh | null = null;
-  private polyhedraFrontMesh: THREE.Mesh | null = null;
-  private polyhedraEdgesLine: THREE.LineSegments | null = null;
   private unitCellGroup: THREE.Group;
   private unitCellEdgeMaterial: THREE.LineBasicMaterial;
   private highlightGroup: THREE.Group;
@@ -149,11 +149,17 @@ export class CrystalViewport {
 
   // Cached scene & overlay data
   private sceneData: RenderSceneData | null = null;
+  private latticePlanesData: RenderLatticePlanesData = { planes: [] };
+  private latticePlaneRules: readonly LatticePlaneRule[] = [];
+  private vectorFieldData: RenderVectorFieldData = { vectors: [], maxMagnitude: 0 };
+  private vectorLayerStyle: VectorLayerStyle = {
+    visible: false,
+    shaftRadius: 0.08,
+    headRadius: 0.18,
+    headLengthRatio: 0.28,
+  };
   private showUnitCell = true;
   private showSelectiveDynamics = true;
-  private showPolyhedra = false;
-  private polyhedronOpacity = 0.42;
-  private showPolyhedronEdges = true;
   private theme: ThemeMode = 'dark';
   private measurementAtoms: readonly RenderAtomInstance[] = [];
   private lastOverlaySignature = '';
@@ -283,36 +289,10 @@ export class CrystalViewport {
       opacity: 0.85,
       depthTest: true,
     });
-    this.polyhedraBackMaterial = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      vertexColors: true,
-      side: THREE.BackSide,
-      transparent: true,
-      opacity: this.polyhedronOpacity,
-      depthWrite: false,
-      roughness: 0.48,
-      metalness: 0.08,
-    });
-    this.polyhedraFrontMaterial = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      vertexColors: true,
-      side: THREE.FrontSide,
-      transparent: true,
-      opacity: this.polyhedronOpacity,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: 1,
-      polygonOffsetUnits: 1,
-      roughness: 0.45,
-      metalness: 0.08,
-    });
-    this.polyhedraEdgeMaterial = new THREE.LineBasicMaterial({
-      color: 0xffffff,
-      vertexColors: true,
-      transparent: true,
-      opacity: 0.78,
-      depthWrite: false,
-    });
+
+    this.polyhedraLayer = new PolyhedraLayer();
+    this.latticePlaneLayer = new LatticePlaneLayer();
+    this.vectorFieldLayer = new VectorFieldLayer();
 
     this.unitCellGroup = new THREE.Group();
     this.unitCellEdgeMaterial = new THREE.LineBasicMaterial({
@@ -321,7 +301,13 @@ export class CrystalViewport {
       opacity: 0.85,
     });
     this.highlightGroup = new THREE.Group();
-    this.scene.add(this.unitCellGroup, this.highlightGroup);
+    this.scene.add(
+      this.unitCellGroup,
+      this.highlightGroup,
+      this.polyhedraLayer.group,
+      this.latticePlaneLayer.group,
+      this.vectorFieldLayer.group,
+    );
 
     // OrbitControls
     this.controls = new OrbitControls(this.activeCamera, this.renderer.domElement);
@@ -375,22 +361,38 @@ export class CrystalViewport {
    * Updates polyhedra visibility, opacity, and edge visibility without rebuilding geometry.
    */
   public setPolyhedraStyle(style: PolyhedraStyleUpdate): void {
-    const clampedOpacity = Math.max(0.05, Math.min(1, style.opacity));
-    this.showPolyhedra = style.visible;
-    this.polyhedronOpacity = clampedOpacity;
-    this.showPolyhedronEdges = style.showEdges;
+    this.polyhedraLayer.setStyle(style);
+    this.requestRender();
+  }
 
-    this.polyhedraBackMaterial.opacity = clampedOpacity;
-    this.polyhedraFrontMaterial.opacity = clampedOpacity;
-    if (this.polyhedraBackMesh) {
-      this.polyhedraBackMesh.visible = style.visible;
+  /**
+   * Updates projected Miller-index lattice plane polygons in the dedicated LatticePlaneLayer.
+   */
+  public setLatticePlanes(data: RenderLatticePlanesData): void {
+    this.latticePlanesData = data;
+    this.latticePlaneLayer.update(data);
+    if (this.latticePlaneRules.length > 0) {
+      this.latticePlaneLayer.setStyle(this.latticePlaneRules);
     }
-    if (this.polyhedraFrontMesh) {
-      this.polyhedraFrontMesh.visible = style.visible;
-    }
-    if (this.polyhedraEdgesLine) {
-      this.polyhedraEdgesLine.visible = style.visible && style.showEdges;
-    }
+    this.requestRender();
+  }
+
+  /**
+   * Zero-geometry-rebuild style update for lattice plane color, opacity, and borders.
+   */
+  public setLatticePlanesStyle(rules: readonly LatticePlaneRule[]): void {
+    this.latticePlaneRules = rules;
+    this.latticePlaneLayer.setStyle(rules);
+    this.requestRender();
+  }
+
+  /**
+   * Updates instanced 3D atomic vectors (magnetic moments, forces, displacements).
+   */
+  public setVectorField(data: RenderVectorFieldData, style: VectorLayerStyle): void {
+    this.vectorFieldData = data;
+    this.vectorLayerStyle = style;
+    this.vectorFieldLayer.update(data, style);
     this.requestRender();
   }
 
@@ -522,7 +524,7 @@ export class CrystalViewport {
     this.sceneData = sceneData;
     this.rebuildAtomInstancedMesh(sceneData);
     this.rebuildBondInstancedMesh(sceneData);
-    this.rebuildPolyhedraMeshes(sceneData);
+    this.polyhedraLayer.update(sceneData.polyhedra);
     this.rebuildUnitCell(sceneData);
     this.rebuildSelectiveDynamicsMarkers(sceneData);
     this.rebuildHighlights();
@@ -709,190 +711,6 @@ export class CrystalViewport {
 
     this.bondMesh = mesh;
     this.scene.add(mesh);
-  }
-
-  private disposePolyhedraMeshes(): void {
-    if (this.polyhedraBackMesh) {
-      this.scene.remove(this.polyhedraBackMesh);
-      this.polyhedraBackMesh = null;
-    }
-    if (this.polyhedraFrontMesh) {
-      this.scene.remove(this.polyhedraFrontMesh);
-      this.polyhedraFrontMesh = null;
-    }
-    if (this.polyhedraGeometry) {
-      this.polyhedraGeometry.dispose();
-      this.polyhedraGeometry = null;
-    }
-    if (this.polyhedraEdgesLine) {
-      this.scene.remove(this.polyhedraEdgesLine);
-      this.polyhedraEdgesLine.geometry.dispose();
-      this.polyhedraEdgesLine = null;
-    }
-  }
-
-  /**
-   * Builds merged Two-Pass Convex Transparency polyhedra meshes (BackSide pass + FrontSide pass)
-   * sharing a single BufferGeometry, plus a single merged edge LineSegments draw call.
-   */
-  private rebuildPolyhedraMeshes(sceneData: RenderSceneData): void {
-    this.disposePolyhedraMeshes();
-
-    const polys = sceneData.polyhedra?.polyhedra ?? [];
-    if (polys.length === 0) return;
-
-    let totalTriangles = 0;
-    let totalEdgeSegments = 0;
-    for (const poly of polys) {
-      totalTriangles += Math.floor(poly.triangleIndices.length / 3);
-      totalEdgeSegments += Math.floor(poly.edgeIndices.length / 2);
-    }
-
-    if (totalTriangles === 0) return;
-
-    const positions = new Float32Array(totalTriangles * 9);
-    const normals = new Float32Array(totalTriangles * 9);
-    const colors = new Float32Array(totalTriangles * 9);
-    let triOffset = 0;
-
-    for (const poly of polys) {
-      this.scratchColor.set(poly.colorHex);
-      const cr = this.scratchColor.r;
-      const cg = this.scratchColor.g;
-      const cb = this.scratchColor.b;
-      const tris = poly.triangleIndices;
-      const verts = poly.vertices;
-
-      for (let i = 0; i + 2 < tris.length; i += 3) {
-        const v0 = verts[tris[i]!];
-        const v1 = verts[tris[i + 1]!];
-        const v2 = verts[tris[i + 2]!];
-        if (!v0 || !v1 || !v2) continue;
-
-        // Flat crystallographic face normal: normalize((v1 - v0) x (v2 - v0))
-        this.scratchVecA.set(v1[0] - v0[0], v1[1] - v0[1], v1[2] - v0[2]);
-        this.scratchVecB.set(v2[0] - v0[0], v2[1] - v0[1], v2[2] - v0[2]);
-        this.scratchVecC.crossVectors(this.scratchVecA, this.scratchVecB);
-        const len = this.scratchVecC.length();
-        if (len > 1e-12) {
-          this.scratchVecC.divideScalar(len);
-        } else {
-          this.scratchVecC.set(0, 1, 0);
-        }
-
-        const nx = this.scratchVecC.x;
-        const ny = this.scratchVecC.y;
-        const nz = this.scratchVecC.z;
-
-        positions[triOffset] = v0[0];
-        positions[triOffset + 1] = v0[1];
-        positions[triOffset + 2] = v0[2];
-        positions[triOffset + 3] = v1[0];
-        positions[triOffset + 4] = v1[1];
-        positions[triOffset + 5] = v1[2];
-        positions[triOffset + 6] = v2[0];
-        positions[triOffset + 7] = v2[1];
-        positions[triOffset + 8] = v2[2];
-
-        normals[triOffset] = nx;
-        normals[triOffset + 1] = ny;
-        normals[triOffset + 2] = nz;
-        normals[triOffset + 3] = nx;
-        normals[triOffset + 4] = ny;
-        normals[triOffset + 5] = nz;
-        normals[triOffset + 6] = nx;
-        normals[triOffset + 7] = ny;
-        normals[triOffset + 8] = nz;
-
-        colors[triOffset] = cr;
-        colors[triOffset + 1] = cg;
-        colors[triOffset + 2] = cb;
-        colors[triOffset + 3] = cr;
-        colors[triOffset + 4] = cg;
-        colors[triOffset + 5] = cb;
-        colors[triOffset + 6] = cr;
-        colors[triOffset + 7] = cg;
-        colors[triOffset + 8] = cb;
-
-        triOffset += 9;
-      }
-    }
-
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(positions.subarray(0, triOffset), 3));
-    geometry.setAttribute('normal', new THREE.BufferAttribute(normals.subarray(0, triOffset), 3));
-    geometry.setAttribute('color', new THREE.BufferAttribute(colors.subarray(0, triOffset), 3));
-    geometry.computeBoundingBox();
-    geometry.computeBoundingSphere();
-
-    const backMesh = new THREE.Mesh(geometry, this.polyhedraBackMaterial);
-    backMesh.renderOrder = 1;
-    backMesh.visible = this.showPolyhedra;
-
-    const frontMesh = new THREE.Mesh(geometry, this.polyhedraFrontMaterial);
-    frontMesh.renderOrder = 2;
-    frontMesh.visible = this.showPolyhedra;
-
-    this.polyhedraGeometry = geometry;
-    this.polyhedraBackMesh = backMesh;
-    this.polyhedraFrontMesh = frontMesh;
-    this.scene.add(backMesh, frontMesh);
-
-    if (totalEdgeSegments > 0) {
-      const edgePositions = new Float32Array(totalEdgeSegments * 6);
-      const edgeColors = new Float32Array(totalEdgeSegments * 6);
-      let edgeOffset = 0;
-
-      for (const poly of polys) {
-        this.scratchColor.set(poly.colorHex);
-        // Derive a crisp facet outline color from the polyhedron tint
-        const luma = 0.2126 * this.scratchColor.r + 0.7152 * this.scratchColor.g + 0.0722 * this.scratchColor.b;
-        const er = luma < 0.22 ? Math.min(1, this.scratchColor.r + 0.35) : this.scratchColor.r * 0.58;
-        const eg = luma < 0.22 ? Math.min(1, this.scratchColor.g + 0.35) : this.scratchColor.g * 0.58;
-        const eb = luma < 0.22 ? Math.min(1, this.scratchColor.b + 0.35) : this.scratchColor.b * 0.58;
-
-        const edges = poly.edgeIndices;
-        const verts = poly.vertices;
-        for (let i = 0; i + 1 < edges.length; i += 2) {
-          const a = verts[edges[i]!];
-          const b = verts[edges[i + 1]!];
-          if (!a || !b) continue;
-
-          edgePositions[edgeOffset] = a[0];
-          edgePositions[edgeOffset + 1] = a[1];
-          edgePositions[edgeOffset + 2] = a[2];
-          edgePositions[edgeOffset + 3] = b[0];
-          edgePositions[edgeOffset + 4] = b[1];
-          edgePositions[edgeOffset + 5] = b[2];
-
-          edgeColors[edgeOffset] = er;
-          edgeColors[edgeOffset + 1] = eg;
-          edgeColors[edgeOffset + 2] = eb;
-          edgeColors[edgeOffset + 3] = er;
-          edgeColors[edgeOffset + 4] = eg;
-          edgeColors[edgeOffset + 5] = eb;
-
-          edgeOffset += 6;
-        }
-      }
-
-      const edgeGeo = new THREE.BufferGeometry();
-      edgeGeo.setAttribute(
-        'position',
-        new THREE.BufferAttribute(edgePositions.subarray(0, edgeOffset), 3),
-      );
-      edgeGeo.setAttribute(
-        'color',
-        new THREE.BufferAttribute(edgeColors.subarray(0, edgeOffset), 3),
-      );
-      edgeGeo.computeBoundingSphere();
-
-      const edgeLines = new THREE.LineSegments(edgeGeo, this.polyhedraEdgeMaterial);
-      edgeLines.renderOrder = 3;
-      edgeLines.visible = this.showPolyhedra && this.showPolyhedronEdges;
-      this.polyhedraEdgesLine = edgeLines;
-      this.scene.add(edgeLines);
-    }
   }
 
   private rebuildUnitCell(sceneData: RenderSceneData): void {
@@ -1544,12 +1362,17 @@ export class CrystalViewport {
     if (this.sceneData) {
       this.rebuildAtomInstancedMesh(this.sceneData);
       this.rebuildBondInstancedMesh(this.sceneData);
-      this.rebuildPolyhedraMeshes(this.sceneData);
+      this.polyhedraLayer.update(this.sceneData.polyhedra);
       this.rebuildUnitCell(this.sceneData);
       this.rebuildSelectiveDynamicsMarkers(this.sceneData);
       this.rebuildHighlights();
       this.rebuildMeasurementLines();
     }
+    this.latticePlaneLayer.update(this.latticePlanesData);
+    if (this.latticePlaneRules.length > 0) {
+      this.latticePlaneLayer.setStyle(this.latticePlaneRules);
+    }
+    this.vectorFieldLayer.update(this.vectorFieldData, this.vectorLayerStyle);
     this.requestRender();
   };
 
@@ -1714,7 +1537,9 @@ export class CrystalViewport {
       this.measurementLine = null;
     }
 
-    this.disposePolyhedraMeshes();
+    this.polyhedraLayer.dispose();
+    this.latticePlaneLayer.dispose();
+    this.vectorFieldLayer.dispose();
     this.disposeGroupChildren(this.unitCellGroup);
     this.atomGeometry.dispose();
     this.atomMaterial.dispose();
@@ -1724,9 +1549,6 @@ export class CrystalViewport {
     this.selectedHighlightMaterial.dispose();
     this.measureHighlightMaterial.dispose();
     this.selectiveDynamicsMaterial.dispose();
-    this.polyhedraBackMaterial.dispose();
-    this.polyhedraFrontMaterial.dispose();
-    this.polyhedraEdgeMaterial.dispose();
     this.unitCellEdgeMaterial.dispose();
     this.envTexture?.dispose();
 
