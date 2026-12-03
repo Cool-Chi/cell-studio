@@ -14,6 +14,14 @@ import {
   type VectorOverlaySettings,
   type ViewerSettings,
 } from '../viewer';
+import {
+  Button,
+  SectionHeader,
+  SegmentedControl,
+  SliderField,
+  Switch,
+  type SegmentedControlOption,
+} from './ui';
 
 export interface VectorOverlaySectionProps {
   readonly structure: StructureState;
@@ -36,6 +44,23 @@ interface DiffSummary {
   readonly latticeChanged: boolean;
 }
 
+const SOURCE_TAB_OPTIONS: readonly SegmentedControlOption<VectorInputTab>[] = [
+  { value: 'magmom', label: 'MAGMOM' },
+  { value: 'table', label: 'Table' },
+  { value: 'diff', label: 'Relaxation diff' },
+];
+
+const ORIGIN_MODE_OPTIONS: readonly SegmentedControlOption<VectorOriginMode>[] = [
+  { value: 'atom', label: 'Atom' },
+  { value: 'centered', label: 'Centered' },
+];
+
+const COLOR_MODE_OPTIONS: readonly SegmentedControlOption<VectorColorMode>[] = [
+  { value: 'uniform', label: 'Uniform' },
+  { value: 'magnitude', label: 'Magnitude' },
+  { value: 'sign-z', label: '±Z sign' },
+];
+
 export function VectorOverlaySection({
   structure,
   settings,
@@ -54,7 +79,7 @@ export function VectorOverlaySection({
   const [magmomText, setMagmomText] = useState('');
   const [customAssignZ, setCustomAssignZ] = useState('3.0');
   const [tableText, setTableText] = useState('');
-  const [tableLabel, setTableLabel] = useState('Custom Vectors');
+  const [tableLabel, setTableLabel] = useState('Custom vectors');
   const [tableUnit, setTableUnit] = useState('a.u.');
   const [diffSummary, setDiffSummary] = useState<DiffSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -143,7 +168,7 @@ export function VectorOverlaySection({
     setError(null);
     try {
       const parsed = parseVectorTable(tableText, structure.atoms, {
-        label: tableLabel.trim() || 'Custom Vectors',
+        label: tableLabel.trim() || 'Custom vectors',
         unit: tableUnit.trim() || 'a.u.',
       });
       setDiffSummary(null);
@@ -206,102 +231,78 @@ export function VectorOverlaySection({
   };
 
   return (
-    <section className="space-y-3 border-t border-slate-200 pt-4 dark:border-slate-800">
-      <div className="flex items-center justify-between">
-        <h3 className="font-semibold text-slate-700 dark:text-slate-300">
-          3D Vector Overlay
-        </h3>
-        <span className="font-mono text-[10px] tabular-nums text-slate-500 dark:text-slate-400">
-          {vectorField ? `${renderedVectorCount} shown` : 'None'}
-        </span>
-      </div>
+    <section className="space-y-3">
+      <SectionHeader
+        title="3D vector overlay"
+        action={
+          <span className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
+            {vectorField ? `${renderedVectorCount} shown` : 'None'}
+          </span>
+        }
+      />
 
       {/* Main visibility toggle */}
-      <label className="flex cursor-pointer items-center justify-between gap-3 py-0.5">
-        <span className="text-slate-700 dark:text-slate-300">Show Vectors</span>
-        <input
-          type="checkbox"
-          checked={overlay.enabled}
-          disabled={!vectorField}
-          onChange={(e) => updateOverlay({ enabled: e.target.checked })}
-          className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-950"
-        />
-      </label>
+      <Switch
+        size="sm"
+        label="Show vectors"
+        checked={overlay.enabled}
+        disabled={!vectorField}
+        onChange={(checked) => updateOverlay({ enabled: checked })}
+      />
 
-      {/* Active field status pill */}
+      {/* Active field flat summary */}
       {vectorField && (
-        <div className="flex items-center justify-between gap-2 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 dark:border-slate-800 dark:bg-slate-950/70">
+        <div className="flex items-center justify-between gap-2 rounded-lg bg-[var(--color-surface-subtle)] px-3 py-2">
           <div className="min-w-0">
-            <div className="truncate font-semibold text-slate-800 dark:text-slate-100">
+            <div className="truncate text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)]">
               {vectorField.label}
             </div>
-            <div className="font-mono text-[10px] tabular-nums text-slate-500 dark:text-slate-400">
+            <div className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
               max |v| = {maxMagnitude.toFixed(3)} {vectorField.unit}
             </div>
           </div>
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="sm"
             onClick={handleClearField}
             aria-label="Clear vector field"
-            className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-1 text-[11px] font-medium text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/60 whitespace-nowrap"
+            className="min-h-7! px-2! text-[var(--color-danger)] hover:bg-[var(--color-danger-subtle)] hover:text-[var(--color-danger)]"
           >
-            <Trash2 className="h-3 w-3" aria-hidden="true" />
-            Clear
-          </button>
+            <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>Clear</span>
+          </Button>
         </div>
       )}
 
-      {/* Source sub-tabs */}
-      <div
-        role="tablist"
-        aria-label="Vector field input source"
-        className="grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-950"
-      >
-        {(
-          [
-            ['magmom', 'MAGMOM'],
-            ['table', 'Table'],
-            ['diff', 'Relax Diff'],
-          ] as const
-        ).map(([id, label]) => {
-          const active = inputTab === id;
-          return (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => {
-                setInputTab(id);
-                setError(null);
-              }}
-              className={`rounded-md px-1.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
-                active
-                  ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-slate-100'
-                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
-              }`}
-            >
-              {label}
-            </button>
-          );
-        })}
-      </div>
+      {/* Source segmented selector */}
+      <SegmentedControl
+        options={SOURCE_TAB_OPTIONS}
+        value={inputTab}
+        onChange={(nextTab) => {
+          setInputTab(nextTab);
+          setError(null);
+        }}
+        ariaLabel="Vector field input source"
+        size="sm"
+        className="flex w-full [&>button]:px-1.5! [&>button:nth-child(1)]:flex-1 [&>button:nth-child(2)]:flex-1 [&>button:nth-child(3)]:flex-[1.5]"
+      />
 
       {/* MAGMOM sub-tab */}
       {inputTab === 'magmom' && (
-        <div className="space-y-2.5">
+        <div className="space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300">
-              <input
-                type="checkbox"
+            <div className="min-w-0 flex-1">
+              <Switch
+                size="sm"
+                label="Non-collinear (3N)"
                 checked={nonCollinear}
-                onChange={(e) => setNonCollinear(e.target.checked)}
-                className="h-3.5 w-3.5 rounded border-slate-300 text-sky-600 focus:ring-sky-500 dark:border-slate-700 dark:bg-slate-900"
+                onChange={setNonCollinear}
               />
-              <span>Non-collinear (3N)</span>
-            </label>
-            <span className="font-mono text-[10px] tabular-nums text-slate-500 dark:text-slate-400">
-              {nonCollinear ? `${structure.atoms.length * 3} vals` : `${structure.atoms.length} vals`}
+            </div>
+            <span className="shrink-0 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
+              {nonCollinear
+                ? `${structure.atoms.length * 3} vals`
+                : `${structure.atoms.length} vals`}
             </span>
           </div>
 
@@ -316,53 +317,54 @@ export function VectorOverlaySection({
                   : `e.g. ${structure.atoms.length}*0 or 2*5.0 2*-5.0`
               }
               aria-label="VASP MAGMOM string"
-              className="w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 font-mono text-[11px] text-slate-900 placeholder:text-slate-400 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              className="w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 py-2 font-mono text-[length:var(--text-sm)] leading-[1.45] text-[var(--color-text)] placeholder:text-[var(--color-text-muted)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
             />
-            <div className="flex items-center gap-1.5">
-              <button
-                type="submit"
-                className="flex-1 rounded-md bg-sky-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-sky-500 whitespace-nowrap"
-              >
+            <div className="flex items-center gap-2">
+              <Button type="submit" variant="primary" size="sm" className="flex-1">
                 Apply MAGMOM
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
                 disabled={!vectorField}
                 onClick={() => void handleCopyMagmom()}
                 title="Copy compressed INCAR MAGMOM string"
-                className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 whitespace-nowrap"
               >
                 {copiedMagmom ? (
                   <>
-                    <Check className="h-3 w-3 text-emerald-500" aria-hidden="true" />
-                    Copied
+                    <Check
+                      className="h-3.5 w-3.5 shrink-0 text-[var(--color-success)]"
+                      aria-hidden="true"
+                    />
+                    <span>Copied</span>
                   </>
                 ) : (
                   <>
-                    <Copy className="h-3 w-3" aria-hidden="true" />
-                    INCAR
+                    <Copy className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>INCAR</span>
                   </>
                 )}
-              </button>
+              </Button>
             </div>
           </form>
 
           {/* Quick assign to selected atoms */}
-          <div className="space-y-1.5 rounded-md border border-slate-200/80 bg-slate-50/70 p-2 dark:border-slate-800 dark:bg-slate-950/60">
-            <div className="flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400">
-              <span>Quick Assign ±z ({selectedAtomIds.size} selected)</span>
+          <div className="space-y-2 rounded-lg bg-[var(--color-surface-subtle)] p-2.5">
+            <div className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
+              Quick assign ±z ({selectedAtomIds.size} selected)
             </div>
-            <div className="flex flex-wrap items-center gap-1">
+            <div className="flex flex-wrap items-center gap-1.5">
               {[5, -5, 0].map((val) => (
-                <button
+                <Button
                   key={val}
-                  type="button"
+                  variant="secondary"
+                  size="sm"
                   disabled={selectedAtomIds.size === 0}
                   onClick={() => handleQuickAssignSelected(val)}
-                  className="rounded border border-slate-200 bg-white px-2 py-1 font-mono text-[11px] font-medium text-slate-700 hover:border-sky-400 hover:bg-sky-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-sky-500"
+                  className="min-h-7! px-2.5! tabular-nums"
                 >
                   {val > 0 ? `+${val}` : String(val)}
-                </button>
+                </Button>
               ))}
               <input
                 type="number"
@@ -370,16 +372,17 @@ export function VectorOverlaySection({
                 value={customAssignZ}
                 onChange={(e) => setCustomAssignZ(e.target.value)}
                 aria-label="Custom magnetic moment z component"
-                className="w-14 rounded border border-slate-300 bg-white px-1.5 py-1 text-right font-mono text-[11px] tabular-nums text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                className="h-7 w-16 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-1.5 text-right text-[length:var(--text-sm)] tabular-nums text-[var(--color-text)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
               />
-              <button
-                type="button"
+              <Button
+                variant="secondary"
+                size="sm"
                 disabled={selectedAtomIds.size === 0 || !Number.isFinite(Number(customAssignZ))}
                 onClick={() => handleQuickAssignSelected(Number(customAssignZ))}
-                className="rounded bg-slate-800 px-2 py-1 text-[11px] font-medium text-white hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-slate-700 dark:hover:bg-slate-600 whitespace-nowrap"
+                className="min-h-7! px-2.5!"
               >
                 Set
-              </button>
+              </Button>
             </div>
           </div>
         </div>
@@ -387,15 +390,15 @@ export function VectorOverlaySection({
 
       {/* Vector Table sub-tab */}
       {inputTab === 'table' && (
-        <form onSubmit={handleApplyTable} className="space-y-2">
-          <div className="grid grid-cols-2 gap-1.5">
+        <form onSubmit={handleApplyTable} className="space-y-2.5">
+          <div className="grid grid-cols-2 gap-2">
             <input
               type="text"
               value={tableLabel}
               onChange={(e) => setTableLabel(e.target.value)}
               placeholder="Label (e.g. Forces)"
               aria-label="Vector field label"
-              className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              className="h-8 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 text-[length:var(--text-sm)] text-[var(--color-text)] placeholder:text-[var(--color-text-muted)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
             />
             <input
               type="text"
@@ -403,7 +406,7 @@ export function VectorOverlaySection({
               onChange={(e) => setTableUnit(e.target.value)}
               placeholder="Unit (e.g. eV/Å)"
               aria-label="Vector field unit"
-              className="rounded border border-slate-300 bg-white px-2 py-1 font-mono text-[11px] text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              className="h-8 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 text-[length:var(--text-sm)] text-[var(--color-text)] placeholder:text-[var(--color-text-muted)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
             />
           </div>
           <textarea
@@ -412,21 +415,18 @@ export function VectorOverlaySection({
             onChange={(e) => setTableText(e.target.value)}
             placeholder={`vx vy vz (${structure.atoms.length} rows, # comments allowed)`}
             aria-label="Cartesian vector table"
-            className="w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 font-mono text-[11px] text-slate-900 placeholder:text-slate-400 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+            className="w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 py-2 font-mono text-[length:var(--text-sm)] leading-[1.45] text-[var(--color-text)] placeholder:text-[var(--color-text-muted)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
           />
-          <button
-            type="submit"
-            className="w-full rounded-md bg-sky-600 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-sky-500"
-          >
-            Apply Vector Table
-          </button>
+          <Button type="submit" variant="primary" size="sm" fullWidth>
+            Apply vector table
+          </Button>
         </form>
       )}
 
       {/* Relaxation Diff sub-tab */}
       {inputTab === 'diff' && (
         <div className="space-y-2.5">
-          <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+          <p className="text-[length:var(--text-sm)] leading-[1.5] text-[var(--color-text-muted)]">
             Load a relaxed CONTCAR / POSCAR / CIF / XYZ with the same {structure.atoms.length} atoms
             to visualize MIC displacements.
           </p>
@@ -437,35 +437,36 @@ export function VectorOverlaySection({
             onChange={(e) => void handleDiffFileSelected(e)}
             className="hidden"
           />
-          <button
-            type="button"
+          <Button
+            variant="secondary"
+            size="sm"
+            fullWidth
             onClick={() => diffFileInputRef.current?.click()}
-            className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 whitespace-nowrap"
           >
-            <Upload className="h-3.5 w-3.5 text-sky-500" aria-hidden="true" />
-            Compare with CONTCAR / File...
-          </button>
+            <Upload className="h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" aria-hidden="true" />
+            <span>Compare with CONTCAR / file...</span>
+          </Button>
 
           {diffSummary && (
-            <div className="space-y-1.5 rounded-md border border-slate-200 bg-slate-50 p-2 text-[11px] dark:border-slate-800 dark:bg-slate-950/70">
-              <div className="truncate font-mono text-[10px] text-slate-500 dark:text-slate-400">
+            <div className="space-y-2 rounded-lg bg-[var(--color-surface-subtle)] p-3 text-[length:var(--text-sm)] leading-[1.4] tabular-nums">
+              <div className="truncate text-[var(--color-text-muted)]">
                 vs. {diffSummary.filename}
               </div>
-              <div className="flex justify-between font-mono tabular-nums">
-                <span className="font-sans text-slate-600 dark:text-slate-400">Max |Δr|</span>
-                <span className="font-semibold text-slate-900 dark:text-slate-100">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-[var(--color-text-muted)]">Max |Δr|</span>
+                <span className="font-semibold text-[var(--color-text)]">
                   {diffSummary.maxDisplacement.toFixed(4)} Å
                 </span>
               </div>
-              <div className="flex justify-between font-mono tabular-nums">
-                <span className="font-sans text-slate-600 dark:text-slate-400">RMS |Δr|</span>
-                <span className="font-semibold text-slate-900 dark:text-slate-100">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-[var(--color-text-muted)]">RMS |Δr|</span>
+                <span className="font-semibold text-[var(--color-text)]">
                   {diffSummary.rmsDisplacement.toFixed(4)} Å
                 </span>
               </div>
               {diffSummary.latticeChanged && (
-                <div className="flex items-start gap-1.5 rounded border border-amber-300 bg-amber-50 p-1.5 text-[10px] text-amber-900 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-200">
-                  <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
+                <div className="flex items-start gap-2 rounded-md bg-[var(--color-warning-subtle)] px-2.5 py-2 text-[var(--color-warning)]">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>
                     Lattice vectors changed (&gt; 10⁻³ Å); fractional displacements are projected in
                     the current cell basis.
@@ -480,7 +481,7 @@ export function VectorOverlaySection({
       {error && (
         <div
           role="alert"
-          className="rounded-md border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-[11px] text-rose-800 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-200"
+          className="rounded-md bg-[var(--color-danger-subtle)] px-3 py-2 text-[length:var(--text-sm)] leading-[1.45] text-[var(--color-danger)]"
         >
           {error}
         </div>
@@ -488,32 +489,22 @@ export function VectorOverlaySection({
 
       {/* Visual style controls */}
       {vectorField && (
-        <div className="space-y-2.5 border-t border-slate-200/80 pt-2.5 dark:border-slate-800/80">
-          {/* Scale */}
-          <div className="space-y-1">
-            <div className="flex items-center justify-between">
-              <label htmlFor="vector-scale-slider" className="text-slate-700 dark:text-slate-300">
-                Arrow Scale
-              </label>
-              <span className="font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                {overlay.scale.toFixed(1)}×
-              </span>
-            </div>
-            <input
-              id="vector-scale-slider"
-              type="range"
-              min={0.1}
-              max={20}
-              step={0.1}
-              value={Math.max(0.1, Math.min(20, overlay.scale))}
-              onChange={(e) => updateOverlay({ scale: Number(e.target.value) })}
-              className="w-full accent-sky-500"
-            />
-          </div>
+        <div className="space-y-3 border-t border-[var(--color-border)] pt-3">
+          <SliderField
+            id="vector-scale-slider"
+            label="Arrow scale"
+            min={0.1}
+            max={20}
+            step={0.1}
+            value={Math.max(0.1, Math.min(20, overlay.scale))}
+            formatValue={(v) => `${v.toFixed(1)}×`}
+            onChange={(val) => updateOverlay({ scale: val })}
+          />
 
-          {/* Min magnitude */}
           <label className="flex items-center justify-between gap-2">
-            <span className="text-slate-700 dark:text-slate-300">Min Magnitude</span>
+            <span className="text-[length:var(--text-body)] font-medium text-[var(--color-text)]">
+              Min magnitude
+            </span>
             <input
               type="number"
               min={0}
@@ -525,112 +516,90 @@ export function VectorOverlaySection({
                   updateOverlay({ minMagnitude: v });
                 }
               }}
-              className="w-20 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-right font-mono text-xs tabular-nums text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+              className="h-8 w-22 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2 text-right text-[length:var(--text-sm)] tabular-nums text-[var(--color-text)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
             />
           </label>
 
           {/* Origin mode */}
-          <div className="space-y-1">
-            <span className="block text-[11px] text-slate-600 dark:text-slate-400">
-              Arrow Origin
+          <div className="space-y-1.5">
+            <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
+              Arrow origin
             </span>
-            <div className="grid grid-cols-2 gap-1 rounded-md bg-slate-100 p-0.5 dark:bg-slate-950">
-              {(
-                [
-                  ['atom', 'Atom Center'],
-                  ['centered', 'Centered'],
-                ] as readonly [VectorOriginMode, string][]
-              ).map(([mode, label]) => (
-                <button
-                  key={mode}
-                  type="button"
-                  aria-pressed={overlay.originMode === mode}
-                  onClick={() => updateOverlay({ originMode: mode })}
-                  className={`rounded py-1 text-[11px] font-medium transition-colors ${
-                    overlay.originMode === mode
-                      ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-slate-100'
-                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl
+              options={ORIGIN_MODE_OPTIONS}
+              value={overlay.originMode}
+              onChange={(originMode) => updateOverlay({ originMode })}
+              ariaLabel="Arrow origin mode"
+              size="sm"
+              fullWidth
+            />
           </div>
 
           {/* Color mode */}
-          <div className="space-y-1.5">
-            <span className="block text-[11px] text-slate-600 dark:text-slate-400">
-              Color Mode
+          <div className="space-y-2">
+            <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
+              Color mode
             </span>
-            <div className="grid grid-cols-3 gap-1 rounded-md bg-slate-100 p-0.5 dark:bg-slate-950">
-              {(
-                [
-                  ['uniform', 'Uniform'],
-                  ['magnitude', 'Magnitude'],
-                  ['sign-z', '±Z Sign'],
-                ] as readonly [VectorColorMode, string][]
-              ).map(([mode, label]) => (
-                <button
-                  key={mode}
-                  type="button"
-                  aria-pressed={overlay.colorMode === mode}
-                  onClick={() => updateOverlay({ colorMode: mode })}
-                  className={`rounded py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
-                    overlay.colorMode === mode
-                      ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-slate-100'
-                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl
+              options={COLOR_MODE_OPTIONS}
+              value={overlay.colorMode}
+              onChange={(colorMode) => updateOverlay({ colorMode })}
+              ariaLabel="Vector color mode"
+              size="sm"
+              fullWidth
+              className="[&>button]:px-2!"
+            />
 
             {overlay.colorMode === 'uniform' && (
               <label className="flex items-center justify-between pt-0.5">
-                <span className="text-[11px] text-slate-600 dark:text-slate-400">Arrow Color</span>
+                <span className="text-[length:var(--text-sm)] text-[var(--color-text-muted)]">
+                  Arrow color
+                </span>
                 <input
                   type="color"
                   value={overlay.uniformColorHex}
                   onChange={(e) => updateOverlay({ uniformColorHex: e.target.value })}
-                  className="h-5 w-10 cursor-pointer rounded border border-slate-300 bg-white p-0.5 dark:border-slate-700 dark:bg-slate-900"
+                  className="h-7 w-12 cursor-pointer rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] p-0.5"
                 />
               </label>
             )}
 
             {overlay.colorMode === 'sign-z' && (
-              <div className="grid grid-cols-2 gap-2 pt-0.5">
-                <label className="flex items-center justify-between gap-1.5">
-                  <span className="text-[11px] text-slate-600 dark:text-slate-400">+Z Up</span>
+              <div className="grid grid-cols-2 gap-3 pt-0.5">
+                <label className="flex items-center justify-between gap-2">
+                  <span className="text-[length:var(--text-sm)] text-[var(--color-text-muted)] tabular-nums">
+                    +Z up
+                  </span>
                   <input
                     type="color"
                     value={overlay.positiveColorHex}
                     onChange={(e) => updateOverlay({ positiveColorHex: e.target.value })}
-                    className="h-5 w-8 cursor-pointer rounded border border-slate-300 bg-white p-0.5 dark:border-slate-700 dark:bg-slate-900"
+                    className="h-7 w-10 cursor-pointer rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] p-0.5"
                   />
                 </label>
-                <label className="flex items-center justify-between gap-1.5">
-                  <span className="text-[11px] text-slate-600 dark:text-slate-400">−Z Down</span>
+                <label className="flex items-center justify-between gap-2">
+                  <span className="text-[length:var(--text-sm)] text-[var(--color-text-muted)] tabular-nums">
+                    -Z down
+                  </span>
                   <input
                     type="color"
                     value={overlay.negativeColorHex}
                     onChange={(e) => updateOverlay({ negativeColorHex: e.target.value })}
-                    className="h-5 w-8 cursor-pointer rounded border border-slate-300 bg-white p-0.5 dark:border-slate-700 dark:bg-slate-900"
+                    className="h-7 w-10 cursor-pointer rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] p-0.5"
                   />
                 </label>
               </div>
             )}
 
             {overlay.colorMode === 'magnitude' && (
-              <div className="space-y-0.5 pt-0.5">
+              <div className="space-y-1 pt-0.5">
                 <div
                   className="h-2 w-full rounded-full"
                   style={{
                     background: 'linear-gradient(90deg, #3B82F6 0%, #22C55E 50%, #EF4444 100%)',
                   }}
                 />
-                <div className="flex justify-between font-mono text-[10px] tabular-nums text-slate-500 dark:text-slate-400">
+                <div className="flex justify-between text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
                   <span>0</span>
                   <span>
                     {maxMagnitude.toFixed(2)} {vectorField.unit}

@@ -9,6 +9,7 @@ import {
   type PolyhedronRule,
   type ViewerSettings,
 } from '../viewer';
+import { Button, SectionHeader, SliderField, Switch } from './ui';
 
 export interface PolyhedraSectionProps {
   readonly structure: StructureState;
@@ -83,7 +84,7 @@ export function PolyhedraSection({
         customCutoffs: settings.customCutoffs,
       });
       if (detected.length === 0) {
-        setDetectHint('No automatic centers (CN ≥ 4) found. Use + Add Rule to define one.');
+        setDetectHint('No automatic centers (CN >= 4) found. Use Add rule to define one.');
       }
       onUpdateSettings({ showPolyhedra: true, polyhedronRules: detected });
       return;
@@ -97,7 +98,7 @@ export function PolyhedraSection({
       customCutoffs: settings.customCutoffs,
     });
     if (detected.length === 0) {
-      setDetectHint('No automatic metal/metalloid centers (CN ≥ 4) detected.');
+      setDetectHint('No automatic metal/metalloid centers (CN >= 4) detected.');
       onUpdateSettings({ polyhedronRules: [] });
       return;
     }
@@ -153,63 +154,62 @@ export function PolyhedraSection({
   };
 
   return (
-    <section className="space-y-3 border-t border-slate-200 pt-4 dark:border-slate-800">
-      <div className="flex items-center justify-between">
-        <h3 className="font-semibold text-slate-700 dark:text-slate-300">
-          Coordination Polyhedra
-        </h3>
-        <span className="font-mono text-[10px] tabular-nums text-slate-500 dark:text-slate-400">
-          {rules.filter((r) => r.enabled).length} active
-        </span>
-      </div>
+    <section className="space-y-3">
+      <SectionHeader
+        title="Coordination polyhedra"
+        action={
+          <span className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
+            {rules.filter((r) => r.enabled).length} active
+          </span>
+        }
+      />
 
       {/* Main Visibility Toggle */}
-      <label className="flex cursor-pointer items-center justify-between gap-3 py-0.5">
-        <span className="text-slate-700 dark:text-slate-300">Show Polyhedra</span>
-        <input
-          type="checkbox"
-          checked={showPolyhedra}
-          onChange={(e) => handleToggleShow(e.target.checked)}
-          className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500 dark:border-slate-700 dark:bg-slate-950"
-        />
-      </label>
+      <Switch
+        size="sm"
+        label="Show polyhedra"
+        checked={showPolyhedra}
+        onChange={handleToggleShow}
+      />
 
-      {/* Action Buttons: Auto-Detect & + Add Rule */}
-      <div className="flex items-center gap-1.5">
-        <button
-          type="button"
+      {/* Action Buttons: Auto-detect & Add rule */}
+      <div className="flex items-center gap-2">
+        <Button
+          variant="secondary"
+          size="sm"
           onClick={handleAutoDetect}
-          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 whitespace-nowrap"
+          className="flex-1 px-2.5!"
         >
-          <Sparkles className="h-3 w-3 text-sky-500" aria-hidden="true" />
-          Auto-Detect Rules
-        </button>
-        <button
-          type="button"
+          <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" aria-hidden="true" />
+          <span>Auto-detect rules</span>
+        </Button>
+        <Button
+          variant="secondary"
+          size="sm"
           disabled={uniqueElements.length === 0}
           onClick={() => (addOpen ? setAddOpen(false) : openAddForm())}
-          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
+          className="px-2.5!"
         >
-          <Plus className="h-3 w-3" aria-hidden="true" />
-          Add Rule
-        </button>
+          <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>Add rule</span>
+        </Button>
       </div>
 
       {detectHint && (
-        <p className="rounded-md border border-amber-300/70 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800 dark:border-amber-800/80 dark:bg-amber-950/50 dark:text-amber-300">
+        <p className="rounded-md bg-[var(--color-warning-subtle)] px-3 py-2 text-[length:var(--text-sm)] leading-[1.45] text-[var(--color-warning)]">
           {detectHint}
         </p>
       )}
 
-      {/* Collapsible Add Rule Form */}
+      {/* Collapsible Flat Add Rule Form */}
       {addOpen && uniqueElements.length > 0 && (
         <form
           onSubmit={handleAddRuleSubmit}
-          className="space-y-2.5 rounded-lg border border-sky-200 bg-sky-50/50 p-2.5 dark:border-sky-900/70 dark:bg-sky-950/30"
+          className="space-y-3 rounded-lg bg-[var(--color-surface-subtle)] p-3"
         >
           <div className="grid grid-cols-2 gap-2">
             <label className="space-y-1">
-              <span className="block text-[10px] font-medium text-slate-600 dark:text-slate-400">
+              <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
                 Center
               </span>
               <select
@@ -220,7 +220,7 @@ export function PolyhedraSection({
                   setNewColor(getElementColor(nextCenter));
                   setNewMaxDist(String(defaultMaxDistance(nextCenter, newLigand, settings)));
                 }}
-                className="w-full rounded border border-slate-300 bg-white px-2 py-1 font-mono text-xs text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                className="h-8 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-2 text-[length:var(--text-sm)] font-medium text-[var(--color-text)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
               >
                 {uniqueElements.map((el) => (
                   <option key={el} value={el}>
@@ -230,7 +230,7 @@ export function PolyhedraSection({
               </select>
             </label>
             <label className="space-y-1">
-              <span className="block text-[10px] font-medium text-slate-600 dark:text-slate-400">
+              <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
                 Ligand
               </span>
               <select
@@ -240,7 +240,7 @@ export function PolyhedraSection({
                   setNewLigand(nextLig);
                   setNewMaxDist(String(defaultMaxDistance(newCenter, nextLig, settings)));
                 }}
-                className="w-full rounded border border-slate-300 bg-white px-2 py-1 font-mono text-xs text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                className="h-8 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-2 text-[length:var(--text-sm)] font-medium text-[var(--color-text)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
               >
                 {uniqueElements.map((el) => (
                   <option key={el} value={el}>
@@ -253,7 +253,7 @@ export function PolyhedraSection({
 
           <div className="grid grid-cols-3 gap-2">
             <label className="space-y-1">
-              <span className="block text-[10px] font-medium text-slate-600 dark:text-slate-400">
+              <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
                 Cutoff (Å)
               </span>
               <input
@@ -263,11 +263,11 @@ export function PolyhedraSection({
                 step={0.05}
                 value={newMaxDist}
                 onChange={(e) => setNewMaxDist(e.target.value)}
-                className="w-full rounded border border-slate-300 bg-white px-1.5 py-1 font-mono text-xs tabular-nums text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                className="h-8 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-2 text-[length:var(--text-sm)] tabular-nums text-[var(--color-text)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
               />
             </label>
             <label className="space-y-1">
-              <span className="block text-[10px] font-medium text-slate-600 dark:text-slate-400">
+              <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
                 Min CN
               </span>
               <input
@@ -277,83 +277,80 @@ export function PolyhedraSection({
                 step={1}
                 value={newMinCN}
                 onChange={(e) => setNewMinCN(e.target.value)}
-                className="w-full rounded border border-slate-300 bg-white px-1.5 py-1 font-mono text-xs tabular-nums text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                className="h-8 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-2 text-[length:var(--text-sm)] tabular-nums text-[var(--color-text)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
               />
             </label>
             <label className="space-y-1">
-              <span className="block text-[10px] font-medium text-slate-600 dark:text-slate-400">
+              <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
                 Color
               </span>
               <input
                 type="color"
                 value={newColor}
                 onChange={(e) => setNewColor(e.target.value)}
-                className="h-[26px] w-full cursor-pointer rounded border border-slate-300 bg-white p-0.5 dark:border-slate-700 dark:bg-slate-900"
+                className="h-8 w-full cursor-pointer rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] p-0.5"
               />
             </label>
           </div>
 
           <div className="flex items-center justify-end gap-1.5 pt-0.5">
-            <button
-              type="button"
+            <Button
+              variant="ghost"
+              size="sm"
               onClick={() => setAddOpen(false)}
-              className="rounded px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800"
+              className="min-h-7! px-2.5!"
             >
               Cancel
-            </button>
-            <button
-              type="submit"
-              className="rounded bg-sky-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-sky-500"
-            >
-              Add Rule
-            </button>
+            </Button>
+            <Button type="submit" variant="primary" size="sm" className="min-h-7! px-3!">
+              Add rule
+            </Button>
           </div>
         </form>
       )}
 
-      {/* Rules List */}
+      {/* Hairline Rules List */}
       {rules.length > 0 && (
-        <div className="space-y-1.5">
+        <div className="divide-y divide-[var(--color-border)] border-y border-[var(--color-border)]">
           {rules.map((rule) => {
             const swatchColor = rule.colorHex ?? getElementColor(rule.centerElement);
             return (
-              <div
-                key={rule.id}
-                className="space-y-1.5 rounded-md border border-slate-200/80 bg-slate-50/70 p-2 dark:border-slate-800 dark:bg-slate-950/60"
-              >
+              <div key={rule.id} className="space-y-2 py-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    <input
-                      type="checkbox"
-                      aria-label={`Enable ${rule.centerElement} to ${rule.ligandElement} polyhedron`}
+                  <div className="flex min-w-0 items-center gap-2">
+                    <Switch
+                      size="sm"
+                      ariaLabel={`Enable ${rule.centerElement} to ${rule.ligandElement} polyhedron`}
                       checked={rule.enabled}
-                      onChange={(e) => handleRulePatch(rule.id, { enabled: e.target.checked })}
-                      className="h-3.5 w-3.5 rounded border-slate-300 text-sky-600 focus:ring-sky-500 dark:border-slate-700 dark:bg-slate-900"
+                      onChange={(checked) => handleRulePatch(rule.id, { enabled: checked })}
                     />
                     <input
                       type="color"
                       aria-label={`Polyhedron color for ${rule.centerElement}-${rule.ligandElement}`}
                       value={swatchColor}
                       onChange={(e) => handleRulePatch(rule.id, { colorHex: e.target.value })}
-                      className="h-4 w-4 shrink-0 cursor-pointer rounded border border-black/20 bg-transparent p-0"
+                      className="h-5 w-5 shrink-0 cursor-pointer rounded border border-[var(--color-border)] bg-transparent p-0"
                     />
-                    <span className="truncate font-mono text-xs font-semibold text-slate-800 dark:text-slate-200">
+                    <span className="truncate text-[length:var(--text-body)] font-semibold text-[var(--color-text)] tabular-nums">
                       {rule.centerElement} → {rule.ligandElement}
                     </span>
                   </div>
 
-                  <button
-                    type="button"
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    iconOnly
                     onClick={() => handleDeleteRule(rule.id)}
                     aria-label={`Remove ${rule.centerElement} to ${rule.ligandElement} rule`}
-                    className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
+                    title={`Remove ${rule.centerElement} to ${rule.ligandElement} rule`}
+                    className="text-[var(--color-text-muted)] hover:bg-[var(--color-danger-subtle)] hover:text-[var(--color-danger)]"
                   >
-                    <Trash2 className="h-3 w-3" aria-hidden="true" />
-                  </button>
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Button>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2 pl-5">
-                  <label className="flex items-center justify-between gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="flex items-center justify-between gap-1.5 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
                     <span>Max d</span>
                     <input
                       type="number"
@@ -368,10 +365,10 @@ export function PolyhedraSection({
                           handleRulePatch(rule.id, { maxDistance: v });
                         }
                       }}
-                      className="w-16 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-right font-mono text-[11px] tabular-nums text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                      className="h-7 w-18 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-1.5 text-right text-[length:var(--text-sm)] tabular-nums text-[var(--color-text)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
                     />
                   </label>
-                  <label className="flex items-center justify-between gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                  <label className="flex items-center justify-between gap-1.5 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
                     <span>Min CN</span>
                     <input
                       type="number"
@@ -386,7 +383,7 @@ export function PolyhedraSection({
                           handleRulePatch(rule.id, { minCoordination: v });
                         }
                       }}
-                      className="w-14 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-right font-mono text-[11px] tabular-nums text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                      className="h-7 w-16 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-1.5 text-right text-[length:var(--text-sm)] tabular-nums text-[var(--color-text)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
                     />
                   </label>
                 </div>
@@ -398,61 +395,33 @@ export function PolyhedraSection({
 
       {/* Opacity, Edges & Boundary Completion */}
       {(showPolyhedra || rules.length > 0) && (
-        <div className="space-y-2.5 pt-1">
-          <div className="space-y-1">
-            <div className="flex items-center justify-between">
-              <label
-                htmlFor="polyhedron-opacity-slider"
-                className="text-slate-700 dark:text-slate-300"
-              >
-                Face Opacity
-              </label>
-              <span className="font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                {Math.round(polyhedronOpacity * 100)}%
-              </span>
-            </div>
-            <input
-              id="polyhedron-opacity-slider"
-              type="range"
-              min={0.1}
-              max={0.9}
-              step={0.02}
-              value={polyhedronOpacity}
-              onChange={(e) =>
-                onUpdateSettings({ polyhedronOpacity: Number(e.target.value) })
-              }
-              className="w-full accent-sky-500"
+        <div className="space-y-3 pt-1">
+          <SliderField
+            id="polyhedron-opacity-slider"
+            label="Face opacity"
+            min={0.1}
+            max={0.9}
+            step={0.02}
+            value={polyhedronOpacity}
+            formatValue={(v) => `${Math.round(v * 100)}%`}
+            onChange={(val) => onUpdateSettings({ polyhedronOpacity: val })}
+          />
+
+          <div className="space-y-1.5">
+            <Switch
+              size="sm"
+              label="Show edges"
+              checked={showPolyhedronEdges}
+              onChange={(checked) => onUpdateSettings({ showPolyhedronEdges: checked })}
+            />
+            <Switch
+              size="sm"
+              label="Complete boundary polyhedra"
+              title="Complete partial coordination shells across periodic cell boundaries"
+              checked={completeBoundaryPolyhedra}
+              onChange={(checked) => onUpdateSettings({ completeBoundaryPolyhedra: checked })}
             />
           </div>
-
-          <label className="flex cursor-pointer items-center justify-between gap-3 py-0.5">
-            <span className="text-slate-700 dark:text-slate-300">Show Edges</span>
-            <input
-              type="checkbox"
-              checked={showPolyhedronEdges}
-              onChange={(e) =>
-                onUpdateSettings({ showPolyhedronEdges: e.target.checked })
-              }
-              className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500 dark:border-slate-700 dark:bg-slate-950"
-            />
-          </label>
-
-          <label className="flex cursor-pointer items-center justify-between gap-3 py-0.5">
-            <span
-              className="text-slate-700 dark:text-slate-300"
-              title="Complete partial coordination shells across periodic cell boundaries"
-            >
-              Complete Boundary Polyhedra
-            </span>
-            <input
-              type="checkbox"
-              checked={completeBoundaryPolyhedra}
-              onChange={(e) =>
-                onUpdateSettings({ completeBoundaryPolyhedra: e.target.checked })
-              }
-              className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500 dark:border-slate-700 dark:bg-slate-950"
-            />
-          </label>
         </div>
       )}
     </section>
