@@ -1,0 +1,373 @@
+import { describe, expect, it } from 'vitest';
+import {
+  ELEMENTS,
+  covalentRadius,
+  latticeFromParameters,
+  norm3,
+  parsePoscar,
+  sub3,
+  makeSupercell,
+  type Mat3,
+  type Vec3,
+} from '../../src/core';
+import {
+  CPK_PALETTE,
+  DEFAULT_SAMPLE_ID,
+  DEFAULT_UNKNOWN_COLOR,
+  DEFAULT_UNKNOWN_COVALENT_RADIUS,
+  DEFAULT_VIEWER_SETTINGS,
+  SAMPLE_STRUCTURES,
+  SPACE_FILLING_RADIUS_FACTOR,
+  buildRenderScene,
+  getDisplayRadius,
+  getElementColor,
+  listElementPairs,
+  loadSampleStructure,
+  makePairKey,
+  type RenderAtomInstance,
+  type ViewerSettings,
+} from '../../src/viewer';
+import { deepFreeze, expectClose, expectVecClose, loadFixture, makeState } from '../core/helpers';
+
+const CUBIC_5: Mat3 = [
+  [5, 0, 0],
+  [0, 5, 0],
+  [0, 0, 5],
+];
+
+/** Brute-force O(N^2) undirected bond count reference over visible instances. */
+function bruteForceBondPairs(
+  atoms: readonly RenderAtomInstance[],
+  settings: ViewerSettings,
+): Set<string> {
+  const out = new Set<string>();
+  if (settings.style === 'space-filling') return out;
+  for (let i = 0; i < atoms.length; i++) {
+    for (let j = i + 1; j < atoms.length; j++) {
+      const a = atoms[i]!;
+      const b = atoms[j]!;
+      const key = makePairKey(a.element, b.element);
+      const cutoff = Object.prototype.hasOwnProperty.call(settings.customCutoffs, key)
+        ? settings.customCutoffs[key]!
+        : ((covalentRadius(a.element) ?? DEFAULT_UNKNOWN_COVALENT_RADIUS) +
+            (covalentRadius(b.element) ?? DEFAULT_UNKNOWN_COVALENT_RADIUS)) *
+          settings.bondTolerance;
+      const d = norm3(sub3(b.cart, a.cart));
+      if (d > 0.1 && d <= cutoff) {
+        const pairId =
+          a.instanceKey < b.instanceKey
+            ? `${a.instanceKey}|${b.instanceKey}`
+            : `${b.instanceKey}|${a.instanceKey}`;
+        out.add(pairId);
+      }
+    }
+  }
+  return out;
+}
+
+describe('cpkPalette', () => {
+  it('provides valid #RRGGBB colors for all 118 elements and fallback for unknown labels', () => {
+    expect(Object.keys(CPK_PALETTE)).toHaveLength(118);
+    for (const el of ELEMENTS) {
+      const hex = getElementColor(el.symbol);
+      expect(hex).toMatch(/^#[0-9A-Fa-f]{6}$/);
+    }
+    expect(getElementColor('O')).toBe('#FF0D0D');
+    expect(getElementColor('Pb_d')).toBe(getElementColor('Pb'));
+    expect(getElementColor('X1')).toBe(DEFAULT_UNKNOWN_COLOR);
+    expect(getElementColor('UnknownAtom')).toBe('#A855F7');
+  });
+
+  it('computes display radii for ball-and-stick, space-filling, stick, and unknown elements', () => {
+    const rPb = covalentRadius('Pb')!;
+    expectClose(
+      getDisplayRadius('Pb', { ...DEFAULT_VIEWER_SETTINGS, style: 'ball-and-stick', atomRadiusScale: 0.5 }),
+      rPb * 0.5,
+      1e-12,
+    );
+    expectClose(
+      getDisplayRadius('Pb', { ...DEFAULT_VIEWER_SETTINGS, style: 'space-filling' }),
+      rPb * SPACE_FILLING_RADIUS_FACTOR,
+      1e-12,
+    );
+    expectClose(
+      getDisplayRadius('Pb', { ...DEFAULT_VIEWER_SETTINGS, style: 'stick', bondRadius: 0.18 }),
+      0.18,
+      1e-12,
+    );
+    // Unknown element falls back to 1.2 Å covalent radius
+    expectClose(
+      getDisplayRadius('X1', { ...DEFAULT_VIEWER_SETTINGS, style: 'ball-and-stick', atomRadiusScale: 0.5 }),
+      1.2 * 0.5,
+      1e-12,
+    );
+    expectClose(
+      getDisplayRadius('X1', { ...DEFAULT_VIEWER_SETTINGS, style: 'space-filling' }),
+      1.2 * 1.45,
+      1e-12,
+    );
+  });
+});
+
+describe('makePairKey and listElementPairs', () => {
+  it('canonicalizes element pair keys alphabetically', () => {
+    expect(makePairKey('Pb', 'Br')).toBe('Br-Pb');
+    expect(makePairKey('Br', 'Pb')).toBe('Br-Pb');
+    expect(makePairKey('Mg', 'Mg')).toBe('Mg-Mg');
+  });
+
+  it('lists unique sorted element pairs including self-pairs', () => {
+    const state = loadSampleStructure('cspbbr3');
+    expect(listElementPairs(state)).toEqual([
+      'Br-Br',
+      'Br-Cs',
+      'Br-Pb',
+      'Cs-Cs',
+      'Cs-Pb',
+      'Pb-Pb',
+    ]);
+  });
+});
+
+describe('buildRenderScene — PBC boundary expansion', () => {
+  it('expands corner atom (0,0,0) to exact 8 instances when enabled and 1 when disabled', () => {
+    const state = makeState(CUBIC_5, [['Cs', [0, 0, 0]]]);
+
+    const expanded = buildRenderScene(state, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      showBoundaryAtoms: true,
+      boundaryTolerance: 0.05,
+    });
+    expect(expanded.atoms).toHaveLength(8);
+    const keys = new Set(expanded.atoms.map((a) => a.instanceKey));
+    expect(keys.size).toBe(8);
+    expect(expanded.atoms.filter((a) => !a.isBoundaryImage)).toHaveLength(1);
+    expect(expanded.atoms.filter((a) => a.isBoundaryImage)).toHaveLength(7);
+
+    // Every corner of {0,1}^3 is present
+    const expectedCorners = new Set([
+      '0:0,0,0',
+      '0:1,0,0',
+      '0:0,1,0',
+      '0:0,0,1',
+      '0:1,1,0',
+      '0:1,0,1',
+      '0:0,1,1',
+      '0:1,1,1',
+    ]);
+    expect(keys).toEqual(expectedCorners);
+
+    const collapsed = buildRenderScene(state, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      showBoundaryAtoms: false,
+    });
+    expect(collapsed.atoms).toHaveLength(1);
+    expect(collapsed.atoms[0]!.instanceKey).toBe('0:0,0,0');
+    expect(collapsed.atoms[0]!.isBoundaryImage).toBe(false);
+  });
+
+  it('expands face, edge, upper-boundary, and out-of-unit-cell atoms without duplicate keys', () => {
+    const state = makeState(CUBIC_5, [
+      ['Br', [0.5, 0.5, 0]], // face -> 2
+      ['O', [0, 0, 0.5]], // edge -> 4
+      ['Pb', [0.5, 0.5, 0.5]], // interior -> 1
+      ['Cs', [0.98, 0.5, 0.5]], // near upper boundary -> 2 (0.98 and -0.02)
+      ['Na', [2.0, -1.0, 3.0]], // outside [0,1), wraps to (0,0,0) -> 8
+    ]);
+
+    const scene = buildRenderScene(state, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      showBoundaryAtoms: true,
+      boundaryTolerance: 0.05,
+    });
+
+    const byAtomIndex = (idx: number) => scene.atoms.filter((a) => a.atomIndex === idx);
+    expect(byAtomIndex(0)).toHaveLength(2);
+    expect(byAtomIndex(1)).toHaveLength(4);
+    expect(byAtomIndex(2)).toHaveLength(1);
+    expect(byAtomIndex(3)).toHaveLength(2);
+    expect(byAtomIndex(4)).toHaveLength(8);
+
+    // Zero duplicate instanceKeys
+    const allKeys = new Set(scene.atoms.map((a) => a.instanceKey));
+    expect(allKeys.size).toBe(scene.atoms.length);
+
+    // Every instance satisfies frac = atom.frac + imageShift
+    for (const inst of scene.atoms) {
+      const rawFrac = state.atoms[inst.atomIndex]!.frac;
+      expectVecClose(
+        inst.frac,
+        [
+          rawFrac[0] + inst.imageShift[0],
+          rawFrac[1] + inst.imageShift[1],
+          rawFrac[2] + inst.imageShift[2],
+        ],
+        1e-12,
+      );
+    }
+
+    // Upper-boundary atom produces both 0.98 and -0.02 along x
+    const upperXs = byAtomIndex(3)
+      .map((a) => a.frac[0])
+      .sort((a, b) => a - b);
+    expectClose(upperXs[0]!, -0.02, 1e-12);
+    expectClose(upperXs[1]!, 0.98, 1e-12);
+  });
+});
+
+describe('buildRenderScene — two-color half-bonds & 3D cell list', () => {
+  it('generates exact deduplicated two-color half-bonds matching brute force on CsPbBr3', () => {
+    const state = loadSampleStructure(DEFAULT_SAMPLE_ID);
+    const scene = buildRenderScene(state, DEFAULT_VIEWER_SETTINGS);
+
+    // Cubic CsPbBr3: 1 Pb surrounded by 6 Br (3 base + 3 boundary images) -> 6 Pb-Br bonds -> 12 halves
+    expect(scene.atoms).toHaveLength(8 + 1 + 6);
+    expect(scene.bondHalves).toHaveLength(12);
+
+    const expectedPairs = bruteForceBondPairs(scene.atoms, DEFAULT_VIEWER_SETTINGS);
+    expect(expectedPairs.size).toBe(6);
+
+    // Verify each undirected bond has exactly 2 halves with opposite endpoints, shared midpoint, and owning atom color
+    const atomByKey = new Map(scene.atoms.map((a) => [a.instanceKey, a]));
+    const halvesByUndirectedPair = new Map<string, typeof scene.bondHalves[number][]>();
+
+    for (const half of scene.bondHalves) {
+      const pairId =
+        half.fromInstanceKey < half.toInstanceKey
+          ? `${half.fromInstanceKey}|${half.toInstanceKey}`
+          : `${half.toInstanceKey}|${half.fromInstanceKey}`;
+      const list = halvesByUndirectedPair.get(pairId) ?? [];
+      list.push(half);
+      halvesByUndirectedPair.set(pairId, list);
+    }
+
+    expect(new Set(halvesByUndirectedPair.keys())).toEqual(expectedPairs);
+
+    for (const halves of halvesByUndirectedPair.values()) {
+      expect(halves).toHaveLength(2);
+      const [h1, h2] = halves as [typeof halves[number], typeof halves[number]];
+      const atom1 = atomByKey.get(h1.fromInstanceKey)!;
+      const atom2 = atomByKey.get(h2.fromInstanceKey)!;
+
+      expect(h1.toInstanceKey).toBe(atom2.instanceKey);
+      expect(h2.toInstanceKey).toBe(atom1.instanceKey);
+      expect(h1.colorHex).toBe(atom1.colorHex);
+      expect(h2.colorHex).toBe(atom2.colorHex);
+      expectVecClose(h1.from, atom1.cart, 1e-12);
+      expectVecClose(h2.from, atom2.cart, 1e-12);
+
+      const mid: Vec3 = [
+        (atom1.cart[0] + atom2.cart[0]) * 0.5,
+        (atom1.cart[1] + atom2.cart[1]) * 0.5,
+        (atom1.cart[2] + atom2.cart[2]) * 0.5,
+      ];
+      expectVecClose(h1.to, mid, 1e-12);
+      expectVecClose(h2.to, mid, 1e-12);
+      expectClose(h1.bondLength, 2.935, 1e-10);
+      expectClose(h2.bondLength, 2.935, 1e-10);
+    }
+  });
+
+  it('respects customCutoffs overrides (0 breaks bonds, larger value creates bonds)', () => {
+    const state = loadSampleStructure('cspbbr3');
+
+    // Setting Br-Pb cutoff to 0 breaks all Pb-Br bonds
+    const broken = buildRenderScene(state, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      customCutoffs: { 'Br-Pb': 0 },
+    });
+    expect(broken.bondHalves).toHaveLength(0);
+
+    // Setting Br-Cs cutoff to 4.5 forms Cs-Br bonds (~4.15 Å) in addition to Pb-Br
+    const extendedSettings: ViewerSettings = {
+      ...DEFAULT_VIEWER_SETTINGS,
+      customCutoffs: { 'Br-Cs': 4.5 },
+    };
+    const extended = buildRenderScene(state, extendedSettings);
+    const refPairs = bruteForceBondPairs(extended.atoms, extendedSettings);
+    expect(extended.bondHalves).toHaveLength(refPairs.size * 2);
+    expect(refPairs.size).toBeGreaterThan(6);
+  });
+
+  it('ignores overlapping atoms with distance <= 0.1 Å and emits zero bonds in space-filling mode', () => {
+    const overlapState = makeState(CUBIC_5, [
+      ['Pb', [0.5, 0.5, 0.5]],
+      ['Br', [0.51, 0.5, 0.5]], // distance = 0.05 Å <= 0.1
+    ]);
+    const scene = buildRenderScene(overlapState, DEFAULT_VIEWER_SETTINGS);
+    expect(scene.bondHalves).toHaveLength(0);
+
+    const cpState = loadSampleStructure('cspbbr3');
+    const spaceFilling = buildRenderScene(cpState, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      style: 'space-filling',
+    });
+    expect(spaceFilling.bondHalves).toHaveLength(0);
+  });
+
+  it('matches brute-force O(N^2) bonding on a larger non-orthogonal supercell', () => {
+    const triclinic = loadSampleStructure('catio3-triclinic');
+    const expandedSupercell = makeSupercell(triclinic, [
+      [2, 0, 0],
+      [0, 2, 0],
+      [0, 0, 2],
+    ]);
+    const scene = buildRenderScene(expandedSupercell, DEFAULT_VIEWER_SETTINGS);
+    const refPairs = bruteForceBondPairs(scene.atoms, DEFAULT_VIEWER_SETTINGS);
+    expect(scene.bondHalves).toHaveLength(refPairs.size * 2);
+    expect(refPairs.size).toBeGreaterThan(0);
+  });
+});
+
+describe('buildRenderScene — unit cell, lattice summary, bounding sphere, samples & immutability', () => {
+  it('outputs 12 unit cell edges, 3 RGB axes, positive lattice volume, and enclosing bounding sphere', () => {
+    const leftHanded = parsePoscar(loadFixture('left_handed.vasp'));
+    const scene = buildRenderScene(leftHanded, DEFAULT_VIEWER_SETTINGS);
+
+    expect(scene.unitCellEdges).toHaveLength(12);
+    expect(scene.unitCellAxes).toHaveLength(3);
+    expect(scene.unitCellAxes.map((ax) => [ax.axis, ax.colorHex])).toEqual([
+      ['a', '#ef4444'],
+      ['b', '#22c55e'],
+      ['c', '#3b82f6'],
+    ]);
+    expect(scene.latticeParams.volume).toBeGreaterThan(0);
+
+    // Bounding sphere encloses every visible atom
+    for (const atom of scene.atoms) {
+      expect(norm3(sub3(atom.cart, scene.center))).toBeLessThanOrEqual(
+        scene.boundingRadius + 1e-12,
+      );
+    }
+  });
+
+  it('loads all 3 built-in sample structures cleanly and builds valid scenes', () => {
+    expect(SAMPLE_STRUCTURES).toHaveLength(3);
+    for (const sample of SAMPLE_STRUCTURES) {
+      const state = loadSampleStructure(sample.id);
+      const scene = buildRenderScene(state, DEFAULT_VIEWER_SETTINGS);
+      expect(scene.atoms.length).toBeGreaterThan(0);
+      expect(scene.bondHalves.length).toBeGreaterThan(0);
+      expect(scene.latticeParams.volume).toBeGreaterThan(0);
+      expect(scene.boundingRadius).toBeGreaterThan(0);
+    }
+  });
+
+  it('does not mutate frozen StructureState or ViewerSettings', () => {
+    const lattice = latticeFromParameters(4, 4, 5, 85, 92, 115);
+    const state = deepFreeze(
+      makeState(lattice, [
+        ['Ti', [0.5, 0.5, 0.5]],
+        ['O', [0.5, 0.5, 0.0]],
+      ]),
+    );
+    const settings = deepFreeze({
+      ...DEFAULT_VIEWER_SETTINGS,
+      customCutoffs: { 'O-Ti': 2.8 },
+    });
+
+    const scene = buildRenderScene(state, settings);
+    expect(scene.atoms.length).toBeGreaterThanOrEqual(2);
+    expect(scene.bondHalves.length).toBeGreaterThan(0);
+  });
+});
