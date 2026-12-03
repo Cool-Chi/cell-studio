@@ -17,7 +17,7 @@ import {
   type CameraSnapshotState,
   type ProjectArchiveV1,
 } from '../io';
-import type { ViewerSettings } from '../viewer';
+import type { VectorFieldData, ViewerSettings } from '../viewer';
 
 export type ExportFormatTab = 'poscar' | 'cif' | 'xyz' | 'project';
 
@@ -25,6 +25,7 @@ export interface ExportModalProps {
   readonly structure: StructureState;
   readonly baseStructure: StructureState;
   readonly viewerSettings: ViewerSettings;
+  readonly vectorField: VectorFieldData | null;
   readonly symprec: number;
   readonly sourceLabel: string;
   readonly getCameraState: () => CameraSnapshotState | null;
@@ -61,6 +62,7 @@ export function ExportModal({
   structure,
   baseStructure,
   viewerSettings,
+  vectorField,
   symprec,
   sourceLabel,
   getCameraState,
@@ -193,6 +195,7 @@ export function ExportModal({
           current: structure,
         },
         viewerSettings,
+        vectorField: vectorField ?? undefined,
         cameraState: cameraSnapshot,
         symmetry: {
           symprec,
@@ -206,7 +209,16 @@ export function ExportModal({
         error: err instanceof Error ? err.message : 'Unable to serialize project archive.',
       };
     }
-  }, [savedAt, sourceLabel, baseStructure, structure, viewerSettings, cameraSnapshot, symprec]);
+  }, [
+    savedAt,
+    sourceLabel,
+    baseStructure,
+    structure,
+    viewerSettings,
+    vectorField,
+    cameraSnapshot,
+    symprec,
+  ]);
 
   const activeSerialization = useMemo(() => {
     if (activeTab === 'poscar') {
@@ -318,6 +330,8 @@ export function ExportModal({
 
   const customCutoffCount = Object.keys(viewerSettings.customCutoffs).length;
   const polyRuleCount = viewerSettings.polyhedronRules?.length ?? 0;
+  const planeRuleCount = viewerSettings.latticePlanes?.length ?? 0;
+  const vectorEntryCount = vectorField ? Object.keys(vectorField.vectorsByAtomId).length : 0;
 
   return (
     <div
@@ -711,6 +725,17 @@ export function ExportModal({
                     <dd className="font-mono text-xs font-medium tabular-nums text-slate-900 dark:text-slate-100">
                       {cameraSnapshot ? `${cameraSnapshot.projection}` : 'auto-reset'} · symprec{' '}
                       {symprec.toExponential(0)} Å
+                    </dd>
+                  </div>
+                  <div className="rounded border border-slate-200/80 bg-white px-2.5 py-2 sm:col-span-2 dark:border-slate-800 dark:bg-slate-900/80">
+                    <dt className="text-[10px] uppercase text-slate-500 dark:text-slate-400">
+                      Lattice Planes &amp; Vector Overlay
+                    </dt>
+                    <dd className="font-mono text-xs font-medium tabular-nums text-slate-900 dark:text-slate-100">
+                      {planeRuleCount} plane{planeRuleCount === 1 ? '' : 's'} ·{' '}
+                      {vectorField
+                        ? `${vectorField.label} (${vectorEntryCount} vectors)`
+                        : 'No vector field'}
                     </dd>
                   </div>
                 </dl>

@@ -21,7 +21,9 @@ import {
   type Vec3,
 } from '../core';
 import { getCovalentRadiusOrDefault, getDisplayRadius, getElementColor } from './cpkPalette';
+import { buildLatticePlanes } from './latticePlane';
 import { buildPolyhedra } from './polyhedra';
+import { buildVectorField } from './vectorField';
 import type {
   LatticeSummary,
   RenderAtomInstance,
@@ -29,6 +31,7 @@ import type {
   RenderSceneData,
   UnitCellAxisSegment,
   UnitCellEdge,
+  VectorFieldData,
   ViewerSettings,
 } from './types';
 
@@ -392,10 +395,13 @@ export function buildRenderScene(
   state: StructureState,
   settings: ViewerSettings,
   selectedAtomIds?: ReadonlySet<string>,
+  vectorFieldData?: VectorFieldData | null,
 ): RenderSceneData {
   const atoms = expandAtomInstances(state, settings, selectedAtomIds);
   const bondHalves = buildBondHalves(atoms, settings);
   const polyhedra = buildPolyhedra(state, atoms, settings);
+  const latticePlanes = buildLatticePlanes(state.lattice, settings.latticePlanes);
+  const vectorField = buildVectorField(atoms, vectorFieldData, settings.vectorOverlay);
   const { vertices, edges, axes } = buildUnitCellGeometry(state.lattice);
   const lp = latticeParameters(state.lattice);
   const latticeParams: LatticeSummary = {
@@ -413,6 +419,8 @@ export function buildRenderScene(
     atoms,
     bondHalves,
     polyhedra,
+    latticePlanes,
+    vectorField,
     unitCellEdges: edges,
     unitCellAxes: axes,
     latticeParams,

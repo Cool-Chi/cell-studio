@@ -70,6 +70,109 @@ export interface RenderPolyhedraData {
   readonly polyhedra: readonly RenderPolyhedron[];
 }
 
+export interface LatticePlaneRule {
+  readonly id: string;
+  /** Integer Miller indices (h, k, l). */
+  readonly h: number;
+  readonly k: number;
+  readonly l: number;
+  /** Plane equation h*f1 + k*f2 + l*f3 = offset (in multiples of d_hkl, default 1.0). */
+  readonly offset: number;
+  /** Hex fill color (default '#38BDF8'). */
+  readonly colorHex: string;
+  /** Plane face opacity in [0.05, 0.9] (default 0.35). */
+  readonly opacity: number;
+  /** Draw closed polygon border outline (default true). */
+  readonly showBorder: boolean;
+  readonly enabled: boolean;
+}
+
+export interface RenderLatticePlane {
+  readonly id: string;
+  readonly hkl: readonly [number, number, number];
+  readonly offset: number;
+  /** Interplanar spacing d_hkl (Å). */
+  readonly dSpacing: number;
+  /** Perpendicular distance from origin |offset| * d_hkl (Å). */
+  readonly distanceAngstrom: number;
+  readonly colorHex: string;
+  readonly opacity: number;
+  readonly showBorder: boolean;
+  /** 3–6 Cartesian polygon vertices (Å) ordered CCW around outward `normal`. */
+  readonly vertices: readonly Vec3[];
+  /** Unit Cartesian outward normal vector. */
+  readonly normal: Vec3;
+}
+
+export interface RenderLatticePlanesData {
+  readonly planes: readonly RenderLatticePlane[];
+}
+
+export type VectorOriginMode = 'atom' | 'centered';
+
+export type VectorColorMode = 'uniform' | 'magnitude' | 'sign-z';
+
+export interface VectorOverlaySettings {
+  readonly enabled: boolean;
+  /** Length scale multiplier (Å per vector unit, default 1.0, range 0.1–20). */
+  readonly scale: number;
+  /** Vectors with raw magnitude below this threshold are hidden (default 1e-3). */
+  readonly minMagnitude: number;
+  /** Arrow shaft cylinder radius in Å (default 0.08). */
+  readonly shaftRadius: number;
+  /** Arrow head cone radius in Å (default 0.18). */
+  readonly headRadius: number;
+  /** Max fraction of total displayed length occupied by the cone head (default 0.28). */
+  readonly headLengthRatio: number;
+  /** 'atom' starts at atom center; 'centered' centers the arrow through the atom. */
+  readonly originMode: VectorOriginMode;
+  readonly colorMode: VectorColorMode;
+  readonly uniformColorHex: string;
+  readonly positiveColorHex: string;
+  readonly negativeColorHex: string;
+}
+
+export const DEFAULT_VECTOR_OVERLAY_SETTINGS: VectorOverlaySettings = Object.freeze({
+  enabled: false,
+  scale: 1.0,
+  minMagnitude: 1e-3,
+  shaftRadius: 0.08,
+  headRadius: 0.18,
+  headLengthRatio: 0.28,
+  originMode: 'centered',
+  colorMode: 'sign-z',
+  uniformColorHex: '#F59E0B',
+  positiveColorHex: '#EF4444',
+  negativeColorHex: '#3B82F6',
+});
+
+export interface VectorFieldData {
+  readonly label: string;
+  readonly unit: string;
+  /** Per-atom 3D Cartesian vectors keyed by physical `AtomSite.id`. */
+  readonly vectorsByAtomId: Readonly<Record<string, Vec3>>;
+}
+
+export interface RenderVectorInstance {
+  readonly atomId: string;
+  /** Arrow shaft start position in Cartesian Å. */
+  readonly start: Vec3;
+  /** Arrow tip end position in Cartesian Å. */
+  readonly end: Vec3;
+  /** Unit Cartesian direction vector. */
+  readonly direction: Vec3;
+  /** Scaled rendered length in Å. */
+  readonly displayLength: number;
+  /** Raw physical vector magnitude. */
+  readonly rawMagnitude: number;
+  readonly colorHex: string;
+}
+
+export interface RenderVectorFieldData {
+  readonly vectors: readonly RenderVectorInstance[];
+  readonly maxMagnitude: number;
+}
+
 export interface ViewerSettings {
   readonly style: DisplayStyle;
   readonly showUnitCell: boolean;
@@ -100,6 +203,10 @@ export interface ViewerSettings {
   readonly completeBoundaryPolyhedra?: boolean;
   /** Active center–ligand polyhedron rules (default []). */
   readonly polyhedronRules?: readonly PolyhedronRule[];
+  /** Active Miller-index (hkl) lattice plane rules (default []). */
+  readonly latticePlanes?: readonly LatticePlaneRule[];
+  /** Visual settings for 3D atomic vector overlay (default DEFAULT_VECTOR_OVERLAY_SETTINGS). */
+  readonly vectorOverlay?: VectorOverlaySettings;
 }
 
 export const DEFAULT_VIEWER_SETTINGS: Required<ViewerSettings> = Object.freeze({
@@ -120,6 +227,8 @@ export const DEFAULT_VIEWER_SETTINGS: Required<ViewerSettings> = Object.freeze({
   showPolyhedronEdges: true,
   completeBoundaryPolyhedra: true,
   polyhedronRules: Object.freeze([]),
+  latticePlanes: Object.freeze([]),
+  vectorOverlay: DEFAULT_VECTOR_OVERLAY_SETTINGS,
 });
 
 export interface RenderAtomInstance {
@@ -195,6 +304,8 @@ export interface RenderSceneData {
   readonly atoms: readonly RenderAtomInstance[];
   readonly bondHalves: readonly RenderBondHalf[];
   readonly polyhedra: RenderPolyhedraData;
+  readonly latticePlanes: RenderLatticePlanesData;
+  readonly vectorField: RenderVectorFieldData;
   readonly unitCellEdges: readonly UnitCellEdge[];
   readonly unitCellAxes: readonly UnitCellAxisSegment[];
   readonly latticeParams: LatticeSummary;

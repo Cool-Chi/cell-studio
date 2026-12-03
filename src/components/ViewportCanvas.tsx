@@ -12,10 +12,14 @@ import type { CameraSnapshotState } from '../io';
 import type {
   AxisPreset,
   HitCandidate,
+  LatticePlaneRule,
   ProjectionMode,
   RenderAtomInstance,
+  RenderLatticePlanesData,
   RenderSceneData,
+  RenderVectorFieldData,
   ThemeMode,
+  VectorOverlaySettings,
 } from '../viewer';
 import {
   AxisGizmo,
@@ -47,6 +51,10 @@ export interface ViewportCanvasProps {
   readonly showPolyhedra: boolean;
   readonly polyhedronOpacity: number;
   readonly showPolyhedronEdges: boolean;
+  readonly latticePlanesData: RenderLatticePlanesData;
+  readonly latticePlaneRules: readonly LatticePlaneRule[];
+  readonly vectorFieldData: RenderVectorFieldData;
+  readonly vectorOverlaySettings: VectorOverlaySettings;
   readonly measurementAtoms: readonly RenderAtomInstance[];
   readonly interactionMode: InteractionMode;
   readonly onPick: (candidates: readonly HitCandidate[], point: PickScreenPoint) => void;
@@ -67,6 +75,10 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
       showPolyhedra,
       polyhedronOpacity,
       showPolyhedronEdges,
+      latticePlanesData,
+      latticePlaneRules,
+      vectorFieldData,
+      vectorOverlaySettings,
       measurementAtoms,
       interactionMode,
       onPick,
@@ -207,6 +219,32 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
       });
     }, [showPolyhedra, polyhedronOpacity, showPolyhedronEdges]);
 
+    // Sync Miller-index lattice plane polygon geometry
+    useEffect(() => {
+      viewportRef.current?.setLatticePlanes(latticePlanesData);
+    }, [latticePlanesData]);
+
+    // Zero-geometry-rebuild lattice plane style update (color, opacity, border visibility)
+    useEffect(() => {
+      viewportRef.current?.setLatticePlanesStyle(latticePlaneRules);
+    }, [latticePlaneRules]);
+
+    // Sync instanced 3D vector arrows
+    useEffect(() => {
+      viewportRef.current?.setVectorField(vectorFieldData, {
+        visible: vectorOverlaySettings.enabled,
+        shaftRadius: vectorOverlaySettings.shaftRadius,
+        headRadius: vectorOverlaySettings.headRadius,
+        headLengthRatio: vectorOverlaySettings.headLengthRatio,
+      });
+    }, [
+      vectorFieldData,
+      vectorOverlaySettings.enabled,
+      vectorOverlaySettings.shaftRadius,
+      vectorOverlaySettings.headRadius,
+      vectorOverlaySettings.headLengthRatio,
+    ]);
+
     // Sync measurement highlights & dashed lines (selection highlights are driven by sceneData)
     useEffect(() => {
       viewportRef.current?.setMeasurementAtoms(measurementAtoms);
@@ -218,6 +256,8 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
         data-atoms-count={sceneData.atoms.length}
         data-bonds-count={sceneData.bondHalves.length}
         data-polyhedra-count={sceneData.polyhedra.polyhedra.length}
+        data-planes-count={latticePlanesData.planes.length}
+        data-vectors-count={vectorFieldData.vectors.length}
         data-mode={interactionMode}
         className={`relative h-full w-full overflow-hidden touch-none select-none overscroll-none ${
           interactionMode === 'measure' ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'

@@ -19,6 +19,7 @@ import {
   type RenderAtomInstance,
   type RenderPolyhedron,
   type RenderSceneData,
+  type VectorFieldData,
   type ViewerSettings,
 } from '../viewer';
 import { AtomEditSection } from './AtomEditSection';
@@ -42,7 +43,12 @@ export interface InspectorPanelProps {
   readonly isSymmetryOutdated: boolean;
   readonly isStandardizing: boolean;
   readonly symmetryError: string | null;
+  readonly vectorField: VectorFieldData | null;
+  readonly renderedVectorCount: number;
+  readonly maxVectorMagnitude: number;
+  readonly xyzVacuumPadding: number;
   readonly onUpdateSettings: (patch: Partial<ViewerSettings>) => void;
+  readonly onChangeVectorField: (next: VectorFieldData | null) => void;
   readonly onSetCustomCutoff: (pairKey: string, value: number | undefined) => void;
   readonly onClearCustomCutoffs: () => void;
   readonly onClearMeasurement: () => void;
@@ -77,7 +83,12 @@ export function InspectorPanel({
   isSymmetryOutdated,
   isStandardizing,
   symmetryError,
+  vectorField,
+  renderedVectorCount,
+  maxVectorMagnitude,
+  xyzVacuumPadding,
   onUpdateSettings,
+  onChangeVectorField,
   onSetCustomCutoff,
   onClearCustomCutoffs,
   onClearMeasurement,
@@ -194,7 +205,13 @@ export function InspectorPanel({
           <ControlPanel
             structure={structure}
             settings={settings}
+            selectedAtomIds={selectedAtomIds}
+            vectorField={vectorField}
+            renderedVectorCount={renderedVectorCount}
+            maxVectorMagnitude={maxVectorMagnitude}
+            xyzVacuumPadding={xyzVacuumPadding}
             onUpdateSettings={onUpdateSettings}
+            onChangeVectorField={onChangeVectorField}
             onSetCustomCutoff={onSetCustomCutoff}
             onClearCustomCutoffs={onClearCustomCutoffs}
           />

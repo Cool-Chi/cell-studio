@@ -3,8 +3,19 @@
  */
 import { det3, norm3 } from '../core';
 import type { AtomSite, Mat3, ParseWarning, SelectiveDynamicsFlags, StructureState, Vec3 } from '../core';
-import { DEFAULT_VIEWER_SETTINGS } from '../viewer';
-import type { DisplayStyle, PolyhedronRule, ProjectionMode, ThemeMode, ViewerSettings } from '../viewer';
+import { DEFAULT_VECTOR_OVERLAY_SETTINGS, DEFAULT_VIEWER_SETTINGS } from '../viewer';
+import type {
+  DisplayStyle,
+  LatticePlaneRule,
+  PolyhedronRule,
+  ProjectionMode,
+  ThemeMode,
+  VectorColorMode,
+  VectorFieldData,
+  VectorOriginMode,
+  VectorOverlaySettings,
+  ViewerSettings,
+} from '../viewer';
 import { IoParseError } from './errors';
 import type {
   CameraSnapshotState,
@@ -22,11 +33,14 @@ const KNOWN_TOP_LEVEL_KEYS = new Set<string>([
   'viewerSettings',
   'cameraState',
   'symmetry',
+  'vectorField',
 ]);
 
 const VALID_STYLES = new Set<DisplayStyle>(['ball-and-stick', 'space-filling', 'stick']);
 const VALID_PROJECTIONS = new Set<ProjectionMode>(['orthographic', 'perspective']);
 const VALID_THEMES = new Set<ThemeMode>(['dark', 'light']);
+const VALID_VECTOR_ORIGINS = new Set<VectorOriginMode>(['atom', 'centered']);
+const VALID_VECTOR_COLORS = new Set<VectorColorMode>(['uniform', 'magnitude', 'sign-z']);
 const VALID_WARNING_CODES = new Set<ParseWarning['code']>([
   'VASP4_NO_SPECIES',
   'LEFT_HANDED_LATTICE',
@@ -242,10 +256,114 @@ function parsePolyhedronRules(raw: unknown): PolyhedronRule[] {
   return rules;
 }
 
+function parseHexColor(raw: unknown, fallback: string): string {
+  return typeof raw === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.trim())
+    ? raw.trim()
+    : fallback;
+}
+
+function parseLatticePlanes(raw: unknown): LatticePlaneRule[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const planes: LatticePlaneRule[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const item = raw[i];
+    if (!isRecord(item)) continue;
+    const h = item.h;
+    const k = item.k;
+    const l = item.l;
+    if (
+      typeof h !== 'number' ||
+      typeof k !== 'number' ||
+      typeof l !== 'number' ||
+      !Number.isInteger(h) ||
+      !Number.isInteger(k) ||
+      !Number.isInteger(l) ||
+      (h === 0 && k === 0 && l === 0)
+    ) {
+      continue;
+    }
+    if (!isFiniteNumber(item.offset)) {
+      continue;
+    }
+    const id =
+      typeof item.id === 'string' && item.id.trim().length > 0 ? item.id : `plane-${i}`;
+    planes.push({
+      id,
+      h,
+      k,
+      l,
+      offset: item.offset,
+      colorHex: parseHexColor(item.colorHex, '#38BDF8'),
+      opacity: parseNumberInRange(item.opacity, 0.35, 0.05, 0.9),
+      showBorder: typeof item.showBorder === 'boolean' ? item.showBorder : true,
+      enabled: typeof item.enabled === 'boolean' ? item.enabled : true,
+    });
+  }
+  return planes;
+}
+
+function parseVectorOverlaySettings(raw: unknown): VectorOverlaySettings {
+  const d = DEFAULT_VECTOR_OVERLAY_SETTINGS;
+  if (!isRecord(raw)) {
+    return { ...d };
+  }
+  return {
+    enabled: typeof raw.enabled === 'boolean' ? raw.enabled : d.enabled,
+    scale: parseNumberInRange(raw.scale, d.scale, 0.1, 20),
+    minMagnitude: parseNumberInRange(raw.minMagnitude, d.minMagnitude, 0, 100),
+    shaftRadius: parseNumberInRange(raw.shaftRadius, d.shaftRadius, 0.01, 1.0),
+    headRadius: parseNumberInRange(raw.headRadius, d.headRadius, 0.02, 2.0),
+    headLengthRatio: parseNumberInRange(raw.headLengthRatio, d.headLengthRatio, 0.05, 0.8),
+    originMode:
+      typeof raw.originMode === 'string' &&
+      VALID_VECTOR_ORIGINS.has(raw.originMode as VectorOriginMode)
+        ? (raw.originMode as VectorOriginMode)
+        : d.originMode,
+    colorMode:
+      typeof raw.colorMode === 'string' &&
+      VALID_VECTOR_COLORS.has(raw.colorMode as VectorColorMode)
+        ? (raw.colorMode as VectorColorMode)
+        : d.colorMode,
+    uniformColorHex: parseHexColor(raw.uniformColorHex, d.uniformColorHex),
+    positiveColorHex: parseHexColor(raw.positiveColorHex, d.positiveColorHex),
+    negativeColorHex: parseHexColor(raw.negativeColorHex, d.negativeColorHex),
+  };
+}
+
+function parseVectorField(raw: unknown): VectorFieldData | null {
+  if (!isRecord(raw) || !isRecord(raw.vectorsByAtomId)) {
+    return null;
+  }
+  const vectorsByAtomId: Record<string, Vec3> = {};
+  for (const [atomId, val] of Object.entries(raw.vectorsByAtomId)) {
+    if (atomId.trim().length === 0) continue;
+    const vec = parseVec3(val);
+    if (vec) {
+      vectorsByAtomId[atomId] = vec;
+    }
+  }
+  const label =
+    typeof raw.label === 'string' && raw.label.trim().length > 0 ? raw.label.trim() : 'Custom';
+  const unit = typeof raw.unit === 'string' ? raw.unit.trim() : 'a.u.';
+  return {
+    label,
+    unit,
+    vectorsByAtomId,
+  };
+}
+
 function mergeViewerSettings(raw: unknown): ViewerSettings {
   const defaults = DEFAULT_VIEWER_SETTINGS;
   if (!isRecord(raw)) {
-    return { ...defaults, customCutoffs: {}, polyhedronRules: [] };
+    return {
+      ...defaults,
+      customCutoffs: {},
+      polyhedronRules: [],
+      latticePlanes: [],
+      vectorOverlay: { ...DEFAULT_VECTOR_OVERLAY_SETTINGS },
+    };
   }
 
   return {
@@ -294,6 +412,8 @@ function mergeViewerSettings(raw: unknown): ViewerSettings {
         ? raw.completeBoundaryPolyhedra
         : defaults.completeBoundaryPolyhedra,
     polyhedronRules: parsePolyhedronRules(raw.polyhedronRules),
+    latticePlanes: parseLatticePlanes(raw.latticePlanes),
+    vectorOverlay: parseVectorOverlaySettings(raw.vectorOverlay),
   };
 }
 
@@ -432,6 +552,8 @@ export function deserializeProjectArchive(jsonString: string): ProjectArchiveDes
       ? parsed.sourceLabel
       : 'Restored Project';
 
+  const vectorField = parseVectorField(parsed.vectorField);
+
   const archive: ProjectArchiveV1 = {
     schemaVersion: 1,
     appName: 'CellStudio',
@@ -446,6 +568,7 @@ export function deserializeProjectArchive(jsonString: string): ProjectArchiveDes
     symmetry: {
       symprec,
     },
+    vectorField,
   };
 
   return { archive, warnings };
