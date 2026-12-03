@@ -1,7 +1,13 @@
-import { AlertCircle, Box, Layers, Loader2, RefreshCw } from 'lucide-react';
+import { AlertCircle, Loader2, RefreshCw } from 'lucide-react';
 import type { StructureState } from '../core';
 import type { SymmetryAnalysisResult, WyckoffOrbit } from '../symmetry';
 import { getElementColor } from '../viewer';
+import {
+  Button,
+  SectionHeader,
+  SegmentedControl,
+  type SegmentedControlOption,
+} from './ui';
 
 export interface SymmetryPanelProps {
   readonly structure: StructureState;
@@ -26,6 +32,12 @@ const SYMPREC_PRESETS: readonly { readonly value: number; readonly label: string
   { value: 1e-1, label: '1e-1' },
 ];
 
+const SYMPREC_OPTIONS: readonly SegmentedControlOption<string>[] = SYMPREC_PRESETS.map((p) => ({
+  value: p.label,
+  label: p.label,
+  ariaLabel: `Symmetry tolerance ${p.label} Angstroms`,
+}));
+
 export const SYMMETRY_AUTO_ATOM_LIMIT = 500;
 
 export function SymmetryPanel({
@@ -43,69 +55,62 @@ export function SymmetryPanel({
   onStandardize,
 }: SymmetryPanelProps) {
   const isLargeCell = structure.atoms.length > SYMMETRY_AUTO_ATOM_LIMIT;
+  const activeSymprecKey =
+    SYMPREC_PRESETS.find((preset) => Math.abs(symprec - preset.value) < 1e-12)?.label ?? '';
 
   return (
-    <div className="space-y-4 text-xs">
+    <div className="space-y-5 text-[length:var(--text-body)]">
       {/* Tolerance & Analyze Control */}
-      <section className="space-y-2.5">
+      <section className="space-y-3">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
-            <h3 className="font-semibold text-slate-800 dark:text-slate-200">
-              Symmetry Tolerance (Å)
+          <div className="flex min-w-0 items-baseline gap-2">
+            <h3 className="text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)]">
+              Symmetry tolerance (Å)
             </h3>
             {isOutdated && (
               <span
                 data-testid="symmetry-outdated-badge"
-                className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-950 dark:text-amber-300"
+                className="shrink-0 text-[length:var(--text-sm)] font-semibold leading-[1.4] text-[var(--color-warning)]"
               >
                 Outdated
               </span>
             )}
           </div>
-          <button
-            type="button"
+          <Button
+            variant="primary"
+            size="sm"
             disabled={isAnalyzing || isStandardizing}
             onClick={onAnalyze}
-            className="inline-flex items-center gap-1 rounded-md bg-sky-600 px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap"
           >
             {isAnalyzing ? (
-              <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
             ) : (
-              <RefreshCw className="h-3 w-3" aria-hidden="true" />
+              <RefreshCw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             )}
             <span>{isAnalyzing ? 'Analyzing...' : 'Analyze'}</span>
-          </button>
+          </Button>
         </div>
 
-        <div
-          role="group"
-          aria-label="Symmetry tolerance presets in Angstroms"
-          className="grid grid-cols-5 gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-950"
-        >
-          {SYMPREC_PRESETS.map((preset) => {
-            const active = Math.abs(symprec - preset.value) < 1e-12;
-            return (
-              <button
-                key={preset.label}
-                type="button"
-                aria-pressed={active}
-                onClick={() => onChangeSymprec(preset.value)}
-                className={`rounded-md py-1 font-mono text-[11px] font-medium transition-colors tabular-nums ${
-                  active
-                    ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-slate-100'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
-                }`}
-              >
-                {preset.label}
-              </button>
-            );
-          })}
-        </div>
+        <SegmentedControl
+          options={SYMPREC_OPTIONS}
+          value={activeSymprecKey}
+          onChange={(label) => {
+            const preset = SYMPREC_PRESETS.find((item) => item.label === label);
+            if (preset) {
+              onChangeSymprec(preset.value);
+            }
+          }}
+          ariaLabel="Symmetry tolerance presets in Angstroms"
+          size="sm"
+          fullWidth
+          className="[&>button]:px-1.5!"
+        />
 
         {isLargeCell && isOutdated && (
-          <p className="rounded-md border border-amber-300/70 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800 dark:border-amber-800/80 dark:bg-amber-950/50 dark:text-amber-300">
+          <p className="rounded-md bg-[var(--color-warning-subtle)] px-3 py-2 text-[length:var(--text-sm)] leading-[1.45] text-[var(--color-warning)] tabular-nums">
             Structure has {structure.atoms.length} atoms (&gt; {SYMMETRY_AUTO_ATOM_LIMIT}). Click{' '}
-            <strong>Analyze</strong> to run space group detection manually.
+            <strong className="font-semibold">Analyze</strong> to run space group detection
+            manually.
           </p>
         )}
       </section>
@@ -114,17 +119,20 @@ export function SymmetryPanel({
       {error && (
         <div
           role="alert"
-          className="flex items-start gap-2 rounded-lg border border-rose-300 bg-rose-50 p-2.5 text-[11px] text-rose-800 dark:border-rose-900 dark:bg-rose-950/60 dark:text-rose-200"
+          className="flex items-start gap-2 rounded-md bg-[var(--color-danger-subtle)] px-3 py-2.5 text-[length:var(--text-sm)] leading-[1.45] text-[var(--color-danger)]"
         >
-          <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           <span>{error}</span>
         </div>
       )}
 
       {/* Initial Loading State */}
       {isAnalyzing && !analysis && (
-        <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-4 text-slate-600 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400">
-          <Loader2 className="h-4 w-4 animate-spin text-sky-500" aria-hidden="true" />
+        <div className="flex items-center gap-2 rounded-md bg-[var(--color-surface-subtle)] px-3 py-3 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
+          <Loader2
+            className="h-4 w-4 shrink-0 animate-spin text-[var(--color-accent)]"
+            aria-hidden="true"
+          />
           <span>Initializing symmetry engine and analyzing lattice...</span>
         </div>
       )}
@@ -134,52 +142,52 @@ export function SymmetryPanel({
         <>
           <section
             data-testid="space-group-summary"
-            className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-950/70"
+            className="space-y-3 border-t border-[var(--color-border)] pt-4"
           >
             <div className="flex items-baseline justify-between gap-2">
-              <div className="flex items-baseline gap-2">
-                <span className="font-mono text-base font-bold text-slate-900 dark:text-slate-100">
+              <div className="flex items-baseline gap-2 tabular-nums">
+                <span className="text-[length:var(--text-heading)] font-semibold leading-[1.35] tracking-[-0.015em] text-[var(--color-text)]">
                   {analysis.internationalSymbol}
                 </span>
-                <span className="font-mono text-xs font-semibold text-sky-700 dark:text-sky-400">
+                <span className="text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-accent)]">
                   #{analysis.spaceGroupNumber}
                 </span>
               </div>
-              <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
+              <span className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
                 {analysis.crystalSystem}
               </span>
             </div>
 
-            <div className="grid grid-cols-2 gap-x-3 gap-y-2 border-t border-slate-200/80 pt-2.5 font-mono tabular-nums dark:border-slate-800">
+            <div className="grid grid-cols-2 gap-x-3 gap-y-2.5 rounded-lg bg-[var(--color-surface-subtle)] p-3 tabular-nums">
               <div>
-                <div className="font-sans text-[10px] text-slate-500 dark:text-slate-400">
-                  Hall Symbol
+                <div className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
+                  Hall symbol
                 </div>
-                <div className="truncate text-[11px] font-medium text-slate-900 dark:text-slate-100">
+                <div className="truncate text-[length:var(--text-body)] font-medium leading-[1.4] text-[var(--color-text)]">
                   {analysis.hallSymbol}
                 </div>
               </div>
               <div>
-                <div className="font-sans text-[10px] text-slate-500 dark:text-slate-400">
+                <div className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
                   Operations
                 </div>
-                <div className="text-[11px] font-medium text-slate-900 dark:text-slate-100">
+                <div className="text-[length:var(--text-body)] font-medium leading-[1.4] text-[var(--color-text)]">
                   {analysis.operationCount}
                 </div>
               </div>
               <div>
-                <div className="font-sans text-[10px] text-slate-500 dark:text-slate-400">
+                <div className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
                   Pearson
                 </div>
-                <div className="text-[11px] font-medium text-slate-900 dark:text-slate-100">
-                  {analysis.pearsonSymbol || '—'}
+                <div className="text-[length:var(--text-body)] font-medium leading-[1.4] text-[var(--color-text)]">
+                  {analysis.pearsonSymbol || '-'}
                 </div>
               </div>
               <div>
-                <div className="font-sans text-[10px] text-slate-500 dark:text-slate-400">
+                <div className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
                   Tolerance
                 </div>
-                <div className="text-[11px] font-medium text-slate-900 dark:text-slate-100">
+                <div className="text-[length:var(--text-body)] font-medium leading-[1.4] text-[var(--color-text)]">
                   {analysis.symprec.toExponential(0)} Å
                 </div>
               </div>
@@ -187,18 +195,17 @@ export function SymmetryPanel({
           </section>
 
           {/* Wyckoff Orbits List */}
-          <section className="space-y-2 border-t border-slate-200 pt-3.5 dark:border-slate-800">
-            <div className="flex items-center justify-between">
-              <h3 className="flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-200">
-                <Layers className="h-3.5 w-3.5 text-sky-500" aria-hidden="true" />
-                Wyckoff Orbits ({analysis.orbits.length})
-              </h3>
-              <span className="text-[10px] text-slate-500 dark:text-slate-400">
-                Click row to select
-              </span>
-            </div>
+          <section className="space-y-3">
+            <SectionHeader
+              title={`Wyckoff orbits (${analysis.orbits.length})`}
+              action={
+                <span className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
+                  Click row to select
+                </span>
+              }
+            />
 
-            <div className="space-y-1">
+            <div className="divide-y divide-[var(--color-border)] border-y border-[var(--color-border)]">
               {analysis.orbits.map((orbit) => {
                 const allSelected =
                   orbit.atomIds.length > 0 &&
@@ -207,31 +214,34 @@ export function SymmetryPanel({
                   <button
                     key={orbit.orbitId}
                     type="button"
+                    aria-pressed={allSelected}
                     data-testid={`wyckoff-orbit-${orbit.label}`}
                     onClick={() => onSelectOrbit(orbit)}
-                    className={`flex w-full items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-left transition-colors ${
+                    className={`flex w-full items-center justify-between gap-2 px-2 py-2 text-left transition-[background-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${
                       allSelected
-                        ? 'border-sky-500 bg-sky-50 text-sky-950 dark:border-sky-500 dark:bg-sky-950/60 dark:text-sky-100'
-                        : 'border-slate-200/80 bg-white text-slate-800 hover:border-sky-300 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-950/50 dark:text-slate-200 dark:hover:border-sky-700 dark:hover:bg-slate-900'
+                        ? 'bg-[var(--color-accent-subtle)] text-[var(--color-text)]'
+                        : 'bg-transparent text-[var(--color-text)] hover:bg-[var(--color-surface-hover)]'
                     }`}
                   >
-                    <div className="flex min-w-0 items-center gap-2">
+                    <div className="flex min-w-0 items-center gap-2 tabular-nums">
                       <span
                         className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/20"
                         style={{ backgroundColor: getElementColor(orbit.element) }}
                         aria-hidden="true"
                       />
-                      <span className="w-8 shrink-0 font-mono text-xs font-semibold">
+                      <span className="w-9 shrink-0 text-[length:var(--text-body)] font-semibold leading-[1.4]">
                         {orbit.label}
                       </span>
-                      <span className="font-mono text-xs font-medium">{orbit.element}</span>
+                      <span className="text-[length:var(--text-body)] font-medium leading-[1.4]">
+                        {orbit.element}
+                      </span>
                       {orbit.siteSymmetry && (
-                        <span className="truncate font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                        <span className="truncate text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
                           {orbit.siteSymmetry}
                         </span>
                       )}
                     </div>
-                    <span className="shrink-0 font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                    <span className="shrink-0 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
                       {orbit.atomIds.length} {orbit.atomIds.length === 1 ? 'atom' : 'atoms'}
                     </span>
                   </button>
@@ -241,38 +251,39 @@ export function SymmetryPanel({
           </section>
 
           {/* Cell Standardization */}
-          <section className="space-y-2 border-t border-slate-200 pt-3.5 dark:border-slate-800">
-            <h3 className="flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-200">
-              <Box className="h-3.5 w-3.5 text-sky-500" aria-hidden="true" />
-              Standardize Cell
-            </h3>
+          <section className="space-y-3">
+            <SectionHeader
+              title="Standardize cell"
+              description="Converts lattice and atomic basis using current tolerance. Undoable via Ctrl+Z."
+            />
             <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
+              <Button
+                variant="secondary"
+                size="sm"
+                fullWidth
                 disabled={isStandardizing || isAnalyzing}
                 onClick={() => onStandardize('conventional')}
-                className="inline-flex items-center justify-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-800 transition-colors hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 whitespace-nowrap"
+                className="px-2!"
               >
                 {isStandardizing ? (
-                  <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
                 ) : null}
-                <span>To Conventional</span>
-              </button>
-              <button
-                type="button"
+                <span>{isStandardizing ? 'Converting...' : 'To conventional cell'}</span>
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                fullWidth
                 disabled={isStandardizing || isAnalyzing}
                 onClick={() => onStandardize('primitive')}
-                className="inline-flex items-center justify-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-800 transition-colors hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-45 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 whitespace-nowrap"
+                className="px-2!"
               >
                 {isStandardizing ? (
-                  <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
                 ) : null}
-                <span>To Primitive</span>
-              </button>
+                <span>{isStandardizing ? 'Converting...' : 'To primitive cell'}</span>
+              </Button>
             </div>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Converts lattice &amp; atomic basis using current tolerance. Undoable via Ctrl+Z.
-            </p>
           </section>
         </>
       )}
