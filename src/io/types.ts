@@ -5,7 +5,7 @@
  * depends exclusively on `../core` and `../viewer` types.
  */
 import type { StructureState, Vec3 } from '../core';
-import type { ProjectionMode, ViewerSettings } from '../viewer';
+import type { ProjectionMode, VectorFieldData, ViewerSettings } from '../viewer';
 
 export type ImportFormat = 'poscar' | 'cif' | 'xyz' | 'project';
 
@@ -83,6 +83,8 @@ export interface ProjectArchiveV1 {
   readonly symmetry: {
     readonly symprec: number;
   };
+  /** Optional M6 per-atom 3D vector field (degrades cleanly to null for M5 archives). */
+  readonly vectorField?: VectorFieldData | null;
 }
 
 export interface ProjectArchiveDeserializeResult {
