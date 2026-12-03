@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { AlertTriangle, Crosshair, X } from 'lucide-react';
+import { useMemo, useState, type FormEvent } from 'react';
+import { AlertTriangle, Crosshair } from 'lucide-react';
 import {
   cartToFrac,
   fracToCart,
@@ -11,6 +11,14 @@ import {
 } from '../core';
 import { checkOverlap, computeSelectionCentroid, idsToIndices } from '../editor';
 import { getElementColor } from '../viewer';
+import {
+  Button,
+  ModalShell,
+  SectionHeader,
+  SegmentedControl,
+  Switch,
+  type SegmentedControlOption,
+} from './ui';
 
 export interface AddAtomModalProps {
   readonly structure: StructureState;
@@ -23,6 +31,14 @@ export interface AddAtomModalProps {
   }) => void;
   readonly onClose: () => void;
 }
+
+const COORD_MODE_OPTIONS: readonly SegmentedControlOption<'Direct' | 'Cartesian'>[] = [
+  { value: 'Direct', label: 'Direct' },
+  { value: 'Cartesian', label: 'Cartesian (Å)' },
+];
+
+const INPUT_CLASS =
+  'h-9 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 text-[length:var(--text-body)] leading-[1.5] tabular-nums text-[var(--color-text)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]';
 
 function fmt(n: number, digits: number): string {
   const clean = Math.abs(n) < 1e-12 ? 0 : n;
@@ -49,14 +65,6 @@ export function AddAtomModal({
     () => idsToIndices(structure, selectedAtomIds),
     [structure, selectedAtomIds],
   );
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
 
   const elemCheck = useMemo(() => {
     const trimmed = elementInput.trim();
@@ -106,7 +114,7 @@ export function AddAtomModal({
 
   const canSubmit = elemCheck !== null && elemCheck.norm.isKnown && parsedCoord !== null;
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!canSubmit || !elemCheck || !parsedCoord) return;
     onConfirm({
@@ -118,212 +126,167 @@ export function AddAtomModal({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="add-atom-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+    <ModalShell
+      onClose={onClose}
+      onSubmit={handleSubmit}
+      title={initialFrac ? 'Insert interstitial atom' : 'Add atom'}
+      size="sm"
+      closeLabel="Close add atom dialog"
+      secondaryActions={
+        <Button variant="secondary" size="md" onClick={onClose}>
+          Cancel
+        </Button>
+      }
+      primaryAction={
+        <Button type="submit" variant="primary" size="md" disabled={!canSubmit}>
+          Add atom
+        </Button>
+      }
+      bodyClassName="space-y-4"
     >
-      <form
-        onSubmit={handleSubmit}
-        className="flex max-h-[90vh] w-full max-w-md flex-col overflow-hidden rounded-xl border border-slate-200 bg-white text-slate-900 shadow-2xl dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
-      >
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
-          <h2 id="add-atom-title" className="text-base font-semibold tracking-tight">
-            {initialFrac ? 'Insert Interstitial Atom' : 'Add Atom'}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close add atom modal"
-            className="flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
-          >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </button>
-        </div>
-
-        <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
-          {/* Element input */}
-          <div className="space-y-1.5">
-            <label
-              htmlFor="add-atom-element"
-              className="block font-semibold text-slate-700 dark:text-slate-300"
-            >
-              Element Symbol (or POTCAR Label)
-            </label>
-            <input
-              id="add-atom-element"
-              type="text"
-              autoFocus
-              value={elementInput}
-              onChange={(e) => setElementInput(e.target.value)}
-              placeholder="e.g. Li, O, Pb_d"
-              className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 font-mono text-xs text-slate-900 focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-            />
-            {elemCheck && (
-              <div className="flex items-center gap-1.5 text-[11px]">
-                {elemCheck.norm.isKnown ? (
-                  <>
-                    <span
-                      className="h-2.5 w-2.5 rounded-full border border-black/20"
-                      style={{ backgroundColor: getElementColor(elemCheck.norm.element) }}
-                      aria-hidden="true"
-                    />
-                    <span className="text-slate-600 dark:text-slate-400">
-                      {elemCheck.norm.element}
-                      {elemCheck.info
-                        ? ` · Z=${elemCheck.info.z}, r=${elemCheck.info.covalentRadius.toFixed(2)} Å`
-                        : ''}
-                    </span>
-                  </>
-                ) : (
-                  <span className="text-rose-600 dark:text-rose-400">
-                    Unknown element symbol &ldquo;{elemCheck.trimmed}&rdquo;
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* Coordinates */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-semibold text-slate-700 dark:text-slate-300">Position</span>
-              <div className="flex items-center gap-2">
-                {selectedIndices.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleFillCentroid}
-                    className="inline-flex items-center gap-1 rounded border border-sky-300 bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-800 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-200 dark:hover:bg-sky-950"
-                  >
-                    <Crosshair className="h-3 w-3" aria-hidden="true" />
-                    Fill Selected Centroid
-                  </button>
-                )}
-                <div className="flex rounded bg-slate-100 p-0.5 dark:bg-slate-950">
-                  {(['Direct', 'Cartesian'] as const).map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      aria-pressed={coordMode === m}
-                      onClick={() => handleModeSwitch(m)}
-                      className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
-                        coordMode === m
-                          ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-slate-100'
-                          : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
-                      }`}
-                    >
-                      {m === 'Direct' ? 'Direct' : 'Cart (Å)'}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-3 gap-2">
-              {(['x', 'y', 'z'] as const).map((axisLabel, i) => (
-                <label key={axisLabel} className="space-y-1">
-                  <span className="block font-mono text-[10px] uppercase text-slate-500 dark:text-slate-400">
-                    {coordMode === 'Direct' ? ['a', 'b', 'c'][i] : axisLabel}
-                  </span>
-                  <input
-                    type="number"
-                    step="any"
-                    value={coords[i]}
-                    onChange={(e) => {
-                      const next: [string, string, string] = [...coords];
-                      next[i] = e.target.value;
-                      setCoords(next);
-                    }}
-                    className="w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 font-mono text-xs tabular-nums text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                  />
-                </label>
-              ))}
-            </div>
-
-            {parsedCoord?.overlap.hasOverlap && (
-              <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-900 dark:border-amber-800/80 dark:bg-amber-950/60 dark:text-amber-200">
-                <AlertTriangle
-                  className="mt-0.5 h-4 w-4 shrink-0 text-amber-500"
+      {/* Element input */}
+      <div className="space-y-1.5">
+        <label
+          htmlFor="add-atom-element"
+          className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]"
+        >
+          Element symbol (or POTCAR label)
+        </label>
+        <input
+          id="add-atom-element"
+          type="text"
+          autoFocus
+          value={elementInput}
+          onChange={(e) => setElementInput(e.target.value)}
+          placeholder="e.g. Li, O, Pb_d"
+          className={INPUT_CLASS}
+        />
+        {elemCheck && (
+          <div className="flex items-center gap-2 text-[length:var(--text-sm)] leading-[1.4] tabular-nums">
+            {elemCheck.norm.isKnown ? (
+              <>
+                <span
+                  className="h-3 w-3 shrink-0 rounded-full border border-[var(--color-border-strong)]"
+                  style={{ backgroundColor: getElementColor(elemCheck.norm.element) }}
                   aria-hidden="true"
                 />
-                <span>
-                  Overlap warning: nearest existing atom is{' '}
-                  <strong className="font-mono">
-                    {parsedCoord.overlap.minFound.toFixed(2)} Å
-                  </strong>{' '}
-                  away (
-                  {parsedCoord.overlap.nearestIndex !== null
-                    ? `${structure.atoms[parsedCoord.overlap.nearestIndex]!.element} #${
-                        parsedCoord.overlap.nearestIndex + 1
-                      }`
-                    : 'neighbor'}
-                  ). You may still add this atom.
+                <span className="text-[var(--color-text-muted)]">
+                  {elemCheck.norm.element}
+                  {elemCheck.info
+                    ? ` · Z=${elemCheck.info.z}, r=${elemCheck.info.covalentRadius.toFixed(2)} Å`
+                    : ''}
                 </span>
-              </div>
+              </>
+            ) : (
+              <span className="font-medium text-[var(--color-danger)]">
+                Unknown element symbol &ldquo;{elemCheck.trimmed}&rdquo;
+              </span>
             )}
           </div>
+        )}
+      </div>
 
-          {/* Selective Dynamics */}
-          <div className="space-y-2 border-t border-slate-200 pt-3 dark:border-slate-800">
-            <label className="flex cursor-pointer items-center justify-between gap-2">
-              <span className="font-semibold text-slate-700 dark:text-slate-300">
-                Set Selective Dynamics Flags
+      {/* Coordinates */}
+      <section className="space-y-2.5">
+        <SectionHeader
+          title="Position"
+          action={
+            selectedIndices.length > 0 ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={handleFillCentroid}
+                className="min-h-7! px-2.5!"
+              >
+                <Crosshair className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Fill selected centroid</span>
+              </Button>
+            ) : undefined
+          }
+        />
+
+        <SegmentedControl
+          options={COORD_MODE_OPTIONS}
+          value={coordMode}
+          onChange={handleModeSwitch}
+          ariaLabel="Coordinate mode"
+          size="sm"
+          fullWidth
+        />
+
+        <div className="grid grid-cols-3 gap-2">
+          {(['x', 'y', 'z'] as const).map((axisLabel, i) => (
+            <label key={axisLabel} className="space-y-1">
+              <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
+                {coordMode === 'Direct' ? ['a', 'b', 'c'][i] : `${axisLabel} (Å)`}
               </span>
               <input
-                type="checkbox"
-                checked={enableSd}
-                onChange={(e) => setEnableSd(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500 dark:border-slate-700 dark:bg-slate-950"
+                type="number"
+                step="any"
+                aria-label={`Coordinate ${coordMode === 'Direct' ? ['a', 'b', 'c'][i] : axisLabel}`}
+                value={coords[i]}
+                onChange={(e) => {
+                  const next: [string, string, string] = [...coords];
+                  next[i] = e.target.value;
+                  setCoords(next);
+                }}
+                className={INPUT_CLASS}
               />
             </label>
+          ))}
+        </div>
 
-            {enableSd && (
-              <div className="grid grid-cols-3 gap-2">
-                {(['x', 'y', 'z'] as const).map((axis) => (
-                  <label
-                    key={axis}
-                    className="flex cursor-pointer items-center justify-between rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-xs dark:border-slate-800 dark:bg-slate-950"
-                  >
-                    <span className="uppercase">{axis}</span>
-                    <span className="flex items-center gap-1.5">
-                      <span className="font-semibold">{sdFlags[axis] ? 'T' : 'F'}</span>
-                      <input
-                        type="checkbox"
-                        checked={sdFlags[axis]}
-                        onChange={(e) =>
-                          setSdFlags((prev) => ({ ...prev, [axis]: e.target.checked }))
-                        }
-                        className="h-3.5 w-3.5 rounded border-slate-300 text-sky-600 focus:ring-sky-500 dark:border-slate-700 dark:bg-slate-900"
-                      />
-                    </span>
-                  </label>
-                ))}
-              </div>
-            )}
+        {parsedCoord?.overlap.hasOverlap && (
+          <div
+            role="status"
+            className="flex items-start gap-2.5 rounded-lg border border-[var(--color-warning)]/50 bg-[var(--color-warning-subtle)] px-3 py-2.5 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)]"
+          >
+            <AlertTriangle
+              className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-warning)]"
+              aria-hidden="true"
+            />
+            <span>
+              Overlap warning: nearest existing atom is{' '}
+              <strong className="font-semibold tabular-nums">
+                {parsedCoord.overlap.minFound.toFixed(2)} Å
+              </strong>{' '}
+              away (
+              {parsedCoord.overlap.nearestIndex !== null
+                ? `${structure.atoms[parsedCoord.overlap.nearestIndex]!.element} #${
+                    parsedCoord.overlap.nearestIndex + 1
+                  }`
+                : 'neighbor'}
+              ). You may still add this atom.
+            </span>
           </div>
-        </div>
+        )}
+      </section>
 
-        <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3 dark:border-slate-800">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={!canSubmit}
-            className="rounded-md bg-sky-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            Add Atom
-          </button>
-        </div>
-      </form>
-    </div>
+      {/* Selective Dynamics */}
+      <section className="space-y-2.5">
+        <SectionHeader title="Selective dynamics" />
+        <Switch
+          size="sm"
+          label="Set Selective dynamics flags"
+          checked={enableSd}
+          onChange={setEnableSd}
+        />
+
+        {enableSd && (
+          <div className="divide-y divide-[var(--color-border)] border-y border-[var(--color-border)]">
+            {(['x', 'y', 'z'] as const).map((axis) => (
+              <div key={axis} className="py-1.5">
+                <Switch
+                  size="sm"
+                  label={`${axis.toUpperCase()} axis (${sdFlags[axis] ? 'T · relaxed' : 'F · fixed'})`}
+                  checked={sdFlags[axis]}
+                  onChange={(checked) => setSdFlags((prev) => ({ ...prev, [axis]: checked }))}
+                />
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    </ModalShell>
   );
 }

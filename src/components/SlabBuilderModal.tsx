@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { AlertTriangle, Layers, X } from 'lucide-react';
+import { AlertTriangle } from 'lucide-react';
 import type { StructureState } from '../core';
 import {
   buildSlab,
@@ -10,6 +10,14 @@ import {
   type SlabFixBottomMode,
   type SlabTerminationCandidate,
 } from '../editor';
+import {
+  Button,
+  ModalShell,
+  SectionHeader,
+  SegmentedControl,
+  Switch,
+  type SegmentedControlOption,
+} from './ui';
 
 export interface SlabBuilderModalProps {
   readonly structure: StructureState;
@@ -31,6 +39,21 @@ const SLAB_HKL_PRESETS: readonly {
   { label: '(111)', hkl: [1, 1, 1] },
 ];
 
+const SLAB_HKL_OPTIONS: readonly SegmentedControlOption<string>[] = SLAB_HKL_PRESETS.map((p) => ({
+  value: p.label,
+  label: p.label,
+  ariaLabel: `Miller index preset ${p.label}`,
+}));
+
+const FIX_BOTTOM_OPTIONS: readonly SegmentedControlOption<SlabFixBottomMode>[] = [
+  { value: 'none', label: 'None' },
+  { value: 'layers-fraction', label: 'Fraction' },
+  { value: 'thickness-angstrom', label: 'Thickness (Å)' },
+];
+
+const INPUT_CLASS =
+  'h-9 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 text-[length:var(--text-body)] leading-[1.5] tabular-nums text-[var(--color-text)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]';
+
 export function SlabBuilderModal({ structure, onConfirm, onClose }: SlabBuilderModalProps) {
   const [hDraft, setHDraft] = useState('0');
   const [kDraft, setKDraft] = useState('0');
@@ -45,18 +68,18 @@ export function SlabBuilderModal({ structure, onConfirm, onClose }: SlabBuilderM
   const [disableBondsForHeavy, setDisableBondsForHeavy] = useState(true);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
-
   const parsedHkl: readonly [number, number, number] = useMemo(
     () => [Number(hDraft), Number(kDraft), Number(lDraft)],
     [hDraft, kDraft, lDraft],
   );
+
+  const activePresetLabel = useMemo(() => {
+    const match = SLAB_HKL_PRESETS.find(
+      (p) =>
+        p.hkl[0] === parsedHkl[0] && p.hkl[1] === parsedHkl[1] && p.hkl[2] === parsedHkl[2],
+    );
+    return match?.label ?? '';
+  }, [parsedHkl]);
 
   const parsedLayers = Number(layersDraft);
   const parsedVacuum = Number(vacuumDraft);
@@ -148,7 +171,7 @@ export function SlabBuilderModal({ structure, onConfirm, onClose }: SlabBuilderM
     }
   };
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!buildParams) return;
     setSubmitError(null);
@@ -164,349 +187,312 @@ export function SlabBuilderModal({ structure, onConfirm, onClose }: SlabBuilderM
   const canSubmit = buildParams !== null && !exactPreview.error;
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="slab-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+    <ModalShell
+      onClose={onClose}
+      onSubmit={handleSubmit}
+      title="Surface slab builder"
+      size="md"
+      closeLabel="Close slab builder dialog"
+      secondaryActions={
+        <Button variant="secondary" size="md" onClick={onClose}>
+          Cancel
+        </Button>
+      }
+      primaryAction={
+        <Button type="submit" variant="primary" size="md" disabled={!canSubmit}>
+          Build slab
+        </Button>
+      }
+      bodyClassName="space-y-4"
     >
-      <form
-        onSubmit={handleSubmit}
-        className="flex max-h-[92vh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-slate-200 bg-white text-slate-900 shadow-2xl dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
-          <div className="flex items-center gap-2">
-            <Layers className="h-4 w-4 text-sky-500" aria-hidden="true" />
-            <h2 id="slab-modal-title" className="text-base font-semibold tracking-tight">
-              Surface Slab Builder
-            </h2>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close slab builder modal"
-            className="flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
-          >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </button>
-        </div>
-
-        <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
-          {/* Miller indices (h, k, l) + presets */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="font-semibold text-slate-700 dark:text-slate-300">
-                Surface Orientation (h k l)
-              </span>
-              <div className="flex items-center gap-1">
-                {SLAB_HKL_PRESETS.map((preset) => (
-                  <button
-                    key={preset.label}
-                    type="button"
-                    onClick={() => applyPreset(preset.hkl)}
-                    className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-slate-700 hover:border-sky-400 hover:bg-sky-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-sky-500"
-                  >
-                    {preset.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-3 gap-3">
-              {(
-                [
-                  ['h', hDraft, setHDraft],
-                  ['k', kDraft, setKDraft],
-                  ['l', lDraft, setLDraft],
-                ] as const
-              ).map(([label, val, setter]) => (
-                <label key={label} className="space-y-1">
-                  <span className="block font-mono font-semibold text-slate-600 dark:text-slate-400">
-                    {label}
-                  </span>
-                  <input
-                    type="number"
-                    step={1}
-                    aria-label={`Surface Miller index ${label}`}
-                    value={val}
-                    onChange={(e) => {
-                      setter(e.target.value);
-                      setSubmitError(null);
-                    }}
-                    className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-center font-mono text-sm tabular-nums text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                  />
-                </label>
-              ))}
-            </div>
-          </div>
-
-          {/* Layers & Vacuum */}
-          <div className="grid grid-cols-2 gap-3">
-            <label className="space-y-1">
-              <span className="block font-semibold text-slate-700 dark:text-slate-300">
-                Repeating Layers
+      {/* Miller indices (h, k, l) + presets */}
+      <section className="space-y-2.5">
+        <SectionHeader divider={false} title="Surface orientation (h k l)" />
+        <SegmentedControl
+          options={SLAB_HKL_OPTIONS}
+          value={activePresetLabel}
+          onChange={(label) => {
+            const found = SLAB_HKL_PRESETS.find((p) => p.label === label);
+            if (found) applyPreset(found.hkl);
+          }}
+          ariaLabel="Surface orientation presets"
+          size="sm"
+          fullWidth
+        />
+        <div className="grid grid-cols-3 gap-3">
+          {(
+            [
+              ['h', hDraft, setHDraft],
+              ['k', kDraft, setKDraft],
+              ['l', lDraft, setLDraft],
+            ] as const
+          ).map(([label, val, setter]) => (
+            <label key={label} className="space-y-1">
+              <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
+                {label}
               </span>
               <input
                 type="number"
-                min={1}
                 step={1}
-                value={layersDraft}
-                onChange={(e) => setLayersDraft(e.target.value)}
-                className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-sm tabular-nums text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                aria-label={`Surface Miller index ${label}`}
+                value={val}
+                onChange={(e) => {
+                  setter(e.target.value);
+                  setSubmitError(null);
+                }}
+                className={`${INPUT_CLASS} text-center`}
               />
             </label>
-            <label className="space-y-1">
-              <span className="block font-semibold text-slate-700 dark:text-slate-300">
-                Vacuum Thickness (Å)
-              </span>
+          ))}
+        </div>
+      </section>
+
+      {/* Layers & Vacuum */}
+      <div className="grid grid-cols-2 gap-3">
+        <label className="space-y-1">
+          <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
+            Repeating layers
+          </span>
+          <input
+            type="number"
+            min={1}
+            step={1}
+            value={layersDraft}
+            onChange={(e) => setLayersDraft(e.target.value)}
+            className={INPUT_CLASS}
+          />
+        </label>
+        <label className="space-y-1">
+          <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
+            Vacuum thickness (Å)
+          </span>
+          <input
+            type="number"
+            min={0}
+            step={0.5}
+            value={vacuumDraft}
+            onChange={(e) => setVacuumDraft(e.target.value)}
+            className={INPUT_CLASS}
+          />
+        </label>
+      </div>
+
+      {/* Geometry options */}
+      <div className="divide-y divide-[var(--color-border)] border-y border-[var(--color-border)]">
+        <div className="py-2">
+          <Switch
+            size="sm"
+            label="Orthogonalize c-axis"
+            checked={orthogonalizeC}
+            onChange={setOrthogonalizeC}
+          />
+        </div>
+        <div className="py-2">
+          <Switch
+            size="sm"
+            label="Center slab in cell"
+            checked={centerSlab}
+            onChange={setCenterSlab}
+          />
+        </div>
+      </div>
+
+      {/* Termination candidates + manual shift */}
+      <section className="space-y-2.5">
+        <SectionHeader
+          divider={false}
+          title="Surface termination"
+          action={
+            <label className="flex items-center gap-2 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
+              <span>Shift</span>
               <input
                 type="number"
                 min={0}
-                step={0.5}
-                value={vacuumDraft}
-                onChange={(e) => setVacuumDraft(e.target.value)}
-                className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-sm tabular-nums text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                max={1}
+                step={0.01}
+                aria-label="Termination fractional shift"
+                value={terminationShiftDraft}
+                onChange={(e) => setTerminationShiftDraft(e.target.value)}
+                className="h-8 w-22 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2 text-right text-[length:var(--text-sm)] tabular-nums text-[var(--color-text)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
               />
             </label>
+          }
+        />
+
+        {terminations.length > 0 && (
+          <div className="max-h-36 divide-y divide-[var(--color-border)] overflow-y-auto border-y border-[var(--color-border)]">
+            {terminations.map((cand) => {
+              const selected = Math.abs(parsedShift - cand.shift) < 1e-3;
+              return (
+                <button
+                  key={cand.index}
+                  type="button"
+                  onClick={() => setTerminationShiftDraft(cand.shift.toFixed(4))}
+                  className={`flex w-full items-center justify-between gap-3 px-3 py-2 text-left transition-[background-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${
+                    selected
+                      ? 'bg-[var(--color-accent-subtle)]'
+                      : 'bg-transparent hover:bg-[var(--color-surface-hover)]'
+                  }`}
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-baseline gap-2">
+                      <span className="truncate text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)]">
+                        {cand.topLayerElements.join('-')}
+                      </span>
+                      <span className="shrink-0 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
+                        #{cand.index + 1}
+                      </span>
+                    </div>
+                    <div className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
+                      gap {cand.gapAngstrom.toFixed(2)} Å · s = {cand.shift.toFixed(3)}
+                    </div>
+                  </div>
+                  {selected && (
+                    <span className="shrink-0 text-[length:var(--text-sm)] font-semibold leading-[1.4] text-[var(--color-accent)]">
+                      Selected
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
+        )}
+      </section>
 
-          {/* Geometry checkboxes */}
-          <div className="flex flex-wrap gap-x-6 gap-y-2">
-            <label className="flex cursor-pointer items-center gap-2">
-              <input
-                type="checkbox"
-                checked={orthogonalizeC}
-                onChange={(e) => setOrthogonalizeC(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500 dark:border-slate-700 dark:bg-slate-950"
-              />
-              <span className="text-slate-700 dark:text-slate-300">Orthogonalize c-axis</span>
-            </label>
-            <label className="flex cursor-pointer items-center gap-2">
-              <input
-                type="checkbox"
-                checked={centerSlab}
-                onChange={(e) => setCenterSlab(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500 dark:border-slate-700 dark:bg-slate-950"
-              />
-              <span className="text-slate-700 dark:text-slate-300">Center slab in cell</span>
-            </label>
-          </div>
+      {/* Selective Dynamics Bottom Fixing */}
+      <section className="space-y-2.5">
+        <SectionHeader title="Selective dynamics (fix bottom layers)" />
+        <SegmentedControl
+          options={FIX_BOTTOM_OPTIONS}
+          value={fixBottomMode}
+          onChange={handleModeChange}
+          ariaLabel="Bottom fixing mode"
+          size="sm"
+          fullWidth
+          className="[&>button]:px-2! [&>button:nth-child(1)]:flex-[0.85] [&>button:nth-child(2)]:flex-[0.95] [&>button:nth-child(3)]:flex-[1.2]"
+        />
 
-          {/* Termination candidates + manual shift */}
-          <div className="space-y-2 border-t border-slate-200 pt-3 dark:border-slate-800">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-semibold text-slate-700 dark:text-slate-300">
-                Surface Termination
-              </span>
-              <label className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-                <span>Shift</span>
-                <input
-                  type="number"
-                  min={0}
-                  max={1}
-                  step={0.01}
-                  aria-label="Termination fractional shift"
-                  value={terminationShiftDraft}
-                  onChange={(e) => setTerminationShiftDraft(e.target.value)}
-                  className="w-20 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-right font-mono text-xs tabular-nums text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                />
-              </label>
-            </div>
-
-            {terminations.length > 0 && (
-              <div className="grid max-h-28 grid-cols-2 gap-1.5 overflow-y-auto pr-0.5">
-                {terminations.map((cand) => {
-                  const selected = Math.abs(parsedShift - cand.shift) < 1e-3;
-                  return (
-                    <button
-                      key={cand.index}
-                      type="button"
-                      onClick={() => setTerminationShiftDraft(cand.shift.toFixed(4))}
-                      className={`rounded-md border px-2.5 py-1.5 text-left transition-colors ${
-                        selected
-                          ? 'border-sky-500 bg-sky-50 text-sky-900 dark:border-sky-500 dark:bg-sky-950/60 dark:text-sky-100'
-                          : 'border-slate-200 bg-slate-50/80 text-slate-700 hover:border-sky-400 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-1 font-mono text-[11px] font-semibold">
-                        <span className="truncate">{cand.topLayerElements.join('-')}</span>
-                        <span className="text-[10px] font-normal text-slate-500 dark:text-slate-400">
-                          #{cand.index + 1}
-                        </span>
-                      </div>
-                      <div className="font-mono text-[10px] tabular-nums text-slate-500 dark:text-slate-400">
-                        gap {cand.gapAngstrom.toFixed(2)} Å · s={cand.shift.toFixed(3)}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {/* Selective Dynamics Bottom Fixing */}
-          <div className="space-y-2 border-t border-slate-200 pt-3 dark:border-slate-800">
-            <span className="block font-semibold text-slate-700 dark:text-slate-300">
-              Selective Dynamics (Fix Bottom Layers)
+        {fixBottomMode !== 'none' && (
+          <label className="flex items-center justify-between gap-3 rounded-lg bg-[var(--color-surface-subtle)] px-3.5 py-2.5">
+            <span className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
+              {fixBottomMode === 'layers-fraction'
+                ? 'Fixed fraction (0 to 1)'
+                : 'Fixed bottom thickness (Å)'}
             </span>
-            <div className="grid grid-cols-2 gap-2.5">
-              <select
-                value={fixBottomMode}
-                aria-label="Bottom fixing mode"
-                onChange={(e) => handleModeChange(e.target.value as SlabFixBottomMode)}
-                className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-              >
-                <option value="none">None (all relaxed)</option>
-                <option value="layers-fraction">Bottom fraction (0–1)</option>
-                <option value="thickness-angstrom">Bottom thickness (Å)</option>
-              </select>
+            <input
+              type="number"
+              min={0}
+              max={fixBottomMode === 'layers-fraction' ? 1 : undefined}
+              step={fixBottomMode === 'layers-fraction' ? 0.05 : 0.5}
+              aria-label="Bottom fixing threshold value"
+              value={fixBottomValueDraft}
+              onChange={(e) => setFixBottomValueDraft(e.target.value)}
+              className="h-8 w-28 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-right text-[length:var(--text-body)] tabular-nums text-[var(--color-text)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
+            />
+          </label>
+        )}
+      </section>
 
-              {fixBottomMode !== 'none' && (
-                <label className="flex items-center gap-1.5">
-                  <input
-                    type="number"
-                    min={0}
-                    max={fixBottomMode === 'layers-fraction' ? 1 : undefined}
-                    step={fixBottomMode === 'layers-fraction' ? 0.05 : 0.5}
-                    aria-label="Bottom fixing threshold value"
-                    value={fixBottomValueDraft}
-                    onChange={(e) => setFixBottomValueDraft(e.target.value)}
-                    className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs tabular-nums text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                  />
-                  <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                    {fixBottomMode === 'layers-fraction' ? 'frac' : 'Å'}
-                  </span>
-                </label>
+      {/* Live Preview Summary */}
+      <div className="space-y-2.5 rounded-lg bg-[var(--color-surface-subtle)] p-3.5 text-[length:var(--text-sm)] leading-[1.4] tabular-nums">
+        {!estimate.isValid ? (
+          <p className="font-medium text-[var(--color-danger)]">
+            {estimate.error ?? 'Invalid slab orientation or layer count.'}
+          </p>
+        ) : exactPreview.error ? (
+          <p className="font-medium text-[var(--color-danger)]">{exactPreview.error}</p>
+        ) : !buildParams ? (
+          <p className="font-medium text-[var(--color-danger)]">
+            Check vacuum thickness (&ge; 0), shift, and bottom-fixing value.
+          </p>
+        ) : (
+          <>
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-[var(--color-text-muted)]">Resulting atoms</span>
+              <span
+                className={`font-semibold ${
+                  estimate.isHeavy ? 'text-[var(--color-warning)]' : 'text-[var(--color-accent)]'
+                }`}
+              >
+                {structure.atoms.length} →{' '}
+                {exactPreview.result
+                  ? exactPreview.result.structure.atoms.length
+                  : estimate.estimatedAtoms}{' '}
+                atoms
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 border-t border-[var(--color-border)] pt-2.5 text-[var(--color-text)]">
+              <div className="flex justify-between gap-2">
+                <span className="text-[var(--color-text-muted)]">d(hkl)</span>
+                <span>{estimate.dSpacing.toFixed(3)} Å</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-[var(--color-text-muted)]">Area</span>
+                <span>{estimate.surfaceAreaAngstrom2.toFixed(2)} Å²</span>
+              </div>
+              {exactPreview.result && (
+                <>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-[var(--color-text-muted)]">Slab</span>
+                    <span>{exactPreview.result.slabThicknessAngstrom.toFixed(2)} Å</span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-[var(--color-text-muted)]">Total c</span>
+                    <span>{exactPreview.result.totalHeightAngstrom.toFixed(2)} Å</span>
+                  </div>
+                  {fixBottomMode !== 'none' && (
+                    <div className="col-span-2 flex justify-between gap-2 border-t border-[var(--color-border)] pt-2">
+                      <span className="text-[var(--color-text-muted)]">Fixed bottom atoms</span>
+                      <span className="font-semibold text-[var(--color-warning)]">
+                        {exactPreview.result.fixedAtomCount} /{' '}
+                        {exactPreview.result.structure.atoms.length} (F F F)
+                      </span>
+                    </div>
+                  )}
+                </>
               )}
             </div>
+          </>
+        )}
+      </div>
+
+      {/* Heavy Slab Warning (> 2000 atoms) */}
+      {estimate.isValid && estimate.isHeavy && (
+        <div
+          role="status"
+          className="space-y-2.5 rounded-lg border border-[var(--color-warning)]/50 bg-[var(--color-warning-subtle)] p-3.5 text-[var(--color-text)]"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle
+              className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-warning)]"
+              aria-hidden="true"
+            />
+            <p className="text-[length:var(--text-sm)] leading-[1.45]">
+              Large slab detected (
+              <strong className="font-semibold tabular-nums">{estimate.estimatedAtoms}</strong>{' '}
+              atoms). Bond generation can be heavy on mobile GPUs; you can keep or toggle the
+              protection below.
+            </p>
           </div>
-
-          {/* Live Preview Summary */}
-          <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-950/70">
-            {!estimate.isValid ? (
-              <p className="font-medium text-rose-600 dark:text-rose-400">
-                {estimate.error ?? 'Invalid slab orientation or layer count.'}
-              </p>
-            ) : exactPreview.error ? (
-              <p className="font-medium text-rose-600 dark:text-rose-400">{exactPreview.error}</p>
-            ) : !buildParams ? (
-              <p className="font-medium text-rose-600 dark:text-rose-400">
-                Check vacuum thickness (≥ 0), shift, and bottom-fixing value.
-              </p>
-            ) : (
-              <>
-                <div className="flex items-center justify-between font-mono tabular-nums">
-                  <span className="font-sans text-slate-600 dark:text-slate-400">
-                    Resulting Atoms
-                  </span>
-                  <span
-                    className={`font-semibold ${
-                      estimate.isHeavy
-                        ? 'text-amber-600 dark:text-amber-400'
-                        : 'text-sky-700 dark:text-sky-400'
-                    }`}
-                  >
-                    {structure.atoms.length} →{' '}
-                    {exactPreview.result
-                      ? exactPreview.result.structure.atoms.length
-                      : estimate.estimatedAtoms}{' '}
-                    atoms
-                  </span>
-                </div>
-                <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 border-t border-slate-200 pt-2 font-mono text-[11px] tabular-nums dark:border-slate-800">
-                  <div className="flex justify-between">
-                    <span className="font-sans text-slate-500">d_hkl</span>
-                    <span>{estimate.dSpacing.toFixed(3)} Å</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="font-sans text-slate-500">Area</span>
-                    <span>{estimate.surfaceAreaAngstrom2.toFixed(2)} Å²</span>
-                  </div>
-                  {exactPreview.result && (
-                    <>
-                      <div className="flex justify-between">
-                        <span className="font-sans text-slate-500">Slab</span>
-                        <span>{exactPreview.result.slabThicknessAngstrom.toFixed(2)} Å</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="font-sans text-slate-500">Total c</span>
-                        <span>{exactPreview.result.totalHeightAngstrom.toFixed(2)} Å</span>
-                      </div>
-                      {fixBottomMode !== 'none' && (
-                        <div className="col-span-2 flex justify-between border-t border-slate-200/70 pt-1.5 dark:border-slate-800/70">
-                          <span className="font-sans text-slate-500">Fixed Bottom Atoms</span>
-                          <span className="font-semibold text-amber-700 dark:text-amber-300">
-                            {exactPreview.result.fixedAtomCount} /{' '}
-                            {exactPreview.result.structure.atoms.length} (F F F)
-                          </span>
-                        </div>
-                      )}
-                    </>
-                  )}
-                </div>
-              </>
-            )}
+          <div className="border-t border-[var(--color-border)]/70 pt-2">
+            <Switch
+              size="sm"
+              label="Disable bonds for large slab"
+              checked={disableBondsForHeavy}
+              onChange={setDisableBondsForHeavy}
+            />
           </div>
-
-          {/* Heavy Slab Warning (> 2000 atoms) */}
-          {estimate.isValid && estimate.isHeavy && (
-            <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-amber-950 dark:border-amber-800/80 dark:bg-amber-950/60 dark:text-amber-100">
-              <div className="flex items-start gap-2">
-                <AlertTriangle
-                  className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400"
-                  aria-hidden="true"
-                />
-                <p className="leading-relaxed">
-                  Large slab detected (
-                  <strong className="font-mono">{estimate.estimatedAtoms}</strong> atoms). Bond
-                  generation can be heavy on mobile GPUs; you can keep or uncheck the protection
-                  below.
-                </p>
-              </div>
-              <label className="flex cursor-pointer items-center gap-2 pl-6">
-                <input
-                  type="checkbox"
-                  checked={disableBondsForHeavy}
-                  onChange={(e) => setDisableBondsForHeavy(e.target.checked)}
-                  className="h-4 w-4 rounded border-amber-400 text-sky-600 focus:ring-sky-500 dark:border-amber-700 dark:bg-slate-950"
-                />
-                <span className="font-medium">Disable bonds for large slab</span>
-              </label>
-            </div>
-          )}
-
-          {submitError && (
-            <div
-              role="alert"
-              className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-rose-800 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-200"
-            >
-              {submitError}
-            </div>
-          )}
         </div>
+      )}
 
-        {/* Footer */}
-        <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3 dark:border-slate-800">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={!canSubmit}
-            className="rounded-md bg-sky-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            Build Slab
-          </button>
+      {submitError && (
+        <div
+          role="alert"
+          className="rounded-lg border border-[var(--color-danger)]/40 bg-[var(--color-danger-subtle)] px-3.5 py-2.5 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-danger)]"
+        >
+          {submitError}
         </div>
-      </form>
-    </div>
+      )}
+    </ModalShell>
   );
 }
