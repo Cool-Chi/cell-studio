@@ -1,0 +1,177 @@
+/**
+ * Pure TypeScript data types for the M2 viewer projection layer.
+ *
+ * Architecture invariant: zero Three.js, React, DOM, or Node.js dependencies;
+ * depends exclusively on `../core`.
+ */
+import type { Vec3 } from '../core';
+
+export type DisplayStyle = 'ball-and-stick' | 'space-filling' | 'stick';
+
+export type ProjectionMode = 'orthographic' | 'perspective';
+
+export type ThemeMode = 'dark' | 'light';
+
+export type AxisPreset =
+  | '+a'
+  | '-a'
+  | '+b'
+  | '-b'
+  | '+c'
+  | '-c'
+  | '+a*'
+  | '-a*'
+  | '+b*'
+  | '-b*'
+  | '+c*'
+  | '-c*';
+
+export interface ViewerSettings {
+  readonly style: DisplayStyle;
+  readonly showUnitCell: boolean;
+  readonly showBoundaryAtoms: boolean;
+  /** Fractional tolerance for expanding periodic boundary atoms (default 0.05). */
+  readonly boundaryTolerance: number;
+  /** Multiplier applied to sum of covalent radii for bond detection (default 1.12). */
+  readonly bondTolerance: number;
+  /** Scale factor applied to covalent radius in ball-and-stick mode (default 0.45). */
+  readonly atomRadiusScale: number;
+  /** Bond cylinder radius in Å; also used as joint radius in stick mode (default 0.14). */
+  readonly bondRadius: number;
+  /** Per-element-pair custom bond cutoffs in Å, keyed by sorted pair (e.g. "Br-Pb"). */
+  readonly customCutoffs: Readonly<Record<string, number>>;
+  readonly projection: ProjectionMode;
+  readonly theme: ThemeMode;
+}
+
+export const DEFAULT_VIEWER_SETTINGS: ViewerSettings = Object.freeze({
+  style: 'ball-and-stick',
+  showUnitCell: true,
+  showBoundaryAtoms: true,
+  boundaryTolerance: 0.05,
+  bondTolerance: 1.12,
+  atomRadiusScale: 0.45,
+  bondRadius: 0.14,
+  customCutoffs: Object.freeze({}),
+  projection: 'orthographic',
+  theme: 'dark',
+});
+
+export interface RenderAtomInstance {
+  /** Unique deterministic key: `${atomIndex}:${nx},${ny},${nz}`. */
+  readonly instanceKey: string;
+  /** 0-based index into `StructureState.atoms`. */
+  readonly atomIndex: number;
+  /** Stable `AtomSite.id` from core `StructureState`. */
+  readonly atomId: string;
+  /** Normalized standard element symbol (or original raw label if unknown). */
+  readonly element: string;
+  /** Original raw label from POSCAR/CONTCAR (e.g. "Pb_d"). */
+  readonly rawLabel: string;
+  /** Expanded fractional coordinates = atom.frac + imageShift. */
+  readonly frac: Vec3;
+  /** Cartesian coordinates (Å) = fracToCart(frac, lattice). */
+  readonly cart: Vec3;
+  /** Integer lattice shift applied to `atom.frac`. */
+  readonly imageShift: Vec3;
+  /** True when expanded across a unit cell boundary (non-zero delta shift). */
+  readonly isBoundaryImage: boolean;
+  /** Display sphere radius (Å). */
+  readonly radius: number;
+  /** Hex color string (e.g. "#575961"). */
+  readonly colorHex: string;
+}
+
+export interface RenderBondHalf {
+  /** Atom endpoint in Cartesian Å. */
+  readonly from: Vec3;
+  /** Bond midpoint in Cartesian Å. */
+  readonly to: Vec3;
+  /** Cylinder radius (Å). */
+  readonly radius: number;
+  /** Color of the owning atom at `from`. */
+  readonly colorHex: string;
+  /** Instance key of the owning atom at `from`. */
+  readonly fromInstanceKey: string;
+  /** Instance key of the bonded partner atom. */
+  readonly toInstanceKey: string;
+  /** Full Euclidean bond length between the two bonded atoms (Å). */
+  readonly bondLength: number;
+}
+
+export interface UnitCellEdge {
+  readonly from: Vec3;
+  readonly to: Vec3;
+}
+
+export interface UnitCellAxisSegment {
+  readonly axis: 'a' | 'b' | 'c';
+  readonly from: Vec3;
+  readonly to: Vec3;
+  readonly colorHex: string;
+}
+
+export interface LatticeSummary {
+  readonly a: number;
+  readonly b: number;
+  readonly c: number;
+  readonly alpha: number;
+  readonly beta: number;
+  readonly gamma: number;
+  /** Positive cell volume |det(A)| (Å³). */
+  readonly volume: number;
+}
+
+export interface RenderSceneData {
+  readonly atoms: readonly RenderAtomInstance[];
+  readonly bondHalves: readonly RenderBondHalf[];
+  readonly unitCellEdges: readonly UnitCellEdge[];
+  readonly unitCellAxes: readonly UnitCellAxisSegment[];
+  readonly latticeParams: LatticeSummary;
+  readonly center: Vec3;
+  readonly boundingRadius: number;
+}
+
+export interface HitCandidate {
+  readonly instanceKey: string;
+  readonly atomIndex: number;
+  readonly element: string;
+  readonly rawLabel: string;
+  readonly frac: Vec3;
+  readonly imageShift: Vec3;
+  readonly cameraDistance: number;
+}
+
+export interface DistanceMeasurement {
+  /** Euclidean distance in Å. */
+  readonly distance: number;
+  /** Vector b.cart - a.cart in Å. */
+  readonly deltaCart: Vec3;
+  /** Midpoint (a.cart + b.cart) / 2 in Å. */
+  readonly midpoint: Vec3;
+}
+
+export interface AngleMeasurement {
+  /** Interior angle ∠a-vertex-c in degrees [0, 180], or 0 when degenerate. */
+  readonly angleDeg: number;
+  /** Distance |a - vertex| in Å. */
+  readonly d12: number;
+  /** Distance |c - vertex| in Å. */
+  readonly d23: number;
+  /** True when either leg length is < 1e-12 Å. */
+  readonly degenerate: boolean;
+}
+
+export interface CameraPose {
+  readonly position: Vec3;
+  readonly target: Vec3;
+  readonly up: Vec3;
+}
+
+export interface SampleStructure {
+  readonly id: string;
+  readonly name: string;
+  readonly formula: string;
+  readonly description: string;
+  readonly poscar: string;
+}
