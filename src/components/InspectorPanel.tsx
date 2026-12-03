@@ -1,17 +1,29 @@
-import { useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, Info, Ruler, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  ChevronDown,
+  ChevronUp,
+  Hexagon,
+  Info,
+  Ruler,
+  SlidersHorizontal,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
 import type { SelectiveDynamicsFlags, StructureState, Vec3 } from '../core';
 import { idsToIndices, type InteractionMode } from '../editor';
+import type { SymmetryAnalysisResult, WyckoffOrbit } from '../symmetry';
 import {
   getElementColor,
   measureAngle,
   measureDistance,
   type RenderAtomInstance,
+  type RenderPolyhedron,
   type RenderSceneData,
   type ViewerSettings,
 } from '../viewer';
 import { AtomEditSection } from './AtomEditSection';
 import { ControlPanel } from './ControlPanel';
+import { SymmetryPanel } from './SymmetryPanel';
 
 export interface InspectorPanelProps {
   readonly structure: StructureState;
@@ -24,6 +36,12 @@ export interface InspectorPanelProps {
   readonly lastPickedAtom: RenderAtomInstance | null;
   readonly measurementAtoms: readonly RenderAtomInstance[];
   readonly desktopOpen: boolean;
+  readonly symprec: number;
+  readonly symmetryAnalysis: SymmetryAnalysisResult | null;
+  readonly isSymmetryAnalyzing: boolean;
+  readonly isSymmetryOutdated: boolean;
+  readonly isStandardizing: boolean;
+  readonly symmetryError: string | null;
   readonly onUpdateSettings: (patch: Partial<ViewerSettings>) => void;
   readonly onSetCustomCutoff: (pairKey: string, value: number | undefined) => void;
   readonly onClearCustomCutoffs: () => void;
@@ -33,9 +51,14 @@ export interface InspectorPanelProps {
   readonly onBatchShift: (indices: readonly number[], delta: Vec3, mode: 'Direct' | 'Cartesian') => void;
   readonly onSetSelectiveDynamics: (indices: readonly number[], flags: SelectiveDynamicsFlags) => void;
   readonly onClearSelection: () => void;
+  readonly onChangeSymprec: (symprec: number) => void;
+  readonly onAnalyzeSymmetry: () => void;
+  readonly onSelectWyckoffOrbit: (orbit: WyckoffOrbit) => void;
+  readonly onStandardizeCell: (mode: 'conventional' | 'primitive') => void;
+  readonly onSymmetryTabActiveChange?: (active: boolean) => void;
 }
 
-type PanelTab = 'inspect' | 'display';
+type PanelTab = 'inspect' | 'display' | 'symmetry';
 
 export function InspectorPanel({
   structure,
@@ -48,6 +71,12 @@ export function InspectorPanel({
   lastPickedAtom,
   measurementAtoms,
   desktopOpen,
+  symprec,
+  symmetryAnalysis,
+  isSymmetryAnalyzing,
+  isSymmetryOutdated,
+  isStandardizing,
+  symmetryError,
   onUpdateSettings,
   onSetCustomCutoff,
   onClearCustomCutoffs,
@@ -57,14 +86,42 @@ export function InspectorPanel({
   onBatchShift,
   onSetSelectiveDynamics,
   onClearSelection,
+  onChangeSymprec,
+  onAnalyzeSymmetry,
+  onSelectWyckoffOrbit,
+  onStandardizeCell,
+  onSymmetryTabActiveChange,
 }: InspectorPanelProps) {
   const [activeTab, setActiveTab] = useState<PanelTab>('inspect');
   const [mobileExpanded, setMobileExpanded] = useState(false);
+
+  useEffect(() => {
+    onSymmetryTabActiveChange?.(activeTab === 'symmetry');
+  }, [activeTab, onSymmetryTabActiveChange]);
 
   const selectedIndices = useMemo(
     () => idsToIndices(structure, selectedAtomIds),
     [structure, selectedAtomIds],
   );
+
+  // Match active coordination polyhedron when a single center atom is selected
+  const selectedPolyhedron = useMemo<RenderPolyhedron | null>(() => {
+    if (selectedIndices.length !== 1) return null;
+    const polys = sceneData.polyhedra.polyhedra;
+    if (polys.length === 0) return null;
+    const singleIndex = selectedIndices[0]!;
+    const singleAtom = structure.atoms[singleIndex];
+    if (!singleAtom) return null;
+
+    if (lastPickedAtom && lastPickedAtom.atomId === singleAtom.id) {
+      const exact = polys.find((p) => p.centerInstanceKey === lastPickedAtom.instanceKey);
+      if (exact) return exact;
+    }
+    return (
+      polys.find((p) => p.centerAtomId === singleAtom.id || p.centerAtomIndex === singleIndex) ??
+      null
+    );
+  }, [selectedIndices, structure.atoms, sceneData.polyhedra.polyhedra, lastPickedAtom]);
 
   const dist12 =
     measurementAtoms.length >= 2
@@ -92,11 +149,11 @@ export function InspectorPanel({
   const panelBody = (
     <div className="flex h-full flex-col">
       {/* Tab Switcher */}
-      <div className="flex shrink-0 border-b border-slate-200 px-3 pt-2 dark:border-slate-800">
+      <div className="flex shrink-0 border-b border-slate-200 px-2 pt-2 dark:border-slate-800">
         <button
           type="button"
           onClick={() => setActiveTab('inspect')}
-          className={`inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
+          className={`inline-flex items-center gap-1.5 border-b-2 px-2.5 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
             activeTab === 'inspect'
               ? 'border-sky-500 text-sky-700 dark:text-sky-400'
               : 'border-transparent text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
@@ -108,7 +165,7 @@ export function InspectorPanel({
         <button
           type="button"
           onClick={() => setActiveTab('display')}
-          className={`inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
+          className={`inline-flex items-center gap-1.5 border-b-2 px-2.5 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
             activeTab === 'display'
               ? 'border-sky-500 text-sky-700 dark:text-sky-400'
               : 'border-transparent text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
@@ -116,6 +173,18 @@ export function InspectorPanel({
         >
           <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
           Display
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('symmetry')}
+          className={`inline-flex items-center gap-1.5 border-b-2 px-2.5 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
+            activeTab === 'symmetry'
+              ? 'border-sky-500 text-sky-700 dark:text-sky-400'
+              : 'border-transparent text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+          }`}
+        >
+          <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+          Symmetry
         </button>
       </div>
 
@@ -128,6 +197,21 @@ export function InspectorPanel({
             onUpdateSettings={onUpdateSettings}
             onSetCustomCutoff={onSetCustomCutoff}
             onClearCustomCutoffs={onClearCustomCutoffs}
+          />
+        ) : activeTab === 'symmetry' ? (
+          <SymmetryPanel
+            structure={structure}
+            symprec={symprec}
+            analysis={symmetryAnalysis}
+            isAnalyzing={isSymmetryAnalyzing}
+            isOutdated={isSymmetryOutdated}
+            isStandardizing={isStandardizing}
+            error={symmetryError}
+            selectedAtomIds={selectedAtomIds}
+            onChangeSymprec={onChangeSymprec}
+            onAnalyze={onAnalyzeSymmetry}
+            onSelectOrbit={onSelectWyckoffOrbit}
+            onStandardize={onStandardizeCell}
           />
         ) : (
           <div className="space-y-5 text-xs">
@@ -296,6 +380,73 @@ export function InspectorPanel({
                     )}
                   </div>
                 )}
+              </section>
+            )}
+
+            {/* Coordination Polyhedron Metrics (when selected atom is an active polyhedron center) */}
+            {selectedPolyhedron && (
+              <section
+                data-testid="polyhedron-metrics-card"
+                className="space-y-2.5 border-t border-slate-200 pt-4 dark:border-slate-800"
+              >
+                <div className="flex items-center justify-between">
+                  <h3 className="flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-200">
+                    <Hexagon className="h-3.5 w-3.5 text-sky-500" aria-hidden="true" />
+                    Coordination Polyhedron
+                  </h3>
+                  <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                    <span
+                      className="h-2.5 w-2.5 rounded-sm border border-black/20"
+                      style={{ backgroundColor: selectedPolyhedron.colorHex }}
+                      aria-hidden="true"
+                    />
+                    {selectedPolyhedron.centerElement}–{selectedPolyhedron.ligandElement}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-x-3 gap-y-2 rounded-lg border border-slate-200 bg-slate-50/80 p-2.5 font-mono tabular-nums dark:border-slate-800 dark:bg-slate-950/70">
+                  <div>
+                    <div className="font-sans text-[10px] text-slate-500 dark:text-slate-400">
+                      CN
+                    </div>
+                    <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                      {selectedPolyhedron.metrics.coordinationNumber}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="font-sans text-[10px] text-slate-500 dark:text-slate-400">
+                      Avg Bond (Å)
+                    </div>
+                    <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                      {selectedPolyhedron.metrics.avgBondLength.toFixed(4)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="font-sans text-[10px] text-slate-500 dark:text-slate-400">
+                      Distortion Δd
+                    </div>
+                    <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                      {selectedPolyhedron.metrics.distortionIndex.toFixed(5)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="font-sans text-[10px] text-slate-500 dark:text-slate-400">
+                      Volume (Å³)
+                    </div>
+                    <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                      {selectedPolyhedron.metrics.volume.toFixed(3)}
+                    </div>
+                  </div>
+                  <div className="col-span-2 flex items-baseline justify-between border-t border-slate-200/80 pt-1.5 text-[11px] dark:border-slate-800">
+                    <span className="font-sans text-slate-500 dark:text-slate-400">
+                      Min / Max Bond
+                    </span>
+                    <span className="font-medium text-slate-800 dark:text-slate-200">
+                      {selectedPolyhedron.metrics.minBondLength.toFixed(3)} /{' '}
+                      {selectedPolyhedron.metrics.maxBondLength.toFixed(3)} Å
+                    </span>
+                  </div>
+                </div>
               </section>
             )}
 
