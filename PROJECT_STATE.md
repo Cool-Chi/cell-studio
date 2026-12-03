@@ -1,8 +1,8 @@
 # PROJECT_STATE.md — CellStudio
 
 - **專案名稱**：CellStudio（Repo：`cell-studio`）
-- **目前版本**：`v0.0.0-init`
-- **當前階段**：M1 — 無頭核心引擎（規劃與初始化中）
+- **目前版本**：`v0.1.0-dev`（M1 完成，待核准 merge 與 tag）
+- **當前階段**：M1 — 無頭核心引擎（已完成）
 - **最後更新**：2026-12-03
 
 ---
@@ -17,16 +17,16 @@
 
 ## 2. 里程碑路線圖（Roadmap）
 
-### M1：無頭核心引擎（Core Engine + Unit Tests）— `[進行中]`
+### M1：無頭核心引擎（Core Engine + Unit Tests）— `[已完成]`
 - 規格書：`docs/M1_SPEC.md`
-- [ ] 初始化專案設定（`package.json`, `tsconfig.json`, `vitest` 配置與 `npm run check`）
-- [ ] `src/core/types.ts`（核心不可變資料結構）
-- [ ] `src/core/elements.ts`（週期表常數與 POTCAR 後綴正規化）
-- [ ] `src/core/math.ts`（3x3 矩陣、Direct/Cartesian 轉換、非正交 MIC 與鄰居搜尋）
-- [ ] `src/core/poscarParser.ts`（涵蓋 VASP 4/5、負體積縮放、CONTCAR 速度截斷等 Edge Cases）
-- [ ] `src/core/poscarWriter.ts`（元素重排提示、LF 輸出、Selective dynamics 完整性）
-- [ ] `src/core/operations.ts`（置換、刪除、新增、Wrap、固定旗標、一般 $3\times 3$ 矩陣擴胞）
-- [ ] `tests/core/` 全數單元測試與 Round-trip 精度驗證（誤差 $< 10^{-10}$ Å）通過
+- [x] 初始化專案設定（`package.json`, `tsconfig.json`, `vitest` 配置與 `npm run check`）
+- [x] `src/core/types.ts`（核心不可變資料結構）與 `src/core/errors.ts`（自訂錯誤類別）
+- [x] `src/core/elements.ts`（週期表常數與 POTCAR 後綴正規化）
+- [x] `src/core/math.ts`（3x3 矩陣、Direct/Cartesian 轉換、非正交 MIC 與鄰居搜尋）
+- [x] `src/core/poscarParser.ts`（涵蓋 VASP 4/5、負體積縮放、CONTCAR 速度截斷等 Edge Cases）
+- [x] `src/core/poscarWriter.ts`（元素重排提示、LF 輸出、Selective dynamics 完整性）
+- [x] `src/core/operations.ts`（置換、刪除、新增、Wrap、固定旗標、一般 $3\times 3$ 矩陣擴胞）
+- [x] `tests/core/` 全數單元測試與 Round-trip 精度驗證（誤差 $< 10^{-10}$ Å）通過（4 個測試檔、75 個案例全數通過）
 
 ### M2：跨平台 3D 檢視器（3D Viewer + PWA）— `[未開始]`
 - 串接 Three.js（`InstancedMesh`）繪製球棍模型、晶胞框、跨 PBC 成鍵、$a/b/c$ 軸向視角與正交/透視投影切換、兩點鍵長與三點鍵角量測。
@@ -43,15 +43,37 @@
 
 ```text
 cell-studio/
+├── .gitattributes
+├── .gitignore
 ├── AGENTS.md
 ├── PROJECT_STATE.md
-└── docs/
-    └── M1_SPEC.md
+├── package.json
+├── package-lock.json
+├── tsconfig.json
+├── docs/
+│   └── M1_SPEC.md
+├── src/
+│   └── core/
+│       ├── elements.ts
+│       ├── errors.ts
+│       ├── index.ts
+│       ├── math.ts
+│       ├── operations.ts
+│       ├── poscarParser.ts
+│       ├── poscarWriter.ts
+│       └── types.ts
+└── tests/
+    └── core/
+        ├── elements.test.ts
+        ├── fixtures/ (11 POSCAR/CONTCAR edge-case samples)
+        ├── helpers.ts
+        ├── math.test.ts
+        ├── operations.test.ts
+        └── poscar.test.ts
 ```
 
 ---
 
 ## 4. 下一步行動（Next Actions）
-1. 建立 `package.json`、`tsconfig.json` 與基本專案骨架。
-2. 依 `docs/M1_SPEC.md` 進入 M1 實作計畫審查（Plan Mode）。
-3. 建立 `tests/core/fixtures/` 邊界測試樣本，展開 M1 核心模組實作與 `npm run check` 驗收。
+1. 確認是否將 `feat/m1-core-engine` 合併回 `main`、推送至遠端並標記 `v0.1.0`。
+2. 撰寫 `docs/M2_SPEC.md` 並展開 M2（跨平台 3D 檢視器 + PWA）規劃。
