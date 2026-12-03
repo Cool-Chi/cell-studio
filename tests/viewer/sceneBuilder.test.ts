@@ -218,13 +218,14 @@ describe('buildRenderScene — PBC boundary expansion', () => {
 describe('buildRenderScene — two-color half-bonds & 3D cell list', () => {
   it('generates exact deduplicated two-color half-bonds matching brute force on CsPbBr3', () => {
     const state = loadSampleStructure(DEFAULT_SAMPLE_ID);
-    const scene = buildRenderScene(state, DEFAULT_VIEWER_SETTINGS);
+    const pbBrOnlySettings: ViewerSettings = { ...DEFAULT_VIEWER_SETTINGS, bondTolerance: 1.12 };
+    const scene = buildRenderScene(state, pbBrOnlySettings);
 
     // Cubic CsPbBr3: 1 Pb surrounded by 6 Br (3 base + 3 boundary images) -> 6 Pb-Br bonds -> 12 halves
     expect(scene.atoms).toHaveLength(8 + 1 + 6);
     expect(scene.bondHalves).toHaveLength(12);
 
-    const expectedPairs = bruteForceBondPairs(scene.atoms, DEFAULT_VIEWER_SETTINGS);
+    const expectedPairs = bruteForceBondPairs(scene.atoms, pbBrOnlySettings);
     expect(expectedPairs.size).toBe(6);
 
     // Verify each undirected bond has exactly 2 halves with opposite endpoints, shared midpoint, and owning atom color
@@ -271,9 +272,10 @@ describe('buildRenderScene — two-color half-bonds & 3D cell list', () => {
   it('respects customCutoffs overrides (0 breaks bonds, larger value creates bonds)', () => {
     const state = loadSampleStructure('cspbbr3');
 
-    // Setting Br-Pb cutoff to 0 breaks all Pb-Br bonds
+    // Setting Br-Pb cutoff to 0 (with Br-Cs below 4.15 Å) breaks all Pb-Br bonds
     const broken = buildRenderScene(state, {
       ...DEFAULT_VIEWER_SETTINGS,
+      bondTolerance: 1.12,
       customCutoffs: { 'Br-Pb': 0 },
     });
     expect(broken.bondHalves).toHaveLength(0);

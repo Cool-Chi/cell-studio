@@ -32,7 +32,7 @@ export interface ViewerSettings {
   readonly showBoundaryAtoms: boolean;
   /** Fractional tolerance for expanding periodic boundary atoms (default 0.05). */
   readonly boundaryTolerance: number;
-  /** Multiplier applied to sum of covalent radii for bond detection (default 1.12). */
+  /** Multiplier applied to sum of covalent radii for bond detection (default 1.15). */
   readonly bondTolerance: number;
   /** Scale factor applied to covalent radius in ball-and-stick mode (default 0.45). */
   readonly atomRadiusScale: number;
@@ -49,7 +49,7 @@ export const DEFAULT_VIEWER_SETTINGS: ViewerSettings = Object.freeze({
   showUnitCell: true,
   showBoundaryAtoms: true,
   boundaryTolerance: 0.05,
-  bondTolerance: 1.12,
+  bondTolerance: 1.15,
   atomRadiusScale: 0.45,
   bondRadius: 0.14,
   customCutoffs: Object.freeze({}),
