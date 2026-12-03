@@ -1,13 +1,16 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import {
+  Camera,
   CheckSquare,
   Crosshair,
   Download,
   Filter,
   Grid3x3,
+  Loader2,
   Plus,
   Redo2,
   RotateCcw,
+  Sparkles,
   Trash2,
   Undo2,
   WrapText,
@@ -36,12 +39,15 @@ export interface EditorToolbarProps {
   readonly onOpenSupercell: () => void;
   readonly onOpenAddAtom: () => void;
   readonly onWrapCoordinates: () => void;
+  readonly onOpenSnapshot: () => void;
   readonly onOpenExport: () => void;
 }
 
 export interface ViewportEditorBarsProps extends EditorToolbarProps {
   readonly interactionMode: InteractionMode;
   readonly selectedAtomIds: ReadonlySet<string>;
+  readonly isSelectingEquivalent: boolean;
+  readonly onSelectEquivalent: () => void;
   readonly onQuickSubstitute: (element: string) => void;
   readonly onInsertMidpoint: () => void;
   readonly onDeleteSelected: () => void;
@@ -69,6 +75,7 @@ export function EditorToolbar({
   onOpenSupercell,
   onOpenAddAtom,
   onWrapCoordinates,
+  onOpenSnapshot,
   onOpenExport,
 }: EditorToolbarProps) {
   return (
@@ -183,21 +190,33 @@ export function EditorToolbar({
         </button>
       </div>
 
-      {/* Right: Export POSCAR */}
-      <button
-        type="button"
-        onClick={onOpenExport}
-        className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-emerald-600 px-2.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 whitespace-nowrap"
-      >
-        <Download className="h-3.5 w-3.5" aria-hidden="true" />
-        <span>Export POSCAR</span>
-        {isDirty && (
-          <span
-            aria-label="Unsaved modifications"
-            className="h-1.5 w-1.5 rounded-full bg-amber-300"
-          />
-        )}
-      </button>
+      {/* Right: Snapshot PNG + Export POSCAR */}
+      <div className="flex shrink-0 items-center gap-1.5">
+        <button
+          type="button"
+          onClick={onOpenSnapshot}
+          title="Export high-resolution PNG snapshot"
+          className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 whitespace-nowrap"
+        >
+          <Camera className="h-3.5 w-3.5 text-sky-500" aria-hidden="true" />
+          <span>Snapshot</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenExport}
+          className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-emerald-600 px-2.5 text-xs font-semibold text-white transition-colors hover:bg-emerald-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 whitespace-nowrap"
+        >
+          <Download className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Export POSCAR</span>
+          {isDirty && (
+            <span
+              aria-label="Unsaved modifications"
+              className="h-1.5 w-1.5 rounded-full bg-amber-300"
+            />
+          )}
+        </button>
+      </div>
     </div>
   );
 }
@@ -225,7 +244,10 @@ export function ViewportEditorBars({
   onOpenSupercell,
   onOpenAddAtom,
   onWrapCoordinates,
+  onOpenSnapshot,
   onOpenExport,
+  isSelectingEquivalent,
+  onSelectEquivalent,
   onQuickSubstitute,
   onInsertMidpoint,
   onDeleteSelected,
@@ -315,6 +337,22 @@ export function ViewportEditorBars({
       </form>
 
       <span aria-hidden="true" className="h-4 w-px shrink-0 bg-slate-300 dark:bg-slate-700" />
+
+      {/* Select Symmetry-Equivalent Sites */}
+      <button
+        type="button"
+        disabled={isSelectingEquivalent}
+        onClick={onSelectEquivalent}
+        title="Expand selection to all symmetry-equivalent Wyckoff sites"
+        className="inline-flex h-7 shrink-0 items-center gap-1 rounded border border-slate-200 bg-white px-2 text-xs font-medium text-slate-800 hover:bg-slate-100 disabled:cursor-wait disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 whitespace-nowrap"
+      >
+        {isSelectingEquivalent ? (
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-500" aria-hidden="true" />
+        ) : (
+          <Sparkles className="h-3.5 w-3.5 text-sky-500" aria-hidden="true" />
+        )}
+        <span>{isSelectingEquivalent ? 'Analyzing...' : 'Select Equivalent'}</span>
+      </button>
 
       {/* Insert Midpoint (>= 2 selected) */}
       <button
@@ -444,6 +482,14 @@ export function ViewportEditorBars({
             >
               <WrapText className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Wrap</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenSnapshot}
+              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 whitespace-nowrap"
+            >
+              <Camera className="h-3.5 w-3.5 text-sky-500" aria-hidden="true" />
+              <span>Snapshot</span>
             </button>
             <button
               type="button"

@@ -8,6 +8,7 @@ import {
   type ThemeMode,
   type ViewerSettings,
 } from '../viewer';
+import { PolyhedraSection } from './PolyhedraSection';
 
 export interface ControlPanelProps {
   readonly structure: StructureState;
@@ -133,6 +134,13 @@ export function ControlPanel({
           />
         </label>
       </section>
+
+      {/* Coordination Polyhedra */}
+      <PolyhedraSection
+        structure={structure}
+        settings={settings}
+        onUpdateSettings={onUpdateSettings}
+      />
 
       {/* Sliders */}
       <section className="space-y-3.5 border-t border-slate-200 pt-4 dark:border-slate-800">

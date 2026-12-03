@@ -21,11 +21,15 @@ import {
   CrystalViewport,
   type MeasurementOverlayItem,
   type PickScreenPoint,
+  type SnapshotOptions,
 } from '../renderer';
 
 export interface ViewportCanvasHandle {
   alignToAxis: (preset: AxisPreset) => void;
   resetView: () => void;
+  captureSnapshot: (options: SnapshotOptions) => Promise<Blob>;
+  getViewportSize: () => { readonly width: number; readonly height: number };
+  getMaxSnapshotSize: () => number;
 }
 
 export interface ViewportCanvasProps {
@@ -37,6 +41,9 @@ export interface ViewportCanvasProps {
   readonly projection: ProjectionMode;
   readonly showUnitCell: boolean;
   readonly showSelectiveDynamics: boolean;
+  readonly showPolyhedra: boolean;
+  readonly polyhedronOpacity: number;
+  readonly showPolyhedronEdges: boolean;
   readonly measurementAtoms: readonly RenderAtomInstance[];
   readonly interactionMode: InteractionMode;
   readonly onPick: (candidates: readonly HitCandidate[], point: PickScreenPoint) => void;
@@ -53,6 +60,9 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
       projection,
       showUnitCell,
       showSelectiveDynamics,
+      showPolyhedra,
+      polyhedronOpacity,
+      showPolyhedronEdges,
       measurementAtoms,
       interactionMode,
       onPick,
@@ -81,6 +91,19 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
         },
         resetView() {
           viewportRef.current?.resetView();
+        },
+        captureSnapshot(options: SnapshotOptions) {
+          const vp = viewportRef.current;
+          if (!vp) {
+            return Promise.reject(new Error('3D viewport is not initialized yet.'));
+          }
+          return vp.captureSnapshot(options, gizmoRef.current);
+        },
+        getViewportSize() {
+          return viewportRef.current?.getViewportSize() ?? { width: 1280, height: 720 };
+        },
+        getMaxSnapshotSize() {
+          return viewportRef.current?.getMaxRenderSize() ?? 4096;
         },
       }),
       [],
@@ -152,6 +175,15 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
       viewportRef.current?.setShowSelectiveDynamics(showSelectiveDynamics);
     }, [showSelectiveDynamics]);
 
+    // Sync polyhedra visual style (visibility, opacity, edges) without rebuilding geometry
+    useEffect(() => {
+      viewportRef.current?.setPolyhedraStyle({
+        visible: showPolyhedra,
+        opacity: polyhedronOpacity,
+        showEdges: showPolyhedronEdges,
+      });
+    }, [showPolyhedra, polyhedronOpacity, showPolyhedronEdges]);
+
     // Sync measurement highlights & dashed lines (selection highlights are driven by sceneData)
     useEffect(() => {
       viewportRef.current?.setMeasurementAtoms(measurementAtoms);
@@ -162,6 +194,7 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
         data-testid="crystal-viewport"
         data-atoms-count={sceneData.atoms.length}
         data-bonds-count={sceneData.bondHalves.length}
+        data-polyhedra-count={sceneData.polyhedra.polyhedra.length}
         data-mode={interactionMode}
         className={`relative h-full w-full overflow-hidden touch-none select-none overscroll-none ${
           interactionMode === 'measure' ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'
