@@ -6,6 +6,7 @@ import {
   Download,
   Filter,
   Grid3x3,
+  Layers,
   Loader2,
   Plus,
   Redo2,
@@ -37,6 +38,7 @@ export interface EditorToolbarProps {
   readonly onToggleMultiSelect: () => void;
   readonly onOpenBatchSelect: () => void;
   readonly onOpenSupercell: () => void;
+  readonly onOpenSlab: () => void;
   readonly onOpenAddAtom: () => void;
   readonly onWrapCoordinates: () => void;
   readonly onOpenSnapshot: () => void;
@@ -73,6 +75,7 @@ export function EditorToolbar({
   onToggleMultiSelect,
   onOpenBatchSelect,
   onOpenSupercell,
+  onOpenSlab,
   onOpenAddAtom,
   onWrapCoordinates,
   onOpenSnapshot,
@@ -172,6 +175,15 @@ export function EditorToolbar({
 
         <button
           type="button"
+          onClick={onOpenSlab}
+          className="inline-flex h-7 items-center gap-1.5 rounded px-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-200/80 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
+        >
+          <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Slab</span>
+        </button>
+
+        <button
+          type="button"
           onClick={onOpenAddAtom}
           className="inline-flex h-7 items-center gap-1.5 rounded px-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-200/80 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
         >
@@ -242,6 +254,7 @@ export function ViewportEditorBars({
   onToggleMultiSelect,
   onOpenBatchSelect,
   onOpenSupercell,
+  onOpenSlab,
   onOpenAddAtom,
   onWrapCoordinates,
   onOpenSnapshot,
@@ -466,6 +479,14 @@ export function ViewportEditorBars({
             >
               <Grid3x3 className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Supercell</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenSlab}
+              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 whitespace-nowrap"
+            >
+              <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Slab</span>
             </button>
             <button
               type="button"
