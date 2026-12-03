@@ -6,14 +6,23 @@ import {
   listElementPairs,
   type DisplayStyle,
   type ThemeMode,
+  type VectorFieldData,
   type ViewerSettings,
 } from '../viewer';
+import { LatticePlaneSection } from './LatticePlaneSection';
 import { PolyhedraSection } from './PolyhedraSection';
+import { VectorOverlaySection } from './VectorOverlaySection';
 
 export interface ControlPanelProps {
   readonly structure: StructureState;
   readonly settings: ViewerSettings;
+  readonly selectedAtomIds: ReadonlySet<string>;
+  readonly vectorField: VectorFieldData | null;
+  readonly renderedVectorCount: number;
+  readonly maxVectorMagnitude: number;
+  readonly xyzVacuumPadding: number;
   readonly onUpdateSettings: (patch: Partial<ViewerSettings>) => void;
+  readonly onChangeVectorField: (next: VectorFieldData | null) => void;
   readonly onSetCustomCutoff: (pairKey: string, value: number | undefined) => void;
   readonly onClearCustomCutoffs: () => void;
 }
@@ -27,7 +36,13 @@ const STYLE_OPTIONS: readonly { readonly value: DisplayStyle; readonly label: st
 export function ControlPanel({
   structure,
   settings,
+  selectedAtomIds,
+  vectorField,
+  renderedVectorCount,
+  maxVectorMagnitude,
+  xyzVacuumPadding,
   onUpdateSettings,
+  onChangeVectorField,
   onSetCustomCutoff,
   onClearCustomCutoffs,
 }: ControlPanelProps) {
@@ -140,6 +155,26 @@ export function ControlPanel({
         structure={structure}
         settings={settings}
         onUpdateSettings={onUpdateSettings}
+      />
+
+      {/* Miller-Index Lattice Planes */}
+      <LatticePlaneSection
+        structure={structure}
+        settings={settings}
+        onUpdateSettings={onUpdateSettings}
+      />
+
+      {/* 3D Atomic Vector Overlay */}
+      <VectorOverlaySection
+        structure={structure}
+        settings={settings}
+        selectedAtomIds={selectedAtomIds}
+        vectorField={vectorField}
+        renderedVectorCount={renderedVectorCount}
+        maxMagnitude={maxVectorMagnitude}
+        xyzVacuumPadding={xyzVacuumPadding}
+        onUpdateSettings={onUpdateSettings}
+        onChangeVectorField={onChangeVectorField}
       />
 
       {/* Sliders */}
