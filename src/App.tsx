@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Box,
   FolderOpen,
   Moon,
@@ -11,7 +12,39 @@ import {
   Sun,
   Upload,
 } from 'lucide-react';
-import { PoscarParseError, parsePoscar, type StructureState } from './core';
+import {
+  PoscarParseError,
+  StructureOperationError,
+  addAtom,
+  deleteAtoms,
+  makeSupercell,
+  parsePoscar,
+  setAtomPosition,
+  setSelectiveDynamics,
+  substituteAtoms,
+  wrapCoordinates,
+  type Mat3,
+  type SelectiveDynamicsFlags,
+  type StructureState,
+  type Vec3,
+} from './core';
+import {
+  applyEdit,
+  batchShiftAtoms,
+  clearSelection,
+  computeSelectionCentroid,
+  createEditorState,
+  idsToIndices,
+  markClean,
+  redo,
+  resetToBase,
+  setMultiSelectMode,
+  setSelectedAtomIds,
+  toggleAtomSelection,
+  undo,
+  type EditorState,
+  type InteractionMode,
+} from './editor';
 import {
   DEFAULT_SAMPLE_ID,
   DEFAULT_VIEWER_SETTINGS,
@@ -25,20 +58,29 @@ import {
 } from './viewer';
 import type { PickScreenPoint } from './renderer';
 import {
+  AddAtomModal,
+  BatchSelectModal,
+  EditorToolbar,
+  ExportModal,
   HitDisambiguationMenu,
   ImportModal,
   InspectorPanel,
-  ViewportCanvas,
+  SupercellModal,
+  ViewportEditorBars,
   WarningBanner,
   type ParseErrorState,
   type ViewportCanvasHandle,
 } from './components';
 
-type InteractionMode = 'view' | 'measure';
+const ViewportCanvas = lazy(() =>
+  import('./components/ViewportCanvas').then((m) => ({ default: m.ViewportCanvas })),
+);
+
 type BaseAxis = 'a' | 'b' | 'c' | 'a*' | 'b*' | 'c*';
 
 const AXIS_BUTTONS: readonly BaseAxis[] = ['a', 'b', 'c', 'a*', 'b*', 'c*'];
 const SUBSCRIPT_DIGITS = ['₀', '₁', '₂', '₃', '₄', '₅', '₆', '₇', '₈', '₉'] as const;
+const LARGE_STRUCTURE_ATOM_THRESHOLD = 2000;
 
 function toSubscript(n: number): string {
   return String(n)
@@ -58,36 +100,76 @@ function formatChemicalFormula(state: StructureState): string {
     .join('');
 }
 
+function isEditableElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return (
+    tag === 'INPUT' ||
+    tag === 'TEXTAREA' ||
+    tag === 'SELECT' ||
+    target.isContentEditable
+  );
+}
+
 interface DisambiguationState {
   readonly candidates: readonly HitCandidate[];
   readonly x: number;
   readonly y: number;
+  readonly isToggleMode: boolean;
+}
+
+interface PendingStructureLoad {
+  readonly structure: StructureState;
+  readonly label: string;
+  readonly sampleId: string | null;
 }
 
 export function App() {
-  const [structure, setStructure] = useState<StructureState>(() =>
-    loadSampleStructure(DEFAULT_SAMPLE_ID),
+  const [editor, setEditor] = useState<EditorState>(() =>
+    createEditorState(loadSampleStructure(DEFAULT_SAMPLE_ID)),
   );
   const [structureKey, setStructureKey] = useState<number>(1);
+  const [cameraResetKey, setCameraResetKey] = useState<number>(1);
   const [activeSampleId, setActiveSampleId] = useState<string | null>(DEFAULT_SAMPLE_ID);
   const [sourceLabel, setSourceLabel] = useState<string>(
     () => getSampleById(DEFAULT_SAMPLE_ID).name,
   );
   const [settings, setSettings] = useState<ViewerSettings>(DEFAULT_VIEWER_SETTINGS);
 
-  const [interactionMode, setInteractionMode] = useState<InteractionMode>('view');
-  const [selectedInstanceKey, setSelectedInstanceKey] = useState<string | null>(null);
+  const [interactionMode, setInteractionMode] = useState<InteractionMode>('inspect');
+  const [lastPickedAtom, setLastPickedAtom] = useState<RenderAtomInstance | null>(null);
   const [measurementKeys, setMeasurementKeys] = useState<readonly string[]>([]);
   const [disambiguation, setDisambiguation] = useState<DisambiguationState | null>(null);
 
   const [activeAxisPreset, setActiveAxisPreset] = useState<AxisPreset | null>(null);
-  const [importOpen, setImportOpen] = useState<boolean>(false);
   const [desktopInspectorOpen, setDesktopInspectorOpen] = useState<boolean>(true);
   const [parseError, setParseError] = useState<ParseErrorState | null>(null);
+  const [operationError, setOperationError] = useState<string | null>(null);
+  const [infoNotice, setInfoNotice] = useState<string | null>(null);
   const [windowDragActive, setWindowDragActive] = useState<boolean>(false);
+
+  // Modals
+  const [importOpen, setImportOpen] = useState<boolean>(false);
+  const [batchSelectOpen, setBatchSelectOpen] = useState<boolean>(false);
+  const [addAtomOpen, setAddAtomOpen] = useState<boolean>(false);
+  const [addAtomInitialFrac, setAddAtomInitialFrac] = useState<Vec3 | null>(null);
+  const [supercellOpen, setSupercellOpen] = useState<boolean>(false);
+  const [exportOpen, setExportOpen] = useState<boolean>(false);
+  const [pendingLoad, setPendingLoad] = useState<PendingStructureLoad | null>(null);
 
   const viewportRef = useRef<ViewportCanvasHandle | null>(null);
   const dragCounterRef = useRef<number>(0);
+  const editorRef = useRef<EditorState>(editor);
+  editorRef.current = editor;
+
+  const structure = editor.current;
+  const anyModalOpen =
+    importOpen ||
+    batchSelectOpen ||
+    addAtomOpen ||
+    supercellOpen ||
+    exportOpen ||
+    pendingLoad !== null;
 
   // Sync Tailwind v4 `.dark` class and PWA theme-color meta tag with ViewerSettings.theme
   useEffect(() => {
@@ -99,10 +181,50 @@ export function App() {
     }
   }, [settings.theme]);
 
-  // Pure deterministic visual projection
+  // Warn before leaving page ONLY when editor.isDirty === true
+  useEffect(() => {
+    if (!editor.isDirty) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [editor.isDirty]);
+
+  // Isolate geometry-affecting settings so toggling showSelectiveDynamics / showUnitCell / theme / projection
+  // never reruns buildRenderScene or rebuilds Three.js meshes.
+  const sceneSettings = useMemo<ViewerSettings>(
+    () => ({
+      style: settings.style,
+      showUnitCell: true,
+      showBoundaryAtoms: settings.showBoundaryAtoms,
+      showBonds: settings.showBonds,
+      showSelectiveDynamics: true,
+      boundaryTolerance: settings.boundaryTolerance,
+      bondTolerance: settings.bondTolerance,
+      atomRadiusScale: settings.atomRadiusScale,
+      bondRadius: settings.bondRadius,
+      customCutoffs: settings.customCutoffs,
+      projection: 'orthographic',
+      theme: 'dark',
+    }),
+    [
+      settings.style,
+      settings.showBoundaryAtoms,
+      settings.showBonds,
+      settings.boundaryTolerance,
+      settings.bondTolerance,
+      settings.atomRadiusScale,
+      settings.bondRadius,
+      settings.customCutoffs,
+    ],
+  );
+
+  // Pure deterministic visual projection (includes selectedAtomIds -> isSelected on all PBC images)
   const sceneData = useMemo(
-    () => buildRenderScene(structure, settings),
-    [structure, settings],
+    () => buildRenderScene(structure, sceneSettings, editor.selectedAtomIds),
+    [structure, sceneSettings, editor.selectedAtomIds],
   );
 
   const formula = useMemo(() => formatChemicalFormula(structure), [structure]);
@@ -110,11 +232,6 @@ export function App() {
   const atomByKey = useMemo(
     () => new Map(sceneData.atoms.map((a) => [a.instanceKey, a])),
     [sceneData.atoms],
-  );
-
-  const selectedAtom: RenderAtomInstance | null = useMemo(
-    () => (selectedInstanceKey ? atomByKey.get(selectedInstanceKey) ?? null : null),
-    [selectedInstanceKey, atomByKey],
   );
 
   const measurementAtoms: readonly RenderAtomInstance[] = useMemo(() => {
@@ -126,35 +243,51 @@ export function App() {
     return resolved;
   }, [measurementKeys, atomByKey]);
 
-  const selectedKeys = useMemo(
-    () => (selectedAtom ? [selectedAtom.instanceKey] : []),
-    [selectedAtom],
-  );
-
-  const applyNewStructure = useCallback(
+  const commitNewStructure = useCallback(
     (next: StructureState, label: string, sampleId: string | null) => {
-      setStructure(next);
+      setEditor(createEditorState(next));
       setStructureKey((k) => k + 1);
       setSourceLabel(label);
       setActiveSampleId(sampleId);
-      setSelectedInstanceKey(null);
+      setLastPickedAtom(null);
       setMeasurementKeys([]);
       setDisambiguation(null);
       setActiveAxisPreset(null);
       setParseError(null);
-      // Clear structure-specific custom cutoffs when loading a new structure
-      setSettings((prev) =>
-        Object.keys(prev.customCutoffs).length > 0 ? { ...prev, customCutoffs: {} } : prev,
+      setOperationError(null);
+
+      const isLarge = next.atoms.length > LARGE_STRUCTURE_ATOM_THRESHOLD;
+      setSettings((prev) => ({
+        ...prev,
+        showBonds: !isLarge,
+        customCutoffs: {},
+      }));
+      setInfoNotice(
+        isLarge
+          ? `Large structure (${next.atoms.length} atoms): bonds disabled automatically for smooth rendering. You can re-enable Show Bonds in the Display tab.`
+          : null,
       );
     },
     [],
+  );
+
+  const requestLoadStructure = useCallback(
+    (next: StructureState, label: string, sampleId: string | null) => {
+      if (editor.isDirty) {
+        setPendingLoad({ structure: next, label, sampleId });
+        return;
+      }
+      commitNewStructure(next, label, sampleId);
+    },
+    [editor.isDirty, commitNewStructure],
   );
 
   const handleLoadText = useCallback(
     (content: string, label: string): boolean => {
       try {
         const parsed = parsePoscar(content);
-        applyNewStructure(parsed, label, null);
+        setParseError(null);
+        requestLoadStructure(parsed, label, null);
         return true;
       } catch (err) {
         if (err instanceof PoscarParseError) {
@@ -167,17 +300,247 @@ export function App() {
         return false;
       }
     },
-    [applyNewStructure],
+    [requestLoadStructure],
   );
 
   const handleSelectSample = useCallback(
     (sampleId: string) => {
       const sample = getSampleById(sampleId);
       const parsed = loadSampleStructure(sample.id);
-      applyNewStructure(parsed, sample.name, sample.id);
+      requestLoadStructure(parsed, sample.name, sample.id);
     },
-    [applyNewStructure],
+    [requestLoadStructure],
   );
+
+  // Unified guarded edit executor: catches StructureOperationError synchronously and clears measurementKeys on structure change
+  const runEdit = useCallback(
+    (actionLabel: string, transform: (s: StructureState) => StructureState): boolean => {
+      try {
+        const prev = editorRef.current;
+        const next = applyEdit(prev, actionLabel, transform);
+        setOperationError(null);
+        if (next !== prev) {
+          editorRef.current = next;
+          setEditor(next);
+          setMeasurementKeys([]);
+          setDisambiguation(null);
+          return true;
+        }
+        return false;
+      } catch (err) {
+        const message =
+          err instanceof StructureOperationError || err instanceof Error
+            ? err.message
+            : 'Structure edit operation failed.';
+        setOperationError(message);
+        return false;
+      }
+    },
+    [],
+  );
+
+  const handleUndo = useCallback(() => {
+    const prev = editorRef.current;
+    const next = undo(prev);
+    if (next !== prev) {
+      editorRef.current = next;
+      setEditor(next);
+      setMeasurementKeys([]);
+      setLastPickedAtom(null);
+      setDisambiguation(null);
+      setOperationError(null);
+    }
+  }, []);
+
+  const handleRedo = useCallback(() => {
+    const prev = editorRef.current;
+    const next = redo(prev);
+    if (next !== prev) {
+      editorRef.current = next;
+      setEditor(next);
+      setMeasurementKeys([]);
+      setLastPickedAtom(null);
+      setDisambiguation(null);
+      setOperationError(null);
+    }
+  }, []);
+
+  const handleResetToBase = useCallback(() => {
+    const prev = editorRef.current;
+    const next = resetToBase(prev);
+    if (next !== prev) {
+      editorRef.current = next;
+      setEditor(next);
+      setMeasurementKeys([]);
+      setLastPickedAtom(null);
+      setDisambiguation(null);
+      setOperationError(null);
+    }
+  }, []);
+
+  const handleSubstitute = useCallback(
+    (indices: readonly number[], newElement: string) => {
+      if (indices.length === 0) return;
+      const label =
+        indices.length === 1
+          ? `Substitute #${indices[0]! + 1} → ${newElement}`
+          : `Substitute ${indices.length} atoms → ${newElement}`;
+      runEdit(label, (s) => substituteAtoms(s, indices, newElement));
+    },
+    [runEdit],
+  );
+
+  const handleQuickSubstitute = useCallback(
+    (newElement: string) => {
+      const indices = idsToIndices(editor.current, editor.selectedAtomIds);
+      handleSubstitute(indices, newElement);
+    },
+    [editor.current, editor.selectedAtomIds, handleSubstitute],
+  );
+
+  const handleSetPosition = useCallback(
+    (index: number, coord: Vec3, mode: 'Direct' | 'Cartesian') => {
+      runEdit(`Move atom #${index + 1}`, (s) => setAtomPosition(s, index, coord, mode));
+    },
+    [runEdit],
+  );
+
+  const handleBatchShift = useCallback(
+    (indices: readonly number[], delta: Vec3, mode: 'Direct' | 'Cartesian') => {
+      if (indices.length === 0) return;
+      runEdit(`Shift ${indices.length} atoms`, (s) => batchShiftAtoms(s, indices, delta, mode));
+    },
+    [runEdit],
+  );
+
+  const handleSetSelectiveDynamics = useCallback(
+    (indices: readonly number[], flags: SelectiveDynamicsFlags) => {
+      if (indices.length === 0) return;
+      const code = `${flags.x ? 'T' : 'F'}${flags.y ? 'T' : 'F'}${flags.z ? 'T' : 'F'}`;
+      runEdit(`Set SD [${code}] (${indices.length})`, (s) =>
+        setSelectiveDynamics(s, indices, flags),
+      );
+    },
+    [runEdit],
+  );
+
+  const handleDeleteSelected = useCallback(() => {
+    const indices = idsToIndices(editor.current, editor.selectedAtomIds);
+    if (indices.length === 0) return;
+    if (indices.length >= editor.current.atoms.length) {
+      setOperationError('Cannot delete all atoms: a VASP POSCAR requires at least 1 atom.');
+      return;
+    }
+    const label =
+      indices.length === 1
+        ? `Delete atom #${indices[0]! + 1}`
+        : `Delete ${indices.length} atoms`;
+    const ok = runEdit(label, (s) => deleteAtoms(s, indices));
+    if (ok) {
+      setLastPickedAtom(null);
+    }
+  }, [editor.current, editor.selectedAtomIds, runEdit]);
+
+  const handleWrapCoordinates = useCallback(() => {
+    runEdit('Wrap coordinates [0, 1)', (s) => wrapCoordinates(s));
+  }, [runEdit]);
+
+  const handleOpenAddAtom = useCallback(() => {
+    setAddAtomInitialFrac(null);
+    setAddAtomOpen(true);
+  }, []);
+
+  const handleInsertMidpoint = useCallback(() => {
+    const indices = idsToIndices(editor.current, editor.selectedAtomIds);
+    const centroid = computeSelectionCentroid(editor.current, indices);
+    setAddAtomInitialFrac(centroid ? centroid.frac : null);
+    setAddAtomOpen(true);
+  }, [editor.current, editor.selectedAtomIds]);
+
+  const handleAddAtomConfirm = useCallback(
+    (params: {
+      readonly element: string;
+      readonly frac: Vec3;
+      readonly selectiveDynamics?: SelectiveDynamicsFlags;
+    }) => {
+      runEdit(`Add ${params.element} atom`, (s) => addAtom(s, params));
+    },
+    [runEdit],
+  );
+
+  const handleSupercellConfirm = useCallback(
+    (matrix: Mat3, disableBonds: boolean) => {
+      const ok = runEdit('Generate supercell', (s) => makeSupercell(s, matrix));
+      if (ok) {
+        setLastPickedAtom(null);
+        setActiveAxisPreset(null);
+        setCameraResetKey((k) => k + 1);
+        if (disableBonds) {
+          setSettings((prev) => ({ ...prev, showBonds: false }));
+          setInfoNotice(
+            'Bonds disabled for large supercell. You can re-enable Show Bonds anytime in the Display tab.',
+          );
+        }
+      }
+    },
+    [runEdit],
+  );
+
+  const handleExportSuccess = useCallback(() => {
+    setEditor((prev) => markClean(prev));
+  }, []);
+
+  // Keyboard shortcuts (ignored when typing in inputs or when modal dialogs are open)
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (anyModalOpen || isEditableElement(event.target)) return;
+
+      const mod = event.ctrlKey || event.metaKey;
+      const key = event.key.toLowerCase();
+
+      if (mod && key === 'z' && !event.shiftKey) {
+        event.preventDefault();
+        handleUndo();
+        return;
+      }
+
+      if (mod && (key === 'y' || (key === 'z' && event.shiftKey))) {
+        event.preventDefault();
+        handleRedo();
+        return;
+      }
+
+      if (
+        (event.key === 'Delete' || event.key === 'Backspace') &&
+        interactionMode === 'inspect' &&
+        editor.selectedAtomIds.size > 0
+      ) {
+        event.preventDefault();
+        handleDeleteSelected();
+        return;
+      }
+
+      if (event.key === 'Escape') {
+        if (disambiguation) {
+          setDisambiguation(null);
+        } else if (editor.selectedAtomIds.size > 0) {
+          setEditor((prev) => clearSelection(prev));
+          setLastPickedAtom(null);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    anyModalOpen,
+    interactionMode,
+    editor.selectedAtomIds.size,
+    disambiguation,
+    handleUndo,
+    handleRedo,
+    handleDeleteSelected,
+  ]);
 
   // Full-window Drag & Drop for instant POSCAR / CONTCAR loading
   useEffect(() => {
@@ -226,10 +589,26 @@ export function App() {
     };
   }, [handleLoadText]);
 
+  const resolveCandidateAtomId = useCallback(
+    (candidate: HitCandidate): string | null => {
+      if (candidate.atomId) return candidate.atomId;
+      const inst = atomByKey.get(candidate.instanceKey);
+      if (inst) return inst.atomId;
+      return editor.current.atoms[candidate.atomIndex]?.id ?? null;
+    },
+    [atomByKey, editor.current.atoms],
+  );
+
   const commitAtomPick = useCallback(
-    (candidate: HitCandidate) => {
-      if (interactionMode === 'view') {
-        setSelectedInstanceKey(candidate.instanceKey);
+    (candidate: HitCandidate, isToggleMode: boolean) => {
+      if (interactionMode === 'inspect') {
+        const atomId = resolveCandidateAtomId(candidate);
+        if (!atomId) return;
+        const pickedInst = atomByKey.get(candidate.instanceKey) ?? null;
+        setLastPickedAtom(pickedInst);
+        setEditor((prev) =>
+          isToggleMode ? toggleAtomSelection(prev, atomId) : setSelectedAtomIds(prev, [atomId]),
+        );
       } else {
         // Measure mode: 4th atom automatically resets and starts a new measurement at point 1
         setMeasurementKeys((prev) =>
@@ -237,47 +616,50 @@ export function App() {
         );
       }
     },
-    [interactionMode],
+    [interactionMode, resolveCandidateAtomId, atomByKey],
   );
 
   const handleViewportPick = useCallback(
     (candidates: readonly HitCandidate[], point: PickScreenPoint) => {
+      const isToggleMode =
+        editor.multiSelectMode || point.shiftKey || point.ctrlKey || point.metaKey;
+
       if (candidates.length === 0) {
         setDisambiguation(null);
-        // Empty click clears selection in view mode; preserves measurement points in measure mode
-        if (interactionMode === 'view') {
-          setSelectedInstanceKey(null);
+        // Empty click clears selection in inspect mode (unless in multi-select toggle);
+        // preserves measurement points in measure mode.
+        if (interactionMode === 'inspect' && !isToggleMode) {
+          setEditor((prev) => clearSelection(prev));
+          setLastPickedAtom(null);
         }
         return;
       }
 
       if (candidates.length === 1) {
         setDisambiguation(null);
-        commitAtomPick(candidates[0]!);
+        commitAtomPick(candidates[0]!, isToggleMode);
         return;
       }
 
-      // Multiple overlapping hits along ray:
-      // In view mode select the nearest immediately and show menu to switch;
-      // in measure mode open menu first so user chooses the exact atom without double-adding.
-      if (interactionMode === 'view') {
-        setSelectedInstanceKey(candidates[0]!.instanceKey);
-      }
+      // Multiple overlapping hits along ray: do NOT pre-mutate selection.
+      // Store isToggleMode captured at click time so releasing Shift before menu click keeps intent.
       setDisambiguation({
         candidates,
         x: point.clientX,
         y: point.clientY,
+        isToggleMode,
       });
     },
-    [interactionMode, commitAtomPick],
+    [editor.multiSelectMode, interactionMode, commitAtomPick],
   );
 
   const handleDisambiguationSelect = useCallback(
     (candidate: HitCandidate) => {
-      commitAtomPick(candidate);
+      const isToggleMode = disambiguation?.isToggleMode ?? false;
+      commitAtomPick(candidate, isToggleMode);
       setDisambiguation(null);
     },
-    [commitAtomPick],
+    [disambiguation, commitAtomPick],
   );
 
   const handleUpdateSettings = useCallback((patch: Partial<ViewerSettings>) => {
@@ -321,12 +703,40 @@ export function App() {
     setDisambiguation(null);
   }, []);
 
+  const lastUndoLabel =
+    editor.past.length > 0 ? editor.past[editor.past.length - 1]!.actionLabel : null;
+  const lastRedoLabel =
+    editor.future.length > 0 ? editor.future[editor.future.length - 1]!.actionLabel : null;
+
+  const toolbarSharedProps = {
+    structure,
+    canUndo: editor.past.length > 0,
+    canRedo: editor.future.length > 0,
+    canResetToBase: editor.current !== editor.baseState,
+    pastCount: editor.past.length,
+    futureCount: editor.future.length,
+    lastUndoLabel,
+    lastRedoLabel,
+    isDirty: editor.isDirty,
+    multiSelectMode: editor.multiSelectMode,
+    onUndo: handleUndo,
+    onRedo: handleRedo,
+    onResetToBase: handleResetToBase,
+    onToggleMultiSelect: () =>
+      setEditor((prev) => setMultiSelectMode(prev, !prev.multiSelectMode)),
+    onOpenBatchSelect: () => setBatchSelectOpen(true),
+    onOpenSupercell: () => setSupercellOpen(true),
+    onOpenAddAtom: handleOpenAddAtom,
+    onWrapCoordinates: handleWrapCoordinates,
+    onOpenExport: () => setExportOpen(true),
+  };
+
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-slate-50 text-slate-900 dark:bg-[#0f172a] dark:text-slate-100">
       {/* Top Toolbar */}
       <header className="z-20 flex h-12 shrink-0 items-center justify-between gap-1.5 border-b border-slate-200 bg-white px-2 sm:gap-3 sm:px-3 dark:border-slate-800 dark:bg-slate-900">
-        {/* Brand + Active Structure */}
-        <div className="flex min-w-0 items-center gap-2 sm:gap-3 shrink-0">
+        {/* Brand + Active Structure + sourceLabel (diff_m2.md) + Modified badge */}
+        <div className="flex min-w-0 items-center gap-2 sm:gap-2.5 shrink-0">
           <span className="text-sm font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
             CellStudio
           </span>
@@ -345,9 +755,17 @@ export function App() {
           >
             {sourceLabel}
           </span>
+          {editor.isDirty && (
+            <span
+              data-testid="modified-badge"
+              className="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-950 dark:text-amber-300 whitespace-nowrap"
+            >
+              Modified
+            </span>
+          )}
         </div>
 
-        {/* Center/Right Compact Controls (horizontally scrollable on very narrow screens) */}
+        {/* Center/Right Compact Controls */}
         <div className="flex items-center gap-1 overflow-x-auto py-1 sm:gap-1.5">
           {/* Import Structure */}
           <button
@@ -359,7 +777,7 @@ export function App() {
             <span>Import</span>
           </button>
 
-          {/* Interaction Mode: View / Measure */}
+          {/* Interaction Mode: Inspect / Measure */}
           <div
             role="group"
             aria-label="Interaction mode"
@@ -367,16 +785,16 @@ export function App() {
           >
             <button
               type="button"
-              aria-pressed={interactionMode === 'view'}
-              onClick={() => handleToggleMode('view')}
+              aria-pressed={interactionMode === 'inspect'}
+              onClick={() => handleToggleMode('inspect')}
               className={`inline-flex h-7 items-center gap-1 rounded px-1.5 text-xs font-medium transition-colors sm:px-2 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
-                interactionMode === 'view'
+                interactionMode === 'inspect'
                   ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-slate-100'
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
               }`}
             >
               <MousePointerClick className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">View</span>
+              <span className="hidden sm:inline">Inspect</span>
             </button>
             <button
               type="button"
@@ -487,23 +905,29 @@ export function App() {
         </div>
       </header>
 
+      {/* Desktop Second-Row Editor Toolbar */}
+      <EditorToolbar {...toolbarSharedProps} />
+
       {/* Main Split Workspace */}
       <main className="relative flex min-h-0 flex-1 overflow-hidden">
         {/* 3D Viewport Stage */}
         <div className="relative min-w-0 flex-1">
-          <ViewportCanvas
-            ref={viewportRef}
-            sceneData={sceneData}
-            lattice={structure.lattice}
-            structureKey={structureKey}
-            theme={settings.theme}
-            projection={settings.projection}
-            showUnitCell={settings.showUnitCell}
-            selectedKeys={selectedKeys}
-            measurementAtoms={measurementAtoms}
-            interactionMode={interactionMode}
-            onPick={handleViewportPick}
-          />
+          <Suspense fallback={<div className="h-full w-full" />}>
+            <ViewportCanvas
+              ref={viewportRef}
+              sceneData={sceneData}
+              lattice={structure.lattice}
+              structureKey={structureKey}
+              cameraResetKey={cameraResetKey}
+              theme={settings.theme}
+              projection={settings.projection}
+              showUnitCell={settings.showUnitCell}
+              showSelectiveDynamics={settings.showSelectiveDynamics}
+              measurementAtoms={measurementAtoms}
+              interactionMode={interactionMode}
+              onPick={handleViewportPick}
+            />
+          </Suspense>
 
           {/* Compact Axis Preset Strip for tablet/mobile screens (< lg) */}
           <div
@@ -533,16 +957,34 @@ export function App() {
             })}
           </div>
 
-          {/* Parser Warnings & Error Overlay */}
+          {/* Parser Warnings, Operation Errors & Info Notices Overlay */}
           <div className="pointer-events-none absolute inset-x-0 top-0 z-10 max-w-xl lg:top-0">
             <div className="mt-11 lg:mt-0">
               <WarningBanner
                 warnings={structure.warnings}
                 parseError={parseError}
                 onDismissError={() => setParseError(null)}
+                operationError={operationError}
+                onDismissOperationError={() => setOperationError(null)}
+                infoNotice={infoNotice}
+                onDismissInfoNotice={() => setInfoNotice(null)}
               />
             </div>
           </div>
+
+          {/* Desktop Floating Selection Bar + Mobile Context-Switched Bottom Editor Bar */}
+          <ViewportEditorBars
+            {...toolbarSharedProps}
+            interactionMode={interactionMode}
+            selectedAtomIds={editor.selectedAtomIds}
+            onQuickSubstitute={handleQuickSubstitute}
+            onInsertMidpoint={handleInsertMidpoint}
+            onDeleteSelected={handleDeleteSelected}
+            onClearSelection={() => {
+              setEditor((prev) => clearSelection(prev));
+              setLastPickedAtom(null);
+            }}
+          />
         </div>
 
         {/* Responsive Inspector & Display Panel */}
@@ -553,13 +995,22 @@ export function App() {
           sceneData={sceneData}
           settings={settings}
           interactionMode={interactionMode}
-          selectedAtom={selectedAtom}
+          selectedAtomIds={editor.selectedAtomIds}
+          lastPickedAtom={lastPickedAtom}
           measurementAtoms={measurementAtoms}
           desktopOpen={desktopInspectorOpen}
           onUpdateSettings={handleUpdateSettings}
           onSetCustomCutoff={handleSetCustomCutoff}
           onClearCustomCutoffs={handleClearCustomCutoffs}
           onClearMeasurement={() => setMeasurementKeys([])}
+          onSubstitute={handleSubstitute}
+          onSetPosition={handleSetPosition}
+          onBatchShift={handleBatchShift}
+          onSetSelectiveDynamics={handleSetSelectiveDynamics}
+          onClearSelection={() => {
+            setEditor((prev) => clearSelection(prev));
+            setLastPickedAtom(null);
+          }}
         />
       </main>
 
@@ -583,6 +1034,105 @@ export function App() {
         onLoadText={handleLoadText}
         onSelectSample={handleSelectSample}
       />
+
+      {/* Batch Select Modal (conditionally mounted for clean state reset) */}
+      {batchSelectOpen && (
+        <BatchSelectModal
+          structure={structure}
+          currentSelectedIds={editor.selectedAtomIds}
+          onApplySelection={(nextIds) => {
+            setEditor((prev) => setSelectedAtomIds(prev, nextIds));
+            setLastPickedAtom(null);
+          }}
+          onClose={() => setBatchSelectOpen(false)}
+        />
+      )}
+
+      {/* Add Atom Modal (conditionally mounted for clean state reset) */}
+      {addAtomOpen && (
+        <AddAtomModal
+          structure={structure}
+          selectedAtomIds={editor.selectedAtomIds}
+          initialFrac={addAtomInitialFrac}
+          onConfirm={handleAddAtomConfirm}
+          onClose={() => {
+            setAddAtomOpen(false);
+            setAddAtomInitialFrac(null);
+          }}
+        />
+      )}
+
+      {/* Supercell Modal (conditionally mounted for clean state reset) */}
+      {supercellOpen && (
+        <SupercellModal
+          structure={structure}
+          onConfirm={handleSupercellConfirm}
+          onClose={() => setSupercellOpen(false)}
+        />
+      )}
+
+      {/* Export POSCAR Modal (conditionally mounted for clean state reset) */}
+      {exportOpen && (
+        <ExportModal
+          structure={structure}
+          onExportSuccess={handleExportSuccess}
+          onClose={() => setExportOpen(false)}
+        />
+      )}
+
+      {/* Unsaved Modifications Discard Confirmation Modal */}
+      {pendingLoad && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="discard-confirm-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPendingLoad(null);
+          }}
+        >
+          <div className="w-full max-w-md overflow-hidden rounded-xl border border-slate-200 bg-white text-slate-900 shadow-2xl dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100">
+            <div className="flex items-start gap-3 p-5">
+              <AlertTriangle
+                className="mt-0.5 h-5 w-5 shrink-0 text-amber-500"
+                aria-hidden="true"
+              />
+              <div className="space-y-1.5">
+                <h2 id="discard-confirm-title" className="text-sm font-semibold">
+                  Unsaved Modifications
+                </h2>
+                <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                  The current structure has unexported edits. Loading{' '}
+                  <strong className="font-mono text-slate-900 dark:text-slate-100">
+                    {pendingLoad.label}
+                  </strong>{' '}
+                  will discard your current edits and Undo history.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setPendingLoad(null)}
+                className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const toLoad = pendingLoad;
+                  setPendingLoad(null);
+                  commitNewStructure(toLoad.structure, toLoad.label, toLoad.sampleId);
+                }}
+                className="rounded-md bg-amber-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-500"
+              >
+                Discard &amp; Load
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Full-Window Drag & Drop Overlay */}
       {windowDragActive && !importOpen && (

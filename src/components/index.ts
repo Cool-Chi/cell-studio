@@ -1,6 +1,12 @@
+export * from './AddAtomModal';
+export * from './AtomEditSection';
+export * from './BatchSelectModal';
 export * from './ControlPanel';
+export * from './EditorToolbar';
+export * from './ExportModal';
 export * from './HitDisambiguationMenu';
 export * from './ImportModal';
 export * from './InspectorPanel';
-export * from './ViewportCanvas';
+export * from './SupercellModal';
+export type { ViewportCanvasHandle, ViewportCanvasProps } from './ViewportCanvas';
 export * from './WarningBanner';
