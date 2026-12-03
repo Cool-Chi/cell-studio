@@ -3,11 +3,17 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#0f172a" />
+    <meta name="theme-color" content="#0B0D10" />
     <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
-    <title>CellStudio — VASP Crystal Viewer</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap"
+    />
+    <title>CellStudio | VASP Crystal Editor</title>
   </head>
-  <body class="bg-slate-950 text-slate-100 antialiased selection:bg-sky-500/30">
+  <body class="bg-[var(--color-canvas)] text-[var(--color-text)] antialiased selection:bg-[var(--color-accent)]/25">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

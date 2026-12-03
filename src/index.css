@@ -1,6 +1,70 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+@theme inline {
+  --font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+:root {
+  color-scheme: light;
+
+  /* Typography */
+  --font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --text-heading: 1rem;
+  --text-body: 0.875rem;
+  --text-sm: 0.8125rem;
+
+  /* Motion */
+  --ease-instrument: cubic-bezier(0.22, 1, 0.36, 1);
+  --duration-ui: 180ms;
+
+  /* Light Palette: Gallery Porcelain */
+  --color-canvas: #F5F7FA;
+  --color-surface: #FFFFFF;
+  --color-surface-subtle: #EEF1F6;
+  --color-surface-hover: #E4E9F1;
+  --color-border: #D7DEE8;
+  --color-border-strong: #B8C3D4;
+  --color-text: #0F1722;
+  --color-text-muted: #4A5668;
+  --color-accent: #1D4ED8;
+  --color-accent-hover: #1E40AF;
+  --color-accent-subtle: #E8F0FE;
+  --color-accent-text: #FFFFFF;
+  --color-warning: #B45309;
+  --color-warning-subtle: #FEF3C7;
+  --color-danger: #BE123C;
+  --color-danger-subtle: #FFE4E6;
+  --color-success: #047857;
+  --color-success-subtle: #D1FAE5;
+}
+
+.dark {
+  color-scheme: dark;
+
+  /* Dark Palette: Obsidian Instrument */
+  --color-canvas: #0B0D10;
+  --color-surface: #12161B;
+  --color-surface-subtle: #191F26;
+  --color-surface-hover: #222A33;
+  --color-border: #262F3A;
+  --color-border-strong: #394656;
+  --color-text: #F1F5F9;
+  --color-text-muted: #94A3B8;
+  --color-accent: #3B82F6;
+  --color-accent-hover: #2563EB;
+  --color-accent-subtle: #172544;
+  --color-accent-text: #FFFFFF;
+  --color-warning: #F59E0B;
+  --color-warning-subtle: #2B1E08;
+  --color-danger: #F43F5E;
+  --color-danger-subtle: #2E1018;
+  --color-success: #10B981;
+  --color-success-subtle: #06281E;
+}
+
 @layer base {
   html,
   body,
@@ -10,26 +74,96 @@
     margin: 0;
     padding: 0;
     overflow: hidden;
-    font-family:
-      "Plus Jakarta Sans",
-      "DM Sans",
-      -apple-system,
-      BlinkMacSystemFont,
-      "Segoe UI",
-      sans-serif;
+    font-family: var(--font-sans);
+    background-color: var(--color-canvas);
+    color: var(--color-text);
+  }
+
+  body {
+    font-size: var(--text-body);
+    line-height: 1.5;
   }
 
   code,
   pre,
   .font-mono {
-    font-family:
-      "JetBrains Mono",
-      "IBM Plex Mono",
-      ui-monospace,
-      SFMono-Regular,
-      Menlo,
-      Monaco,
-      Consolas,
-      monospace;
+    font-family: var(--font-mono);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* High-contrast instrument range slider */
+input[type="range"].instrument-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--color-border-strong);
+  outline: none;
+  cursor: pointer;
+}
+
+input[type="range"].instrument-slider:focus-visible {
+  box-shadow: 0 0 0 2px var(--color-surface), 0 0 0 4px var(--color-accent);
+}
+
+input[type="range"].instrument-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: var(--color-accent);
+  border: 2px solid var(--color-surface);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition:
+    background-color var(--duration-ui) var(--ease-instrument),
+    transform var(--duration-ui) var(--ease-instrument);
+}
+
+input[type="range"].instrument-slider::-webkit-slider-thumb:hover {
+  background: var(--color-accent-hover);
+  transform: scale(1.08);
+}
+
+input[type="range"].instrument-slider::-moz-range-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--color-border-strong);
+}
+
+input[type="range"].instrument-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: var(--color-accent);
+  border: 2px solid var(--color-surface);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition:
+    background-color var(--duration-ui) var(--ease-instrument),
+    transform var(--duration-ui) var(--ease-instrument);
+}
+
+input[type="range"].instrument-slider::-moz-range-thumb:hover {
+  background: var(--color-accent-hover);
+  transform: scale(1.08);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-ui: 0.01ms;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
