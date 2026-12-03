@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { PoscarParseError } from '../../src/core/errors';
+import { PoscarParseError, StructureOperationError } from '../../src/core/errors';
 import { cellVolume, fracToCart } from '../../src/core/math';
 import { parsePoscar } from '../../src/core/poscarParser';
-import { expectClose, expectMatClose, expectVecClose, loadFixture } from './helpers';
+import { writePoscar } from '../../src/core/poscarWriter';
+import { expectClose, expectMatClose, expectVecClose, loadFixture, makeState } from './helpers';
 
 describe('parsePoscar', () => {
   it('parses standard VASP 5 Direct POSCAR', () => {
@@ -159,4 +160,101 @@ describe('parsePoscar', () => {
       expect((e as PoscarParseError).lineNumber).toBe(12);
     }
   });
+});
+
+describe('writePoscar & round-trip', () => {
+  const ALL_FIXTURES = [
+    'vasp5_direct.vasp',
+    'vasp5_cartesian_scaled.vasp',
+    'negative_volume.vasp',
+    'triple_scale.vasp',
+    'vasp4_no_species.vasp',
+    'selective_comments_fortran.vasp',
+    'noncontiguous_potcar.vasp',
+    'contcar_full_tail.vasp',
+    'left_handed.vasp',
+    'hexagonal_hcp.vasp',
+    'triclinic_perovskite.vasp',
+  ];
+
+  it('outputs Unix LF only, no BOM, normalized 1.0 scale, and cleans -0.0', () => {
+    const state = makeState(
+      [
+        [5, 0, 0],
+        [0, 5, 0],
+        [0, 0, 5],
+      ],
+      [['Pb', [-0, -1e-16, 0.5]]],
+      { hasSelectiveDynamics: true },
+    );
+    const res = writePoscar(state);
+    expect(res.content.startsWith('\uFEFF')).toBe(false);
+    expect(res.content).not.toContain('\r');
+    expect(res.content.endsWith('\n')).toBe(true);
+    expect(res.content).not.toContain('-0.000000000000');
+    const lines = res.content.split('\n');
+    expect(lines[1]).toBe('1.0000000000000000');
+    expect(lines[7]).toBe('Selective dynamics');
+    // Missing selectiveDynamics defaults to T T T
+    expect(lines[9]).toMatch(/T T T$/);
+  });
+
+  it('merges non-consecutive species by default and reports speciesOrderChanged', () => {
+    const state = parsePoscar(loadFixture('noncontiguous_potcar.vasp'));
+    const merged = writePoscar(state, { mergeSpecies: true });
+    expect(merged.speciesOrder).toEqual(['Cs_sv', 'Pb_d', 'Sn', 'Br']);
+    expect(merged.speciesCounts).toEqual([1, 2, 1, 3]);
+    expect(merged.speciesOrderChanged).toBe(true);
+
+    const preserved = writePoscar(state, { mergeSpecies: false });
+    expect(preserved.speciesOrder).toEqual(['Cs_sv', 'Pb_d', 'Sn', 'Pb_d', 'Br']);
+    expect(preserved.speciesCounts).toEqual([1, 1, 1, 1, 3]);
+    expect(preserved.speciesOrderChanged).toBe(false);
+
+    const byElement = writePoscar(state, { mergeSpecies: true, speciesLabel: 'element' });
+    expect(byElement.speciesOrder).toEqual(['Cs', 'Pb', 'Sn', 'Br']);
+    expect(byElement.speciesCounts).toEqual([1, 2, 1, 3]);
+    expect(byElement.speciesOrderChanged).toBe(true);
+  });
+
+  it('validates empty structure and precision range', () => {
+    const empty = makeState(
+      [
+        [5, 0, 0],
+        [0, 5, 0],
+        [0, 0, 5],
+      ],
+      [],
+    );
+    expect(() => writePoscar(empty)).toThrowError(StructureOperationError);
+
+    const state = parsePoscar(loadFixture('vasp5_direct.vasp'));
+    expect(() => writePoscar(state, { precision: 9 })).toThrowError(StructureOperationError);
+    expect(() => writePoscar(state, { precision: 17 })).toThrowError(StructureOperationError);
+  });
+
+  it.each(ALL_FIXTURES)(
+    'round-trips %s in both Direct and Cartesian modes within 1e-10 Å',
+    (fixtureName) => {
+      const original = parsePoscar(loadFixture(fixtureName));
+      for (const coordMode of ['Direct', 'Cartesian'] as const) {
+        const exported = writePoscar(original, { coordMode, mergeSpecies: false });
+        const reparsed = parsePoscar(exported.content);
+
+        expectMatClose(reparsed.lattice, original.lattice, 1e-10);
+        expect(reparsed.atoms).toHaveLength(original.atoms.length);
+        original.atoms.forEach((origAtom, i) => {
+          const newAtom = reparsed.atoms[i]!;
+          expect(newAtom.rawLabel).toBe(origAtom.rawLabel);
+          expect(newAtom.element).toBe(origAtom.element);
+          const origCart = fracToCart(origAtom.frac, original.lattice);
+          const newCart = fracToCart(newAtom.frac, reparsed.lattice);
+          expectVecClose(newCart, origCart, 1e-10);
+          if (original.hasSelectiveDynamics) {
+            expect(newAtom.selectiveDynamics).toEqual(origAtom.selectiveDynamics);
+          }
+        });
+      }
+    },
+  );
 });
