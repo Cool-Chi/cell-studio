@@ -64,6 +64,16 @@ import {
   type SymmetryAnalysisResult,
   type WyckoffOrbit,
 } from './symmetry';
+import {
+  IoParseError,
+  deserializeProjectArchive,
+  detectImportFormat,
+  parseCif,
+  parseXyz,
+  type CameraSnapshotState,
+  type IoWarning,
+  type ProjectArchiveV1,
+} from './io';
 import type { PickScreenPoint, SnapshotOptions } from './renderer';
 import {
   AddAtomModal,
@@ -128,11 +138,20 @@ interface DisambiguationState {
   readonly isToggleMode: boolean;
 }
 
-interface PendingStructureLoad {
-  readonly structure: StructureState;
-  readonly label: string;
-  readonly sampleId: string | null;
-}
+type PendingLoadAction =
+  | {
+      readonly kind: 'structure';
+      readonly structure: StructureState;
+      readonly label: string;
+      readonly sampleId: string | null;
+      readonly ioWarnings: readonly IoWarning[];
+    }
+  | {
+      readonly kind: 'project';
+      readonly archive: ProjectArchiveV1;
+      readonly label: string;
+      readonly ioWarnings: readonly IoWarning[];
+    };
 
 export function App() {
   const [editor, setEditor] = useState<EditorState>(() =>
@@ -153,6 +172,8 @@ export function App() {
 
   const [activeAxisPreset, setActiveAxisPreset] = useState<AxisPreset | null>(null);
   const [desktopInspectorOpen, setDesktopInspectorOpen] = useState<boolean>(true);
+  const [ioWarnings, setIoWarnings] = useState<readonly IoWarning[]>([]);
+  const [xyzVacuumPadding, setXyzVacuumPadding] = useState<number>(5.0);
   const [parseError, setParseError] = useState<ParseErrorState | null>(null);
   const [operationError, setOperationError] = useState<string | null>(null);
   const [infoNotice, setInfoNotice] = useState<string | null>(null);
@@ -166,7 +187,7 @@ export function App() {
   const [supercellOpen, setSupercellOpen] = useState<boolean>(false);
   const [exportOpen, setExportOpen] = useState<boolean>(false);
   const [snapshotOpen, setSnapshotOpen] = useState<boolean>(false);
-  const [pendingLoad, setPendingLoad] = useState<PendingStructureLoad | null>(null);
+  const [pendingLoad, setPendingLoad] = useState<PendingLoadAction | null>(null);
 
   // Symmetry engine state & dual-key (structureRef, symprec) cache
   const [symprec, setSymprec] = useState<number>(DEFAULT_SYMPREC);
@@ -183,6 +204,9 @@ export function App() {
 
   const viewportRef = useRef<ViewportCanvasHandle | null>(null);
   const dragCounterRef = useRef<number>(0);
+  const pendingCameraStateRef = useRef<CameraSnapshotState | null>(null);
+  const xyzVacuumPaddingRef = useRef<number>(xyzVacuumPadding);
+  xyzVacuumPaddingRef.current = xyzVacuumPadding;
   const editorRef = useRef<EditorState>(editor);
   editorRef.current = editor;
   const symprecRef = useRef<number>(symprec);
@@ -284,12 +308,32 @@ export function App() {
     return resolved;
   }, [measurementKeys, atomByKey]);
 
+  const consumePendingCameraState = useCallback((): CameraSnapshotState | null => {
+    const next = pendingCameraStateRef.current;
+    pendingCameraStateRef.current = null;
+    return next;
+  }, []);
+
+  const combinedWarnings = useMemo(
+    () => [...structure.warnings, ...ioWarnings],
+    [structure.warnings, ioWarnings],
+  );
+
   const commitNewStructure = useCallback(
-    (next: StructureState, label: string, sampleId: string | null) => {
-      setEditor(createEditorState(next));
+    (
+      next: StructureState,
+      label: string,
+      sampleId: string | null,
+      nextIoWarnings: readonly IoWarning[] = [],
+    ) => {
+      pendingCameraStateRef.current = null;
+      const nextEditor = createEditorState(next);
+      editorRef.current = nextEditor;
+      setEditor(nextEditor);
       setStructureKey((k) => k + 1);
       setSourceLabel(label);
       setActiveSampleId(sampleId);
+      setIoWarnings(nextIoWarnings);
       setLastPickedAtom(null);
       setMeasurementKeys([]);
       setDisambiguation(null);
@@ -318,45 +362,174 @@ export function App() {
     [],
   );
 
-  const requestLoadStructure = useCallback(
-    (next: StructureState, label: string, sampleId: string | null) => {
-      if (editor.isDirty) {
-        setPendingLoad({ structure: next, label, sampleId });
+  const commitProjectArchive = useCallback(
+    (
+      archive: ProjectArchiveV1,
+      fallbackLabel: string,
+      nextIoWarnings: readonly IoWarning[] = [],
+    ) => {
+      const restoredEditor: EditorState = {
+        baseState: archive.structure.base,
+        cleanState: archive.structure.current,
+        current: archive.structure.current,
+        past: [],
+        future: [],
+        isDirty: false,
+        selectedAtomIds: new Set<string>(),
+        multiSelectMode: false,
+      };
+      pendingCameraStateRef.current = archive.cameraState;
+      editorRef.current = restoredEditor;
+      setEditor(restoredEditor);
+      setStructureKey((k) => k + 1);
+      setSourceLabel(archive.sourceLabel || fallbackLabel);
+      setActiveSampleId(null);
+      setIoWarnings(nextIoWarnings);
+      setLastPickedAtom(null);
+      setMeasurementKeys([]);
+      setDisambiguation(null);
+      setActiveAxisPreset(null);
+      setParseError(null);
+      setOperationError(null);
+      symmetryCacheRef.current = null;
+      setSymmetryAnalysis(null);
+      setSymmetryResultKey(null);
+      setSymmetryError(null);
+      symprecRef.current = archive.symmetry.symprec;
+      setSymprec(archive.symmetry.symprec);
+
+      const restoredProjection =
+        archive.cameraState?.projection ?? archive.viewerSettings.projection;
+      setSettings({
+        ...archive.viewerSettings,
+        projection: restoredProjection,
+      });
+      setInfoNotice(
+        `Restored CellStudio project "${archive.sourceLabel || fallbackLabel}"${
+          archive.cameraState ? ' with saved 3D camera pose.' : '.'
+        }`,
+      );
+    },
+    [],
+  );
+
+  const executePendingLoad = useCallback(
+    (action: PendingLoadAction) => {
+      if (action.kind === 'project') {
+        commitProjectArchive(action.archive, action.label, action.ioWarnings);
+      } else {
+        commitNewStructure(action.structure, action.label, action.sampleId, action.ioWarnings);
+      }
+    },
+    [commitNewStructure, commitProjectArchive],
+  );
+
+  const requestLoadAction = useCallback(
+    (action: PendingLoadAction) => {
+      if (editorRef.current.isDirty) {
+        setPendingLoad(action);
         return;
       }
-      commitNewStructure(next, label, sampleId);
+      executePendingLoad(action);
     },
-    [editor.isDirty, commitNewStructure],
+    [executePendingLoad],
   );
 
   const handleLoadText = useCallback(
     (content: string, label: string): boolean => {
+      const filenameHint = label === 'Pasted Input' ? undefined : label;
+      const format = detectImportFormat(content, filenameHint);
+
       try {
+        if (format === 'project') {
+          const { archive, warnings } = deserializeProjectArchive(content);
+          setParseError(null);
+          requestLoadAction({
+            kind: 'project',
+            archive,
+            label: archive.sourceLabel || label,
+            ioWarnings: warnings,
+          });
+          return true;
+        }
+
+        if (format === 'cif') {
+          const result = parseCif(content);
+          setParseError(null);
+          requestLoadAction({
+            kind: 'structure',
+            structure: result.structure,
+            label:
+              label === 'Pasted Input' && result.metadata?.dataBlockName
+                ? `${result.metadata.dataBlockName}.cif`
+                : label,
+            sampleId: null,
+            ioWarnings: result.warnings,
+          });
+          return true;
+        }
+
+        if (format === 'xyz') {
+          const result = parseXyz(content, { vacuumPadding: xyzVacuumPaddingRef.current });
+          setParseError(null);
+          requestLoadAction({
+            kind: 'structure',
+            structure: result.structure,
+            label: label === 'Pasted Input' ? 'Pasted XYZ' : label,
+            sampleId: null,
+            ioWarnings: result.warnings,
+          });
+          return true;
+        }
+
         const parsed = parsePoscar(content);
         setParseError(null);
-        requestLoadStructure(parsed, label, null);
+        requestLoadAction({
+          kind: 'structure',
+          structure: parsed,
+          label: label === 'Pasted Input' ? 'Pasted POSCAR' : label,
+          sampleId: null,
+          ioWarnings: [],
+        });
         return true;
       } catch (err) {
-        if (err instanceof PoscarParseError) {
-          setParseError({ message: err.message, lineNumber: err.lineNumber });
+        if (err instanceof IoParseError) {
+          setParseError({
+            message: err.message,
+            lineNumber: err.lineNumber,
+            format: err.format,
+          });
+        } else if (err instanceof PoscarParseError) {
+          setParseError({
+            message: err.message,
+            lineNumber: err.lineNumber,
+            format: 'poscar',
+          });
         } else {
           setParseError({
             message: err instanceof Error ? err.message : 'Unable to parse structure file.',
+            format,
           });
         }
         return false;
       }
     },
-    [requestLoadStructure],
+    [requestLoadAction],
   );
 
   const handleSelectSample = useCallback(
     (sampleId: string) => {
       const sample = getSampleById(sampleId);
       const parsed = loadSampleStructure(sample.id);
-      requestLoadStructure(parsed, sample.name, sample.id);
+      requestLoadAction({
+        kind: 'structure',
+        structure: parsed,
+        label: sample.name,
+        sampleId: sample.id,
+        ioWarnings: [],
+      });
     },
-    [requestLoadStructure],
+    [requestLoadAction],
   );
 
   // Unified guarded edit executor: catches StructureOperationError synchronously and clears measurementKeys on structure change
@@ -1143,6 +1316,7 @@ export function App() {
               measurementAtoms={measurementAtoms}
               interactionMode={interactionMode}
               onPick={handleViewportPick}
+              consumePendingCameraState={consumePendingCameraState}
             />
           </Suspense>
 
@@ -1178,7 +1352,7 @@ export function App() {
           <div className="pointer-events-none absolute inset-x-0 top-0 z-10 max-w-xl lg:top-0">
             <div className="mt-11 lg:mt-0">
               <WarningBanner
-                warnings={structure.warnings}
+                warnings={combinedWarnings}
                 parseError={parseError}
                 onDismissError={() => setParseError(null)}
                 operationError={operationError}
@@ -1260,6 +1434,8 @@ export function App() {
         open={importOpen}
         activeSampleId={activeSampleId}
         parseError={parseError}
+        xyzVacuumPadding={xyzVacuumPadding}
+        onChangeXyzVacuumPadding={setXyzVacuumPadding}
         onClose={() => setImportOpen(false)}
         onLoadText={handleLoadText}
         onSelectSample={handleSelectSample}
@@ -1301,10 +1477,15 @@ export function App() {
         />
       )}
 
-      {/* Export POSCAR Modal (conditionally mounted for clean state reset) */}
+      {/* Export Structure & Project Modal (conditionally mounted for clean state reset) */}
       {exportOpen && (
         <ExportModal
           structure={structure}
+          baseStructure={editor.baseState}
+          viewerSettings={settings}
+          symprec={symprec}
+          sourceLabel={sourceLabel}
+          getCameraState={() => viewportRef.current?.getCameraState() ?? null}
           onExportSuccess={handleExportSuccess}
           onClose={() => setExportOpen(false)}
         />
@@ -1368,7 +1549,7 @@ export function App() {
                 onClick={() => {
                   const toLoad = pendingLoad;
                   setPendingLoad(null);
-                  commitNewStructure(toLoad.structure, toLoad.label, toLoad.sampleId);
+                  executePendingLoad(toLoad);
                 }}
                 className="rounded-md bg-amber-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-500"
               >
@@ -1387,9 +1568,11 @@ export function App() {
         >
           <div className="flex flex-col items-center gap-2 rounded-xl border-2 border-dashed border-sky-400 bg-slate-900 px-10 py-8 text-center text-slate-100 shadow-2xl">
             <Upload className="h-8 w-8 text-sky-400" aria-hidden="true" />
-            <p className="text-base font-semibold">Drop POSCAR or CONTCAR file</p>
+            <p className="text-base font-semibold">
+              Drop POSCAR, CONTCAR, CIF, XYZ, or .cellstudio.json
+            </p>
             <p className="text-xs text-slate-300">
-              Release to parse and render the crystal structure immediately
+              Release to auto-detect and load the structure or project archive immediately
             </p>
           </div>
         </div>
