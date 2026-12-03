@@ -56,7 +56,15 @@ import {
   type RenderAtomInstance,
   type ViewerSettings,
 } from './viewer';
-import type { PickScreenPoint } from './renderer';
+import {
+  DEFAULT_SYMPREC,
+  buildStandardizedStructure,
+  moyoSymmetryEngine,
+  selectEquivalentSites,
+  type SymmetryAnalysisResult,
+  type WyckoffOrbit,
+} from './symmetry';
+import type { PickScreenPoint, SnapshotOptions } from './renderer';
 import {
   AddAtomModal,
   BatchSelectModal,
@@ -65,6 +73,8 @@ import {
   HitDisambiguationMenu,
   ImportModal,
   InspectorPanel,
+  SYMMETRY_AUTO_ATOM_LIMIT,
+  SnapshotModal,
   SupercellModal,
   ViewportEditorBars,
   WarningBanner,
@@ -155,12 +165,33 @@ export function App() {
   const [addAtomInitialFrac, setAddAtomInitialFrac] = useState<Vec3 | null>(null);
   const [supercellOpen, setSupercellOpen] = useState<boolean>(false);
   const [exportOpen, setExportOpen] = useState<boolean>(false);
+  const [snapshotOpen, setSnapshotOpen] = useState<boolean>(false);
   const [pendingLoad, setPendingLoad] = useState<PendingStructureLoad | null>(null);
+
+  // Symmetry engine state & dual-key (structureRef, symprec) cache
+  const [symprec, setSymprec] = useState<number>(DEFAULT_SYMPREC);
+  const [symmetryTabActive, setSymmetryTabActive] = useState<boolean>(false);
+  const [symmetryAnalysis, setSymmetryAnalysis] = useState<SymmetryAnalysisResult | null>(null);
+  const [symmetryResultKey, setSymmetryResultKey] = useState<{
+    readonly structure: StructureState;
+    readonly symprec: number;
+  } | null>(null);
+  const [isSymmetryAnalyzing, setIsSymmetryAnalyzing] = useState<boolean>(false);
+  const [isSelectingEquivalent, setIsSelectingEquivalent] = useState<boolean>(false);
+  const [isStandardizing, setIsStandardizing] = useState<boolean>(false);
+  const [symmetryError, setSymmetryError] = useState<string | null>(null);
 
   const viewportRef = useRef<ViewportCanvasHandle | null>(null);
   const dragCounterRef = useRef<number>(0);
   const editorRef = useRef<EditorState>(editor);
   editorRef.current = editor;
+  const symprecRef = useRef<number>(symprec);
+  symprecRef.current = symprec;
+  const symmetryCacheRef = useRef<{
+    readonly structure: StructureState;
+    readonly symprec: number;
+    readonly result: SymmetryAnalysisResult;
+  } | null>(null);
 
   const structure = editor.current;
   const anyModalOpen =
@@ -169,6 +200,7 @@ export function App() {
     addAtomOpen ||
     supercellOpen ||
     exportOpen ||
+    snapshotOpen ||
     pendingLoad !== null;
 
   // Sync Tailwind v4 `.dark` class and PWA theme-color meta tag with ViewerSettings.theme
@@ -192,8 +224,9 @@ export function App() {
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [editor.isDirty]);
 
-  // Isolate geometry-affecting settings so toggling showSelectiveDynamics / showUnitCell / theme / projection
-  // never reruns buildRenderScene or rebuilds Three.js meshes.
+  // Isolate geometry/topology-affecting settings so changing pure style fields
+  // (polyhedronOpacity, showPolyhedronEdges, showSelectiveDynamics, showUnitCell, theme, projection)
+  // NEVER reruns buildRenderScene or recomputes convex hulls / bonds.
   const sceneSettings = useMemo<ViewerSettings>(
     () => ({
       style: settings.style,
@@ -208,6 +241,11 @@ export function App() {
       customCutoffs: settings.customCutoffs,
       projection: 'orthographic',
       theme: 'dark',
+      showPolyhedra: settings.showPolyhedra ?? false,
+      polyhedronOpacity: 0.42,
+      showPolyhedronEdges: true,
+      completeBoundaryPolyhedra: settings.completeBoundaryPolyhedra ?? true,
+      polyhedronRules: settings.polyhedronRules ?? [],
     }),
     [
       settings.style,
@@ -218,6 +256,9 @@ export function App() {
       settings.atomRadiusScale,
       settings.bondRadius,
       settings.customCutoffs,
+      settings.showPolyhedra,
+      settings.completeBoundaryPolyhedra,
+      settings.polyhedronRules,
     ],
   );
 
@@ -255,16 +296,22 @@ export function App() {
       setActiveAxisPreset(null);
       setParseError(null);
       setOperationError(null);
+      symmetryCacheRef.current = null;
+      setSymmetryAnalysis(null);
+      setSymmetryResultKey(null);
+      setSymmetryError(null);
 
       const isLarge = next.atoms.length > LARGE_STRUCTURE_ATOM_THRESHOLD;
       setSettings((prev) => ({
         ...prev,
         showBonds: !isLarge,
+        showPolyhedra: false,
+        polyhedronRules: [],
         customCutoffs: {},
       }));
       setInfoNotice(
         isLarge
-          ? `Large structure (${next.atoms.length} atoms): bonds disabled automatically for smooth rendering. You can re-enable Show Bonds in the Display tab.`
+          ? `Large structure (${next.atoms.length} atoms): bonds and polyhedra disabled automatically for smooth rendering. You can re-enable them in the Display tab.`
           : null,
       );
     },
@@ -475,7 +522,15 @@ export function App() {
         setLastPickedAtom(null);
         setActiveAxisPreset(null);
         setCameraResetKey((k) => k + 1);
-        if (disableBonds) {
+        const atomCount = editorRef.current.current.atoms.length;
+        const exceedsLimit = atomCount > LARGE_STRUCTURE_ATOM_THRESHOLD;
+        if (exceedsLimit) {
+          // Preserve polyhedronRules while auto-disabling heavy overlays for >2000 atoms
+          setSettings((prev) => ({ ...prev, showBonds: false, showPolyhedra: false }));
+          setInfoNotice(
+            `Large supercell (${atomCount} atoms): bonds and polyhedra disabled automatically for smooth rendering. You can re-enable them anytime in the Display tab.`,
+          );
+        } else if (disableBonds) {
           setSettings((prev) => ({ ...prev, showBonds: false }));
           setInfoNotice(
             'Bonds disabled for large supercell. You can re-enable Show Bonds anytime in the Display tab.',
@@ -488,6 +543,164 @@ export function App() {
 
   const handleExportSuccess = useCallback(() => {
     setEditor((prev) => markClean(prev));
+  }, []);
+
+  // Dual-key (structureRef, symprec) cached symmetry analysis with async race guard
+  const ensureSymmetryAnalysis = useCallback(
+    async (reqStructure: StructureState, reqSymprec: number): Promise<SymmetryAnalysisResult> => {
+      const cached = symmetryCacheRef.current;
+      if (cached && cached.structure === reqStructure && cached.symprec === reqSymprec) {
+        if (editorRef.current.current === reqStructure && symprecRef.current === reqSymprec) {
+          setSymmetryAnalysis(cached.result);
+          setSymmetryResultKey({ structure: reqStructure, symprec: reqSymprec });
+          setSymmetryError(null);
+        }
+        return cached.result;
+      }
+
+      const result = await moyoSymmetryEngine.analyze(reqStructure, reqSymprec);
+      if (editorRef.current.current === reqStructure && symprecRef.current === reqSymprec) {
+        symmetryCacheRef.current = { structure: reqStructure, symprec: reqSymprec, result };
+        setSymmetryAnalysis(result);
+        setSymmetryResultKey({ structure: reqStructure, symprec: reqSymprec });
+        setSymmetryError(null);
+      }
+      return result;
+    },
+    [],
+  );
+
+  const runSymmetryAnalysis = useCallback(
+    async (reqStructure: StructureState, reqSymprec: number) => {
+      setIsSymmetryAnalyzing(true);
+      setSymmetryError(null);
+      try {
+        await ensureSymmetryAnalysis(reqStructure, reqSymprec);
+      } catch (err) {
+        if (editorRef.current.current === reqStructure && symprecRef.current === reqSymprec) {
+          setSymmetryError(
+            err instanceof Error ? err.message : 'Space group analysis failed.',
+          );
+        }
+      } finally {
+        if (editorRef.current.current === reqStructure && symprecRef.current === reqSymprec) {
+          setIsSymmetryAnalyzing(false);
+        }
+      }
+    },
+    [ensureSymmetryAnalysis],
+  );
+
+  const isSymmetryCacheFresh =
+    symmetryAnalysis !== null &&
+    symmetryResultKey !== null &&
+    symmetryResultKey.structure === structure &&
+    symmetryResultKey.symprec === symprec;
+
+  // Debounced auto-analysis when Symmetry tab is open and atom count <= 500
+  useEffect(() => {
+    if (!symmetryTabActive || isSymmetryCacheFresh) return;
+    if (structure.atoms.length > SYMMETRY_AUTO_ATOM_LIMIT) {
+      return;
+    }
+    const reqStructure = structure;
+    const reqSymprec = symprec;
+    const timer = window.setTimeout(() => {
+      void runSymmetryAnalysis(reqStructure, reqSymprec);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [symmetryTabActive, isSymmetryCacheFresh, structure, symprec, runSymmetryAnalysis]);
+
+  const handleAnalyzeSymmetryManual = useCallback(() => {
+    void runSymmetryAnalysis(editorRef.current.current, symprecRef.current);
+  }, [runSymmetryAnalysis]);
+
+  const handleSelectWyckoffOrbit = useCallback((orbit: WyckoffOrbit) => {
+    setLastPickedAtom(null);
+    setEditor((prev) => setSelectedAtomIds(prev, orbit.atomIds));
+  }, []);
+
+  const handleSelectEquivalent = useCallback(async () => {
+    if (isSelectingEquivalent) return;
+    const reqStructure = editorRef.current.current;
+    const reqSymprec = symprecRef.current;
+    const seedIds = new Set(editorRef.current.selectedAtomIds);
+    if (seedIds.size === 0) return;
+
+    setIsSelectingEquivalent(true);
+    setOperationError(null);
+    try {
+      const analysis = await ensureSymmetryAnalysis(reqStructure, reqSymprec);
+      // Discard stale async result if structure or tolerance changed in flight
+      if (editorRef.current.current !== reqStructure || symprecRef.current !== reqSymprec) {
+        return;
+      }
+      const eqIds = selectEquivalentSites(reqStructure, analysis, seedIds);
+      setEditor((prev) =>
+        prev.current === reqStructure ? setSelectedAtomIds(prev, eqIds) : prev,
+      );
+    } catch (err) {
+      if (editorRef.current.current === reqStructure && symprecRef.current === reqSymprec) {
+        setOperationError(
+          err instanceof Error ? err.message : 'Unable to determine symmetry-equivalent sites.',
+        );
+      }
+    } finally {
+      setIsSelectingEquivalent(false);
+    }
+  }, [isSelectingEquivalent, ensureSymmetryAnalysis]);
+
+  const handleStandardizeCell = useCallback(
+    async (mode: 'conventional' | 'primitive') => {
+      if (isStandardizing) return;
+      const reqStructure = editorRef.current.current;
+      const reqSymprec = symprecRef.current;
+
+      setIsStandardizing(true);
+      setSymmetryError(null);
+      setOperationError(null);
+      try {
+        const std = await moyoSymmetryEngine.standardize(reqStructure, mode, reqSymprec);
+        // Discard stale async result if structure or tolerance changed in flight
+        if (editorRef.current.current !== reqStructure || symprecRef.current !== reqSymprec) {
+          return;
+        }
+        const label =
+          mode === 'conventional'
+            ? 'Standardize to conventional cell'
+            : 'Standardize to primitive cell';
+        const ok = runEdit(label, (s) => buildStandardizedStructure(s, std, mode));
+        if (ok) {
+          setLastPickedAtom(null);
+          setActiveAxisPreset(null);
+          setCameraResetKey((k) => k + 1);
+          const atomCount = editorRef.current.current.atoms.length;
+          if (atomCount > LARGE_STRUCTURE_ATOM_THRESHOLD) {
+            setSettings((prev) => ({ ...prev, showBonds: false, showPolyhedra: false }));
+            setInfoNotice(
+              `Standardized cell (${atomCount} atoms): bonds and polyhedra disabled automatically for smooth rendering. You can re-enable them in the Display tab.`,
+            );
+          }
+        }
+      } catch (err) {
+        if (editorRef.current.current === reqStructure && symprecRef.current === reqSymprec) {
+          setSymmetryError(
+            err instanceof Error ? err.message : 'Cell standardization failed.',
+          );
+        }
+      } finally {
+        setIsStandardizing(false);
+      }
+    },
+    [isStandardizing, runEdit],
+  );
+
+  const handleCaptureSnapshot = useCallback((options: SnapshotOptions): Promise<Blob> => {
+    const handle = viewportRef.current;
+    if (!handle) {
+      return Promise.reject(new Error('3D viewport is not ready yet.'));
+    }
+    return handle.captureSnapshot(options);
   }, []);
 
   // Keyboard shortcuts (ignored when typing in inputs or when modal dialogs are open)
@@ -728,6 +941,7 @@ export function App() {
     onOpenSupercell: () => setSupercellOpen(true),
     onOpenAddAtom: handleOpenAddAtom,
     onWrapCoordinates: handleWrapCoordinates,
+    onOpenSnapshot: () => setSnapshotOpen(true),
     onOpenExport: () => setExportOpen(true),
   };
 
@@ -923,6 +1137,9 @@ export function App() {
               projection={settings.projection}
               showUnitCell={settings.showUnitCell}
               showSelectiveDynamics={settings.showSelectiveDynamics}
+              showPolyhedra={settings.showPolyhedra ?? false}
+              polyhedronOpacity={settings.polyhedronOpacity ?? 0.42}
+              showPolyhedronEdges={settings.showPolyhedronEdges ?? true}
               measurementAtoms={measurementAtoms}
               interactionMode={interactionMode}
               onPick={handleViewportPick}
@@ -977,6 +1194,8 @@ export function App() {
             {...toolbarSharedProps}
             interactionMode={interactionMode}
             selectedAtomIds={editor.selectedAtomIds}
+            isSelectingEquivalent={isSelectingEquivalent}
+            onSelectEquivalent={() => void handleSelectEquivalent()}
             onQuickSubstitute={handleQuickSubstitute}
             onInsertMidpoint={handleInsertMidpoint}
             onDeleteSelected={handleDeleteSelected}
@@ -999,6 +1218,12 @@ export function App() {
           lastPickedAtom={lastPickedAtom}
           measurementAtoms={measurementAtoms}
           desktopOpen={desktopInspectorOpen}
+          symprec={symprec}
+          symmetryAnalysis={symmetryAnalysis}
+          isSymmetryAnalyzing={isSymmetryAnalyzing}
+          isSymmetryOutdated={!isSymmetryCacheFresh}
+          isStandardizing={isStandardizing}
+          symmetryError={symmetryError}
           onUpdateSettings={handleUpdateSettings}
           onSetCustomCutoff={handleSetCustomCutoff}
           onClearCustomCutoffs={handleClearCustomCutoffs}
@@ -1011,6 +1236,11 @@ export function App() {
             setEditor((prev) => clearSelection(prev));
             setLastPickedAtom(null);
           }}
+          onChangeSymprec={setSymprec}
+          onAnalyzeSymmetry={handleAnalyzeSymmetryManual}
+          onSelectWyckoffOrbit={handleSelectWyckoffOrbit}
+          onStandardizeCell={(mode) => void handleStandardizeCell(mode)}
+          onSymmetryTabActiveChange={setSymmetryTabActive}
         />
       </main>
 
@@ -1077,6 +1307,21 @@ export function App() {
           structure={structure}
           onExportSuccess={handleExportSuccess}
           onClose={() => setExportOpen(false)}
+        />
+      )}
+
+      {/* Publication Snapshot PNG Export Modal */}
+      {snapshotOpen && (
+        <SnapshotModal
+          sourceLabel={sourceLabel}
+          viewportSize={
+            viewportRef.current?.getViewportSize() ?? { width: 1280, height: 720 }
+          }
+          maxRenderSize={viewportRef.current?.getMaxSnapshotSize() ?? 4096}
+          hasSelection={editor.selectedAtomIds.size > 0}
+          hasMeasurements={measurementAtoms.length > 0}
+          onCapture={handleCaptureSnapshot}
+          onClose={() => setSnapshotOpen(false)}
         />
       )}
 
