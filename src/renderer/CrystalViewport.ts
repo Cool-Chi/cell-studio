@@ -1,0 +1,1011 @@
+/**
+ * Three.js WebGL crystal viewport renderer.
+ *
+ * Pure visual projection of `RenderSceneData` with:
+ * - InstancedMesh rendering for atoms and two-color half-bonds (safe re-instantiation + boundingSphere update)
+ * - Seamless orthographic <-> perspective camera switching via `cameraMath`
+ * - Tap vs Drag raycasting returning depth-sorted `HitCandidate[]`
+ * - Selection highlights, 3D dashed measurement lines, and 2D projected label coordinates
+ * - Software-WebGL guard, on-demand rendering, ResizeObserver, WebGL context-loss recovery, and complete disposal
+ */
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import type { Mat3 } from '../core';
+import {
+  computeAxisCameraPose,
+  measureAngle,
+  measureDistance,
+  orthoHalfHeightFromPerspective,
+  perspectiveDistanceFromOrtho,
+  type AxisPreset,
+  type HitCandidate,
+  type ProjectionMode,
+  type RenderAtomInstance,
+  type RenderSceneData,
+  type ThemeMode,
+} from '../viewer';
+
+export interface PickScreenPoint {
+  readonly clientX: number;
+  readonly clientY: number;
+  readonly localX: number;
+  readonly localY: number;
+}
+
+export interface MeasurementOverlayItem {
+  readonly id: string;
+  readonly kind: 'distance' | 'angle' | 'point';
+  readonly text: string;
+  readonly x: number;
+  readonly y: number;
+}
+
+export interface CrystalViewportCallbacks {
+  readonly onPick: (candidates: readonly HitCandidate[], point: PickScreenPoint) => void;
+  readonly onCameraQuaternionChange?: (quaternion: THREE.Quaternion) => void;
+  readonly onOverlaysChange?: (overlays: readonly MeasurementOverlayItem[]) => void;
+  readonly onContextLostChange?: (lost: boolean) => void;
+}
+
+const DARK_BG = 0x0f172a;
+const LIGHT_BG = 0xf8fafc;
+const DARK_CELL_EDGE = 0x64748b;
+const LIGHT_CELL_EDGE = 0x475569;
+const PERSPECTIVE_FOV = 40;
+const TAP_DRAG_THRESHOLD_PX = 6;
+
+const UP_Y = new THREE.Vector3(0, 1, 0);
+
+function detectSoftwareGl(): boolean {
+  try {
+    const probe = document.createElement('canvas');
+    const gl = probe.getContext('webgl2') ?? probe.getContext('webgl');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param) ?? '');
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return true;
+  }
+}
+
+interface CameraTransition {
+  readonly targetPosition: THREE.Vector3;
+  readonly targetLookAt: THREE.Vector3;
+  readonly targetUp: THREE.Vector3;
+  lastTimestamp: number;
+}
+
+export class CrystalViewport {
+  private readonly container: HTMLElement;
+  private readonly callbacks: CrystalViewportCallbacks;
+  private readonly isSoftwareGl: boolean;
+
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene: THREE.Scene;
+  private readonly envTexture: THREE.Texture | null;
+
+  private readonly perspCamera: THREE.PerspectiveCamera;
+  private readonly orthoCamera: THREE.OrthographicCamera;
+  private activeCamera: THREE.PerspectiveCamera | THREE.OrthographicCamera;
+  private projection: ProjectionMode = 'orthographic';
+  private orthoHalfHeight = 8;
+
+  private readonly controls: OrbitControls;
+  private readonly keyLight: THREE.DirectionalLight;
+
+  // Shared immutable base geometries & materials (disposed only in dispose())
+  private readonly atomGeometry: THREE.SphereGeometry;
+  private readonly atomMaterial: THREE.MeshStandardMaterial;
+  private readonly bondGeometry: THREE.CylinderGeometry;
+  private readonly bondMaterial: THREE.MeshStandardMaterial;
+  private readonly highlightGeometry: THREE.SphereGeometry;
+  private readonly selectedHighlightMaterial: THREE.MeshBasicMaterial;
+  private readonly measureHighlightMaterial: THREE.MeshBasicMaterial;
+
+  // Per-scene replaceable meshes
+  private atomMesh: THREE.InstancedMesh | null = null;
+  private bondMesh: THREE.InstancedMesh | null = null;
+  private unitCellGroup: THREE.Group;
+  private unitCellEdgeMaterial: THREE.LineBasicMaterial;
+  private highlightGroup: THREE.Group;
+  private measurementLine: THREE.Line | null = null;
+
+  // Cached scene & overlay data
+  private sceneData: RenderSceneData | null = null;
+  private showUnitCell = true;
+  private theme: ThemeMode = 'dark';
+  private selectedKeys: readonly string[] = [];
+  private measurementAtoms: readonly RenderAtomInstance[] = [];
+  private lastOverlaySignature = '';
+
+  // Scratch math objects (zero GC in render/update loops)
+  private readonly scratchMat4 = new THREE.Matrix4();
+  private readonly scratchVecA = new THREE.Vector3();
+  private readonly scratchVecB = new THREE.Vector3();
+  private readonly scratchVecC = new THREE.Vector3();
+  private readonly scratchQuat = new THREE.Quaternion();
+  private readonly scratchScale = new THREE.Vector3();
+  private readonly scratchColor = new THREE.Color();
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly pointerNdc = new THREE.Vector2();
+
+  // Pointer tap vs drag tracking
+  private pointerDownPos: { x: number; y: number; pointerId: number } | null = null;
+
+  // Render scheduling & transitions
+  private disposed = false;
+  private contextLost = false;
+  private renderBusy = false;
+  private renderDirty = false;
+  private frameHandle = 0;
+  private timeoutHandle = 0;
+  private transition: CameraTransition | null = null;
+
+  private readonly resizeObserver: ResizeObserver;
+
+  constructor(container: HTMLElement, callbacks: CrystalViewportCallbacks) {
+    this.container = container;
+    this.callbacks = callbacks;
+    this.isSoftwareGl = detectSoftwareGl();
+
+    const width = Math.max(container.clientWidth, 1);
+    const height = Math.max(container.clientHeight, 1);
+    const aspect = width / height;
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isSoftwareGl,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.setPixelRatio(
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2),
+    );
+    this.renderer.setSize(width, height, false);
+    this.renderer.domElement.style.display = 'block';
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
+    this.renderer.domElement.style.touchAction = 'none';
+    container.appendChild(this.renderer.domElement);
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(DARK_BG);
+
+    // Procedural RoomEnvironment reflections for realistic dielectric/metallic atoms
+    let envTexture: THREE.Texture | null = null;
+    try {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      const roomEnv = new RoomEnvironment();
+      envTexture = pmrem.fromScene(roomEnv, 0.04).texture;
+      this.scene.environment = envTexture;
+      roomEnv.dispose();
+      pmrem.dispose();
+    } catch {
+      envTexture = null;
+    }
+    this.envTexture = envTexture;
+
+    // Dual cameras
+    this.perspCamera = new THREE.PerspectiveCamera(PERSPECTIVE_FOV, aspect, 0.05, 500);
+    this.orthoCamera = new THREE.OrthographicCamera(
+      -this.orthoHalfHeight * aspect,
+      this.orthoHalfHeight * aspect,
+      this.orthoHalfHeight,
+      -this.orthoHalfHeight,
+      -500,
+      500,
+    );
+    this.activeCamera = this.orthoCamera;
+
+    // Lighting rig: hemisphere + ambient + camera-following key + fill/rim
+    const hemi = new THREE.HemisphereLight(0xf0f6ff, 0x1e293b, 0.55);
+    const ambient = new THREE.AmbientLight(0xffffff, 0.3);
+    this.keyLight = new THREE.DirectionalLight(0xfff7ed, 1.15);
+    const fillLight = new THREE.DirectionalLight(0xdbeafe, 0.45);
+    fillLight.position.set(-14, -8, -10);
+    const rimLight = new THREE.DirectionalLight(0xe2e8f0, 0.35);
+    rimLight.position.set(0, 16, -16);
+    this.scene.add(hemi, ambient, this.keyLight, this.keyLight.target, fillLight, rimLight);
+
+    // Shared geometries & materials
+    this.atomGeometry = new THREE.SphereGeometry(1, 24, 16);
+    this.atomMaterial = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.35,
+      metalness: 0.15,
+    });
+    this.bondGeometry = new THREE.CylinderGeometry(1, 1, 1, 16, 1, false);
+    this.bondMaterial = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.42,
+      metalness: 0.12,
+    });
+    this.highlightGeometry = new THREE.SphereGeometry(1, 20, 14);
+    this.selectedHighlightMaterial = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      wireframe: true,
+      transparent: true,
+      opacity: 0.85,
+      depthTest: true,
+    });
+    this.measureHighlightMaterial = new THREE.MeshBasicMaterial({
+      color: 0xf59e0b,
+      wireframe: true,
+      transparent: true,
+      opacity: 0.9,
+      depthTest: true,
+    });
+
+    this.unitCellGroup = new THREE.Group();
+    this.unitCellEdgeMaterial = new THREE.LineBasicMaterial({
+      color: DARK_CELL_EDGE,
+      transparent: true,
+      opacity: 0.85,
+    });
+    this.highlightGroup = new THREE.Group();
+    this.scene.add(this.unitCellGroup, this.highlightGroup);
+
+    // OrbitControls
+    this.controls = new OrbitControls(this.activeCamera, this.renderer.domElement);
+    this.controls.enableDamping = !this.isSoftwareGl;
+    this.controls.dampingFactor = 0.08;
+    this.controls.screenSpacePanning = true;
+    this.controls.minDistance = 1.0;
+    this.controls.maxDistance = 300;
+    this.controls.minZoom = 0.15;
+    this.controls.maxZoom = 20;
+
+    this.controls.addEventListener('start', this.handleControlsStart);
+    this.controls.addEventListener('change', this.handleControlsChange);
+
+    // Pointer listeners for tap vs drag picking
+    const dom = this.renderer.domElement;
+    dom.addEventListener('pointerdown', this.handlePointerDown);
+    dom.addEventListener('pointerup', this.handlePointerUp);
+    dom.addEventListener('pointercancel', this.handlePointerCancel);
+    dom.addEventListener('webglcontextlost', this.handleContextLost, false);
+    dom.addEventListener('webglcontextrestored', this.handleContextRestored, false);
+
+    // Responsive ResizeObserver
+    this.resizeObserver = new ResizeObserver(this.handleResize);
+    this.resizeObserver.observe(this.container);
+  }
+
+  public setTheme(theme: ThemeMode): void {
+    if (this.theme === theme) return;
+    this.theme = theme;
+    this.scene.background = new THREE.Color(theme === 'dark' ? DARK_BG : LIGHT_BG);
+    this.unitCellEdgeMaterial.color.setHex(theme === 'dark' ? DARK_CELL_EDGE : LIGHT_CELL_EDGE);
+    this.requestRender();
+  }
+
+  public setShowUnitCell(show: boolean): void {
+    this.showUnitCell = show;
+    this.unitCellGroup.visible = show;
+    this.requestRender();
+  }
+
+  public setProjection(mode: ProjectionMode): void {
+    if (this.projection === mode) return;
+
+    const width = Math.max(this.container.clientWidth, 1);
+    const height = Math.max(this.container.clientHeight, 1);
+    const aspect = width / height;
+
+    const target = this.controls.target.clone();
+    const offset = this.activeCamera.position.clone().sub(target);
+    const dist = Math.max(offset.length(), 1e-3);
+    const dir = offset.divideScalar(dist);
+    const up = this.activeCamera.up.clone();
+
+    if (mode === 'orthographic') {
+      const halfH = orthoHalfHeightFromPerspective(dist, this.perspCamera.fov);
+      this.orthoHalfHeight = Math.max(halfH, 0.25);
+      this.orthoCamera.left = -this.orthoHalfHeight * aspect;
+      this.orthoCamera.right = this.orthoHalfHeight * aspect;
+      this.orthoCamera.top = this.orthoHalfHeight;
+      this.orthoCamera.bottom = -this.orthoHalfHeight;
+      this.orthoCamera.zoom = 1;
+      this.orthoCamera.position.copy(this.perspCamera.position);
+      this.orthoCamera.up.copy(up);
+      this.orthoCamera.lookAt(target);
+      this.orthoCamera.updateProjectionMatrix();
+      this.activeCamera = this.orthoCamera;
+    } else {
+      const effectiveHalfH = this.orthoHalfHeight / Math.max(this.orthoCamera.zoom, 1e-4);
+      const newDist = Math.max(
+        perspectiveDistanceFromOrtho(effectiveHalfH, this.perspCamera.fov),
+        1.0,
+      );
+      this.perspCamera.aspect = aspect;
+      this.perspCamera.position.copy(target).addScaledVector(dir, newDist);
+      this.perspCamera.up.copy(up);
+      this.perspCamera.lookAt(target);
+      this.perspCamera.updateProjectionMatrix();
+      this.activeCamera = this.perspCamera;
+    }
+
+    this.projection = mode;
+    this.transition = null;
+    this.controls.object = this.activeCamera;
+    this.controls.update();
+    this.requestRender();
+  }
+
+  public setSceneData(sceneData: RenderSceneData, resetCamera = false): void {
+    this.sceneData = sceneData;
+    this.rebuildAtomInstancedMesh(sceneData);
+    this.rebuildBondInstancedMesh(sceneData);
+    this.rebuildUnitCell(sceneData);
+    this.rebuildHighlights();
+
+    if (resetCamera) {
+      this.resetView();
+    } else {
+      this.requestRender();
+    }
+  }
+
+  public setHighlights(
+    selectedKeys: readonly string[],
+    measurementAtoms: readonly RenderAtomInstance[],
+  ): void {
+    this.selectedKeys = selectedKeys;
+    this.measurementAtoms = measurementAtoms;
+    this.rebuildHighlights();
+    this.rebuildMeasurementLines();
+    this.emitMeasurementOverlays(true);
+    this.requestRender();
+  }
+
+  public resetView(): void {
+    if (!this.sceneData) return;
+    const { center, boundingRadius } = this.sceneData;
+    const radius = Math.max(boundingRadius, 2.0);
+    const width = Math.max(this.container.clientWidth, 1);
+    const height = Math.max(this.container.clientHeight, 1);
+    const aspect = width / height;
+
+    // Classic angled crystallographic orientation so a, b, c axes read clearly
+    const viewDir = new THREE.Vector3(0.58, 0.42, 0.7).normalize();
+    const fitHalfHeight = aspect < 1 ? (radius * 1.32) / aspect : radius * 1.32;
+    const perspDist = Math.max(
+      perspectiveDistanceFromOrtho(fitHalfHeight, this.perspCamera.fov),
+      radius * 2.2,
+    );
+
+    const target = new THREE.Vector3(center[0], center[1], center[2]);
+    const position = target.clone().addScaledVector(viewDir, perspDist);
+
+    this.transition = null;
+    this.controls.target.copy(target);
+
+    // Sync both cameras cleanly
+    this.perspCamera.aspect = aspect;
+    this.perspCamera.position.copy(position);
+    this.perspCamera.up.set(0, 1, 0);
+    this.perspCamera.lookAt(target);
+    this.perspCamera.updateProjectionMatrix();
+
+    this.orthoHalfHeight = fitHalfHeight;
+    this.orthoCamera.left = -this.orthoHalfHeight * aspect;
+    this.orthoCamera.right = this.orthoHalfHeight * aspect;
+    this.orthoCamera.top = this.orthoHalfHeight;
+    this.orthoCamera.bottom = -this.orthoHalfHeight;
+    this.orthoCamera.zoom = 1;
+    this.orthoCamera.position.copy(position);
+    this.orthoCamera.up.set(0, 1, 0);
+    this.orthoCamera.lookAt(target);
+    this.orthoCamera.updateProjectionMatrix();
+
+    this.controls.update();
+    this.requestRender();
+  }
+
+  public alignToAxis(preset: AxisPreset, lattice: Mat3): void {
+    if (!this.sceneData) return;
+
+    const currentTarget = this.controls.target;
+    const currentDist = Math.max(this.activeCamera.position.distanceTo(currentTarget), 2.0);
+    const pose = computeAxisCameraPose(lattice, this.sceneData.center, preset, currentDist);
+
+    const targetPos = new THREE.Vector3(pose.position[0], pose.position[1], pose.position[2]);
+    const targetLookAt = new THREE.Vector3(pose.target[0], pose.target[1], pose.target[2]);
+    const targetUp = new THREE.Vector3(pose.up[0], pose.up[1], pose.up[2]);
+
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+    if (this.isSoftwareGl || prefersReducedMotion) {
+      this.transition = null;
+      this.activeCamera.up.copy(targetUp);
+      this.activeCamera.position.copy(targetPos);
+      this.controls.target.copy(targetLookAt);
+      this.activeCamera.lookAt(targetLookAt);
+      this.controls.update();
+      this.requestRender();
+      return;
+    }
+
+    this.transition = {
+      targetPosition: targetPos,
+      targetLookAt,
+      targetUp,
+      lastTimestamp: performance.now(),
+    };
+    this.requestRender();
+  }
+
+  private rebuildAtomInstancedMesh(sceneData: RenderSceneData): void {
+    if (this.atomMesh) {
+      this.scene.remove(this.atomMesh);
+      this.atomMesh.dispose();
+      this.atomMesh = null;
+    }
+
+    const count = sceneData.atoms.length;
+    if (count === 0) return;
+
+    const mesh = new THREE.InstancedMesh(this.atomGeometry, this.atomMaterial, count);
+    mesh.instanceMatrix.setUsage(THREE.StaticDrawUsage);
+    this.scratchQuat.identity();
+
+    for (let i = 0; i < count; i++) {
+      const atom = sceneData.atoms[i]!;
+      this.scratchVecA.set(atom.cart[0], atom.cart[1], atom.cart[2]);
+      this.scratchScale.setScalar(atom.radius);
+      this.scratchMat4.compose(this.scratchVecA, this.scratchQuat, this.scratchScale);
+      mesh.setMatrixAt(i, this.scratchMat4);
+
+      this.scratchColor.set(atom.colorHex);
+      mesh.setColorAt(i, this.scratchColor);
+    }
+
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) {
+      mesh.instanceColor.needsUpdate = true;
+    }
+    mesh.computeBoundingBox();
+    mesh.computeBoundingSphere();
+
+    this.atomMesh = mesh;
+    this.scene.add(mesh);
+  }
+
+  private rebuildBondInstancedMesh(sceneData: RenderSceneData): void {
+    if (this.bondMesh) {
+      this.scene.remove(this.bondMesh);
+      this.bondMesh.dispose();
+      this.bondMesh = null;
+    }
+
+    const count = sceneData.bondHalves.length;
+    if (count === 0) return;
+
+    const mesh = new THREE.InstancedMesh(this.bondGeometry, this.bondMaterial, count);
+    mesh.instanceMatrix.setUsage(THREE.StaticDrawUsage);
+
+    for (let i = 0; i < count; i++) {
+      const half = sceneData.bondHalves[i]!;
+      this.scratchVecA.set(half.from[0], half.from[1], half.from[2]);
+      this.scratchVecB.set(half.to[0], half.to[1], half.to[2]);
+      this.scratchVecC.subVectors(this.scratchVecB, this.scratchVecA);
+      const length = this.scratchVecC.length();
+
+      if (length < 1e-8) {
+        this.scratchScale.set(0, 0, 0);
+        this.scratchQuat.identity();
+      } else {
+        this.scratchVecC.divideScalar(length);
+        // Handle anti-parallel to +Y cleanly
+        if (this.scratchVecC.y < -0.999999) {
+          this.scratchQuat.setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI);
+        } else {
+          this.scratchQuat.setFromUnitVectors(UP_Y, this.scratchVecC);
+        }
+        this.scratchScale.set(half.radius, length, half.radius);
+      }
+
+      // Midpoint of the half-bond cylinder
+      this.scratchVecA.add(this.scratchVecB).multiplyScalar(0.5);
+      this.scratchMat4.compose(this.scratchVecA, this.scratchQuat, this.scratchScale);
+      mesh.setMatrixAt(i, this.scratchMat4);
+
+      this.scratchColor.set(half.colorHex);
+      mesh.setColorAt(i, this.scratchColor);
+    }
+
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) {
+      mesh.instanceColor.needsUpdate = true;
+    }
+    mesh.computeBoundingBox();
+    mesh.computeBoundingSphere();
+
+    this.bondMesh = mesh;
+    this.scene.add(mesh);
+  }
+
+  private rebuildUnitCell(sceneData: RenderSceneData): void {
+    this.disposeGroupChildren(this.unitCellGroup);
+
+    // 12 unit cell wireframe edges
+    const edgePositions = new Float32Array(sceneData.unitCellEdges.length * 6);
+    for (let i = 0; i < sceneData.unitCellEdges.length; i++) {
+      const edge = sceneData.unitCellEdges[i]!;
+      const offset = i * 6;
+      edgePositions[offset] = edge.from[0];
+      edgePositions[offset + 1] = edge.from[1];
+      edgePositions[offset + 2] = edge.from[2];
+      edgePositions[offset + 3] = edge.to[0];
+      edgePositions[offset + 4] = edge.to[1];
+      edgePositions[offset + 5] = edge.to[2];
+    }
+    const edgeGeo = new THREE.BufferGeometry();
+    edgeGeo.setAttribute('position', new THREE.BufferAttribute(edgePositions, 3));
+    const edgeLines = new THREE.LineSegments(edgeGeo, this.unitCellEdgeMaterial);
+    this.unitCellGroup.add(edgeLines);
+
+    // 3 primary RGB crystal axes (a = red, b = green, c = blue) rendered slightly on top
+    const axisPositions = new Float32Array(sceneData.unitCellAxes.length * 6);
+    const axisColors = new Float32Array(sceneData.unitCellAxes.length * 6);
+    for (let i = 0; i < sceneData.unitCellAxes.length; i++) {
+      const seg = sceneData.unitCellAxes[i]!;
+      const offset = i * 6;
+      axisPositions[offset] = seg.from[0];
+      axisPositions[offset + 1] = seg.from[1];
+      axisPositions[offset + 2] = seg.from[2];
+      axisPositions[offset + 3] = seg.to[0];
+      axisPositions[offset + 4] = seg.to[1];
+      axisPositions[offset + 5] = seg.to[2];
+
+      this.scratchColor.set(seg.colorHex);
+      axisColors[offset] = this.scratchColor.r;
+      axisColors[offset + 1] = this.scratchColor.g;
+      axisColors[offset + 2] = this.scratchColor.b;
+      axisColors[offset + 3] = this.scratchColor.r;
+      axisColors[offset + 4] = this.scratchColor.g;
+      axisColors[offset + 5] = this.scratchColor.b;
+    }
+    const axisGeo = new THREE.BufferGeometry();
+    axisGeo.setAttribute('position', new THREE.BufferAttribute(axisPositions, 3));
+    axisGeo.setAttribute('color', new THREE.BufferAttribute(axisColors, 3));
+    const axisMat = new THREE.LineBasicMaterial({ vertexColors: true });
+    const axisLines = new THREE.LineSegments(axisGeo, axisMat);
+    axisLines.renderOrder = 2;
+    this.unitCellGroup.add(axisLines);
+
+    this.unitCellGroup.visible = this.showUnitCell;
+  }
+
+  private rebuildHighlights(): void {
+    while (this.highlightGroup.children.length > 0) {
+      this.highlightGroup.remove(this.highlightGroup.children[0]!);
+    }
+
+    if (!this.sceneData) return;
+
+    const atomByKey = new Map(this.sceneData.atoms.map((a) => [a.instanceKey, a]));
+    const measureKeySet = new Set(this.measurementAtoms.map((a) => a.instanceKey));
+
+    for (const key of this.selectedKeys) {
+      if (measureKeySet.has(key)) continue;
+      const atom = atomByKey.get(key);
+      if (!atom) continue;
+      const shell = new THREE.Mesh(this.highlightGeometry, this.selectedHighlightMaterial);
+      shell.position.set(atom.cart[0], atom.cart[1], atom.cart[2]);
+      shell.scale.setScalar(atom.radius * 1.18 + 0.04);
+      this.highlightGroup.add(shell);
+    }
+
+    for (const atom of this.measurementAtoms) {
+      const live = atomByKey.get(atom.instanceKey) ?? atom;
+      const shell = new THREE.Mesh(this.highlightGeometry, this.measureHighlightMaterial);
+      shell.position.set(live.cart[0], live.cart[1], live.cart[2]);
+      shell.scale.setScalar(live.radius * 1.2 + 0.05);
+      this.highlightGroup.add(shell);
+    }
+  }
+
+  private rebuildMeasurementLines(): void {
+    if (this.measurementLine) {
+      this.scene.remove(this.measurementLine);
+      this.measurementLine.geometry.dispose();
+      (this.measurementLine.material as THREE.Material).dispose();
+      this.measurementLine = null;
+    }
+
+    if (this.measurementAtoms.length < 2) return;
+
+    const points = this.measurementAtoms.map(
+      (a) => new THREE.Vector3(a.cart[0], a.cart[1], a.cart[2]),
+    );
+    const geo = new THREE.BufferGeometry().setFromPoints(points);
+    const mat = new THREE.LineDashedMaterial({
+      color: 0xf59e0b,
+      dashSize: 0.24,
+      gapSize: 0.14,
+      depthTest: false,
+      transparent: true,
+      opacity: 0.95,
+    });
+    const line = new THREE.Line(geo, mat);
+    line.computeLineDistances();
+    line.renderOrder = 10;
+    this.measurementLine = line;
+    this.scene.add(line);
+  }
+
+  private projectToLocal(x: number, y: number, z: number): { x: number; y: number; visible: boolean } {
+    const width = this.container.clientWidth;
+    const height = this.container.clientHeight;
+    this.scratchVecA.set(x, y, z).project(this.activeCamera);
+    const visible = this.scratchVecA.z >= -1 && this.scratchVecA.z <= 1;
+    return {
+      x: (this.scratchVecA.x * 0.5 + 0.5) * width,
+      y: (-this.scratchVecA.y * 0.5 + 0.5) * height,
+      visible,
+    };
+  }
+
+  private emitMeasurementOverlays(force = false): void {
+    const onOverlaysChange = this.callbacks.onOverlaysChange;
+    if (!onOverlaysChange) return;
+
+    const items: MeasurementOverlayItem[] = [];
+    const pts = this.measurementAtoms;
+
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i]!;
+      const p = this.projectToLocal(a.cart[0], a.cart[1], a.cart[2]);
+      if (p.visible) {
+        items.push({
+          id: `pt-${i}`,
+          kind: 'point',
+          text: `${i + 1}`,
+          x: Math.round(p.x),
+          y: Math.round(p.y - 16),
+        });
+      }
+    }
+
+    if (pts.length >= 2) {
+      const d12 = measureDistance(pts[0]!, pts[1]!);
+      const p = this.projectToLocal(d12.midpoint[0], d12.midpoint[1], d12.midpoint[2]);
+      if (p.visible) {
+        items.push({
+          id: 'dist-12',
+          kind: 'distance',
+          text: `${d12.distance.toFixed(3)} Å`,
+          x: Math.round(p.x),
+          y: Math.round(p.y),
+        });
+      }
+    }
+
+    if (pts.length === 3) {
+      const d23 = measureDistance(pts[1]!, pts[2]!);
+      const p23 = this.projectToLocal(d23.midpoint[0], d23.midpoint[1], d23.midpoint[2]);
+      if (p23.visible) {
+        items.push({
+          id: 'dist-23',
+          kind: 'distance',
+          text: `${d23.distance.toFixed(3)} Å`,
+          x: Math.round(p23.x),
+          y: Math.round(p23.y),
+        });
+      }
+
+      const ang = measureAngle(pts[0]!, pts[1]!, pts[2]!);
+      const v = pts[1]!;
+      const pAngle = this.projectToLocal(v.cart[0], v.cart[1], v.cart[2]);
+      if (pAngle.visible) {
+        items.push({
+          id: 'angle-123',
+          kind: 'angle',
+          text: ang.degenerate ? 'Degenerate' : `${ang.angleDeg.toFixed(2)}°`,
+          x: Math.round(pAngle.x),
+          y: Math.round(pAngle.y + 22),
+        });
+      }
+    }
+
+    const signature = items.map((it) => `${it.id}:${it.text}:${it.x},${it.y}`).join('|');
+    if (force || signature !== this.lastOverlaySignature) {
+      this.lastOverlaySignature = signature;
+      onOverlaysChange(items);
+    }
+  }
+
+  private readonly handleControlsStart = (): void => {
+    this.transition = null;
+  };
+
+  private readonly handleControlsChange = (): void => {
+    this.requestRender();
+  };
+
+  private readonly handleResize = (): void => {
+    if (this.disposed) return;
+    const width = Math.max(this.container.clientWidth, 1);
+    const height = Math.max(this.container.clientHeight, 1);
+    const aspect = width / height;
+
+    this.perspCamera.aspect = aspect;
+    this.perspCamera.updateProjectionMatrix();
+
+    this.orthoCamera.left = -this.orthoHalfHeight * aspect;
+    this.orthoCamera.right = this.orthoHalfHeight * aspect;
+    this.orthoCamera.top = this.orthoHalfHeight;
+    this.orthoCamera.bottom = -this.orthoHalfHeight;
+    this.orthoCamera.updateProjectionMatrix();
+
+    this.renderer.setSize(width, height, false);
+    this.requestRender();
+  };
+
+  private readonly handlePointerDown = (event: PointerEvent): void => {
+    if (event.button !== 0 && event.pointerType === 'mouse') return;
+    this.pointerDownPos = {
+      x: event.clientX,
+      y: event.clientY,
+      pointerId: event.pointerId,
+    };
+  };
+
+  private readonly handlePointerCancel = (): void => {
+    this.pointerDownPos = null;
+  };
+
+  private readonly handlePointerUp = (event: PointerEvent): void => {
+    const down = this.pointerDownPos;
+    this.pointerDownPos = null;
+    if (!down || down.pointerId !== event.pointerId) return;
+
+    const travel = Math.hypot(event.clientX - down.x, event.clientY - down.y);
+    if (travel > TAP_DRAG_THRESHOLD_PX) return;
+
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const localX = event.clientX - rect.left;
+    const localY = event.clientY - rect.top;
+    const point: PickScreenPoint = {
+      clientX: event.clientX,
+      clientY: event.clientY,
+      localX,
+      localY,
+    };
+
+    if (!this.atomMesh || !this.sceneData || rect.width <= 0 || rect.height <= 0) {
+      this.callbacks.onPick([], point);
+      return;
+    }
+
+    this.pointerNdc.set(
+      (localX / rect.width) * 2 - 1,
+      -(localY / rect.height) * 2 + 1,
+    );
+    this.raycaster.setFromCamera(this.pointerNdc, this.activeCamera);
+    const hits = this.raycaster.intersectObject(this.atomMesh, false);
+
+    // Deduplicate by instanceId (front & back sphere intersections) preserving nearest distance
+    const bestByInstance = new Map<number, number>();
+    for (const hit of hits) {
+      if (hit.instanceId === undefined) continue;
+      const prev = bestByInstance.get(hit.instanceId);
+      if (prev === undefined || hit.distance < prev) {
+        bestByInstance.set(hit.instanceId, hit.distance);
+      }
+    }
+
+    const candidates: HitCandidate[] = [];
+    for (const [instanceId, cameraDistance] of bestByInstance.entries()) {
+      const atom = this.sceneData.atoms[instanceId];
+      if (!atom) continue;
+      candidates.push({
+        instanceKey: atom.instanceKey,
+        atomIndex: atom.atomIndex,
+        element: atom.element,
+        rawLabel: atom.rawLabel,
+        frac: atom.frac,
+        imageShift: atom.imageShift,
+        cameraDistance,
+      });
+    }
+
+    candidates.sort((a, b) => a.cameraDistance - b.cameraDistance);
+    this.callbacks.onPick(candidates, point);
+  };
+
+  private readonly handleContextLost = (event: Event): void => {
+    event.preventDefault();
+    this.contextLost = true;
+    this.callbacks.onContextLostChange?.(true);
+  };
+
+  private readonly handleContextRestored = (): void => {
+    this.contextLost = false;
+    this.callbacks.onContextLostChange?.(false);
+    if (this.sceneData) {
+      this.rebuildAtomInstancedMesh(this.sceneData);
+      this.rebuildBondInstancedMesh(this.sceneData);
+      this.rebuildUnitCell(this.sceneData);
+      this.rebuildHighlights();
+      this.rebuildMeasurementLines();
+    }
+    this.requestRender();
+  };
+
+  private syncKeyLightWithCamera(): void {
+    // Place key light slightly above & right of the active camera so crystal facets read clearly
+    this.scratchVecA.set(0.35, 0.55, 1.0).normalize().applyQuaternion(this.activeCamera.quaternion);
+    this.keyLight.position.copy(this.controls.target).addScaledVector(this.scratchVecA, 30);
+    this.keyLight.target.position.copy(this.controls.target);
+    this.keyLight.target.updateMatrixWorld();
+  }
+
+  private stepCameraTransition(now: number): boolean {
+    const tr = this.transition;
+    if (!tr) return false;
+
+    const dt = Math.min((now - tr.lastTimestamp) / 1000, 0.1);
+    tr.lastTimestamp = now;
+    const alpha = 1 - Math.exp(-12 * dt);
+
+    this.activeCamera.position.lerp(tr.targetPosition, alpha);
+    this.controls.target.lerp(tr.targetLookAt, alpha);
+    this.activeCamera.up.lerp(tr.targetUp, alpha).normalize();
+    this.activeCamera.lookAt(this.controls.target);
+
+    const posDone = this.activeCamera.position.distanceTo(tr.targetPosition) < 1e-3;
+    const targetDone = this.controls.target.distanceTo(tr.targetLookAt) < 1e-3;
+    const upDone = this.activeCamera.up.distanceTo(tr.targetUp) < 1e-3;
+
+    if (posDone && targetDone && upDone) {
+      this.activeCamera.position.copy(tr.targetPosition);
+      this.controls.target.copy(tr.targetLookAt);
+      this.activeCamera.up.copy(tr.targetUp);
+      this.activeCamera.lookAt(this.controls.target);
+      this.transition = null;
+      return false;
+    }
+    return true;
+  }
+
+  private afterDraw(cb: () => void): void {
+    const gl = this.renderer.getContext();
+    if (typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext) {
+      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      const startedAt = performance.now();
+      const poll = () => {
+        if (this.disposed) {
+          if (sync) gl.deleteSync(sync);
+          return;
+        }
+        const timedOut = performance.now() - startedAt >= 200;
+        const status =
+          !timedOut && sync ? gl.getSyncParameter(sync, gl.SYNC_STATUS) : gl.SIGNALED;
+        if (status === gl.UNSIGNALED) {
+          this.timeoutHandle = window.setTimeout(poll, 8);
+        } else {
+          if (sync) gl.deleteSync(sync);
+          this.timeoutHandle = window.setTimeout(cb, 40);
+        }
+      };
+      this.timeoutHandle = window.setTimeout(poll, 8);
+    } else {
+      this.timeoutHandle = window.setTimeout(cb, 40);
+    }
+  }
+
+  public requestRender(): void {
+    if (this.disposed || this.contextLost) return;
+    if (this.renderBusy) {
+      this.renderDirty = true;
+      return;
+    }
+
+    this.renderBusy = true;
+    this.frameHandle = window.requestAnimationFrame((now) => {
+      if (this.disposed) return;
+      this.renderDirty = false;
+
+      const transitioning = this.stepCameraTransition(now);
+      const damped = this.controls.update();
+      this.syncKeyLightWithCamera();
+      this.renderer.render(this.scene, this.activeCamera);
+
+      this.callbacks.onCameraQuaternionChange?.(this.activeCamera.quaternion);
+      this.emitMeasurementOverlays(false);
+
+      const finishFrame = () => {
+        this.renderBusy = false;
+        if (!this.disposed && (this.renderDirty || transitioning || (this.controls.enableDamping && damped))) {
+          this.requestRender();
+        }
+      };
+
+      if (this.isSoftwareGl) {
+        this.afterDraw(finishFrame);
+      } else {
+        finishFrame();
+      }
+    });
+  }
+
+  private disposeGroupChildren(group: THREE.Group): void {
+    while (group.children.length > 0) {
+      const child = group.children[0]!;
+      group.remove(child);
+      if (child instanceof THREE.LineSegments || child instanceof THREE.Line || child instanceof THREE.Mesh) {
+        child.geometry.dispose();
+        if (child.material !== this.unitCellEdgeMaterial) {
+          if (Array.isArray(child.material)) {
+            child.material.forEach((m) => m.dispose());
+          } else {
+            child.material.dispose();
+          }
+        }
+      }
+    }
+  }
+
+  public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+
+    window.cancelAnimationFrame(this.frameHandle);
+    window.clearTimeout(this.timeoutHandle);
+    this.resizeObserver.disconnect();
+
+    this.controls.removeEventListener('start', this.handleControlsStart);
+    this.controls.removeEventListener('change', this.handleControlsChange);
+    this.controls.dispose();
+
+    const dom = this.renderer.domElement;
+    dom.removeEventListener('pointerdown', this.handlePointerDown);
+    dom.removeEventListener('pointerup', this.handlePointerUp);
+    dom.removeEventListener('pointercancel', this.handlePointerCancel);
+    dom.removeEventListener('webglcontextlost', this.handleContextLost);
+    dom.removeEventListener('webglcontextrestored', this.handleContextRestored);
+
+    if (this.atomMesh) {
+      this.scene.remove(this.atomMesh);
+      this.atomMesh.dispose();
+      this.atomMesh = null;
+    }
+    if (this.bondMesh) {
+      this.scene.remove(this.bondMesh);
+      this.bondMesh.dispose();
+      this.bondMesh = null;
+    }
+    if (this.measurementLine) {
+      this.scene.remove(this.measurementLine);
+      this.measurementLine.geometry.dispose();
+      (this.measurementLine.material as THREE.Material).dispose();
+      this.measurementLine = null;
+    }
+
+    this.disposeGroupChildren(this.unitCellGroup);
+    this.atomGeometry.dispose();
+    this.atomMaterial.dispose();
+    this.bondGeometry.dispose();
+    this.bondMaterial.dispose();
+    this.highlightGeometry.dispose();
+    this.selectedHighlightMaterial.dispose();
+    this.measureHighlightMaterial.dispose();
+    this.unitCellEdgeMaterial.dispose();
+    this.envTexture?.dispose();
+
+    this.renderer.dispose();
+    if (dom.parentNode === this.container) {
+      this.container.removeChild(dom);
+    }
+  }
+}
