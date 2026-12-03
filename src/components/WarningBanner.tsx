@@ -1,20 +1,43 @@
 import { useEffect, useState } from 'react';
 import { AlertCircle, AlertTriangle, ChevronDown, ChevronUp, Info, X } from 'lucide-react';
 import type { ParseWarning } from '../core';
+import type { ImportFormat, IoWarning } from '../io';
+
+export type StructureNotice = ParseWarning | IoWarning;
 
 export interface ParseErrorState {
   readonly message: string;
   readonly lineNumber?: number;
+  readonly format?: ImportFormat;
 }
 
 export interface WarningBannerProps {
-  readonly warnings: readonly ParseWarning[];
+  readonly warnings: readonly StructureNotice[];
   readonly parseError: ParseErrorState | null;
   readonly onDismissError: () => void;
   readonly operationError?: string | null;
   readonly onDismissOperationError?: () => void;
   readonly infoNotice?: string | null;
   readonly onDismissInfoNotice?: () => void;
+}
+
+const INFO_NOTICE_CODES = new Set<string>([
+  'VELOCITY_BLOCK_STRIPPED',
+  'XYZ_GENERATED_BBOX',
+]);
+
+function formatErrorHeading(parseError: ParseErrorState): string {
+  const prefix =
+    parseError.format === 'cif'
+      ? 'CIF Parse Error'
+      : parseError.format === 'xyz'
+        ? 'XYZ Parse Error'
+        : parseError.format === 'project'
+          ? 'Project Archive Error'
+          : 'POSCAR Parse Error';
+  return parseError.lineNumber !== undefined
+    ? `${prefix} (Line ${parseError.lineNumber}): `
+    : `${prefix}: `;
 }
 
 export function WarningBanner({
@@ -38,7 +61,14 @@ export function WarningBanner({
   if (!parseError && !operationError && !infoNotice && !showWarnings) return null;
 
   const isInfoOnly =
-    warnings.length > 0 && warnings.every((w) => w.code === 'VELOCITY_BLOCK_STRIPPED');
+    warnings.length > 0 && warnings.every((w) => INFO_NOTICE_CODES.has(w.code));
+
+  const infoSummary =
+    warnings.length === 1 && warnings[0]!.code === 'VELOCITY_BLOCK_STRIPPED'
+      ? 'Loaded CONTCAR (velocity tail stripped)'
+      : warnings.length === 1 && warnings[0]!.code === 'XYZ_GENERATED_BBOX'
+        ? 'Loaded non-periodic XYZ (automatic bounding box generated)'
+        : `Loaded with ${warnings.length} info notices (${warnings.map((w) => w.code).join(', ')})`;
 
   return (
     <div className="pointer-events-auto flex flex-col gap-1.5 px-3 pt-2">
@@ -53,11 +83,7 @@ export function WarningBanner({
               aria-hidden="true"
             />
             <div>
-              <span className="font-semibold">
-                {parseError.lineNumber !== undefined
-                  ? `POSCAR Parse Error (Line ${parseError.lineNumber}): `
-                  : 'POSCAR Parse Error: '}
-              </span>
+              <span className="font-semibold">{formatErrorHeading(parseError)}</span>
               <span>{parseError.message}</span>
             </div>
           </div>
@@ -155,7 +181,7 @@ export function WarningBanner({
                 )}
                 <span className="truncate">
                   {isInfoOnly
-                    ? 'Loaded CONTCAR (velocity tail stripped)'
+                    ? infoSummary
                     : warnings.length === 1
                       ? `Loaded with 1 notice: ${warnings[0]!.code}`
                       : `Loaded with ${warnings.length} notices (${warnings.map((w) => w.code).join(', ')})`}

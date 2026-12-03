@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import { FileText, FolderOpen, Upload, X } from 'lucide-react';
 import { SAMPLE_STRUCTURES, type SampleStructure } from '../viewer';
+import type { ParseErrorState } from './WarningBanner';
 
 export interface ImportModalProps {
   readonly open: boolean;
   readonly activeSampleId: string | null;
-  readonly parseError: { readonly message: string; readonly lineNumber?: number } | null;
+  readonly parseError: ParseErrorState | null;
+  readonly xyzVacuumPadding: number;
+  readonly onChangeXyzVacuumPadding: (value: number) => void;
   readonly onClose: () => void;
   readonly onLoadText: (content: string, sourceLabel: string) => boolean;
   readonly onSelectSample: (sampleId: string) => void;
@@ -15,6 +18,8 @@ export function ImportModal({
   open,
   activeSampleId,
   parseError,
+  xyzVacuumPadding,
+  onChangeXyzVacuumPadding,
   onClose,
   onLoadText,
   onSelectSample,
@@ -71,10 +76,10 @@ export function ImportModal({
   const handlePasteSubmit = () => {
     setLocalError(null);
     if (!pastedText.trim()) {
-      setLocalError('Paste POSCAR or CONTCAR text before loading.');
+      setLocalError('Paste POSCAR, CONTCAR, CIF, XYZ, or project JSON text before loading.');
       return;
     }
-    const ok = onLoadText(pastedText, 'Pasted POSCAR');
+    const ok = onLoadText(pastedText, 'Pasted Input');
     if (ok) {
       setPastedText('');
       onClose();
@@ -101,7 +106,7 @@ export function ImportModal({
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
           <h2 id="import-modal-title" className="text-base font-semibold tracking-tight">
-            Load Crystal Structure
+            Load Crystal Structure or Project
           </h2>
           <button
             type="button"
@@ -147,17 +152,17 @@ export function ImportModal({
             <Upload className="h-5 w-5 text-slate-500 dark:text-slate-400" aria-hidden="true" />
             <div className="space-y-0.5">
               <p className="text-sm font-medium">
-                Drop any POSCAR, CONTCAR, or .vasp file here
+                Drop POSCAR, CONTCAR, CIF, XYZ, or .cellstudio.json here
               </p>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Extensionless VASP files are supported across desktop and mobile
+                Auto-detects extensionless VASP files, CIF 1.1, Extended/Plain XYZ, and project archives
               </p>
             </div>
             {/* Intentionally NO `accept` attribute so extensionless POSCAR/CONTCAR files can be picked */}
             <input
               ref={fileInputRef}
               type="file"
-              aria-label="Choose POSCAR or CONTCAR file"
+              aria-label="Choose POSCAR, CONTCAR, CIF, XYZ, or project archive file"
               onChange={handleFileChange}
               className="sr-only"
             />
@@ -169,6 +174,36 @@ export function ImportModal({
               <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
               Browse Local File
             </button>
+          </div>
+
+          {/* Non-Periodic XYZ Bounding-Box Vacuum Option */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs dark:border-slate-800 dark:bg-slate-950/40">
+            <div className="space-y-0.5">
+              <label
+                htmlFor="xyz-vacuum-padding-input"
+                className="font-semibold text-slate-700 dark:text-slate-200"
+              >
+                Non-Periodic XYZ Vacuum Padding (Å)
+              </label>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Applied per side when generating an orthorhombic box for molecular XYZ files (min 10 Å)
+              </p>
+            </div>
+            <input
+              id="xyz-vacuum-padding-input"
+              type="number"
+              min={0}
+              max={50}
+              step={0.5}
+              value={xyzVacuumPadding}
+              onChange={(e) => {
+                const parsed = Number(e.target.value);
+                if (Number.isFinite(parsed) && parsed >= 0) {
+                  onChangeXyzVacuumPadding(Math.min(50, parsed));
+                }
+              }}
+              className="w-20 rounded-md border border-slate-300 bg-white px-2 py-1 text-right font-mono text-xs tabular-nums text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+            />
           </div>
 
           {/* 3: Built-in Sample Structures */}
@@ -212,14 +247,14 @@ export function ImportModal({
               className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-400"
             >
               <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-              Paste POSCAR / CONTCAR Text
+              Paste POSCAR / CONTCAR / CIF / XYZ / Project JSON
             </label>
             <textarea
               id="poscar-paste-input"
               rows={6}
               value={pastedText}
               onChange={(e) => setPastedText(e.target.value)}
-              placeholder="Cubic CsPbBr3&#10;1.0&#10;5.87 0 0&#10;0 5.87 0&#10;0 0 5.87&#10;Cs Pb Br&#10;1 1 3&#10;Direct&#10;..."
+              placeholder="Paste VASP POSCAR/CONTCAR, CIF 1.1 (data_...), XYZ / Extended XYZ, or .cellstudio.json content..."
               className="w-full rounded-lg border border-slate-300 bg-slate-50 p-3 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/30 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-600"
             />
             <div className="flex justify-end">
