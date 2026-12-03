@@ -8,6 +8,7 @@ import {
 import { AlertTriangle } from 'lucide-react';
 import type { Mat3 } from '../core';
 import type { InteractionMode } from '../editor';
+import type { CameraSnapshotState } from '../io';
 import type {
   AxisPreset,
   HitCandidate,
@@ -27,6 +28,8 @@ import {
 export interface ViewportCanvasHandle {
   alignToAxis: (preset: AxisPreset) => void;
   resetView: () => void;
+  getCameraState: () => CameraSnapshotState | null;
+  setCameraState: (state: CameraSnapshotState) => void;
   captureSnapshot: (options: SnapshotOptions) => Promise<Blob>;
   getViewportSize: () => { readonly width: number; readonly height: number };
   getMaxSnapshotSize: () => number;
@@ -47,6 +50,7 @@ export interface ViewportCanvasProps {
   readonly measurementAtoms: readonly RenderAtomInstance[];
   readonly interactionMode: InteractionMode;
   readonly onPick: (candidates: readonly HitCandidate[], point: PickScreenPoint) => void;
+  readonly consumePendingCameraState?: () => CameraSnapshotState | null;
 }
 
 export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasProps>(
@@ -66,6 +70,7 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
       measurementAtoms,
       interactionMode,
       onPick,
+      consumePendingCameraState,
     },
     ref,
   ) {
@@ -76,12 +81,14 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
     const lastCameraResetTokenRef = useRef<string>('');
     const latticeRef = useRef<Mat3>(lattice);
     const onPickRef = useRef(onPick);
+    const consumePendingCameraStateRef = useRef(consumePendingCameraState);
 
     const [overlays, setOverlays] = useState<readonly MeasurementOverlayItem[]>([]);
     const [contextLost, setContextLost] = useState(false);
 
     latticeRef.current = lattice;
     onPickRef.current = onPick;
+    consumePendingCameraStateRef.current = consumePendingCameraState;
 
     useImperativeHandle(
       ref,
@@ -91,6 +98,12 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
         },
         resetView() {
           viewportRef.current?.resetView();
+        },
+        getCameraState() {
+          return viewportRef.current?.getCameraState() ?? null;
+        },
+        setCameraState(state: CameraSnapshotState) {
+          viewportRef.current?.setCameraState(state);
         },
         captureSnapshot(options: SnapshotOptions) {
           const vp = viewportRef.current;
@@ -149,6 +162,16 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
       const resetToken = `${structureKey}:${cameraResetKey}`;
       const shouldResetCamera = lastCameraResetTokenRef.current !== resetToken;
       lastCameraResetTokenRef.current = resetToken;
+
+      if (shouldResetCamera) {
+        const pendingCamera = consumePendingCameraStateRef.current?.() ?? null;
+        if (pendingCamera) {
+          viewport.setSceneData(sceneData, false);
+          viewport.setCameraState(pendingCamera);
+          return;
+        }
+      }
+
       viewport.setSceneData(sceneData, shouldResetCamera);
     }, [sceneData, structureKey, cameraResetKey]);
 
