@@ -1,8 +1,8 @@
 # PROJECT_STATE.md — CellStudio
 
 - **專案名稱**：CellStudio（Repo：`cell-studio`）
-- **目前版本**：`v0.5.0`（M1–M5 核心功能全數完成並通過自動化驗收）
-- **當前階段**：M5 已結案 — 準備進入 M6 規劃與發想
+- **目前版本**：`v0.6.0`（M1–M6 核心功能全數完成並通過自動化與實機驗收）
+- **當前階段**：M6 已結案 — 準備進入 M7 規劃與發想
 - **最後更新**：2026-12-03
 
 ---
@@ -50,6 +50,12 @@
 - [x] Phase 2（`src/renderer/` + `src/components/` + `src/App.tsx`）：`CrystalViewport` / `ViewportCanvasHandle` 相機狀態讀寫（`getCameraState` / `setCameraState`）、`WarningBanner` 支援 `IoWarning`、`ImportModal` 支援 XYZ 真空緩衝且維持無 `accept` 限制、`ExportModal` 四格式分頁（`POSCAR` / `CIF (P1)` / `XYZ` / `Project (.cellstudio.json)` 且匯出成功觸發 `markClean()`）、`App.tsx` 統一匯入分流與 `pendingCameraStateRef` 防 `resetView()` 覆蓋視角還原
 - [x] `npm.cmd run check`（`tsc --noEmit && vitest run && vite build`）100% 通過（18 個測試檔、161 個案例全數通過，PWA SW 預快取建置正常）
 
+### M6：密勒指數晶面、表面切層與 3D 向量場（Lattice Planes, Slab Builder & Vector Overlay）— `[已完成 · v0.6.0]`
+- 規格書：`docs/M6_SPEC.md`
+- [x] Phase 1（`src/viewer/` + `src/editor/` + `src/io/` + 測試）：`(hkl)` 12 稜交點與 CCW 凸多邊形（`latticePlane.ts`）、2D 高斯約化＋Bézout＋$SO(3)$ 對齊 $+z$ 切層與終止面／底層固定（`slabBuilder.ts`）、`MAGMOM` 壓縮展開／三欄表／MIC 弛豫位移差向量場（`vectorField.ts`）、以及 `ProjectArchiveV1` 向後相容保存 `latticePlanes` / `vectorOverlay` / `vectorField`
+- [x] Phase 2（`src/renderer/` + `src/components/` + `src/App.tsx`）：抽離 `PolyhedraLayer.ts`、新增 `LatticePlaneLayer.ts` 與雙 `InstancedMesh` `VectorFieldLayer.ts` 並瘦身 `CrystalViewport.ts`（含 `captureSnapshot` 自動合成）、新增 `LatticePlaneSection` / `VectorOverlaySection` / `SlabBuilderModal` 與分層 `useMemo` 效能隔離及 `AtomSite.id` 向量場生命週期管理
+- [x] `npm.cmd run check`（`tsc --noEmit && vitest run && vite build`）100% 通過（21 個測試檔、179 個案例全數通過，PWA SW 預快取建置正常）
+
 ---
 
 ## 3. 目前檔案結構
@@ -71,7 +77,8 @@ cell-studio/
 │   ├── M2_SPEC.md
 │   ├── M3_SPEC.md
 │   ├── M4_SPEC.md
-│   └── M5_SPEC.md
+│   ├── M5_SPEC.md
+│   └── M6_SPEC.md
 ├── public/
 │   └── icons/ (icon.svg, pwa-192x192.png, pwa-512x512.png, pwa-maskable-512x512.png)
 ├── src/
@@ -79,22 +86,21 @@ cell-studio/
 │   ├── index.css
 │   ├── main.tsx
 │   ├── core/       (M1 無頭核心引擎，唯讀穩定)
-│   ├── editor/     (M3 純 TS 編輯狀態、Undo/Redo、批次選取與輔助)
-│   ├── io/         (M5 純 TS 多格式 CIF/XYZ/.cellstudio.json 互通與專案存檔)
+│   ├── editor/     (M3/M6 純 TS 編輯狀態、Undo/Redo、批次選取、輔助與 Slab Builder)
+│   ├── io/         (M5/M6 純 TS 多格式 CIF/XYZ/.cellstudio.json 互通與專案存檔)
 │   ├── symmetry/   (M4 @spglib/moyo-wasm 隔離適配與對稱操作)
-│   ├── viewer/     (M2–M4 純 TS 視覺投影、3D 凸包與配位多面體)
-│   ├── renderer/   (M2–M5 Three.js 渲染、雙通道多面體、Snapshot、相機狀態與 AxisGizmo)
-│   └── components/ (M2–M5 跨平台響應式 React UI)
+│   ├── viewer/     (M2–M6 純 TS 視覺投影、3D 凸包、配位多面體、(hkl) 晶面與向量場)
+│   ├── renderer/   (M2–M6 Three.js 協調器、Polyhedra/LatticePlane/VectorField 圖層、Snapshot 與 AxisGizmo)
+│   └── components/ (M2–M6 跨平台響應式 React UI)
 └── tests/
     ├── core/       (4 test files, 75 tests, 11 fixtures)
-    ├── editor/     (3 test files, 22 tests)
-    ├── io/         (4 test files, 21 tests, 8 fixtures)
+    ├── editor/     (4 test files, 28 tests)
+    ├── io/         (4 test files, 23 tests, 8 fixtures)
     ├── symmetry/   (2 test files, 6 tests)
-    └── viewer/     (5 test files, 37 tests)
+    └── viewer/     (7 test files, 47 tests)
 ```
 
 ---
 
 ## 4. 下一步行動（Next Actions）
-1. 進行實機與行動裝置瀏覽器總驗收（`.cif` / `.xyz` / `Extended XYZ` / `.cellstudio.json` 拖放匯入、多格式匯出與 3D 相機視角還原）。
-2. 構思並撰寫 `docs/M6_SPEC.md`（`(hkl)` 密勒指數晶面、Slab Builder、3D 原子向量場）。
+1. 構思並撰寫 `docs/M7_SPEC.md`（全面 UI/UX 設計系統重構、`App.tsx` Hooks 拆解與視覺升級）。
