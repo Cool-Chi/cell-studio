@@ -1,6 +1,7 @@
-import { useState } from 'react';
-import { ChevronDown, ChevronUp, Ruler, SlidersHorizontal, Trash2, Info } from 'lucide-react';
-import type { StructureState } from '../core';
+import { useMemo, useState } from 'react';
+import { ChevronDown, ChevronUp, Info, Ruler, SlidersHorizontal, Trash2 } from 'lucide-react';
+import type { SelectiveDynamicsFlags, StructureState, Vec3 } from '../core';
+import { idsToIndices, type InteractionMode } from '../editor';
 import {
   getElementColor,
   measureAngle,
@@ -9,6 +10,7 @@ import {
   type RenderSceneData,
   type ViewerSettings,
 } from '../viewer';
+import { AtomEditSection } from './AtomEditSection';
 import { ControlPanel } from './ControlPanel';
 
 export interface InspectorPanelProps {
@@ -17,21 +19,23 @@ export interface InspectorPanelProps {
   readonly sourceLabel: string;
   readonly sceneData: RenderSceneData;
   readonly settings: ViewerSettings;
-  readonly interactionMode: 'view' | 'measure';
-  readonly selectedAtom: RenderAtomInstance | null;
+  readonly interactionMode: InteractionMode;
+  readonly selectedAtomIds: ReadonlySet<string>;
+  readonly lastPickedAtom: RenderAtomInstance | null;
   readonly measurementAtoms: readonly RenderAtomInstance[];
   readonly desktopOpen: boolean;
   readonly onUpdateSettings: (patch: Partial<ViewerSettings>) => void;
   readonly onSetCustomCutoff: (pairKey: string, value: number | undefined) => void;
   readonly onClearCustomCutoffs: () => void;
   readonly onClearMeasurement: () => void;
+  readonly onSubstitute: (indices: readonly number[], newElement: string) => void;
+  readonly onSetPosition: (index: number, coord: Vec3, mode: 'Direct' | 'Cartesian') => void;
+  readonly onBatchShift: (indices: readonly number[], delta: Vec3, mode: 'Direct' | 'Cartesian') => void;
+  readonly onSetSelectiveDynamics: (indices: readonly number[], flags: SelectiveDynamicsFlags) => void;
+  readonly onClearSelection: () => void;
 }
 
 type PanelTab = 'inspect' | 'display';
-
-function formatCoord(v: readonly [number, number, number], digits = 4): string {
-  return `${v[0].toFixed(digits)}, ${v[1].toFixed(digits)}, ${v[2].toFixed(digits)}`;
-}
 
 export function InspectorPanel({
   structure,
@@ -40,19 +44,27 @@ export function InspectorPanel({
   sceneData,
   settings,
   interactionMode,
-  selectedAtom,
+  selectedAtomIds,
+  lastPickedAtom,
   measurementAtoms,
   desktopOpen,
   onUpdateSettings,
   onSetCustomCutoff,
   onClearCustomCutoffs,
   onClearMeasurement,
+  onSubstitute,
+  onSetPosition,
+  onBatchShift,
+  onSetSelectiveDynamics,
+  onClearSelection,
 }: InspectorPanelProps) {
   const [activeTab, setActiveTab] = useState<PanelTab>('inspect');
   const [mobileExpanded, setMobileExpanded] = useState(false);
 
-  const selectedSite =
-    selectedAtom !== null ? structure.atoms[selectedAtom.atomIndex] ?? null : null;
+  const selectedIndices = useMemo(
+    () => idsToIndices(structure, selectedAtomIds),
+    [structure, selectedAtomIds],
+  );
 
   const dist12 =
     measurementAtoms.length >= 2
@@ -64,6 +76,18 @@ export function InspectorPanel({
       : null;
 
   const { latticeParams } = sceneData;
+
+  const mobileSummary = useMemo(() => {
+    if (selectedIndices.length > 1) {
+      return `${selectedIndices.length} atoms selected`;
+    }
+    if (selectedIndices.length === 1) {
+      const idx = selectedIndices[0]!;
+      const atom = structure.atoms[idx];
+      if (atom) return `${atom.element} #${idx + 1}`;
+    }
+    return `${structure.atoms.length} atoms · V=${latticeParams.volume.toFixed(1)} Å³`;
+  }, [selectedIndices, structure.atoms, latticeParams.volume]);
 
   const panelBody = (
     <div className="flex h-full flex-col">
@@ -107,7 +131,7 @@ export function InspectorPanel({
           />
         ) : (
           <div className="space-y-5 text-xs">
-            {/* Structure Summary */}
+            {/* Structure Summary (includes diff_m2.md sourceLabel badge) */}
             <section className="space-y-2.5">
               <div className="space-y-0.5">
                 <div className="flex items-center justify-between gap-2">
@@ -275,71 +299,17 @@ export function InspectorPanel({
               </section>
             )}
 
-            {/* Selected Atom Details */}
-            <section className="space-y-2.5 border-t border-slate-200 pt-4 dark:border-slate-800">
-              <h3 className="font-semibold text-slate-800 dark:text-slate-200">Selected Atom</h3>
-              {!selectedAtom ? (
-                <p className="text-slate-500 dark:text-slate-400">
-                  Click or tap an atom in the 3D viewport to inspect its coordinates.
-                </p>
-              ) : (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <span
-                        className="h-3.5 w-3.5 rounded-full border border-black/20"
-                        style={{ backgroundColor: selectedAtom.colorHex }}
-                        aria-hidden="true"
-                      />
-                      <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                        {selectedAtom.element}
-                      </span>
-                      <span className="font-mono text-slate-500 dark:text-slate-400">
-                        #{selectedAtom.atomIndex + 1}
-                      </span>
-                    </div>
-                    <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                      Label: {selectedAtom.rawLabel}
-                    </span>
-                  </div>
-
-                  <dl className="space-y-1.5 font-mono text-[11px] tabular-nums">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <dt className="font-sans text-slate-500 dark:text-slate-400">Fractional</dt>
-                      <dd className="text-slate-900 dark:text-slate-100">
-                        ({formatCoord(selectedAtom.frac, 4)})
-                      </dd>
-                    </div>
-                    <div className="flex items-baseline justify-between gap-2">
-                      <dt className="font-sans text-slate-500 dark:text-slate-400">
-                        Cartesian (Å)
-                      </dt>
-                      <dd className="text-slate-900 dark:text-slate-100">
-                        ({formatCoord(selectedAtom.cart, 3)})
-                      </dd>
-                    </div>
-                    <div className="flex items-baseline justify-between gap-2">
-                      <dt className="font-sans text-slate-500 dark:text-slate-400">Image Shift</dt>
-                      <dd className="text-slate-900 dark:text-slate-100">
-                        [{selectedAtom.imageShift.join(', ')}]
-                      </dd>
-                    </div>
-                    {selectedSite?.selectiveDynamics && (
-                      <div className="flex items-baseline justify-between gap-2">
-                        <dt className="font-sans text-slate-500 dark:text-slate-400">
-                          Selective Dyn.
-                        </dt>
-                        <dd className="text-slate-900 dark:text-slate-100">
-                          {selectedSite.selectiveDynamics.x ? 'T' : 'F'}{' '}
-                          {selectedSite.selectiveDynamics.y ? 'T' : 'F'}{' '}
-                          {selectedSite.selectiveDynamics.z ? 'T' : 'F'}
-                        </dd>
-                      </div>
-                    )}
-                  </dl>
-                </div>
-              )}
-            </section>
+            {/* Interactive Atom Editor (Single & Multi Selection) */}
+            <AtomEditSection
+              structure={structure}
+              selectedAtomIds={selectedAtomIds}
+              lastPickedAtom={lastPickedAtom}
+              onSubstitute={onSubstitute}
+              onSetPosition={onSetPosition}
+              onBatchShift={onBatchShift}
+              onSetSelectiveDynamics={onSetSelectiveDynamics}
+              onClearSelection={onClearSelection}
+            />
           </div>
         )}
       </div>
@@ -377,9 +347,7 @@ export function InspectorPanel({
               ·
             </span>
             <span className="truncate font-mono tabular-nums text-slate-500 dark:text-slate-400">
-              {selectedAtom
-                ? `${selectedAtom.element} #${selectedAtom.atomIndex + 1}`
-                : `${structure.atoms.length} atoms · V=${latticeParams.volume.toFixed(1)} Å³`}
+              {mobileSummary}
             </span>
           </div>
           {mobileExpanded ? (

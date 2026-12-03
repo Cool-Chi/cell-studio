@@ -96,6 +96,7 @@ function resolvePairCutoff(elA: string, elB: string, settings: ViewerSettings): 
 function expandAtomInstances(
   state: StructureState,
   settings: ViewerSettings,
+  selectedAtomIds?: ReadonlySet<string>,
 ): RenderAtomInstance[] {
   const { atoms, lattice } = state;
   const tol = Math.max(0, settings.boundaryTolerance);
@@ -122,6 +123,10 @@ function expandAtomInstances(
 
     const radius = getDisplayRadius(atom.element, settings);
     const colorHex = getElementColor(atom.element);
+    const isSelected = selectedAtomIds ? selectedAtomIds.has(atom.id) : false;
+    const isFixed =
+      atom.selectiveDynamics !== undefined &&
+      (!atom.selectiveDynamics.x || !atom.selectiveDynamics.y || !atom.selectiveDynamics.z);
 
     for (const dx of axisDeltas[0]) {
       for (const dy of axisDeltas[1]) {
@@ -152,6 +157,8 @@ function expandAtomInstances(
             isBoundaryImage: dx !== 0 || dy !== 0 || dz !== 0,
             radius,
             colorHex,
+            isSelected,
+            isFixed,
           });
         }
       }
@@ -169,7 +176,7 @@ function buildBondHalves(
   atoms: readonly RenderAtomInstance[],
   settings: ViewerSettings,
 ): RenderBondHalf[] {
-  if (settings.style === 'space-filling' || atoms.length < 2) {
+  if (!settings.showBonds || settings.style === 'space-filling' || atoms.length < 2) {
     return [];
   }
 
@@ -383,8 +390,9 @@ function computeBoundingSphere(
 export function buildRenderScene(
   state: StructureState,
   settings: ViewerSettings,
+  selectedAtomIds?: ReadonlySet<string>,
 ): RenderSceneData {
-  const atoms = expandAtomInstances(state, settings);
+  const atoms = expandAtomInstances(state, settings, selectedAtomIds);
   const bondHalves = buildBondHalves(atoms, settings);
   const { vertices, edges, axes } = buildUnitCellGeometry(state.lattice);
   const lp = latticeParameters(state.lattice);
