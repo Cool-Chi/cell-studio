@@ -23,6 +23,8 @@ function makeInstance(cart: Vec3, id = '0:0,0,0'): RenderAtomInstance {
     isBoundaryImage: false,
     radius: 0.4,
     colorHex: '#909090',
+    isSelected: false,
+    isFixed: false,
   };
 }
 

@@ -5,6 +5,7 @@ import {
   latticeFromParameters,
   norm3,
   parsePoscar,
+  setSelectiveDynamics,
   sub3,
   makeSupercell,
   type Mat3,
@@ -373,3 +374,62 @@ describe('buildRenderScene — unit cell, lattice summary, bounding sphere, samp
     expect(scene.bondHalves.length).toBeGreaterThan(0);
   });
 });
+
+describe('buildRenderScene — M3 editor projection flags (showBonds, isSelected, isFixed)', () => {
+  it('emits zero bond halves when showBonds is false across ball-and-stick and stick styles', () => {
+    const state = loadSampleStructure('cspbbr3');
+
+    const ballNoBonds = buildRenderScene(state, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      style: 'ball-and-stick',
+      showBonds: false,
+    });
+    expect(ballNoBonds.bondHalves).toHaveLength(0);
+
+    const stickNoBonds = buildRenderScene(state, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      style: 'stick',
+      showBonds: false,
+    });
+    expect(stickNoBonds.bondHalves).toHaveLength(0);
+  });
+
+  it('propagates selectedAtomIds to isSelected across all periodic boundary images', () => {
+    const state = loadSampleStructure('cspbbr3');
+    const csId = state.atoms[0]!.id; // Cs at (0,0,0) -> 8 boundary instances
+
+    const unselectedScene = buildRenderScene(state, DEFAULT_VIEWER_SETTINGS);
+    expect(unselectedScene.atoms.every((a) => a.isSelected === false)).toBe(true);
+
+    const selectedScene = buildRenderScene(state, DEFAULT_VIEWER_SETTINGS, new Set([csId]));
+    const csInstances = selectedScene.atoms.filter((a) => a.atomId === csId);
+    const otherInstances = selectedScene.atoms.filter((a) => a.atomId !== csId);
+
+    expect(csInstances).toHaveLength(8);
+    expect(csInstances.every((a) => a.isSelected === true)).toBe(true);
+    expect(otherInstances.length).toBeGreaterThan(0);
+    expect(otherInstances.every((a) => a.isSelected === false)).toBe(true);
+  });
+
+  it('sets isFixed based on whether any Selective dynamics axis is false', () => {
+    let state = makeState(CUBIC_5, [
+      ['Cs', [0.0, 0.0, 0.0]], // index 0: no SD -> isFixed = false
+      ['Pb', [0.5, 0.5, 0.5]], // index 1: T T T -> isFixed = false
+      ['Br', [0.5, 0.5, 0.0]], // index 2: T T F -> isFixed = true
+      ['Br', [0.5, 0.0, 0.5]], // index 3: F F F -> isFixed = true
+    ]);
+    state = setSelectiveDynamics(state, [1], { x: true, y: true, z: true });
+    state = setSelectiveDynamics(state, [2], { x: true, y: true, z: false });
+    state = setSelectiveDynamics(state, [3], { x: false, y: false, z: false });
+
+    const scene = buildRenderScene(state, DEFAULT_VIEWER_SETTINGS);
+
+    const byIndex = (idx: number) => scene.atoms.filter((a) => a.atomIndex === idx);
+    expect(byIndex(0).every((a) => a.isFixed === false)).toBe(true);
+    expect(byIndex(1).every((a) => a.isFixed === false)).toBe(true);
+    expect(byIndex(2).length).toBeGreaterThanOrEqual(2); // face atom + PBC image
+    expect(byIndex(2).every((a) => a.isFixed === true)).toBe(true);
+    expect(byIndex(3).every((a) => a.isFixed === true)).toBe(true);
+  });
+});
+
