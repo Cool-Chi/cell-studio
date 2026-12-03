@@ -31,6 +31,9 @@ export interface PickScreenPoint {
   readonly clientY: number;
   readonly localX: number;
   readonly localY: number;
+  readonly shiftKey: boolean;
+  readonly ctrlKey: boolean;
+  readonly metaKey: boolean;
 }
 
 export interface MeasurementOverlayItem {
@@ -105,10 +108,13 @@ export class CrystalViewport {
   private readonly highlightGeometry: THREE.SphereGeometry;
   private readonly selectedHighlightMaterial: THREE.MeshBasicMaterial;
   private readonly measureHighlightMaterial: THREE.MeshBasicMaterial;
+  private readonly selectiveDynamicsMaterial: THREE.LineBasicMaterial;
 
   // Per-scene replaceable meshes
   private atomMesh: THREE.InstancedMesh | null = null;
   private bondMesh: THREE.InstancedMesh | null = null;
+  private selectedHighlightMesh: THREE.InstancedMesh | null = null;
+  private selectiveDynamicsLines: THREE.LineSegments | null = null;
   private unitCellGroup: THREE.Group;
   private unitCellEdgeMaterial: THREE.LineBasicMaterial;
   private highlightGroup: THREE.Group;
@@ -117,8 +123,8 @@ export class CrystalViewport {
   // Cached scene & overlay data
   private sceneData: RenderSceneData | null = null;
   private showUnitCell = true;
+  private showSelectiveDynamics = true;
   private theme: ThemeMode = 'dark';
-  private selectedKeys: readonly string[] = [];
   private measurementAtoms: readonly RenderAtomInstance[] = [];
   private lastOverlaySignature = '';
 
@@ -240,6 +246,12 @@ export class CrystalViewport {
       opacity: 0.9,
       depthTest: true,
     });
+    this.selectiveDynamicsMaterial = new THREE.LineBasicMaterial({
+      color: 0xf97316,
+      transparent: true,
+      opacity: 0.85,
+      depthTest: true,
+    });
 
     this.unitCellGroup = new THREE.Group();
     this.unitCellEdgeMaterial = new THREE.LineBasicMaterial({
@@ -287,6 +299,14 @@ export class CrystalViewport {
   public setShowUnitCell(show: boolean): void {
     this.showUnitCell = show;
     this.unitCellGroup.visible = show;
+    this.requestRender();
+  }
+
+  public setShowSelectiveDynamics(show: boolean): void {
+    this.showSelectiveDynamics = show;
+    if (this.selectiveDynamicsLines) {
+      this.selectiveDynamicsLines.visible = show;
+    }
     this.requestRender();
   }
 
@@ -342,6 +362,7 @@ export class CrystalViewport {
     this.rebuildAtomInstancedMesh(sceneData);
     this.rebuildBondInstancedMesh(sceneData);
     this.rebuildUnitCell(sceneData);
+    this.rebuildSelectiveDynamicsMarkers(sceneData);
     this.rebuildHighlights();
 
     if (resetCamera) {
@@ -351,11 +372,7 @@ export class CrystalViewport {
     }
   }
 
-  public setHighlights(
-    selectedKeys: readonly string[],
-    measurementAtoms: readonly RenderAtomInstance[],
-  ): void {
-    this.selectedKeys = selectedKeys;
+  public setMeasurementAtoms(measurementAtoms: readonly RenderAtomInstance[]): void {
     this.measurementAtoms = measurementAtoms;
     this.rebuildHighlights();
     this.rebuildMeasurementLines();
@@ -584,7 +601,72 @@ export class CrystalViewport {
     this.unitCellGroup.visible = this.showUnitCell;
   }
 
+  private rebuildSelectiveDynamicsMarkers(sceneData: RenderSceneData): void {
+    if (this.selectiveDynamicsLines) {
+      this.scene.remove(this.selectiveDynamicsLines);
+      this.selectiveDynamicsLines.geometry.dispose();
+      this.selectiveDynamicsLines = null;
+    }
+
+    const fixedAtoms = sceneData.atoms.filter((atom) => atom.isFixed);
+    if (fixedAtoms.length === 0) return;
+
+    // 7 line segments per fixed atom: 3 orthogonal axis ticks + 4-segment XY lock diamond
+    const SEGMENTS_PER_ATOM = 7;
+    const positions = new Float32Array(fixedAtoms.length * SEGMENTS_PER_ATOM * 6);
+    let offset = 0;
+
+    const pushSegment = (
+      x1: number,
+      y1: number,
+      z1: number,
+      x2: number,
+      y2: number,
+      z2: number,
+    ): void => {
+      positions[offset++] = x1;
+      positions[offset++] = y1;
+      positions[offset++] = z1;
+      positions[offset++] = x2;
+      positions[offset++] = y2;
+      positions[offset++] = z2;
+    };
+
+    for (const atom of fixedAtoms) {
+      const [cx, cy, cz] = atom.cart;
+      const rCross = atom.radius * 1.48 + 0.12;
+      const rRing = atom.radius * 1.24 + 0.06;
+
+      // 3 orthogonal lock axes
+      pushSegment(cx - rCross, cy, cz, cx + rCross, cy, cz);
+      pushSegment(cx, cy - rCross, cz, cx, cy + rCross, cz);
+      pushSegment(cx, cy, cz - rCross, cx, cy, cz + rCross);
+
+      // Subtle equatorial diamond outline around the atom
+      pushSegment(cx + rRing, cy, cz, cx, cy + rRing, cz);
+      pushSegment(cx, cy + rRing, cz, cx - rRing, cy, cz);
+      pushSegment(cx - rRing, cy, cz, cx, cy - rRing, cz);
+      pushSegment(cx, cy - rRing, cz, cx + rRing, cy, cz);
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.computeBoundingSphere();
+
+    const lines = new THREE.LineSegments(geo, this.selectiveDynamicsMaterial);
+    lines.visible = this.showSelectiveDynamics;
+    lines.renderOrder = 3;
+    this.selectiveDynamicsLines = lines;
+    this.scene.add(lines);
+  }
+
   private rebuildHighlights(): void {
+    if (this.selectedHighlightMesh) {
+      this.scene.remove(this.selectedHighlightMesh);
+      this.selectedHighlightMesh.dispose();
+      this.selectedHighlightMesh = null;
+    }
+
     while (this.highlightGroup.children.length > 0) {
       this.highlightGroup.remove(this.highlightGroup.children[0]!);
     }
@@ -594,14 +676,33 @@ export class CrystalViewport {
     const atomByKey = new Map(this.sceneData.atoms.map((a) => [a.instanceKey, a]));
     const measureKeySet = new Set(this.measurementAtoms.map((a) => a.instanceKey));
 
-    for (const key of this.selectedKeys) {
-      if (measureKeySet.has(key)) continue;
-      const atom = atomByKey.get(key);
-      if (!atom) continue;
-      const shell = new THREE.Mesh(this.highlightGeometry, this.selectedHighlightMaterial);
-      shell.position.set(atom.cart[0], atom.cart[1], atom.cart[2]);
-      shell.scale.setScalar(atom.radius * 1.18 + 0.04);
-      this.highlightGroup.add(shell);
+    // Single InstancedMesh draw call for all selected atoms (scales smoothly to hundreds of atoms)
+    const selectedAtoms = this.sceneData.atoms.filter(
+      (atom) => atom.isSelected && !measureKeySet.has(atom.instanceKey),
+    );
+    if (selectedAtoms.length > 0) {
+      const mesh = new THREE.InstancedMesh(
+        this.highlightGeometry,
+        this.selectedHighlightMaterial,
+        selectedAtoms.length,
+      );
+      mesh.instanceMatrix.setUsage(THREE.StaticDrawUsage);
+      this.scratchQuat.identity();
+
+      for (let i = 0; i < selectedAtoms.length; i++) {
+        const atom = selectedAtoms[i]!;
+        this.scratchVecA.set(atom.cart[0], atom.cart[1], atom.cart[2]);
+        this.scratchScale.setScalar(atom.radius * 1.18 + 0.04);
+        this.scratchMat4.compose(this.scratchVecA, this.scratchQuat, this.scratchScale);
+        mesh.setMatrixAt(i, this.scratchMat4);
+      }
+
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.computeBoundingBox();
+      mesh.computeBoundingSphere();
+      mesh.renderOrder = 4;
+      this.selectedHighlightMesh = mesh;
+      this.scene.add(mesh);
     }
 
     for (const atom of this.measurementAtoms) {
@@ -779,6 +880,9 @@ export class CrystalViewport {
       clientY: event.clientY,
       localX,
       localY,
+      shiftKey: event.shiftKey,
+      ctrlKey: event.ctrlKey,
+      metaKey: event.metaKey,
     };
 
     if (!this.atomMesh || !this.sceneData || rect.width <= 0 || rect.height <= 0) {
@@ -810,6 +914,7 @@ export class CrystalViewport {
       candidates.push({
         instanceKey: atom.instanceKey,
         atomIndex: atom.atomIndex,
+        atomId: atom.atomId,
         element: atom.element,
         rawLabel: atom.rawLabel,
         frac: atom.frac,
@@ -835,6 +940,7 @@ export class CrystalViewport {
       this.rebuildAtomInstancedMesh(this.sceneData);
       this.rebuildBondInstancedMesh(this.sceneData);
       this.rebuildUnitCell(this.sceneData);
+      this.rebuildSelectiveDynamicsMarkers(this.sceneData);
       this.rebuildHighlights();
       this.rebuildMeasurementLines();
     }
@@ -985,6 +1091,16 @@ export class CrystalViewport {
       this.bondMesh.dispose();
       this.bondMesh = null;
     }
+    if (this.selectedHighlightMesh) {
+      this.scene.remove(this.selectedHighlightMesh);
+      this.selectedHighlightMesh.dispose();
+      this.selectedHighlightMesh = null;
+    }
+    if (this.selectiveDynamicsLines) {
+      this.scene.remove(this.selectiveDynamicsLines);
+      this.selectiveDynamicsLines.geometry.dispose();
+      this.selectiveDynamicsLines = null;
+    }
     if (this.measurementLine) {
       this.scene.remove(this.measurementLine);
       this.measurementLine.geometry.dispose();
@@ -1000,6 +1116,7 @@ export class CrystalViewport {
     this.highlightGeometry.dispose();
     this.selectedHighlightMaterial.dispose();
     this.measureHighlightMaterial.dispose();
+    this.selectiveDynamicsMaterial.dispose();
     this.unitCellEdgeMaterial.dispose();
     this.envTexture?.dispose();
 

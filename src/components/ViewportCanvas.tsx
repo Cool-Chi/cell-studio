@@ -7,6 +7,7 @@ import {
 } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import type { Mat3 } from '../core';
+import type { InteractionMode } from '../editor';
 import type {
   AxisPreset,
   HitCandidate,
@@ -31,12 +32,13 @@ export interface ViewportCanvasProps {
   readonly sceneData: RenderSceneData;
   readonly lattice: Mat3;
   readonly structureKey: number;
+  readonly cameraResetKey: number;
   readonly theme: ThemeMode;
   readonly projection: ProjectionMode;
   readonly showUnitCell: boolean;
-  readonly selectedKeys: readonly string[];
+  readonly showSelectiveDynamics: boolean;
   readonly measurementAtoms: readonly RenderAtomInstance[];
-  readonly interactionMode: 'view' | 'measure';
+  readonly interactionMode: InteractionMode;
   readonly onPick: (candidates: readonly HitCandidate[], point: PickScreenPoint) => void;
 }
 
@@ -46,10 +48,11 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
       sceneData,
       lattice,
       structureKey,
+      cameraResetKey,
       theme,
       projection,
       showUnitCell,
-      selectedKeys,
+      showSelectiveDynamics,
       measurementAtoms,
       interactionMode,
       onPick,
@@ -60,7 +63,7 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
     const gizmoCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const viewportRef = useRef<CrystalViewport | null>(null);
     const gizmoRef = useRef<AxisGizmo | null>(null);
-    const lastStructureKeyRef = useRef<number>(-1);
+    const lastCameraResetTokenRef = useRef<string>('');
     const latticeRef = useRef<Mat3>(lattice);
     const onPickRef = useRef(onPick);
 
@@ -112,25 +115,26 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
         viewport.dispose();
         viewportRef.current = null;
         gizmoRef.current = null;
-        lastStructureKeyRef.current = -1;
+        lastCameraResetTokenRef.current = '';
       };
     }, []);
 
-    // Sync scene geometry & reset camera only when a new structure is loaded
+    // Sync scene geometry & reset camera only when a new structure is loaded or supercell resets view
     useEffect(() => {
       const viewport = viewportRef.current;
       if (!viewport) return;
-      const isNewStructure = lastStructureKeyRef.current !== structureKey;
-      lastStructureKeyRef.current = structureKey;
-      viewport.setSceneData(sceneData, isNewStructure);
-    }, [sceneData, structureKey]);
+      const resetToken = `${structureKey}:${cameraResetKey}`;
+      const shouldResetCamera = lastCameraResetTokenRef.current !== resetToken;
+      lastCameraResetTokenRef.current = resetToken;
+      viewport.setSceneData(sceneData, shouldResetCamera);
+    }, [sceneData, structureKey, cameraResetKey]);
 
     // Sync lattice orientation into 2D AxisGizmo
     useEffect(() => {
       gizmoRef.current?.setLattice(lattice);
     }, [lattice]);
 
-    // Sync theme, projection, and unit cell visibility
+    // Sync theme, projection, unit cell, and Selective Dynamics marker visibility
     useEffect(() => {
       viewportRef.current?.setTheme(theme);
       gizmoRef.current?.setTheme(theme);
@@ -144,10 +148,14 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
       viewportRef.current?.setShowUnitCell(showUnitCell);
     }, [showUnitCell]);
 
-    // Sync atom highlights & measurement lines
     useEffect(() => {
-      viewportRef.current?.setHighlights(selectedKeys, measurementAtoms);
-    }, [selectedKeys, measurementAtoms]);
+      viewportRef.current?.setShowSelectiveDynamics(showSelectiveDynamics);
+    }, [showSelectiveDynamics]);
+
+    // Sync measurement highlights & dashed lines (selection highlights are driven by sceneData)
+    useEffect(() => {
+      viewportRef.current?.setMeasurementAtoms(measurementAtoms);
+    }, [measurementAtoms]);
 
     return (
       <div
@@ -203,11 +211,11 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
           })}
         </div>
 
-        {/* Bottom-left AxisGizmo (elevated above mobile collapsed drawer bar) */}
+        {/* Bottom-left AxisGizmo (elevated above mobile collapsed drawer + floating EditorToolbar) */}
         <canvas
           ref={gizmoCanvasRef}
           aria-label="Crystallographic axes orientation gizmo"
-          className="pointer-events-none absolute bottom-16 left-3 z-10 md:bottom-4 md:left-4"
+          className="pointer-events-none absolute bottom-28 left-3 z-10 md:bottom-4 md:left-4"
         />
 
         {/* WebGL context-lost fallback */}
