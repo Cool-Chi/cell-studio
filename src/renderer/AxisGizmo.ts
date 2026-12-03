@@ -120,11 +120,11 @@ export class AxisGizmo {
       ctx.beginPath();
       ctx.arc(cx, cy, size * 0.46, 0, Math.PI * 2);
       ctx.fillStyle =
-        this.theme === 'dark' ? 'rgba(15, 23, 42, 0.78)' : 'rgba(248, 250, 252, 0.84)';
+        this.theme === 'dark' ? 'rgba(18, 22, 27, 0.82)' : 'rgba(255, 255, 255, 0.88)';
       ctx.fill();
       ctx.lineWidth = Math.max(1, 1 * scale);
       ctx.strokeStyle =
-        this.theme === 'dark' ? 'rgba(148, 163, 184, 0.25)' : 'rgba(100, 116, 139, 0.28)';
+        this.theme === 'dark' ? 'rgba(148, 163, 184, 0.25)' : 'rgba(74, 86, 104, 0.28)';
       ctx.stroke();
     }
 

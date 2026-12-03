@@ -1,0 +1,733 @@
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type MutableRefObject,
+  type SetStateAction,
+} from 'react';
+import {
+  PoscarParseError,
+  StructureOperationError,
+  addAtom,
+  deleteAtoms,
+  makeSupercell,
+  parsePoscar,
+  setAtomPosition,
+  setSelectiveDynamics,
+  substituteAtoms,
+  wrapCoordinates,
+  type Mat3,
+  type ParseWarning,
+  type SelectiveDynamicsFlags,
+  type StructureState,
+  type Vec3,
+} from '../core';
+import {
+  applyEdit,
+  batchShiftAtoms,
+  computeSelectionCentroid,
+  createEditorState,
+  idsToIndices,
+  markClean,
+  redo,
+  resetToBase,
+  undo,
+  type EditorState,
+  type SlabBuildParams,
+  type SlabBuildResult,
+} from '../editor';
+import {
+  IoParseError,
+  deserializeProjectArchive,
+  detectImportFormat,
+  parseCif,
+  parseXyz,
+  type CameraSnapshotState,
+  type IoWarning,
+  type ProjectArchiveV1,
+} from '../io';
+import { DEFAULT_SAMPLE_ID, getSampleById, loadSampleStructure } from '../viewer';
+import type { ParseErrorState } from '../components';
+
+export const LARGE_STRUCTURE_ATOM_THRESHOLD = 2000;
+
+const SUBSCRIPT_DIGITS = ['₀', '₁', '₂', '₃', '₄', '₅', '₆', '₇', '₈', '₉'] as const;
+
+function toSubscript(n: number): string {
+  return String(n)
+    .split('')
+    .map((ch) => SUBSCRIPT_DIGITS[Number(ch)] ?? ch)
+    .join('');
+}
+
+export function formatChemicalFormula(state: StructureState): string {
+  const counts = new Map<string, number>();
+  for (const atom of state.atoms) {
+    counts.set(atom.element, (counts.get(atom.element) ?? 0) + 1);
+  }
+  if (counts.size === 0) return 'Empty Cell';
+  return Array.from(counts.entries())
+    .map(([el, count]) => (count === 1 ? el : `${el}${toSubscript(count)}`))
+    .join('');
+}
+
+export type PendingLoadAction =
+  | {
+      readonly kind: 'structure';
+      readonly structure: StructureState;
+      readonly label: string;
+      readonly sampleId: string | null;
+      readonly ioWarnings: readonly IoWarning[];
+    }
+  | {
+      readonly kind: 'project';
+      readonly archive: ProjectArchiveV1;
+      readonly label: string;
+      readonly ioWarnings: readonly IoWarning[];
+    };
+
+export interface UseEditorSessionParams {
+  readonly onClearTransientViewport: (options?: {
+    readonly resetAxisPreset?: boolean;
+    readonly clearLastPicked?: boolean;
+  }) => void;
+  readonly onNewStructureViewportReset: (isLarge: boolean) => void;
+  readonly onProjectArchiveViewportRestore: (archive: ProjectArchiveV1) => void;
+  readonly onLargeEditViewportGuard: (options: {
+    readonly exceedsLimit: boolean;
+    readonly disableBonds: boolean;
+  }) => void;
+  readonly onResetSymmetryForLoad: (nextSymprec?: number) => void;
+  readonly onCloseImportModal: () => void;
+  readonly onOpenAddAtomWithFrac: (initialFrac: Vec3 | null) => void;
+  readonly onParseError: Dispatch<SetStateAction<ParseErrorState | null>>;
+  readonly onOperationError: Dispatch<SetStateAction<string | null>>;
+  readonly onInfoNotice: Dispatch<SetStateAction<string | null>>;
+}
+
+export interface UseEditorSessionReturn {
+  readonly editor: EditorState;
+  readonly setEditor: Dispatch<SetStateAction<EditorState>>;
+  readonly editorRef: MutableRefObject<EditorState>;
+  readonly structure: StructureState;
+  readonly formula: string;
+  readonly structureKey: number;
+  readonly cameraResetKey: number;
+  readonly bumpCameraResetKey: () => void;
+  readonly activeSampleId: string | null;
+  readonly sourceLabel: string;
+  readonly combinedWarnings: readonly (ParseWarning | IoWarning)[];
+  readonly xyzVacuumPadding: number;
+  readonly setXyzVacuumPadding: Dispatch<SetStateAction<number>>;
+  readonly pendingLoad: PendingLoadAction | null;
+  readonly setPendingLoad: Dispatch<SetStateAction<PendingLoadAction | null>>;
+  readonly windowDragActive: boolean;
+  readonly lastUndoLabel: string | null;
+  readonly lastRedoLabel: string | null;
+  readonly consumePendingCameraState: () => CameraSnapshotState | null;
+  readonly executePendingLoad: (action: PendingLoadAction) => void;
+  readonly handleLoadText: (content: string, label: string) => boolean;
+  readonly handleSelectSample: (sampleId: string) => void;
+  readonly runEdit: (
+    actionLabel: string,
+    transform: (s: StructureState) => StructureState,
+  ) => boolean;
+  readonly handleUndo: () => void;
+  readonly handleRedo: () => void;
+  readonly handleResetToBase: () => void;
+  readonly handleSubstitute: (indices: readonly number[], newElement: string) => void;
+  readonly handleQuickSubstitute: (newElement: string) => void;
+  readonly handleSetPosition: (
+    index: number,
+    coord: Vec3,
+    mode: 'Direct' | 'Cartesian',
+  ) => void;
+  readonly handleBatchShift: (
+    indices: readonly number[],
+    delta: Vec3,
+    mode: 'Direct' | 'Cartesian',
+  ) => void;
+  readonly handleSetSelectiveDynamics: (
+    indices: readonly number[],
+    flags: SelectiveDynamicsFlags,
+  ) => void;
+  readonly handleDeleteSelected: () => void;
+  readonly handleWrapCoordinates: () => void;
+  readonly handleInsertMidpoint: () => void;
+  readonly handleAddAtomConfirm: (params: {
+    readonly element: string;
+    readonly frac: Vec3;
+    readonly selectiveDynamics?: SelectiveDynamicsFlags;
+  }) => void;
+  readonly handleSupercellConfirm: (matrix: Mat3, disableBonds: boolean) => void;
+  readonly handleSlabConfirm: (
+    result: SlabBuildResult,
+    params: SlabBuildParams,
+    disableBonds: boolean,
+  ) => void;
+  readonly handleExportSuccess: () => void;
+}
+
+export function useEditorSession({
+  onClearTransientViewport,
+  onNewStructureViewportReset,
+  onProjectArchiveViewportRestore,
+  onLargeEditViewportGuard,
+  onResetSymmetryForLoad,
+  onCloseImportModal,
+  onOpenAddAtomWithFrac,
+  onParseError,
+  onOperationError,
+  onInfoNotice,
+}: UseEditorSessionParams): UseEditorSessionReturn {
+  const [editor, setEditor] = useState<EditorState>(() =>
+    createEditorState(loadSampleStructure(DEFAULT_SAMPLE_ID)),
+  );
+  const [structureKey, setStructureKey] = useState<number>(1);
+  const [cameraResetKey, setCameraResetKey] = useState<number>(1);
+  const [activeSampleId, setActiveSampleId] = useState<string | null>(DEFAULT_SAMPLE_ID);
+  const [sourceLabel, setSourceLabel] = useState<string>(
+    () => getSampleById(DEFAULT_SAMPLE_ID).name,
+  );
+  const [ioWarnings, setIoWarnings] = useState<readonly IoWarning[]>([]);
+  const [xyzVacuumPadding, setXyzVacuumPadding] = useState<number>(5.0);
+  const [pendingLoad, setPendingLoad] = useState<PendingLoadAction | null>(null);
+  const [windowDragActive, setWindowDragActive] = useState<boolean>(false);
+
+  const dragCounterRef = useRef<number>(0);
+  const pendingCameraStateRef = useRef<CameraSnapshotState | null>(null);
+  const xyzVacuumPaddingRef = useRef<number>(xyzVacuumPadding);
+  xyzVacuumPaddingRef.current = xyzVacuumPadding;
+  const editorRef = useRef<EditorState>(editor);
+  editorRef.current = editor;
+
+  const structure = editor.current;
+  const formula = useMemo(() => formatChemicalFormula(structure), [structure]);
+
+  const combinedWarnings = useMemo(
+    () => [...structure.warnings, ...ioWarnings],
+    [structure.warnings, ioWarnings],
+  );
+
+  // Warn before leaving page ONLY when editor.isDirty === true
+  useEffect(() => {
+    if (!editor.isDirty) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [editor.isDirty]);
+
+  const consumePendingCameraState = useCallback((): CameraSnapshotState | null => {
+    const next = pendingCameraStateRef.current;
+    pendingCameraStateRef.current = null;
+    return next;
+  }, []);
+
+  const bumpCameraResetKey = useCallback(() => {
+    setCameraResetKey((k) => k + 1);
+  }, []);
+
+  const commitNewStructure = useCallback(
+    (
+      next: StructureState,
+      label: string,
+      sampleId: string | null,
+      nextIoWarnings: readonly IoWarning[] = [],
+    ) => {
+      pendingCameraStateRef.current = null;
+      const nextEditor = createEditorState(next);
+      editorRef.current = nextEditor;
+      setEditor(nextEditor);
+      setStructureKey((k) => k + 1);
+      setSourceLabel(label);
+      setActiveSampleId(sampleId);
+      setIoWarnings(nextIoWarnings);
+      onClearTransientViewport({ resetAxisPreset: true, clearLastPicked: true });
+      onParseError(null);
+      onOperationError(null);
+      onResetSymmetryForLoad();
+
+      const isLarge = next.atoms.length > LARGE_STRUCTURE_ATOM_THRESHOLD;
+      onNewStructureViewportReset(isLarge);
+      onInfoNotice(
+        isLarge
+          ? `Large structure (${next.atoms.length} atoms): bonds and polyhedra disabled automatically for smooth rendering. You can re-enable them in the Display tab.`
+          : null,
+      );
+    },
+    [
+      onClearTransientViewport,
+      onParseError,
+      onOperationError,
+      onResetSymmetryForLoad,
+      onNewStructureViewportReset,
+      onInfoNotice,
+    ],
+  );
+
+  const commitProjectArchive = useCallback(
+    (
+      archive: ProjectArchiveV1,
+      fallbackLabel: string,
+      nextIoWarnings: readonly IoWarning[] = [],
+    ) => {
+      const restoredEditor: EditorState = {
+        baseState: archive.structure.base,
+        cleanState: archive.structure.current,
+        current: archive.structure.current,
+        past: [],
+        future: [],
+        isDirty: false,
+        selectedAtomIds: new Set<string>(),
+        multiSelectMode: false,
+      };
+      pendingCameraStateRef.current = archive.cameraState;
+      editorRef.current = restoredEditor;
+      setEditor(restoredEditor);
+      setStructureKey((k) => k + 1);
+      setSourceLabel(archive.sourceLabel || fallbackLabel);
+      setActiveSampleId(null);
+      setIoWarnings(nextIoWarnings);
+      onClearTransientViewport({ resetAxisPreset: true, clearLastPicked: true });
+      onParseError(null);
+      onOperationError(null);
+      onResetSymmetryForLoad(archive.symmetry.symprec);
+      onProjectArchiveViewportRestore(archive);
+      onInfoNotice(
+        `Restored CellStudio project "${archive.sourceLabel || fallbackLabel}"${
+          archive.cameraState ? ' with saved 3D camera pose.' : '.'
+        }`,
+      );
+    },
+    [
+      onClearTransientViewport,
+      onParseError,
+      onOperationError,
+      onResetSymmetryForLoad,
+      onProjectArchiveViewportRestore,
+      onInfoNotice,
+    ],
+  );
+
+  const executePendingLoad = useCallback(
+    (action: PendingLoadAction) => {
+      if (action.kind === 'project') {
+        commitProjectArchive(action.archive, action.label, action.ioWarnings);
+      } else {
+        commitNewStructure(action.structure, action.label, action.sampleId, action.ioWarnings);
+      }
+    },
+    [commitNewStructure, commitProjectArchive],
+  );
+
+  const requestLoadAction = useCallback(
+    (action: PendingLoadAction) => {
+      if (editorRef.current.isDirty) {
+        setPendingLoad(action);
+        return;
+      }
+      executePendingLoad(action);
+    },
+    [executePendingLoad],
+  );
+
+  const handleLoadText = useCallback(
+    (content: string, label: string): boolean => {
+      const filenameHint = label === 'Pasted Input' ? undefined : label;
+      const format = detectImportFormat(content, filenameHint);
+
+      try {
+        if (format === 'project') {
+          const { archive, warnings } = deserializeProjectArchive(content);
+          onParseError(null);
+          requestLoadAction({
+            kind: 'project',
+            archive,
+            label: archive.sourceLabel || label,
+            ioWarnings: warnings,
+          });
+          return true;
+        }
+
+        if (format === 'cif') {
+          const result = parseCif(content);
+          onParseError(null);
+          requestLoadAction({
+            kind: 'structure',
+            structure: result.structure,
+            label:
+              label === 'Pasted Input' && result.metadata?.dataBlockName
+                ? `${result.metadata.dataBlockName}.cif`
+                : label,
+            sampleId: null,
+            ioWarnings: result.warnings,
+          });
+          return true;
+        }
+
+        if (format === 'xyz') {
+          const result = parseXyz(content, { vacuumPadding: xyzVacuumPaddingRef.current });
+          onParseError(null);
+          requestLoadAction({
+            kind: 'structure',
+            structure: result.structure,
+            label: label === 'Pasted Input' ? 'Pasted XYZ' : label,
+            sampleId: null,
+            ioWarnings: result.warnings,
+          });
+          return true;
+        }
+
+        const parsed = parsePoscar(content);
+        onParseError(null);
+        requestLoadAction({
+          kind: 'structure',
+          structure: parsed,
+          label: label === 'Pasted Input' ? 'Pasted POSCAR' : label,
+          sampleId: null,
+          ioWarnings: [],
+        });
+        return true;
+      } catch (err) {
+        if (err instanceof IoParseError) {
+          onParseError({
+            message: err.message,
+            lineNumber: err.lineNumber,
+            format: err.format,
+          });
+        } else if (err instanceof PoscarParseError) {
+          onParseError({
+            message: err.message,
+            lineNumber: err.lineNumber,
+            format: 'poscar',
+          });
+        } else {
+          onParseError({
+            message: err instanceof Error ? err.message : 'Unable to parse structure file.',
+            format,
+          });
+        }
+        return false;
+      }
+    },
+    [onParseError, requestLoadAction],
+  );
+
+  const handleSelectSample = useCallback(
+    (sampleId: string) => {
+      const sample = getSampleById(sampleId);
+      const parsed = loadSampleStructure(sample.id);
+      requestLoadAction({
+        kind: 'structure',
+        structure: parsed,
+        label: sample.name,
+        sampleId: sample.id,
+        ioWarnings: [],
+      });
+    },
+    [requestLoadAction],
+  );
+
+  // Unified guarded edit executor: catches StructureOperationError synchronously and clears measurementKeys on structure change
+  const runEdit = useCallback(
+    (actionLabel: string, transform: (s: StructureState) => StructureState): boolean => {
+      try {
+        const prev = editorRef.current;
+        const next = applyEdit(prev, actionLabel, transform);
+        onOperationError(null);
+        if (next !== prev) {
+          editorRef.current = next;
+          setEditor(next);
+          onClearTransientViewport();
+          return true;
+        }
+        return false;
+      } catch (err) {
+        const message =
+          err instanceof StructureOperationError || err instanceof Error
+            ? err.message
+            : 'Structure edit operation failed.';
+        onOperationError(message);
+        return false;
+      }
+    },
+    [onOperationError, onClearTransientViewport],
+  );
+
+  const handleUndo = useCallback(() => {
+    const prev = editorRef.current;
+    const next = undo(prev);
+    if (next !== prev) {
+      editorRef.current = next;
+      setEditor(next);
+      onClearTransientViewport({ clearLastPicked: true });
+      onOperationError(null);
+    }
+  }, [onClearTransientViewport, onOperationError]);
+
+  const handleRedo = useCallback(() => {
+    const prev = editorRef.current;
+    const next = redo(prev);
+    if (next !== prev) {
+      editorRef.current = next;
+      setEditor(next);
+      onClearTransientViewport({ clearLastPicked: true });
+      onOperationError(null);
+    }
+  }, [onClearTransientViewport, onOperationError]);
+
+  const handleResetToBase = useCallback(() => {
+    const prev = editorRef.current;
+    const next = resetToBase(prev);
+    if (next !== prev) {
+      editorRef.current = next;
+      setEditor(next);
+      onClearTransientViewport({ clearLastPicked: true });
+      onOperationError(null);
+    }
+  }, [onClearTransientViewport, onOperationError]);
+
+  const handleSubstitute = useCallback(
+    (indices: readonly number[], newElement: string) => {
+      if (indices.length === 0) return;
+      const label =
+        indices.length === 1
+          ? `Substitute #${indices[0]! + 1} → ${newElement}`
+          : `Substitute ${indices.length} atoms → ${newElement}`;
+      runEdit(label, (s) => substituteAtoms(s, indices, newElement));
+    },
+    [runEdit],
+  );
+
+  const handleQuickSubstitute = useCallback(
+    (newElement: string) => {
+      const indices = idsToIndices(editor.current, editor.selectedAtomIds);
+      handleSubstitute(indices, newElement);
+    },
+    [editor.current, editor.selectedAtomIds, handleSubstitute],
+  );
+
+  const handleSetPosition = useCallback(
+    (index: number, coord: Vec3, mode: 'Direct' | 'Cartesian') => {
+      runEdit(`Move atom #${index + 1}`, (s) => setAtomPosition(s, index, coord, mode));
+    },
+    [runEdit],
+  );
+
+  const handleBatchShift = useCallback(
+    (indices: readonly number[], delta: Vec3, mode: 'Direct' | 'Cartesian') => {
+      if (indices.length === 0) return;
+      runEdit(`Shift ${indices.length} atoms`, (s) => batchShiftAtoms(s, indices, delta, mode));
+    },
+    [runEdit],
+  );
+
+  const handleSetSelectiveDynamics = useCallback(
+    (indices: readonly number[], flags: SelectiveDynamicsFlags) => {
+      if (indices.length === 0) return;
+      const code = `${flags.x ? 'T' : 'F'}${flags.y ? 'T' : 'F'}${flags.z ? 'T' : 'F'}`;
+      runEdit(`Set SD [${code}] (${indices.length})`, (s) =>
+        setSelectiveDynamics(s, indices, flags),
+      );
+    },
+    [runEdit],
+  );
+
+  const handleDeleteSelected = useCallback(() => {
+    const indices = idsToIndices(editor.current, editor.selectedAtomIds);
+    if (indices.length === 0) return;
+    if (indices.length >= editor.current.atoms.length) {
+      onOperationError('Cannot delete all atoms: a VASP POSCAR requires at least 1 atom.');
+      return;
+    }
+    const label =
+      indices.length === 1
+        ? `Delete atom #${indices[0]! + 1}`
+        : `Delete ${indices.length} atoms`;
+    const ok = runEdit(label, (s) => deleteAtoms(s, indices));
+    if (ok) {
+      onClearTransientViewport({ clearLastPicked: true });
+    }
+  }, [
+    editor.current,
+    editor.selectedAtomIds,
+    onOperationError,
+    runEdit,
+    onClearTransientViewport,
+  ]);
+
+  const handleWrapCoordinates = useCallback(() => {
+    runEdit('Wrap coordinates [0, 1)', (s) => wrapCoordinates(s));
+  }, [runEdit]);
+
+  const handleInsertMidpoint = useCallback(() => {
+    const indices = idsToIndices(editor.current, editor.selectedAtomIds);
+    const centroid = computeSelectionCentroid(editor.current, indices);
+    onOpenAddAtomWithFrac(centroid ? centroid.frac : null);
+  }, [editor.current, editor.selectedAtomIds, onOpenAddAtomWithFrac]);
+
+  const handleAddAtomConfirm = useCallback(
+    (params: {
+      readonly element: string;
+      readonly frac: Vec3;
+      readonly selectiveDynamics?: SelectiveDynamicsFlags;
+    }) => {
+      runEdit(`Add ${params.element} atom`, (s) => addAtom(s, params));
+    },
+    [runEdit],
+  );
+
+  const handleSupercellConfirm = useCallback(
+    (matrix: Mat3, disableBonds: boolean) => {
+      const ok = runEdit('Generate supercell', (s) => makeSupercell(s, matrix));
+      if (ok) {
+        onClearTransientViewport({ resetAxisPreset: true, clearLastPicked: true });
+        setCameraResetKey((k) => k + 1);
+        const atomCount = editorRef.current.current.atoms.length;
+        const exceedsLimit = atomCount > LARGE_STRUCTURE_ATOM_THRESHOLD;
+        onLargeEditViewportGuard({ exceedsLimit, disableBonds });
+        if (exceedsLimit) {
+          onInfoNotice(
+            `Large supercell (${atomCount} atoms): bonds and polyhedra disabled automatically for smooth rendering. You can re-enable them anytime in the Display tab.`,
+          );
+        } else if (disableBonds) {
+          onInfoNotice(
+            'Bonds disabled for large supercell. You can re-enable Show Bonds anytime in the Display tab.',
+          );
+        }
+      }
+    },
+    [runEdit, onClearTransientViewport, onLargeEditViewportGuard, onInfoNotice],
+  );
+
+  const handleSlabConfirm = useCallback(
+    (result: SlabBuildResult, params: SlabBuildParams, disableBonds: boolean) => {
+      const [h, k, l] = params.hkl;
+      const hklLabel =
+        h >= 0 && k >= 0 && l >= 0 && h <= 9 && k <= 9 && l <= 9
+          ? `(${h}${k}${l})`
+          : `(${h},${k},${l})`;
+      const ok = runEdit(`Build ${hklLabel} slab`, () => result.structure);
+      if (ok) {
+        onClearTransientViewport({ resetAxisPreset: true, clearLastPicked: true });
+        setCameraResetKey((k) => k + 1);
+        const atomCount = editorRef.current.current.atoms.length;
+        const exceedsLimit = atomCount > LARGE_STRUCTURE_ATOM_THRESHOLD;
+        onLargeEditViewportGuard({ exceedsLimit, disableBonds });
+        if (exceedsLimit) {
+          onInfoNotice(
+            `Large slab (${atomCount} atoms): bonds and polyhedra disabled automatically for smooth rendering. You can re-enable them anytime in the Display tab.`,
+          );
+        } else if (disableBonds) {
+          onInfoNotice(
+            'Bonds disabled for large slab. You can re-enable Show Bonds anytime in the Display tab.',
+          );
+        }
+      }
+    },
+    [runEdit, onClearTransientViewport, onLargeEditViewportGuard, onInfoNotice],
+  );
+
+  const handleExportSuccess = useCallback(() => {
+    setEditor((prev) => markClean(prev));
+  }, []);
+
+  // Full-window Drag & Drop for instant POSCAR / CONTCAR / CIF / XYZ / .cellstudio.json loading
+  useEffect(() => {
+    const hasFiles = (e: DragEvent): boolean =>
+      Array.from(e.dataTransfer?.types ?? []).includes('Files');
+
+    const onDragEnter = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      dragCounterRef.current += 1;
+      setWindowDragActive(true);
+    };
+    const onDragOver = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+    };
+    const onDragLeave = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      dragCounterRef.current = Math.max(0, dragCounterRef.current - 1);
+      if (dragCounterRef.current === 0) {
+        setWindowDragActive(false);
+      }
+    };
+    const onDrop = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      dragCounterRef.current = 0;
+      setWindowDragActive(false);
+      const file = e.dataTransfer?.files?.[0];
+      if (!file) return;
+      void file.text().then((text) => {
+        const ok = handleLoadText(text, file.name || 'POSCAR');
+        if (ok) onCloseImportModal();
+      });
+    };
+
+    window.addEventListener('dragenter', onDragEnter);
+    window.addEventListener('dragover', onDragOver);
+    window.addEventListener('dragleave', onDragLeave);
+    window.addEventListener('drop', onDrop);
+    return () => {
+      window.removeEventListener('dragenter', onDragEnter);
+      window.removeEventListener('dragover', onDragOver);
+      window.removeEventListener('dragleave', onDragLeave);
+      window.removeEventListener('drop', onDrop);
+    };
+  }, [handleLoadText, onCloseImportModal]);
+
+  const lastUndoLabel =
+    editor.past.length > 0 ? editor.past[editor.past.length - 1]!.actionLabel : null;
+  const lastRedoLabel =
+    editor.future.length > 0 ? editor.future[editor.future.length - 1]!.actionLabel : null;
+
+  return {
+    editor,
+    setEditor,
+    editorRef,
+    structure,
+    formula,
+    structureKey,
+    cameraResetKey,
+    bumpCameraResetKey,
+    activeSampleId,
+    sourceLabel,
+    combinedWarnings,
+    xyzVacuumPadding,
+    setXyzVacuumPadding,
+    pendingLoad,
+    setPendingLoad,
+    windowDragActive,
+    lastUndoLabel,
+    lastRedoLabel,
+    consumePendingCameraState,
+    executePendingLoad,
+    handleLoadText,
+    handleSelectSample,
+    runEdit,
+    handleUndo,
+    handleRedo,
+    handleResetToBase,
+    handleSubstitute,
+    handleQuickSubstitute,
+    handleSetPosition,
+    handleBatchShift,
+    handleSetSelectiveDynamics,
+    handleDeleteSelected,
+    handleWrapCoordinates,
+    handleInsertMidpoint,
+    handleAddAtomConfirm,
+    handleSupercellConfirm,
+    handleSlabConfirm,
+    handleExportSuccess,
+  };
+}
