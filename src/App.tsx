@@ -7,19 +7,7 @@ import {
   type Dispatch,
   type SetStateAction,
 } from 'react';
-import {
-  AlertTriangle,
-  Box,
-  FolderOpen,
-  Moon,
-  MousePointerClick,
-  PanelRightClose,
-  PanelRightOpen,
-  RotateCcw,
-  Ruler,
-  Sun,
-  Upload,
-} from 'lucide-react';
+import { AlertTriangle, Upload } from 'lucide-react';
 import type { Vec3 } from './core';
 import { clearSelection, setMultiSelectMode, setSelectedAtomIds } from './editor';
 import {
@@ -33,8 +21,9 @@ import type { ProjectArchiveV1 } from './io';
 import type { SnapshotOptions } from './renderer';
 import {
   AddAtomModal,
+  AppHeader,
   BatchSelectModal,
-  EditorToolbar,
+  CameraControlBar,
   ExportModal,
   HitDisambiguationMenu,
   ImportModal,
@@ -47,21 +36,19 @@ import {
   type ParseErrorState,
   type ViewportCanvasHandle,
 } from './components';
+import { Button, ModalShell } from './components/ui';
 import {
   LARGE_STRUCTURE_ATOM_THRESHOLD,
   useEditorSession,
   useKeyboardShortcuts,
   useSymmetryState,
   useViewportSettings,
-  type BaseAxis,
   type DisambiguationState,
 } from './hooks';
 
 const ViewportCanvas = lazy(() =>
   import('./components/ViewportCanvas').then((m) => ({ default: m.ViewportCanvas })),
 );
-
-const AXIS_BUTTONS: readonly BaseAxis[] = ['a', 'b', 'c', 'a*', 'b*', 'c*'];
 
 interface SessionBridgeHandlers {
   setSettings: Dispatch<SetStateAction<ViewerSettings>>;
@@ -373,7 +360,6 @@ export function App() {
     futureCount: editor.future.length,
     lastUndoLabel,
     lastRedoLabel,
-    isDirty: editor.isDirty,
     multiSelectMode: editor.multiSelectMode,
     onUndo: handleUndo,
     onRedo: handleRedo,
@@ -385,186 +371,29 @@ export function App() {
     onOpenSlab: () => setSlabOpen(true),
     onOpenAddAtom: handleOpenAddAtom,
     onWrapCoordinates: handleWrapCoordinates,
-    onOpenSnapshot: () => setSnapshotOpen(true),
-    onOpenExport: () => setExportOpen(true),
   };
 
   return (
-    <div className="flex h-full w-full flex-col overflow-hidden bg-slate-50 text-slate-900 dark:bg-[#0f172a] dark:text-slate-100">
-      {/* Top Toolbar */}
-      <header className="z-20 flex h-12 shrink-0 items-center justify-between gap-1.5 border-b border-slate-200 bg-white px-2 sm:gap-3 sm:px-3 dark:border-slate-800 dark:bg-slate-900">
-        {/* Brand + Active Structure + sourceLabel (diff_m2.md) + Modified badge */}
-        <div className="flex min-w-0 items-center gap-2 sm:gap-2.5 shrink-0">
-          <span className="text-sm font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
-            CellStudio
-          </span>
-          <span
-            aria-hidden="true"
-            className="hidden text-slate-300 sm:inline dark:text-slate-700"
-          >
-            /
-          </span>
-          <span className="hidden max-w-[140px] truncate font-mono text-xs text-slate-600 sm:inline dark:text-slate-300">
-            {formula}
-          </span>
-          <span
-            title={sourceLabel}
-            className="hidden max-w-[160px] truncate rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-600 md:inline dark:bg-slate-800 dark:text-slate-300"
-          >
-            {sourceLabel}
-          </span>
-          {editor.isDirty && (
-            <span
-              data-testid="modified-badge"
-              className="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-950 dark:text-amber-300 whitespace-nowrap"
-            >
-              Modified
-            </span>
-          )}
-        </div>
-
-        {/* Center/Right Compact Controls */}
-        <div className="flex items-center gap-1 overflow-x-auto py-1 sm:gap-1.5">
-          {/* Import Structure */}
-          <button
-            type="button"
-            onClick={() => setImportOpen(true)}
-            className="inline-flex h-8 items-center gap-1 rounded-md bg-sky-600 px-2 text-xs font-medium text-white transition-colors hover:bg-sky-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 sm:gap-1.5 sm:px-2.5 whitespace-nowrap shrink-0"
-          >
-            <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Import</span>
-          </button>
-
-          {/* Interaction Mode: Inspect / Measure */}
-          <div
-            role="group"
-            aria-label="Interaction mode"
-            className="flex items-center rounded-md bg-slate-100 p-0.5 dark:bg-slate-950 shrink-0"
-          >
-            <button
-              type="button"
-              aria-pressed={interactionMode === 'inspect'}
-              onClick={() => handleToggleMode('inspect')}
-              className={`inline-flex h-7 items-center gap-1 rounded px-1.5 text-xs font-medium transition-colors sm:px-2 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
-                interactionMode === 'inspect'
-                  ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-slate-100'
-                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
-              }`}
-            >
-              <MousePointerClick className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Inspect</span>
-            </button>
-            <button
-              type="button"
-              aria-pressed={interactionMode === 'measure'}
-              onClick={() => handleToggleMode('measure')}
-              className={`inline-flex h-7 items-center gap-1 rounded px-1.5 text-xs font-medium transition-colors sm:px-2 whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
-                interactionMode === 'measure'
-                  ? 'bg-amber-500 text-slate-950 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
-              }`}
-            >
-              <Ruler className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Measure</span>
-            </button>
-          </div>
-
-          {/* Projection Toggle: Ortho / Persp */}
-          <button
-            type="button"
-            onClick={() =>
-              handleUpdateSettings({
-                projection:
-                  settings.projection === 'orthographic' ? 'perspective' : 'orthographic',
-              })
-            }
-            aria-label={`Switch projection mode (currently ${settings.projection})`}
-            className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-200 bg-white px-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 sm:px-2 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 whitespace-nowrap shrink-0"
-          >
-            <Box className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{settings.projection === 'orthographic' ? 'Ortho' : 'Persp'}</span>
-          </button>
-
-          {/* Crystallographic Axis Alignment Presets */}
-          <div
-            role="group"
-            aria-label="Crystallographic axis views"
-            className="hidden items-center rounded-md border border-slate-200 bg-slate-50 p-0.5 lg:flex dark:border-slate-800 dark:bg-slate-950 shrink-0"
-          >
-            {AXIS_BUTTONS.map((axis) => {
-              const isPos = activeAxisPreset === `+${axis}`;
-              const isNeg = activeAxisPreset === `-${axis}`;
-              const isActive = isPos || isNeg;
-              const label = isNeg ? `-${axis}` : axis;
-              return (
-                <button
-                  key={axis}
-                  type="button"
-                  onClick={() => handleAxisClick(axis)}
-                  aria-label={`Align view along ${axis} axis`}
-                  title={`Align along +${axis} (click again for -${axis})`}
-                  className={`h-7 min-w-[28px] rounded px-1.5 font-mono text-xs font-medium transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 ${
-                    isActive
-                      ? 'bg-sky-600 text-white'
-                      : 'text-slate-700 hover:bg-slate-200/80 dark:text-slate-300 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  {label}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Reset Camera */}
-          <button
-            type="button"
-            onClick={handleResetView}
-            aria-label="Reset camera view"
-            title="Reset View"
-            className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 whitespace-nowrap shrink-0"
-          >
-            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="hidden xl:inline">Reset</span>
-          </button>
-
-          {/* Theme Toggle */}
-          <button
-            type="button"
-            onClick={() =>
-              handleUpdateSettings({
-                theme: settings.theme === 'dark' ? 'light' : 'dark',
-              })
-            }
-            aria-label={`Switch to ${settings.theme === 'dark' ? 'light' : 'dark'} theme`}
-            title={settings.theme === 'dark' ? 'Switch to Light Theme' : 'Switch to Dark Theme'}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-700 transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-          >
-            {settings.theme === 'dark' ? (
-              <Sun className="h-3.5 w-3.5" aria-hidden="true" />
-            ) : (
-              <Moon className="h-3.5 w-3.5" aria-hidden="true" />
-            )}
-          </button>
-
-          {/* Desktop Inspector Toggle */}
-          <button
-            type="button"
-            onClick={() => setDesktopInspectorOpen((prev) => !prev)}
-            aria-label={desktopInspectorOpen ? 'Collapse inspector panel' : 'Expand inspector panel'}
-            title={desktopInspectorOpen ? 'Hide Inspector' : 'Show Inspector'}
-            className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-700 transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 md:flex dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-          >
-            {desktopInspectorOpen ? (
-              <PanelRightClose className="h-4 w-4" aria-hidden="true" />
-            ) : (
-              <PanelRightOpen className="h-4 w-4" aria-hidden="true" />
-            )}
-          </button>
-        </div>
-      </header>
-
-      {/* Desktop Second-Row Editor Toolbar */}
-      <EditorToolbar {...toolbarSharedProps} />
+    <div className="flex h-full w-full flex-col overflow-hidden bg-[var(--color-canvas)] text-[var(--color-text)]">
+      {/* Single-Row Top Header */}
+      <AppHeader
+        formula={formula}
+        sourceLabel={sourceLabel}
+        isDirty={editor.isDirty}
+        interactionMode={interactionMode}
+        theme={settings.theme}
+        desktopInspectorOpen={desktopInspectorOpen}
+        onToggleMode={handleToggleMode}
+        onOpenImport={() => setImportOpen(true)}
+        onOpenSnapshot={() => setSnapshotOpen(true)}
+        onOpenExport={() => setExportOpen(true)}
+        onToggleTheme={() =>
+          handleUpdateSettings({
+            theme: settings.theme === 'dark' ? 'light' : 'dark',
+          })
+        }
+        onToggleDesktopInspector={() => setDesktopInspectorOpen((prev) => !prev)}
+      />
 
       {/* Main Split Workspace */}
       <main className="relative flex min-h-0 flex-1 overflow-hidden">
@@ -595,47 +424,26 @@ export function App() {
             />
           </Suspense>
 
-          {/* Compact Axis Preset Strip for tablet/mobile screens (< lg) */}
-          <div
-            role="group"
-            aria-label="Axis alignment presets"
-            className="absolute left-3 top-2.5 z-10 flex items-center gap-0.5 rounded-md border border-slate-300/80 bg-white/92 p-0.5 shadow-sm lg:hidden dark:border-slate-700/90 dark:bg-slate-900/92"
-          >
-            {AXIS_BUTTONS.map((axis) => {
-              const isPos = activeAxisPreset === `+${axis}`;
-              const isNeg = activeAxisPreset === `-${axis}`;
-              const isActive = isPos || isNeg;
-              return (
-                <button
-                  key={axis}
-                  type="button"
-                  onClick={() => handleAxisClick(axis)}
-                  aria-label={`Align view along ${axis} axis`}
-                  className={`h-7 min-w-[28px] rounded px-1.5 font-mono text-xs font-medium transition-colors ${
-                    isActive
-                      ? 'bg-sky-600 text-white'
-                      : 'text-slate-700 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  {isNeg ? `-${axis}` : axis}
-                </button>
-              );
-            })}
-          </div>
+          {/* Top-Left Floating Camera & Axis Alignment Control Bar */}
+          <CameraControlBar
+            projection={settings.projection}
+            activeAxisPreset={activeAxisPreset}
+            onChangeProjection={(projection) => handleUpdateSettings({ projection })}
+            onAxisClick={handleAxisClick}
+            onResetView={handleResetView}
+          />
 
           {/* Parser Warnings, Operation Errors & Info Notices Overlay */}
-          <div className="pointer-events-none absolute inset-x-0 top-0 z-10 max-w-xl lg:top-0">
-            <div className="mt-11 lg:mt-0">
-              <WarningBanner
-                warnings={combinedWarnings}
-                parseError={parseError}
-                onDismissError={() => setParseError(null)}
-                operationError={operationError}
-                onDismissOperationError={() => setOperationError(null)}
-                infoNotice={infoNotice}
-                onDismissInfoNotice={() => setInfoNotice(null)}
-              />
-            </div>
+          <div className="pointer-events-none absolute inset-x-0 top-14 z-10 max-w-xl md:top-16">
+            <WarningBanner
+              warnings={combinedWarnings}
+              parseError={parseError}
+              onDismissError={() => setParseError(null)}
+              operationError={operationError}
+              onDismissOperationError={() => setOperationError(null)}
+              infoNotice={infoNotice}
+              onDismissInfoNotice={() => setInfoNotice(null)}
+            />
           </div>
 
           {/* Desktop Floating Selection Bar + Mobile Context-Switched Bottom Editor Bar */}
@@ -797,71 +605,60 @@ export function App() {
       )}
 
       {/* Unsaved Modifications Discard Confirmation Modal */}
-      {pendingLoad && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="discard-confirm-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setPendingLoad(null);
-          }}
-        >
-          <div className="w-full max-w-md overflow-hidden rounded-xl border border-slate-200 bg-white text-slate-900 shadow-2xl dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100">
-            <div className="flex items-start gap-3 p-5">
-              <AlertTriangle
-                className="mt-0.5 h-5 w-5 shrink-0 text-amber-500"
-                aria-hidden="true"
-              />
-              <div className="space-y-1.5">
-                <h2 id="discard-confirm-title" className="text-sm font-semibold">
-                  Unsaved Modifications
-                </h2>
-                <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                  The current structure has unexported edits. Loading{' '}
-                  <strong className="font-mono text-slate-900 dark:text-slate-100">
-                    {pendingLoad.label}
-                  </strong>{' '}
-                  will discard your current edits and Undo history.
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center justify-end gap-2 border-t border-slate-200 px-5 py-3 dark:border-slate-800">
-              <button
-                type="button"
-                onClick={() => setPendingLoad(null)}
-                className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const toLoad = pendingLoad;
-                  setPendingLoad(null);
-                  executePendingLoad(toLoad);
-                }}
-                className="rounded-md bg-amber-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-500"
-              >
-                Discard &amp; Load
-              </button>
-            </div>
+      <ModalShell
+        open={pendingLoad !== null}
+        onClose={() => setPendingLoad(null)}
+        title="Unsaved modifications"
+        size="sm"
+        secondaryActions={
+          <Button variant="secondary" size="sm" onClick={() => setPendingLoad(null)}>
+            Cancel
+          </Button>
+        }
+        primaryAction={
+          <Button
+            variant="danger"
+            size="sm"
+            onClick={() => {
+              if (!pendingLoad) return;
+              const toLoad = pendingLoad;
+              setPendingLoad(null);
+              executePendingLoad(toLoad);
+            }}
+          >
+            Discard and load
+          </Button>
+        }
+      >
+        {pendingLoad && (
+          <div className="flex items-start gap-3">
+            <AlertTriangle
+              className="mt-0.5 h-5 w-5 shrink-0 text-[var(--color-warning)]"
+              aria-hidden="true"
+            />
+            <p className="text-[length:var(--text-body)] leading-[1.5] text-[var(--color-text-muted)]">
+              The current structure has unexported edits. Loading{' '}
+              <strong className="font-semibold text-[var(--color-text)]">
+                {pendingLoad.label}
+              </strong>{' '}
+              will discard your current edits and undo history.
+            </p>
           </div>
-        </div>
-      )}
+        )}
+      </ModalShell>
 
       {/* Full-Window Drag & Drop Overlay */}
       {windowDragActive && !importOpen && (
         <div
           aria-live="polite"
-          className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-6"
+          className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-[var(--color-canvas)]/80 p-6 backdrop-blur-xs"
         >
-          <div className="flex flex-col items-center gap-2 rounded-xl border-2 border-dashed border-sky-400 bg-slate-900 px-10 py-8 text-center text-slate-100 shadow-2xl">
-            <Upload className="h-8 w-8 text-sky-400" aria-hidden="true" />
-            <p className="text-base font-semibold">
+          <div className="flex flex-col items-center gap-2 rounded-xl border-2 border-dashed border-[var(--color-accent)] bg-[var(--color-surface)] px-10 py-8 text-center text-[var(--color-text)] shadow-2xl">
+            <Upload className="h-8 w-8 text-[var(--color-accent)]" aria-hidden="true" />
+            <p className="text-[length:var(--text-heading)] font-semibold leading-[1.35]">
               Drop POSCAR, CONTCAR, CIF, XYZ, or .cellstudio.json
             </p>
-            <p className="text-xs text-slate-300">
+            <p className="text-[length:var(--text-body)] leading-[1.5] text-[var(--color-text-muted)]">
               Release to auto-detect and load the structure or project archive immediately
             </p>
           </div>
