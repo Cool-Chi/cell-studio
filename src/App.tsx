@@ -44,16 +44,23 @@ import {
   undo,
   type EditorState,
   type InteractionMode,
+  type SlabBuildParams,
+  type SlabBuildResult,
 } from './editor';
 import {
   DEFAULT_SAMPLE_ID,
+  DEFAULT_VECTOR_OVERLAY_SETTINGS,
   DEFAULT_VIEWER_SETTINGS,
+  buildLatticePlanes,
   buildRenderScene,
+  buildVectorField,
   getSampleById,
   loadSampleStructure,
   type AxisPreset,
   type HitCandidate,
+  type LatticePlaneRule,
   type RenderAtomInstance,
+  type VectorFieldData,
   type ViewerSettings,
 } from './viewer';
 import {
@@ -84,6 +91,7 @@ import {
   ImportModal,
   InspectorPanel,
   SYMMETRY_AUTO_ATOM_LIMIT,
+  SlabBuilderModal,
   SnapshotModal,
   SupercellModal,
   ViewportEditorBars,
@@ -101,6 +109,7 @@ type BaseAxis = 'a' | 'b' | 'c' | 'a*' | 'b*' | 'c*';
 const AXIS_BUTTONS: readonly BaseAxis[] = ['a', 'b', 'c', 'a*', 'b*', 'c*'];
 const SUBSCRIPT_DIGITS = ['₀', '₁', '₂', '₃', '₄', '₅', '₆', '₇', '₈', '₉'] as const;
 const LARGE_STRUCTURE_ATOM_THRESHOLD = 2000;
+const EMPTY_LATTICE_PLANES: readonly LatticePlaneRule[] = [];
 
 function toSubscript(n: number): string {
   return String(n)
@@ -179,12 +188,16 @@ export function App() {
   const [infoNotice, setInfoNotice] = useState<string | null>(null);
   const [windowDragActive, setWindowDragActive] = useState<boolean>(false);
 
+  // M6 Vector Field Overlay state (bound to physical AtomSite.id)
+  const [vectorField, setVectorField] = useState<VectorFieldData | null>(null);
+
   // Modals
   const [importOpen, setImportOpen] = useState<boolean>(false);
   const [batchSelectOpen, setBatchSelectOpen] = useState<boolean>(false);
   const [addAtomOpen, setAddAtomOpen] = useState<boolean>(false);
   const [addAtomInitialFrac, setAddAtomInitialFrac] = useState<Vec3 | null>(null);
   const [supercellOpen, setSupercellOpen] = useState<boolean>(false);
+  const [slabOpen, setSlabOpen] = useState<boolean>(false);
   const [exportOpen, setExportOpen] = useState<boolean>(false);
   const [snapshotOpen, setSnapshotOpen] = useState<boolean>(false);
   const [pendingLoad, setPendingLoad] = useState<PendingLoadAction | null>(null);
@@ -223,6 +236,7 @@ export function App() {
     batchSelectOpen ||
     addAtomOpen ||
     supercellOpen ||
+    slabOpen ||
     exportOpen ||
     snapshotOpen ||
     pendingLoad !== null;
@@ -248,9 +262,8 @@ export function App() {
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [editor.isDirty]);
 
-  // Isolate geometry/topology-affecting settings so changing pure style fields
-  // (polyhedronOpacity, showPolyhedronEdges, showSelectiveDynamics, showUnitCell, theme, projection)
-  // NEVER reruns buildRenderScene or recomputes convex hulls / bonds.
+  // Isolate geometry/topology-affecting settings so changing pure style fields,
+  // latticePlanes, or vectorOverlay NEVER reruns buildRenderScene or recomputes bonds/polyhedra.
   const sceneSettings = useMemo<ViewerSettings>(
     () => ({
       style: settings.style,
@@ -270,6 +283,8 @@ export function App() {
       showPolyhedronEdges: true,
       completeBoundaryPolyhedra: settings.completeBoundaryPolyhedra ?? true,
       polyhedronRules: settings.polyhedronRules ?? [],
+      latticePlanes: EMPTY_LATTICE_PLANES,
+      vectorOverlay: DEFAULT_VECTOR_OVERLAY_SETTINGS,
     }),
     [
       settings.style,
@@ -291,6 +306,62 @@ export function App() {
     () => buildRenderScene(structure, sceneSettings, editor.selectedAtomIds),
     [structure, sceneSettings, editor.selectedAtomIds],
   );
+
+  // Dedicated Miller-index lattice planes memo: keyed on geometry signature only so
+  // editing color/opacity/showBorder updates Three.js materials without re-clipping polygons.
+  const latticePlaneRules = settings.latticePlanes ?? EMPTY_LATTICE_PLANES;
+  const latticePlaneRulesRef = useRef(latticePlaneRules);
+  latticePlaneRulesRef.current = latticePlaneRules;
+
+  const latticePlaneGeoKey = useMemo(
+    () =>
+      latticePlaneRules
+        .map((r) => `${r.id}:${r.h},${r.k},${r.l}:${r.offset}:${r.enabled ? 1 : 0}`)
+        .join('|'),
+    [latticePlaneRules],
+  );
+
+  const latticePlanesData = useMemo(
+    () => buildLatticePlanes(structure.lattice, latticePlaneRulesRef.current),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [structure.lattice, latticePlaneGeoKey],
+  );
+
+  // Dedicated 3D vector overlay memo (never triggers atoms/bonds/polyhedra rebuilds)
+  const vectorOverlaySettings = settings.vectorOverlay ?? DEFAULT_VECTOR_OVERLAY_SETTINGS;
+  const vectorFieldRenderData = useMemo(
+    () => buildVectorField(sceneData.atoms, vectorField, vectorOverlaySettings),
+    [sceneData.atoms, vectorField, vectorOverlaySettings],
+  );
+
+  // Prune or clear vectorField when atoms are deleted or replaced (e.g. supercell, slab, standardize)
+  useEffect(() => {
+    setVectorField((prev) => {
+      if (!prev) return null;
+      const entries = Object.entries(prev.vectorsByAtomId);
+      if (entries.length === 0) return prev;
+
+      const validIds = new Set(structure.atoms.map((a) => a.id));
+      let removed = 0;
+      const surviving: Record<string, Vec3> = {};
+      for (const [id, vec] of entries) {
+        if (validIds.has(id)) {
+          surviving[id] = vec;
+        } else {
+          removed += 1;
+        }
+      }
+      if (removed === 0) return prev;
+      if (Object.keys(surviving).length === 0) {
+        setInfoNotice((curr) => curr ?? 'Vector overlay cleared because atom sites were replaced.');
+        return null;
+      }
+      return {
+        ...prev,
+        vectorsByAtomId: surviving,
+      };
+    });
+  }, [structure]);
 
   const formula = useMemo(() => formatChemicalFormula(structure), [structure]);
 
@@ -346,11 +417,14 @@ export function App() {
       setSymmetryError(null);
 
       const isLarge = next.atoms.length > LARGE_STRUCTURE_ATOM_THRESHOLD;
+      setVectorField(null);
       setSettings((prev) => ({
         ...prev,
         showBonds: !isLarge,
         showPolyhedra: false,
         polyhedronRules: [],
+        latticePlanes: [],
+        vectorOverlay: DEFAULT_VECTOR_OVERLAY_SETTINGS,
         customCutoffs: {},
       }));
       setInfoNotice(
@@ -400,6 +474,7 @@ export function App() {
 
       const restoredProjection =
         archive.cameraState?.projection ?? archive.viewerSettings.projection;
+      setVectorField(archive.vectorField ?? null);
       setSettings({
         ...archive.viewerSettings,
         projection: restoredProjection,
@@ -707,6 +782,36 @@ export function App() {
           setSettings((prev) => ({ ...prev, showBonds: false }));
           setInfoNotice(
             'Bonds disabled for large supercell. You can re-enable Show Bonds anytime in the Display tab.',
+          );
+        }
+      }
+    },
+    [runEdit],
+  );
+
+  const handleSlabConfirm = useCallback(
+    (result: SlabBuildResult, params: SlabBuildParams, disableBonds: boolean) => {
+      const [h, k, l] = params.hkl;
+      const hklLabel =
+        h >= 0 && k >= 0 && l >= 0 && h <= 9 && k <= 9 && l <= 9
+          ? `(${h}${k}${l})`
+          : `(${h},${k},${l})`;
+      const ok = runEdit(`Build ${hklLabel} slab`, () => result.structure);
+      if (ok) {
+        setLastPickedAtom(null);
+        setActiveAxisPreset(null);
+        setCameraResetKey((k) => k + 1);
+        const atomCount = editorRef.current.current.atoms.length;
+        const exceedsLimit = atomCount > LARGE_STRUCTURE_ATOM_THRESHOLD;
+        if (exceedsLimit) {
+          setSettings((prev) => ({ ...prev, showBonds: false, showPolyhedra: false }));
+          setInfoNotice(
+            `Large slab (${atomCount} atoms): bonds and polyhedra disabled automatically for smooth rendering. You can re-enable them anytime in the Display tab.`,
+          );
+        } else if (disableBonds) {
+          setSettings((prev) => ({ ...prev, showBonds: false }));
+          setInfoNotice(
+            'Bonds disabled for large slab. You can re-enable Show Bonds anytime in the Display tab.',
           );
         }
       }
@@ -1112,6 +1217,7 @@ export function App() {
       setEditor((prev) => setMultiSelectMode(prev, !prev.multiSelectMode)),
     onOpenBatchSelect: () => setBatchSelectOpen(true),
     onOpenSupercell: () => setSupercellOpen(true),
+    onOpenSlab: () => setSlabOpen(true),
     onOpenAddAtom: handleOpenAddAtom,
     onWrapCoordinates: handleWrapCoordinates,
     onOpenSnapshot: () => setSnapshotOpen(true),
@@ -1313,6 +1419,10 @@ export function App() {
               showPolyhedra={settings.showPolyhedra ?? false}
               polyhedronOpacity={settings.polyhedronOpacity ?? 0.42}
               showPolyhedronEdges={settings.showPolyhedronEdges ?? true}
+              latticePlanesData={latticePlanesData}
+              latticePlaneRules={latticePlaneRules}
+              vectorFieldData={vectorFieldRenderData}
+              vectorOverlaySettings={vectorOverlaySettings}
               measurementAtoms={measurementAtoms}
               interactionMode={interactionMode}
               onPick={handleViewportPick}
@@ -1398,7 +1508,12 @@ export function App() {
           isSymmetryOutdated={!isSymmetryCacheFresh}
           isStandardizing={isStandardizing}
           symmetryError={symmetryError}
+          vectorField={vectorField}
+          renderedVectorCount={vectorFieldRenderData.vectors.length}
+          maxVectorMagnitude={vectorFieldRenderData.maxMagnitude}
+          xyzVacuumPadding={xyzVacuumPadding}
           onUpdateSettings={handleUpdateSettings}
+          onChangeVectorField={setVectorField}
           onSetCustomCutoff={handleSetCustomCutoff}
           onClearCustomCutoffs={handleClearCustomCutoffs}
           onClearMeasurement={() => setMeasurementKeys([])}
@@ -1477,12 +1592,22 @@ export function App() {
         />
       )}
 
+      {/* Surface Slab Builder Modal (conditionally mounted for clean state reset) */}
+      {slabOpen && (
+        <SlabBuilderModal
+          structure={structure}
+          onConfirm={handleSlabConfirm}
+          onClose={() => setSlabOpen(false)}
+        />
+      )}
+
       {/* Export Structure & Project Modal (conditionally mounted for clean state reset) */}
       {exportOpen && (
         <ExportModal
           structure={structure}
           baseStructure={editor.baseState}
           viewerSettings={settings}
+          vectorField={vectorField}
           symprec={symprec}
           sourceLabel={sourceLabel}
           getCameraState={() => viewportRef.current?.getCameraState() ?? null}
