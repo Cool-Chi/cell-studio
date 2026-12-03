@@ -12,6 +12,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { Mat3 } from '../core';
+import type { CameraSnapshotState } from '../io';
 import {
   computeAxisCameraPose,
   measureAngle,
@@ -405,6 +406,69 @@ export class CrystalViewport {
       width: Math.max(1, Math.round(this.container.clientWidth)),
       height: Math.max(1, Math.round(this.container.clientHeight)),
     };
+  }
+
+  public getCameraState(): CameraSnapshotState {
+    const cam = this.activeCamera;
+    const target = this.controls.target;
+    const effectiveOrthoHalfHeight = Math.max(
+      this.orthoHalfHeight / Math.max(this.orthoCamera.zoom, 1e-4),
+      0.1,
+    );
+    return {
+      position: [cam.position.x, cam.position.y, cam.position.z],
+      target: [target.x, target.y, target.z],
+      up: [cam.up.x, cam.up.y, cam.up.z],
+      projection: this.projection,
+      orthoHalfHeight: effectiveOrthoHalfHeight,
+      fov: this.perspCamera.fov,
+    };
+  }
+
+  public setCameraState(state: CameraSnapshotState): void {
+    const width = Math.max(this.container.clientWidth, 1);
+    const height = Math.max(this.container.clientHeight, 1);
+    const aspect = width / height;
+
+    const position = new THREE.Vector3(state.position[0], state.position[1], state.position[2]);
+    const target = new THREE.Vector3(state.target[0], state.target[1], state.target[2]);
+    const up = new THREE.Vector3(state.up[0], state.up[1], state.up[2]);
+    if (up.lengthSq() <= 1e-12) {
+      up.set(0, 1, 0);
+    } else {
+      up.normalize();
+    }
+
+    const clampedFov = Math.max(5, Math.min(175, state.fov));
+    const clampedOrthoHalfHeight = Math.max(state.orthoHalfHeight, 0.1);
+
+    this.transition = null;
+    this.controls.target.copy(target);
+
+    this.perspCamera.fov = clampedFov;
+    this.perspCamera.aspect = aspect;
+    this.perspCamera.position.copy(position);
+    this.perspCamera.up.copy(up);
+    this.perspCamera.lookAt(target);
+    this.perspCamera.updateProjectionMatrix();
+
+    this.orthoHalfHeight = clampedOrthoHalfHeight;
+    this.orthoCamera.left = -this.orthoHalfHeight * aspect;
+    this.orthoCamera.right = this.orthoHalfHeight * aspect;
+    this.orthoCamera.top = this.orthoHalfHeight;
+    this.orthoCamera.bottom = -this.orthoHalfHeight;
+    this.orthoCamera.zoom = 1;
+    this.orthoCamera.position.copy(position);
+    this.orthoCamera.up.copy(up);
+    this.orthoCamera.lookAt(target);
+    this.orthoCamera.updateProjectionMatrix();
+
+    this.projection = state.projection;
+    this.activeCamera =
+      state.projection === 'orthographic' ? this.orthoCamera : this.perspCamera;
+    this.controls.object = this.activeCamera;
+    this.controls.update();
+    this.requestRender();
   }
 
   public setProjection(mode: ProjectionMode): void {
