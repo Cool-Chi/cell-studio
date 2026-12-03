@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { AlertCircle, AlertTriangle, ChevronDown, ChevronUp, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { AlertCircle, AlertTriangle, ChevronDown, ChevronUp, Info, X } from 'lucide-react';
 import type { ParseWarning } from '../core';
 
 export interface ParseErrorState {
@@ -19,8 +19,18 @@ export function WarningBanner({
   onDismissError,
 }: WarningBannerProps) {
   const [expanded, setExpanded] = useState(false);
+  const [dismissedWarnings, setDismissedWarnings] = useState(false);
 
-  if (!parseError && warnings.length === 0) return null;
+  useEffect(() => {
+    setDismissedWarnings(false);
+    setExpanded(false);
+  }, [warnings]);
+
+  const showWarnings = warnings.length > 0 && !dismissedWarnings;
+  if (!parseError && !showWarnings) return null;
+
+  const isInfoOnly =
+    warnings.length > 0 && warnings.every((w) => w.code === 'VELOCITY_BLOCK_STRIPPED');
 
   return (
     <div className="pointer-events-auto flex flex-col gap-1.5 px-3 pt-2">
@@ -51,43 +61,88 @@ export function WarningBanner({
         </div>
       )}
 
-      {warnings.length > 0 && (
+      {showWarnings && (
         <div
           role="status"
-          className="rounded-lg border border-amber-300 bg-amber-50 text-xs text-amber-950 shadow-sm dark:border-amber-800/90 dark:bg-amber-950/95 dark:text-amber-100"
+          className={`rounded-lg border text-xs shadow-sm ${
+            isInfoOnly
+              ? 'border-sky-300 bg-sky-50 text-sky-950 dark:border-sky-800/90 dark:bg-sky-950/95 dark:text-sky-100'
+              : 'border-amber-300 bg-amber-50 text-amber-950 dark:border-amber-800/90 dark:bg-amber-950/95 dark:text-amber-100'
+          }`}
         >
-          <button
-            type="button"
-            onClick={() => setExpanded((prev) => !prev)}
-            aria-expanded={expanded}
-            className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
-          >
-            <span className="flex items-center gap-2 font-medium">
-              <AlertTriangle
-                className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400"
-                aria-hidden="true"
-              />
-              <span>
-                {warnings.length === 1
-                  ? `1 parser notice: ${warnings[0]!.code}`
-                  : `${warnings.length} parser notices (${warnings.map((w) => w.code).join(', ')})`}
+          <div className="flex items-center justify-between gap-1 px-3 py-2">
+            <button
+              type="button"
+              onClick={() => setExpanded((prev) => !prev)}
+              aria-expanded={expanded}
+              className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
+            >
+              <span className="flex min-w-0 items-center gap-2 font-medium">
+                {isInfoOnly ? (
+                  <Info
+                    className="h-4 w-4 shrink-0 text-sky-600 dark:text-sky-400"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <AlertTriangle
+                    className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400"
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="truncate">
+                  {isInfoOnly
+                    ? 'Loaded CONTCAR (velocity tail stripped)'
+                    : warnings.length === 1
+                      ? `Loaded with 1 notice: ${warnings[0]!.code}`
+                      : `Loaded with ${warnings.length} notices (${warnings.map((w) => w.code).join(', ')})`}
+                </span>
               </span>
-            </span>
-            {expanded ? (
-              <ChevronUp className="h-4 w-4 shrink-0" aria-hidden="true" />
-            ) : (
-              <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />
-            )}
-          </button>
+              {expanded ? (
+                <ChevronUp className="h-4 w-4 shrink-0" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setDismissedWarnings(true)}
+              aria-label="Dismiss parser notices"
+              className={`rounded p-0.5 focus-visible:outline-none focus-visible:ring-2 ${
+                isInfoOnly
+                  ? 'text-sky-700 hover:bg-sky-200/70 focus-visible:ring-sky-500 dark:text-sky-300 dark:hover:bg-sky-900'
+                  : 'text-amber-700 hover:bg-amber-200/70 focus-visible:ring-amber-500 dark:text-amber-300 dark:hover:bg-amber-900'
+              }`}
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
 
           {expanded && (
-            <ul className="space-y-1 border-t border-amber-200 px-3 py-2 dark:border-amber-800/70">
+            <ul
+              className={`space-y-1 border-t px-3 py-2 ${
+                isInfoOnly
+                  ? 'border-sky-200 dark:border-sky-800/70'
+                  : 'border-amber-200 dark:border-amber-800/70'
+              }`}
+            >
               {warnings.map((warning, idx) => (
                 <li key={`${warning.code}-${idx}`} className="flex flex-wrap gap-x-2">
-                  <span className="font-mono font-semibold text-amber-800 dark:text-amber-300">
+                  <span
+                    className={`font-mono font-semibold ${
+                      isInfoOnly
+                        ? 'text-sky-800 dark:text-sky-300'
+                        : 'text-amber-800 dark:text-amber-300'
+                    }`}
+                  >
                     {warning.code}
                   </span>
-                  <span className="text-amber-900 dark:text-amber-100/90">
+                  <span
+                    className={
+                      isInfoOnly
+                        ? 'text-sky-900 dark:text-sky-100/90'
+                        : 'text-amber-900 dark:text-amber-100/90'
+                    }
+                  >
                     {warning.message}
                   </span>
                 </li>

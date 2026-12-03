@@ -336,8 +336,14 @@ export function App() {
           >
             /
           </span>
-          <span className="hidden max-w-[180px] truncate font-mono text-xs text-slate-600 sm:inline dark:text-slate-300">
+          <span className="hidden max-w-[140px] truncate font-mono text-xs text-slate-600 sm:inline dark:text-slate-300">
             {formula}
+          </span>
+          <span
+            title={sourceLabel}
+            className="hidden max-w-[160px] truncate rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-600 md:inline dark:bg-slate-800 dark:text-slate-300"
+          >
+            {sourceLabel}
           </span>
         </div>
 

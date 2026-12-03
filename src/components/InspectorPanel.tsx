@@ -110,12 +110,22 @@ export function InspectorPanel({
             {/* Structure Summary */}
             <section className="space-y-2.5">
               <div className="space-y-0.5">
-                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  {formula}
-                </h2>
-                <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
-                  {structure.comment || sourceLabel}
-                </p>
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    {formula}
+                  </h2>
+                  <span
+                    title={sourceLabel}
+                    className="max-w-[140px] truncate rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                  >
+                    {sourceLabel}
+                  </span>
+                </div>
+                {structure.comment && (
+                  <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                    {structure.comment}
+                  </p>
+                )}
                 <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
                   <span>{structure.atoms.length} unit-cell atoms</span>
                   <span aria-hidden="true">·</span>
