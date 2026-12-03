@@ -30,6 +30,10 @@ export interface ViewerSettings {
   readonly style: DisplayStyle;
   readonly showUnitCell: boolean;
   readonly showBoundaryAtoms: boolean;
+  /** Toggle bond cylinder generation (default true; disable for large supercells). */
+  readonly showBonds: boolean;
+  /** Toggle Selective dynamics fixed-atom visual markers (default true). */
+  readonly showSelectiveDynamics: boolean;
   /** Fractional tolerance for expanding periodic boundary atoms (default 0.05). */
   readonly boundaryTolerance: number;
   /** Multiplier applied to sum of covalent radii for bond detection (default 1.15). */
@@ -48,6 +52,8 @@ export const DEFAULT_VIEWER_SETTINGS: ViewerSettings = Object.freeze({
   style: 'ball-and-stick',
   showUnitCell: true,
   showBoundaryAtoms: true,
+  showBonds: true,
+  showSelectiveDynamics: true,
   boundaryTolerance: 0.05,
   bondTolerance: 1.15,
   atomRadiusScale: 0.45,
@@ -80,6 +86,10 @@ export interface RenderAtomInstance {
   readonly radius: number;
   /** Hex color string (e.g. "#575961"). */
   readonly colorHex: string;
+  /** True when the underlying physical atom (`atomId`) is in the active editor selection. */
+  readonly isSelected: boolean;
+  /** True when `atom.selectiveDynamics` has at least one fixed (`false`) axis. */
+  readonly isFixed: boolean;
 }
 
 export interface RenderBondHalf {
@@ -135,6 +145,8 @@ export interface RenderSceneData {
 export interface HitCandidate {
   readonly instanceKey: string;
   readonly atomIndex: number;
+  /** Stable physical `AtomSite.id` (optional in M3 Phase 1; required in Phase 2 renderer). */
+  readonly atomId?: string;
   readonly element: string;
   readonly rawLabel: string;
   readonly frac: Vec3;
