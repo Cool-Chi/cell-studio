@@ -129,4 +129,110 @@ describe('ProjectArchiveV1 (.cellstudio.json)', () => {
     expect(archive.viewerSettings.polyhedronOpacity).toBe(0.9);
     expect(warnings.some((w) => w.code === 'ARCHIVE_UNKNOWN_FIELDS_IGNORED')).toBe(true);
   });
+
+  it('round-trips M6 latticePlanes, vectorOverlay in viewerSettings, and top-level vectorField', () => {
+    const baseArchive = makeSampleArchive();
+    const archiveWithM6: ProjectArchiveV1 = {
+      ...baseArchive,
+      viewerSettings: {
+        ...baseArchive.viewerSettings,
+        latticePlanes: [
+          {
+            id: 'plane-110',
+            h: 1,
+            k: 1,
+            l: 0,
+            offset: 1.0,
+            colorHex: '#38BDF8',
+            opacity: 0.4,
+            showBorder: true,
+            enabled: true,
+          },
+        ],
+        vectorOverlay: {
+          enabled: true,
+          scale: 1.8,
+          minMagnitude: 0.05,
+          shaftRadius: 0.09,
+          headRadius: 0.2,
+          headLengthRatio: 0.3,
+          originMode: 'atom',
+          colorMode: 'magnitude',
+          uniformColorHex: '#F59E0B',
+          positiveColorHex: '#EF4444',
+          negativeColorHex: '#3B82F6',
+        },
+      },
+      vectorField: {
+        label: 'MAGMOM',
+        unit: 'μB',
+        vectorsByAtomId: {
+          a2: [0, 0, 4.5],
+        },
+      },
+    };
+
+    const json = serializeProjectArchive(archiveWithM6);
+    const { archive: restored, warnings } = deserializeProjectArchive(json);
+
+    expect(warnings).toHaveLength(0);
+    expect(restored.viewerSettings.latticePlanes).toHaveLength(1);
+    expect(restored.viewerSettings.latticePlanes![0]).toEqual(
+      archiveWithM6.viewerSettings.latticePlanes![0],
+    );
+    expect(restored.viewerSettings.vectorOverlay).toEqual(
+      archiveWithM6.viewerSettings.vectorOverlay,
+    );
+    expect(restored.vectorField).toEqual(archiveWithM6.vectorField);
+  });
+
+  it('degrades legacy M5 archives (missing M6 fields) cleanly with zero warnings and sanitizes corrupt M6 entries', () => {
+    // Strip M6 fields to simulate an M5 archive
+    const legacyJson = serializeProjectArchive(makeSampleArchive());
+    const parsedLegacy = JSON.parse(legacyJson) as Record<string, unknown>;
+    const legacySettings = parsedLegacy.viewerSettings as Record<string, unknown>;
+    delete legacySettings.latticePlanes;
+    delete legacySettings.vectorOverlay;
+    delete parsedLegacy.vectorField;
+
+    const { archive: restoredLegacy, warnings: legacyWarnings } = deserializeProjectArchive(
+      JSON.stringify(parsedLegacy),
+    );
+    expect(legacyWarnings).toHaveLength(0);
+    expect(restoredLegacy.viewerSettings.latticePlanes).toEqual([]);
+    expect(restoredLegacy.viewerSettings.vectorOverlay?.enabled).toBe(false);
+    expect(restoredLegacy.vectorField).toBeNull();
+
+    // Corrupt M6 entries should be sanitized/filtered without throwing
+    const corrupt = {
+      ...parsedLegacy,
+      viewerSettings: {
+        ...legacySettings,
+        latticePlanes: [
+          { id: 'bad-zero', h: 0, k: 0, l: 0, offset: 0, colorHex: '#38BDF8', opacity: 0.3, showBorder: true, enabled: true },
+          { id: 'ok', h: 1, k: 0, l: 0, offset: 0.5, colorHex: 'not-hex', opacity: 99, showBorder: true, enabled: true },
+        ],
+        vectorOverlay: {
+          enabled: true,
+          scale: 500, // clamped to 20
+          originMode: 'invalid',
+        },
+      },
+      vectorField: {
+        label: 'Test',
+        unit: 'Å',
+        vectorsByAtomId: {
+          a1: [1, 2, 3],
+          bad: ['x', 0, 0],
+        },
+      },
+    };
+    const { archive: sanitized } = deserializeProjectArchive(JSON.stringify(corrupt));
+    expect(sanitized.viewerSettings.latticePlanes).toHaveLength(1);
+    expect(sanitized.viewerSettings.latticePlanes![0]!.colorHex).toBe('#38BDF8');
+    expect(sanitized.viewerSettings.latticePlanes![0]!.opacity).toBe(0.9);
+    expect(sanitized.viewerSettings.vectorOverlay!.scale).toBe(20);
+    expect(sanitized.viewerSettings.vectorOverlay!.originMode).toBe('centered');
+    expect(sanitized.vectorField!.vectorsByAtomId).toEqual({ a1: [1, 2, 3] });
+  });
 });
