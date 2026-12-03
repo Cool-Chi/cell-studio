@@ -26,6 +26,50 @@ export type AxisPreset =
   | '+c*'
   | '-c*';
 
+export interface PolyhedronRule {
+  readonly id: string;
+  readonly centerElement: string;
+  readonly ligandElement: string;
+  /** Maximum center–ligand bond distance in Å. */
+  readonly maxDistance: number;
+  /** Minimum coordination number required to render a polyhedron (typically 4). */
+  readonly minCoordination: number;
+  /** Optional custom hex color; defaults to the center element's CPK color. */
+  readonly colorHex?: string;
+  readonly enabled: boolean;
+}
+
+export interface PolyhedronMetrics {
+  readonly coordinationNumber: number;
+  readonly avgBondLength: number;
+  readonly minBondLength: number;
+  readonly maxBondLength: number;
+  /** Baur bond-length distortion index Δd = (1/N) Σ |l_i - l_avg| / l_avg. */
+  readonly distortionIndex: number;
+  /** Polyhedron volume in Å³. */
+  readonly volume: number;
+}
+
+export interface RenderPolyhedron {
+  readonly centerInstanceKey: string;
+  readonly centerAtomIndex: number;
+  readonly centerAtomId: string;
+  readonly centerElement: string;
+  readonly ligandElement: string;
+  readonly colorHex: string;
+  /** Ligand vertex positions in Cartesian Å. */
+  readonly vertices: readonly Vec3[];
+  /** Flat triangle index triplets [i0, i1, i2, ...] with outward-facing winding. */
+  readonly triangleIndices: readonly number[];
+  /** Flat deduplicated outer-edge index pairs [a0, b0, ...] excluding coplanar diagonals. */
+  readonly edgeIndices: readonly number[];
+  readonly metrics: PolyhedronMetrics;
+}
+
+export interface RenderPolyhedraData {
+  readonly polyhedra: readonly RenderPolyhedron[];
+}
+
 export interface ViewerSettings {
   readonly style: DisplayStyle;
   readonly showUnitCell: boolean;
@@ -46,9 +90,19 @@ export interface ViewerSettings {
   readonly customCutoffs: Readonly<Record<string, number>>;
   readonly projection: ProjectionMode;
   readonly theme: ThemeMode;
+  /** Toggle coordination polyhedra rendering (default false). */
+  readonly showPolyhedra?: boolean;
+  /** Polyhedron face opacity in [0.1, 0.9] (default 0.42). */
+  readonly polyhedronOpacity?: number;
+  /** Toggle polyhedron outer wireframe edges (default true). */
+  readonly showPolyhedronEdges?: boolean;
+  /** Complete polyhedra across periodic unit-cell boundaries via MIC neighbors (default true). */
+  readonly completeBoundaryPolyhedra?: boolean;
+  /** Active center–ligand polyhedron rules (default []). */
+  readonly polyhedronRules?: readonly PolyhedronRule[];
 }
 
-export const DEFAULT_VIEWER_SETTINGS: ViewerSettings = Object.freeze({
+export const DEFAULT_VIEWER_SETTINGS: Required<ViewerSettings> = Object.freeze({
   style: 'ball-and-stick',
   showUnitCell: true,
   showBoundaryAtoms: true,
@@ -61,6 +115,11 @@ export const DEFAULT_VIEWER_SETTINGS: ViewerSettings = Object.freeze({
   customCutoffs: Object.freeze({}),
   projection: 'orthographic',
   theme: 'dark',
+  showPolyhedra: false,
+  polyhedronOpacity: 0.42,
+  showPolyhedronEdges: true,
+  completeBoundaryPolyhedra: true,
+  polyhedronRules: Object.freeze([]),
 });
 
 export interface RenderAtomInstance {
@@ -135,6 +194,7 @@ export interface LatticeSummary {
 export interface RenderSceneData {
   readonly atoms: readonly RenderAtomInstance[];
   readonly bondHalves: readonly RenderBondHalf[];
+  readonly polyhedra: RenderPolyhedraData;
   readonly unitCellEdges: readonly UnitCellEdge[];
   readonly unitCellAxes: readonly UnitCellAxisSegment[];
   readonly latticeParams: LatticeSummary;

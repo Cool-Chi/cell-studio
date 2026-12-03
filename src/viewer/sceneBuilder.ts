@@ -21,6 +21,7 @@ import {
   type Vec3,
 } from '../core';
 import { getCovalentRadiusOrDefault, getDisplayRadius, getElementColor } from './cpkPalette';
+import { buildPolyhedra } from './polyhedra';
 import type {
   LatticeSummary,
   RenderAtomInstance,
@@ -394,6 +395,7 @@ export function buildRenderScene(
 ): RenderSceneData {
   const atoms = expandAtomInstances(state, settings, selectedAtomIds);
   const bondHalves = buildBondHalves(atoms, settings);
+  const polyhedra = buildPolyhedra(state, atoms, settings);
   const { vertices, edges, axes } = buildUnitCellGeometry(state.lattice);
   const lp = latticeParameters(state.lattice);
   const latticeParams: LatticeSummary = {
@@ -410,6 +412,7 @@ export function buildRenderScene(
   return {
     atoms,
     bondHalves,
+    polyhedra,
     unitCellEdges: edges,
     unitCellAxes: axes,
     latticeParams,
