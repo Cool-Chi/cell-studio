@@ -1,6 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, Camera, Download, Eye, Loader2, X } from 'lucide-react';
+import { AlertCircle, Camera, Download, Eye, Loader2 } from 'lucide-react';
 import type { SnapshotBackground, SnapshotOptions } from '../renderer';
+import {
+  Button,
+  ModalShell,
+  SectionHeader,
+  SegmentedControl,
+  Switch,
+  type SegmentedControlOption,
+} from './ui';
 
 export interface SnapshotModalProps {
   readonly sourceLabel: string;
@@ -22,6 +30,12 @@ interface ResolutionPreset {
 }
 
 const PREVIEW_MAX_EDGE = 1280;
+
+const BACKGROUND_OPTIONS: readonly SegmentedControlOption<SnapshotBackground>[] = [
+  { value: 'transparent', label: 'Transparent' },
+  { value: 'white', label: 'White' },
+  { value: 'current', label: 'Match canvas' },
+];
 
 function clampDimensions(
   width: number,
@@ -63,7 +77,7 @@ export function SnapshotModal({
     () => [
       {
         id: 'viewport',
-        label: 'Current Viewport',
+        label: 'Current viewport',
         width: Math.max(1, Math.round(viewportSize.width)),
         height: Math.max(1, Math.round(viewportSize.height)),
       },
@@ -99,17 +113,6 @@ export function SnapshotModal({
       }
     };
   }, []);
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
 
   const activePreset = presets.find((p) => p.id === presetId) ?? presets[0]!;
   const targetDims = clampDimensions(activePreset.width, activePreset.height, maxRenderSize);
@@ -177,248 +180,198 @@ export function SnapshotModal({
     }
   };
 
+  const outputFilename = `${sanitizeFileStem(sourceLabel)}_snapshot.png`;
+
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="snapshot-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+    <ModalShell
+      onClose={onClose}
+      title="Export publication snapshot (PNG)"
+      size="lg"
+      closeLabel="Close snapshot export dialog"
+      footerLeading={
+        <span className="block truncate tabular-nums" title={outputFilename}>
+          {outputFilename}
+        </span>
+      }
+      secondaryActions={
+        <Button variant="secondary" size="md" onClick={onClose}>
+          Close
+        </Button>
+      }
+      primaryAction={
+        <Button
+          variant="primary"
+          size="md"
+          disabled={isExporting || isGeneratingPreview}
+          onClick={() => void handleDownloadPng()}
+        >
+          {isExporting ? (
+            <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden="true" />
+          ) : (
+            <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
+          )}
+          <span>{isExporting ? 'Rendering...' : 'Download PNG'}</span>
+        </Button>
+      }
+      bodyClassName="space-y-5"
     >
-      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white text-slate-900 shadow-2xl dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100">
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
-          <div className="flex items-center gap-2">
-            <Camera className="h-4 w-4 text-sky-500" aria-hidden="true" />
-            <h2 id="snapshot-modal-title" className="text-sm font-semibold">
-              Export Publication Snapshot (PNG)
-            </h2>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close snapshot export dialog"
-            className="rounded-md p-1 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+      {/* Resolution Preset */}
+      <section className="space-y-2.5">
+        <SectionHeader
+          divider={false}
+          title="Resolution"
+          action={
+            <span className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
+              Output: {targetDims.width} × {targetDims.height} px
+              {targetDims.clamped ? ` (GPU max ${maxRenderSize} px)` : ''}
+            </span>
+          }
+        />
+        <label className="block space-y-1">
+          <span className="sr-only">Snapshot resolution preset</span>
+          <select
+            aria-label="Snapshot resolution preset"
+            value={presetId}
+            onChange={(e) => setPresetId(e.target.value as ResolutionPresetId)}
+            className="h-9 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 text-[length:var(--text-body)] leading-[1.5] text-[var(--color-text)] tabular-nums transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
           >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </button>
-        </div>
+            {presets.map((preset) => {
+              const clamped = clampDimensions(preset.width, preset.height, maxRenderSize);
+              return (
+                <option key={preset.id} value={preset.id}>
+                  {preset.label} ({clamped.width} × {clamped.height} px)
+                </option>
+              );
+            })}
+          </select>
+        </label>
+      </section>
 
-        {/* Body */}
-        <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
-          {/* Resolution Presets */}
-          <section className="space-y-2">
-            <div className="flex items-baseline justify-between">
-              <h3 className="font-semibold text-slate-700 dark:text-slate-300">Resolution</h3>
-              <span className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
-                Output: {targetDims.width} × {targetDims.height} px
-                {targetDims.clamped ? ` (GPU max ${maxRenderSize}px)` : ''}
-              </span>
+      {/* Background & Overlays */}
+      <div className="grid grid-cols-1 gap-5 sm:grid-cols-[1.18fr_1fr]">
+        <section className="space-y-2.5">
+          <SectionHeader divider={false} title="Background" />
+          <SegmentedControl
+            options={BACKGROUND_OPTIONS}
+            value={background}
+            onChange={setBackground}
+            ariaLabel="Snapshot background"
+            size="sm"
+            fullWidth
+            className="[&>button]:px-2! [&>button:nth-child(1)]:flex-[1.15] [&>button:nth-child(2)]:flex-[0.75] [&>button:nth-child(3)]:flex-[1.25]"
+          />
+        </section>
+
+        <section className="space-y-2">
+          <SectionHeader divider={false} title="Overlays" />
+          <div className="divide-y divide-[var(--color-border)] border-y border-[var(--color-border)]">
+            <div className="py-1.5">
+              <Switch
+                size="sm"
+                label="Include axis gizmo"
+                checked={includeGizmo}
+                onChange={setIncludeGizmo}
+              />
             </div>
-            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-5">
-              {presets.map((preset) => {
-                const clamped = clampDimensions(preset.width, preset.height, maxRenderSize);
-                const active = preset.id === presetId;
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => setPresetId(preset.id)}
-                    className={`flex flex-col items-start rounded-lg border px-2.5 py-2 text-left transition-colors ${
-                      active
-                        ? 'border-sky-500 bg-sky-50 text-sky-950 dark:border-sky-500 dark:bg-sky-950/60 dark:text-sky-100'
-                        : 'border-slate-200 bg-slate-50/70 text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-950/50 dark:text-slate-300 dark:hover:bg-slate-800'
-                    }`}
-                  >
-                    <span className="text-[11px] font-semibold">{preset.label}</span>
-                    <span className="font-mono text-[10px] tabular-nums text-slate-500 dark:text-slate-400">
-                      {clamped.width}×{clamped.height}
-                    </span>
-                  </button>
-                );
-              })}
+            <div className="py-1.5">
+              <Switch
+                size="sm"
+                label={`Include selection rings${hasSelection ? '' : ' (none active)'}`}
+                checked={includeSelection}
+                onChange={setIncludeSelection}
+              />
             </div>
-          </section>
-
-          {/* Background & Overlays */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <section className="space-y-2">
-              <h3 className="font-semibold text-slate-700 dark:text-slate-300">Background</h3>
-              <div
-                role="radiogroup"
-                aria-label="Snapshot background"
-                className="grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-950"
-              >
-                {(
-                  [
-                    { value: 'transparent', label: 'Transparent' },
-                    { value: 'white', label: 'White' },
-                    { value: 'current', label: 'Match Canvas' },
-                  ] as const
-                ).map((opt) => {
-                  const active = background === opt.value;
-                  return (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      onClick={() => setBackground(opt.value)}
-                      className={`rounded-md px-2 py-1.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
-                        active
-                          ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-slate-100'
-                          : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-
-            <section className="space-y-1.5">
-              <h3 className="font-semibold text-slate-700 dark:text-slate-300">Overlays</h3>
-              <label className="flex cursor-pointer items-center justify-between gap-2 py-0.5">
-                <span className="text-slate-700 dark:text-slate-300">Include Axis Gizmo</span>
-                <input
-                  type="checkbox"
-                  checked={includeGizmo}
-                  onChange={(e) => setIncludeGizmo(e.target.checked)}
-                  className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500 dark:border-slate-700 dark:bg-slate-950"
-                />
-              </label>
-              <label className="flex cursor-pointer items-center justify-between gap-2 py-0.5">
-                <span className="text-slate-700 dark:text-slate-300">
-                  Include Selection Rings{hasSelection ? '' : ' (none active)'}
-                </span>
-                <input
-                  type="checkbox"
-                  checked={includeSelection}
-                  onChange={(e) => setIncludeSelection(e.target.checked)}
-                  className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500 dark:border-slate-700 dark:bg-slate-950"
-                />
-              </label>
-              <label className="flex cursor-pointer items-center justify-between gap-2 py-0.5">
-                <span className="text-slate-700 dark:text-slate-300">
-                  Include Measurements{hasMeasurements ? '' : ' (none active)'}
-                </span>
-                <input
-                  type="checkbox"
-                  checked={includeMeasurements}
-                  onChange={(e) => setIncludeMeasurements(e.target.checked)}
-                  className="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500 dark:border-slate-700 dark:bg-slate-950"
-                />
-              </label>
-            </section>
+            <div className="py-1.5">
+              <Switch
+                size="sm"
+                label={`Include measurements${hasMeasurements ? '' : ' (none active)'}`}
+                checked={includeMeasurements}
+                onChange={setIncludeMeasurements}
+              />
+            </div>
           </div>
+        </section>
+      </div>
 
-          {/* Error Notice */}
-          {error && (
-            <div
-              role="alert"
-              className="flex items-start gap-2 rounded-lg border border-rose-300 bg-rose-50 p-2.5 text-[11px] text-rose-800 dark:border-rose-900 dark:bg-rose-950/60 dark:text-rose-200"
+      {/* Error Notice */}
+      {error && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-lg border border-[var(--color-danger)]/40 bg-[var(--color-danger-subtle)] px-3.5 py-2.5 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-danger)]"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {/* Lightweight Preview (<= 1280px) */}
+      <section className="space-y-2.5">
+        <SectionHeader
+          title="Preview (≤ 1280 px)"
+          action={
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={isGeneratingPreview || isExporting}
+              onClick={() => void handleGeneratePreview()}
             >
-              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>{error}</span>
+              {isGeneratingPreview ? (
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
+              ) : (
+                <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              )}
+              <span>{previewUrl ? 'Refresh preview' : 'Generate preview'}</span>
+            </Button>
+          }
+        />
+
+        {(previewDims || isPreviewOutdated) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[length:var(--text-sm)] leading-[1.4]">
+            {previewDims ? (
+              <span className="text-[var(--color-text-muted)] tabular-nums">
+                Preview size: {previewDims.width} × {previewDims.height} px
+              </span>
+            ) : (
+              <span />
+            )}
+            {isPreviewOutdated && (
+              <span
+                data-testid="preview-outdated-badge"
+                className="font-semibold text-[var(--color-warning)]"
+              >
+                Preview outdated
+              </span>
+            )}
+          </div>
+        )}
+
+        <div
+          className={`flex min-h-[210px] items-center justify-center overflow-hidden rounded-lg border border-[var(--color-border)] p-3 ${
+            previewWasTransparent && previewUrl
+              ? 'bg-[repeating-conic-gradient(var(--color-border)_0%_25%,var(--color-surface)_0%_50%)] bg-[length:16px_16px]'
+              : 'bg-[var(--color-surface-subtle)]'
+          }`}
+        >
+          {previewUrl ? (
+            <img
+              src={previewUrl}
+              alt="Rendered crystal structure snapshot preview"
+              className="max-h-64 w-auto max-w-full rounded object-contain shadow-sm"
+            />
+          ) : (
+            <div className="max-w-sm space-y-1.5 text-center text-[var(--color-text-muted)]">
+              <Camera className="mx-auto h-6 w-6 opacity-60" aria-hidden="true" />
+              <p className="text-[length:var(--text-body)] font-medium leading-[1.5] text-[var(--color-text)]">
+                No preview rendered yet
+              </p>
+              <p className="text-[length:var(--text-sm)] leading-[1.4]">
+                Click Generate preview to inspect framing and transparency, or download directly at
+                full resolution.
+              </p>
             </div>
           )}
-
-          {/* Lightweight Preview Box */}
-          <section className="space-y-2">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <h3 className="font-semibold text-slate-700 dark:text-slate-300">
-                  Preview (≤ 1280px)
-                </h3>
-                {previewDims && (
-                  <span className="font-mono text-[10px] tabular-nums text-slate-500 dark:text-slate-400">
-                    {previewDims.width}×{previewDims.height}
-                  </span>
-                )}
-                {isPreviewOutdated && (
-                  <span
-                    data-testid="preview-outdated-badge"
-                    className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-950 dark:text-amber-300"
-                  >
-                    Preview outdated
-                  </span>
-                )}
-              </div>
-              <button
-                type="button"
-                disabled={isGeneratingPreview || isExporting}
-                onClick={() => void handleGeneratePreview()}
-                className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-              >
-                {isGeneratingPreview ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                ) : (
-                  <Eye className="h-3.5 w-3.5 text-sky-500" aria-hidden="true" />
-                )}
-                <span>{previewUrl ? 'Refresh Preview' : 'Generate Preview'}</span>
-              </button>
-            </div>
-
-            <div
-              className={`flex min-h-[210px] items-center justify-center overflow-hidden rounded-lg border border-slate-200 p-2 dark:border-slate-800 ${
-                previewWasTransparent && previewUrl
-                  ? 'bg-[repeating-conic-gradient(#cbd5e1_0%_25%,#f8fafc_0%_50%)] bg-[length:16px_16px] dark:bg-[repeating-conic-gradient(#334155_0%_25%,#1e293b_0%_50%)]'
-                  : 'bg-slate-100 dark:bg-slate-950'
-              }`}
-            >
-              {previewUrl ? (
-                <img
-                  src={previewUrl}
-                  alt="Rendered crystal structure snapshot preview"
-                  className="max-h-64 w-auto max-w-full rounded object-contain shadow-sm"
-                />
-              ) : (
-                <div className="space-y-1 text-center text-slate-500 dark:text-slate-400">
-                  <Camera className="mx-auto h-6 w-6 opacity-50" aria-hidden="true" />
-                  <p className="text-xs font-medium">No preview rendered yet</p>
-                  <p className="text-[11px]">
-                    Click <strong>Generate Preview</strong> to inspect framing and transparency, or
-                    download directly at full resolution.
-                  </p>
-                </div>
-              )}
-            </div>
-          </section>
         </div>
-
-        {/* Footer */}
-        <div className="flex items-center justify-between gap-2 border-t border-slate-200 px-5 py-3 dark:border-slate-800">
-          <span className="truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
-            {sanitizeFileStem(sourceLabel)}_snapshot.png
-          </span>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-            >
-              Close
-            </button>
-            <button
-              type="button"
-              disabled={isExporting || isGeneratingPreview}
-              onClick={() => void handleDownloadPng()}
-              className="inline-flex items-center gap-1.5 rounded-md bg-sky-600 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {isExporting ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-              ) : (
-                <Download className="h-3.5 w-3.5" aria-hidden="true" />
-              )}
-              <span>{isExporting ? 'Rendering...' : 'Download PNG'}</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
+      </section>
+    </ModalShell>
   );
 }
