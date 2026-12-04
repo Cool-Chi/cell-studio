@@ -1,8 +1,15 @@
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import { FileText, FolderOpen, Upload } from 'lucide-react';
 import { useI18n } from '../i18n';
+import type { ImportTarget } from '../hooks';
 import { SAMPLE_STRUCTURES, type SampleStructure } from '../viewer';
-import { Button, ModalShell, SectionHeader } from './ui';
+import {
+  Button,
+  ModalShell,
+  SectionHeader,
+  SegmentedControl,
+  type SegmentedControlOption,
+} from './ui';
 import type { ParseErrorState } from './WarningBanner';
 
 export interface ImportModalProps {
@@ -10,10 +17,18 @@ export interface ImportModalProps {
   readonly activeSampleId: string | null;
   readonly parseError: ParseErrorState | null;
   readonly xyzVacuumPadding: number;
+  readonly importTarget: ImportTarget;
+  readonly canAddTab: boolean;
+  readonly maxTabs: number;
+  readonly onChangeImportTarget: (target: ImportTarget) => void;
   readonly onChangeXyzVacuumPadding: (value: number) => void;
   readonly onClose: () => void;
-  readonly onLoadText: (content: string, sourceLabel: string) => boolean;
-  readonly onSelectSample: (sampleId: string) => void;
+  readonly onLoadText: (
+    content: string,
+    sourceLabel: string,
+    target: ImportTarget,
+  ) => boolean;
+  readonly onSelectSample: (sampleId: string, target: ImportTarget) => boolean;
 }
 
 type LocalImportErrorKey = 'importModal.errReadFile' | 'importModal.errEmptyPaste';
@@ -23,6 +38,10 @@ export function ImportModal({
   activeSampleId,
   parseError,
   xyzVacuumPadding,
+  importTarget,
+  canAddTab,
+  maxTabs,
+  onChangeImportTarget,
   onChangeXyzVacuumPadding,
   onClose,
   onLoadText,
@@ -33,6 +52,25 @@ export function ImportModal({
   const [dragOver, setDragOver] = useState(false);
   const [localErrorKey, setLocalErrorKey] = useState<LocalImportErrorKey | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const effectiveTarget: ImportTarget =
+    importTarget === 'new-tab' && !canAddTab ? 'replace' : importTarget;
+
+  const targetOptions: readonly SegmentedControlOption<ImportTarget>[] = [
+    {
+      value: 'new-tab',
+      label: t('importModal.targetNewTab'),
+      disabled: !canAddTab,
+      title: canAddTab
+        ? t('importModal.targetNewTabTitle')
+        : t('importModal.targetLimitHint', { max: maxTabs }),
+    },
+    {
+      value: 'replace',
+      label: t('importModal.targetReplace'),
+      title: t('importModal.targetReplaceTitle'),
+    },
+  ];
 
   useEffect(() => {
     if (open) {
@@ -69,7 +107,7 @@ export function ImportModal({
     setLocalErrorKey(null);
     try {
       const content = await file.text();
-      const ok = onLoadText(content, file.name || 'POSCAR');
+      const ok = onLoadText(content, file.name || 'POSCAR', effectiveTarget);
       if (ok) {
         setPastedText('');
         onClose();
@@ -103,7 +141,7 @@ export function ImportModal({
       setLocalErrorKey('importModal.errEmptyPaste');
       return;
     }
-    const ok = onLoadText(pastedText, 'Pasted Input');
+    const ok = onLoadText(pastedText, 'Pasted Input', effectiveTarget);
     if (ok) {
       setPastedText('');
       onClose();
@@ -112,8 +150,10 @@ export function ImportModal({
 
   const handleSampleClick = (sample: SampleStructure) => {
     setLocalErrorKey(null);
-    onSelectSample(sample.id);
-    onClose();
+    const ok = onSelectSample(sample.id, effectiveTarget);
+    if (ok) {
+      onClose();
+    }
   };
 
   return (
@@ -140,6 +180,30 @@ export function ImportModal({
       }
       bodyClassName="space-y-5"
     >
+      {/* Open Target Selector: New tab vs Replace current */}
+      <div className="space-y-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span
+            id="import-target-label"
+            className="text-[length:var(--text-body)] font-medium leading-[1.5] text-[var(--color-text)]"
+          >
+            {t('importModal.targetLabel')}
+          </span>
+          <SegmentedControl
+            options={targetOptions}
+            value={effectiveTarget}
+            onChange={onChangeImportTarget}
+            ariaLabelledBy="import-target-label"
+            size="sm"
+          />
+        </div>
+        {!canAddTab && (
+          <p className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-warning)]">
+            {t('importModal.targetLimitHint', { max: maxTabs })}
+          </p>
+        )}
+      </div>
+
       {/* Error feedback */}
       {(localError || parseError) && (
         <div

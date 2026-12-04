@@ -90,6 +90,9 @@ export type PendingLoadAction =
     };
 
 export interface UseEditorSessionParams {
+  readonly initialEditor?: EditorState;
+  readonly disableBeforeUnload?: boolean;
+  readonly onWindowDropFile?: (content: string, filename: string) => void;
   readonly onClearTransientViewport: (options?: {
     readonly resetAxisPreset?: boolean;
     readonly clearLastPicked?: boolean;
@@ -108,6 +111,67 @@ export interface UseEditorSessionParams {
   readonly onInfoNotice: Dispatch<SetStateAction<string | null>>;
 }
 
+export interface HydrateEditorSessionInput {
+  readonly editor: EditorState;
+  readonly sourceLabel: string;
+  readonly activeSampleId: string | null;
+  readonly ioWarnings: readonly IoWarning[];
+  readonly cameraState: CameraSnapshotState | null;
+}
+
+export function parseImportContent(
+  content: string,
+  label: string,
+  xyzVacuumPadding: number,
+): PendingLoadAction {
+  const filenameHint = label === 'Pasted Input' ? undefined : label;
+  const format = detectImportFormat(content, filenameHint);
+
+  if (format === 'project') {
+    const { archive, warnings } = deserializeProjectArchive(content);
+    return {
+      kind: 'project',
+      archive,
+      label: archive.sourceLabel || label,
+      ioWarnings: warnings,
+    };
+  }
+
+  if (format === 'cif') {
+    const result = parseCif(content);
+    return {
+      kind: 'structure',
+      structure: result.structure,
+      label:
+        label === 'Pasted Input' && result.metadata?.dataBlockName
+          ? `${result.metadata.dataBlockName}.cif`
+          : label,
+      sampleId: null,
+      ioWarnings: result.warnings,
+    };
+  }
+
+  if (format === 'xyz') {
+    const result = parseXyz(content, { vacuumPadding: xyzVacuumPadding });
+    return {
+      kind: 'structure',
+      structure: result.structure,
+      label: label === 'Pasted Input' ? 'Pasted XYZ' : label,
+      sampleId: null,
+      ioWarnings: result.warnings,
+    };
+  }
+
+  const parsed = parsePoscar(content);
+  return {
+    kind: 'structure',
+    structure: parsed,
+    label: label === 'Pasted Input' ? 'Pasted POSCAR' : label,
+    sampleId: null,
+    ioWarnings: [],
+  };
+}
+
 export interface UseEditorSessionReturn {
   readonly editor: EditorState;
   readonly setEditor: Dispatch<SetStateAction<EditorState>>;
@@ -119,6 +183,7 @@ export interface UseEditorSessionReturn {
   readonly bumpCameraResetKey: () => void;
   readonly activeSampleId: string | null;
   readonly sourceLabel: string;
+  readonly ioWarnings: readonly IoWarning[];
   readonly combinedWarnings: readonly (ParseWarning | IoWarning)[];
   readonly xyzVacuumPadding: number;
   readonly setXyzVacuumPadding: Dispatch<SetStateAction<number>>;
@@ -128,6 +193,9 @@ export interface UseEditorSessionReturn {
   readonly lastUndoLabel: string | null;
   readonly lastRedoLabel: string | null;
   readonly consumePendingCameraState: () => CameraSnapshotState | null;
+  readonly hydrateEditorSession: (snapshot: HydrateEditorSessionInput) => void;
+  readonly parseTextToAction: (content: string, label: string) => PendingLoadAction | null;
+  readonly requestLoadAction: (action: PendingLoadAction) => void;
   readonly executePendingLoad: (action: PendingLoadAction) => void;
   readonly handleLoadText: (content: string, label: string) => boolean;
   readonly handleSelectSample: (sampleId: string) => void;
@@ -172,6 +240,9 @@ export interface UseEditorSessionReturn {
 }
 
 export function useEditorSession({
+  initialEditor,
+  disableBeforeUnload = false,
+  onWindowDropFile,
   onClearTransientViewport,
   onNewStructureViewportReset,
   onProjectArchiveViewportRestore,
@@ -183,8 +254,8 @@ export function useEditorSession({
   onOperationError,
   onInfoNotice,
 }: UseEditorSessionParams): UseEditorSessionReturn {
-  const [editor, setEditor] = useState<EditorState>(() =>
-    createEditorState(loadSampleStructure(DEFAULT_SAMPLE_ID)),
+  const [editor, setEditor] = useState<EditorState>(
+    () => initialEditor ?? createEditorState(loadSampleStructure(DEFAULT_SAMPLE_ID)),
   );
   const [structureKey, setStructureKey] = useState<number>(1);
   const [cameraResetKey, setCameraResetKey] = useState<number>(1);
@@ -203,6 +274,8 @@ export function useEditorSession({
   xyzVacuumPaddingRef.current = xyzVacuumPadding;
   const editorRef = useRef<EditorState>(editor);
   editorRef.current = editor;
+  const onWindowDropFileRef = useRef(onWindowDropFile);
+  onWindowDropFileRef.current = onWindowDropFile;
 
   const structure = editor.current;
   const formula = useMemo(() => formatChemicalFormula(structure), [structure]);
@@ -212,16 +285,16 @@ export function useEditorSession({
     [structure.warnings, ioWarnings],
   );
 
-  // Warn before leaving page ONLY when editor.isDirty === true
+  // Warn before leaving page ONLY when editor.isDirty === true (unless workspace tabs own it)
   useEffect(() => {
-    if (!editor.isDirty) return;
+    if (disableBeforeUnload || !editor.isDirty) return;
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = '';
     };
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, [editor.isDirty]);
+  }, [disableBeforeUnload, editor.isDirty]);
 
   const consumePendingCameraState = useCallback((): CameraSnapshotState | null => {
     const next = pendingCameraStateRef.current;
@@ -232,6 +305,21 @@ export function useEditorSession({
   const bumpCameraResetKey = useCallback(() => {
     setCameraResetKey((k) => k + 1);
   }, []);
+
+  const hydrateEditorSession = useCallback(
+    (snapshot: HydrateEditorSessionInput) => {
+      pendingCameraStateRef.current = snapshot.cameraState;
+      editorRef.current = snapshot.editor;
+      setEditor(snapshot.editor);
+      setSourceLabel(snapshot.sourceLabel);
+      setActiveSampleId(snapshot.activeSampleId);
+      setIoWarnings(snapshot.ioWarnings);
+      setStructureKey((k) => k + 1);
+      onParseError(null);
+      onOperationError(null);
+    },
+    [onParseError, onOperationError],
+  );
 
   const commitNewStructure = useCallback(
     (
@@ -337,63 +425,15 @@ export function useEditorSession({
     [executePendingLoad],
   );
 
-  const handleLoadText = useCallback(
-    (content: string, label: string): boolean => {
+  const parseTextToAction = useCallback(
+    (content: string, label: string): PendingLoadAction | null => {
       const filenameHint = label === 'Pasted Input' ? undefined : label;
       const format = detectImportFormat(content, filenameHint);
 
       try {
-        if (format === 'project') {
-          const { archive, warnings } = deserializeProjectArchive(content);
-          onParseError(null);
-          requestLoadAction({
-            kind: 'project',
-            archive,
-            label: archive.sourceLabel || label,
-            ioWarnings: warnings,
-          });
-          return true;
-        }
-
-        if (format === 'cif') {
-          const result = parseCif(content);
-          onParseError(null);
-          requestLoadAction({
-            kind: 'structure',
-            structure: result.structure,
-            label:
-              label === 'Pasted Input' && result.metadata?.dataBlockName
-                ? `${result.metadata.dataBlockName}.cif`
-                : label,
-            sampleId: null,
-            ioWarnings: result.warnings,
-          });
-          return true;
-        }
-
-        if (format === 'xyz') {
-          const result = parseXyz(content, { vacuumPadding: xyzVacuumPaddingRef.current });
-          onParseError(null);
-          requestLoadAction({
-            kind: 'structure',
-            structure: result.structure,
-            label: label === 'Pasted Input' ? 'Pasted XYZ' : label,
-            sampleId: null,
-            ioWarnings: result.warnings,
-          });
-          return true;
-        }
-
-        const parsed = parsePoscar(content);
+        const action = parseImportContent(content, label, xyzVacuumPaddingRef.current);
         onParseError(null);
-        requestLoadAction({
-          kind: 'structure',
-          structure: parsed,
-          label: label === 'Pasted Input' ? 'Pasted POSCAR' : label,
-          sampleId: null,
-          ioWarnings: [],
-        });
-        return true;
+        return action;
       } catch (err) {
         if (err instanceof IoParseError) {
           onParseError({
@@ -413,10 +453,20 @@ export function useEditorSession({
             format,
           });
         }
-        return false;
+        return null;
       }
     },
-    [onParseError, requestLoadAction],
+    [onParseError],
+  );
+
+  const handleLoadText = useCallback(
+    (content: string, label: string): boolean => {
+      const action = parseTextToAction(content, label);
+      if (!action) return false;
+      requestLoadAction(action);
+      return true;
+    },
+    [parseTextToAction, requestLoadAction],
   );
 
   const handleSelectSample = useCallback(
@@ -668,7 +718,12 @@ export function useEditorSession({
       const file = e.dataTransfer?.files?.[0];
       if (!file) return;
       void file.text().then((text) => {
-        const ok = handleLoadText(text, file.name || 'POSCAR');
+        const filename = file.name || 'POSCAR';
+        if (onWindowDropFileRef.current) {
+          onWindowDropFileRef.current(text, filename);
+          return;
+        }
+        const ok = handleLoadText(text, filename);
         if (ok) onCloseImportModal();
       });
     };
@@ -701,6 +756,7 @@ export function useEditorSession({
     bumpCameraResetKey,
     activeSampleId,
     sourceLabel,
+    ioWarnings,
     combinedWarnings,
     xyzVacuumPadding,
     setXyzVacuumPadding,
@@ -710,6 +766,9 @@ export function useEditorSession({
     lastUndoLabel,
     lastRedoLabel,
     consumePendingCameraState,
+    hydrateEditorSession,
+    parseTextToAction,
+    requestLoadAction,
     executePendingLoad,
     handleLoadText,
     handleSelectSample,

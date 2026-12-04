@@ -43,6 +43,11 @@ export interface UseSymmetryStateReturn {
   readonly isStandardizing: boolean;
   readonly symmetryError: string | null;
   readonly resetSymmetryState: (nextSymprec?: number) => void;
+  readonly hydrateSymmetryState: (
+    nextStructure: StructureState,
+    nextSymprec: number,
+    nextAnalysis: SymmetryAnalysisResult | null,
+  ) => void;
   readonly handleAnalyzeSymmetryManual: () => void;
   readonly handleSelectWyckoffOrbit: (orbit: WyckoffOrbit) => void;
   readonly handleSelectEquivalent: () => Promise<void>;
@@ -72,6 +77,7 @@ export function useSymmetryState({
 
   const symprecRef = useRef<number>(symprec);
   symprecRef.current = symprec;
+  const generationRef = useRef<number>(0);
   const symmetryCacheRef = useRef<{
     readonly structure: StructureState;
     readonly symprec: number;
@@ -79,22 +85,63 @@ export function useSymmetryState({
   } | null>(null);
 
   const resetSymmetryState = useCallback((nextSymprec?: number) => {
+    generationRef.current += 1;
     symmetryCacheRef.current = null;
     setSymmetryAnalysis(null);
     setSymmetryResultKey(null);
     setSymmetryError(null);
+    setIsSymmetryAnalyzing(false);
+    setIsSelectingEquivalent(false);
+    setIsStandardizing(false);
     if (nextSymprec !== undefined) {
       symprecRef.current = nextSymprec;
       setSymprec(nextSymprec);
     }
   }, []);
 
-  // Dual-key (structureRef, symprec) cached symmetry analysis with async race guard
+  const hydrateSymmetryState = useCallback(
+    (
+      nextStructure: StructureState,
+      nextSymprec: number,
+      nextAnalysis: SymmetryAnalysisResult | null,
+    ) => {
+      generationRef.current += 1;
+      symprecRef.current = nextSymprec;
+      setSymprec(nextSymprec);
+      setSymmetryAnalysis(nextAnalysis);
+      setSymmetryError(null);
+      setIsSymmetryAnalyzing(false);
+      setIsSelectingEquivalent(false);
+      setIsStandardizing(false);
+      if (nextAnalysis !== null) {
+        symmetryCacheRef.current = {
+          structure: nextStructure,
+          symprec: nextSymprec,
+          result: nextAnalysis,
+        };
+        setSymmetryResultKey({ structure: nextStructure, symprec: nextSymprec });
+      } else {
+        symmetryCacheRef.current = null;
+        setSymmetryResultKey(null);
+      }
+    },
+    [],
+  );
+
+  // Dual-key (structureRef, symprec) cached symmetry analysis with generation + ref race guard
   const ensureSymmetryAnalysis = useCallback(
-    async (reqStructure: StructureState, reqSymprec: number): Promise<SymmetryAnalysisResult> => {
+    async (
+      reqStructure: StructureState,
+      reqSymprec: number,
+      reqGen: number,
+    ): Promise<SymmetryAnalysisResult> => {
       const cached = symmetryCacheRef.current;
       if (cached && cached.structure === reqStructure && cached.symprec === reqSymprec) {
-        if (editorRef.current.current === reqStructure && symprecRef.current === reqSymprec) {
+        if (
+          generationRef.current === reqGen &&
+          editorRef.current.current === reqStructure &&
+          symprecRef.current === reqSymprec
+        ) {
           setSymmetryAnalysis(cached.result);
           setSymmetryResultKey({ structure: reqStructure, symprec: reqSymprec });
           setSymmetryError(null);
@@ -103,7 +150,11 @@ export function useSymmetryState({
       }
 
       const result = await moyoSymmetryEngine.analyze(reqStructure, reqSymprec);
-      if (editorRef.current.current === reqStructure && symprecRef.current === reqSymprec) {
+      if (
+        generationRef.current === reqGen &&
+        editorRef.current.current === reqStructure &&
+        symprecRef.current === reqSymprec
+      ) {
         symmetryCacheRef.current = { structure: reqStructure, symprec: reqSymprec, result };
         setSymmetryAnalysis(result);
         setSymmetryResultKey({ structure: reqStructure, symprec: reqSymprec });
@@ -116,18 +167,27 @@ export function useSymmetryState({
 
   const runSymmetryAnalysis = useCallback(
     async (reqStructure: StructureState, reqSymprec: number) => {
+      const reqGen = generationRef.current;
       setIsSymmetryAnalyzing(true);
       setSymmetryError(null);
       try {
-        await ensureSymmetryAnalysis(reqStructure, reqSymprec);
+        await ensureSymmetryAnalysis(reqStructure, reqSymprec, reqGen);
       } catch (err) {
-        if (editorRef.current.current === reqStructure && symprecRef.current === reqSymprec) {
+        if (
+          generationRef.current === reqGen &&
+          editorRef.current.current === reqStructure &&
+          symprecRef.current === reqSymprec
+        ) {
           setSymmetryError(
             err instanceof Error ? err.message : 'Space group analysis failed.',
           );
         }
       } finally {
-        if (editorRef.current.current === reqStructure && symprecRef.current === reqSymprec) {
+        if (
+          generationRef.current === reqGen &&
+          editorRef.current.current === reqStructure &&
+          symprecRef.current === reqSymprec
+        ) {
           setIsSymmetryAnalyzing(false);
         }
       }
@@ -169,6 +229,7 @@ export function useSymmetryState({
 
   const handleSelectEquivalent = useCallback(async () => {
     if (isSelectingEquivalent) return;
+    const reqGen = generationRef.current;
     const reqStructure = editorRef.current.current;
     const reqSymprec = symprecRef.current;
     const seedIds = new Set(editorRef.current.selectedAtomIds);
@@ -177,9 +238,13 @@ export function useSymmetryState({
     setIsSelectingEquivalent(true);
     onOperationError(null);
     try {
-      const analysis = await ensureSymmetryAnalysis(reqStructure, reqSymprec);
-      // Discard stale async result if structure or tolerance changed in flight
-      if (editorRef.current.current !== reqStructure || symprecRef.current !== reqSymprec) {
+      const analysis = await ensureSymmetryAnalysis(reqStructure, reqSymprec, reqGen);
+      // Discard stale async result if tab, structure, or tolerance changed in flight
+      if (
+        generationRef.current !== reqGen ||
+        editorRef.current.current !== reqStructure ||
+        symprecRef.current !== reqSymprec
+      ) {
         return;
       }
       const eqIds = selectEquivalentSites(reqStructure, analysis, seedIds);
@@ -187,19 +252,26 @@ export function useSymmetryState({
         prev.current === reqStructure ? setSelectedAtomIds(prev, eqIds) : prev,
       );
     } catch (err) {
-      if (editorRef.current.current === reqStructure && symprecRef.current === reqSymprec) {
+      if (
+        generationRef.current === reqGen &&
+        editorRef.current.current === reqStructure &&
+        symprecRef.current === reqSymprec
+      ) {
         onOperationError(
           err instanceof Error ? err.message : 'Unable to determine symmetry-equivalent sites.',
         );
       }
     } finally {
-      setIsSelectingEquivalent(false);
+      if (generationRef.current === reqGen) {
+        setIsSelectingEquivalent(false);
+      }
     }
   }, [isSelectingEquivalent, editorRef, onOperationError, ensureSymmetryAnalysis, setEditor]);
 
   const handleStandardizeCell = useCallback(
     async (mode: 'conventional' | 'primitive') => {
       if (isStandardizing) return;
+      const reqGen = generationRef.current;
       const reqStructure = editorRef.current.current;
       const reqSymprec = symprecRef.current;
 
@@ -208,8 +280,12 @@ export function useSymmetryState({
       onOperationError(null);
       try {
         const std = await moyoSymmetryEngine.standardize(reqStructure, mode, reqSymprec);
-        // Discard stale async result if structure or tolerance changed in flight
-        if (editorRef.current.current !== reqStructure || symprecRef.current !== reqSymprec) {
+        // Discard stale async result if tab, structure, or tolerance changed in flight
+        if (
+          generationRef.current !== reqGen ||
+          editorRef.current.current !== reqStructure ||
+          symprecRef.current !== reqSymprec
+        ) {
           return;
         }
         const label =
@@ -222,13 +298,19 @@ export function useSymmetryState({
           onStandardizeCameraReset(atomCount);
         }
       } catch (err) {
-        if (editorRef.current.current === reqStructure && symprecRef.current === reqSymprec) {
+        if (
+          generationRef.current === reqGen &&
+          editorRef.current.current === reqStructure &&
+          symprecRef.current === reqSymprec
+        ) {
           setSymmetryError(
             err instanceof Error ? err.message : 'Cell standardization failed.',
           );
         }
       } finally {
-        setIsStandardizing(false);
+        if (generationRef.current === reqGen) {
+          setIsStandardizing(false);
+        }
       }
     },
     [isStandardizing, editorRef, onOperationError, runEdit, onStandardizeCameraReset],
@@ -245,6 +327,7 @@ export function useSymmetryState({
     isStandardizing,
     symmetryError,
     resetSymmetryState,
+    hydrateSymmetryState,
     handleAnalyzeSymmetryManual,
     handleSelectWyckoffOrbit,
     handleSelectEquivalent,
