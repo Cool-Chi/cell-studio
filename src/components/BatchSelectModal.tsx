@@ -22,6 +22,7 @@ import {
 } from './ui';
 
 export interface BatchSelectModalProps {
+  readonly open?: boolean;
   readonly structure: StructureState;
   readonly currentSelectedIds: ReadonlySet<string>;
   readonly onApplySelection: (nextIds: ReadonlySet<string>) => void;
@@ -34,6 +35,7 @@ const INPUT_CLASS =
   'h-9 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 text-[length:var(--text-body)] leading-[1.5] tabular-nums text-[var(--color-text)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]';
 
 export function BatchSelectModal({
+  open = true,
   structure,
   currentSelectedIds,
   onApplySelection,
@@ -163,9 +165,11 @@ export function BatchSelectModal({
 
   return (
     <ModalShell
+      open={open}
       onClose={onClose}
       title={t('batchSelectModal.title')}
       size="md"
+      isTextInput
       closeLabel={t('batchSelectModal.closeLabel')}
       subHeader={
         <SegmentedControl

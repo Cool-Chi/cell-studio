@@ -162,6 +162,7 @@ export function ImportModal({
       onClose={onClose}
       title={t('importModal.title')}
       size="lg"
+      isTextInput
       closeLabel={t('importModal.closeLabel')}
       secondaryActions={
         <Button variant="secondary" size="md" onClick={onClose}>

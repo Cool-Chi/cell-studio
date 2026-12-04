@@ -1,6 +1,7 @@
 import { RotateCcw } from 'lucide-react';
 import type { StructureState } from '../core';
 import { useI18n } from '../i18n';
+import { getMouseEventOrigin, type ThemeTransitionOrigin } from '../motion';
 import {
   getCovalentRadiusOrDefault,
   getElementColor,
@@ -31,6 +32,10 @@ export interface ControlPanelProps {
   readonly maxVectorMagnitude: number;
   readonly xyzVacuumPadding: number;
   readonly onUpdateSettings: (patch: Partial<ViewerSettings>) => void;
+  readonly onChangeTheme?: (
+    theme: ThemeMode,
+    origin: ThemeTransitionOrigin | null,
+  ) => void;
   readonly onChangeVectorField: (next: VectorFieldData | null) => void;
   readonly onSetCustomCutoff: (pairKey: string, value: number | undefined) => void;
   readonly onClearCustomCutoffs: () => void;
@@ -45,6 +50,7 @@ export function ControlPanel({
   maxVectorMagnitude,
   xyzVacuumPadding,
   onUpdateSettings,
+  onChangeTheme,
   onChangeVectorField,
   onSetCustomCutoff,
   onClearCustomCutoffs,
@@ -93,7 +99,13 @@ export function ControlPanel({
         <SegmentedControl
           options={themeOptions}
           value={settings.theme}
-          onChange={(theme) => onUpdateSettings({ theme })}
+          onChange={(theme, event) => {
+            if (onChangeTheme) {
+              onChangeTheme(theme, getMouseEventOrigin(event));
+            } else {
+              onUpdateSettings({ theme });
+            }
+          }}
           ariaLabel={t('display.themeAria')}
           size="sm"
           fullWidth

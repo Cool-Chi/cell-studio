@@ -12,6 +12,7 @@ import {
 } from './ui';
 
 export interface SnapshotModalProps {
+  readonly open?: boolean;
   readonly sourceLabel: string;
   readonly viewportSize: { readonly width: number; readonly height: number };
   readonly maxRenderSize: number;
@@ -65,6 +66,7 @@ function sanitizeFileStem(label: string): string {
 }
 
 export function SnapshotModal({
+  open = true,
   sourceLabel,
   viewportSize,
   maxRenderSize,
@@ -202,6 +204,7 @@ export function SnapshotModal({
 
   return (
     <ModalShell
+      open={open}
       onClose={onClose}
       title={t('snapshotModal.title')}
       size="lg"

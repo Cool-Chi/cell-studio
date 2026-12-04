@@ -1,8 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n';
+import { usePopoverMotion } from '../motion';
 import { getElementColor, type HitCandidate } from '../viewer';
 
 export interface HitDisambiguationMenuProps {
+  readonly open?: boolean;
   readonly candidates: readonly HitCandidate[];
   readonly anchorX: number;
   readonly anchorY: number;
@@ -33,6 +35,7 @@ function clampPosition(
 }
 
 export function HitDisambiguationMenu({
+  open = true,
   candidates,
   anchorX,
   anchorY,
@@ -40,26 +43,52 @@ export function HitDisambiguationMenu({
   onClose,
 }: HitDisambiguationMenuProps) {
   const { t } = useI18n();
-  const menuRef = useRef<HTMLDivElement | null>(null);
+  const isVisible = open && candidates.length > 1;
+  const { isRendered, popoverRef } = usePopoverMotion<HTMLDivElement>(isVisible);
+
+  // Preserve last non-empty snapshot during 150ms exit fade-out so content never flashes blank
+  const lastSnapshotRef = useRef<{
+    candidates: readonly HitCandidate[];
+    anchorX: number;
+    anchorY: number;
+  }>({ candidates, anchorX, anchorY });
+
+  if (candidates.length > 1) {
+    lastSnapshotRef.current = { candidates, anchorX, anchorY };
+  }
+
+  const displayCandidates =
+    candidates.length > 1 ? candidates : lastSnapshotRef.current.candidates;
+  const displayAnchorX =
+    candidates.length > 1 ? anchorX : lastSnapshotRef.current.anchorX;
+  const displayAnchorY =
+    candidates.length > 1 ? anchorY : lastSnapshotRef.current.anchorY;
+
   const [pos, setPos] = useState(() =>
-    clampPosition(anchorX, anchorY, ESTIMATED_WIDTH, ESTIMATED_HEIGHT),
+    clampPosition(displayAnchorX, displayAnchorY, ESTIMATED_WIDTH, ESTIMATED_HEIGHT),
   );
 
   // Clamp accurately using rendered menu dimensions to guarantee zero edge clipping
   useLayoutEffect(() => {
-    const el = menuRef.current;
+    if (!isRendered) return;
+    const el = popoverRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    setPos(clampPosition(anchorX, anchorY, rect.width, rect.height));
-  }, [anchorX, anchorY, candidates.length]);
+    setPos(clampPosition(displayAnchorX, displayAnchorY, rect.width, rect.height));
+  }, [isRendered, popoverRef, displayAnchorX, displayAnchorY, displayCandidates.length]);
 
   useEffect(() => {
+    if (!isVisible) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target;
-      if (menuRef.current && target instanceof Node && !menuRef.current.contains(target)) {
+      if (
+        popoverRef.current &&
+        target instanceof Node &&
+        !popoverRef.current.contains(target)
+      ) {
         onClose();
       }
     };
@@ -69,26 +98,29 @@ export function HitDisambiguationMenu({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('pointerdown', onPointerDown);
     };
-  }, [onClose]);
+  }, [isVisible, onClose, popoverRef]);
 
-  if (candidates.length <= 1) return null;
+  if (!isRendered || displayCandidates.length <= 1) return null;
 
   return (
     <div
-      ref={menuRef}
+      ref={popoverRef}
       role="menu"
       aria-label={t('disambiguation.menuAria')}
+      aria-hidden={!isVisible || undefined}
       style={{ left: `${pos.left}px`, top: `${pos.top}px` }}
-      className="fixed z-40 w-68 overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text)] shadow-xl"
+      className={`fixed z-40 w-68 origin-top-left overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text)] shadow-xl ${
+        isVisible ? '' : 'pointer-events-none'
+      }`.trim()}
     >
       <div className="flex items-center justify-between border-b border-[var(--color-border)] px-3 py-2 text-[length:var(--text-sm)] leading-[1.4]">
         <span className="font-semibold text-[var(--color-text)]">{t('disambiguation.title')}</span>
         <span className="tabular-nums text-[var(--color-text-muted)]">
-          {t('disambiguation.hits', { count: candidates.length })}
+          {t('disambiguation.hits', { count: displayCandidates.length })}
         </span>
       </div>
       <ul className="max-h-60 divide-y divide-[var(--color-border)] overflow-y-auto">
-        {candidates.map((cand) => (
+        {displayCandidates.map((cand) => (
           <li key={cand.instanceKey}>
             <button
               type="button"

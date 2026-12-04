@@ -202,6 +202,28 @@ input[type="range"].instrument-slider::-moz-range-thumb:hover {
   transform: scale(1.08);
 }
 
+/* Radial View Transition theme switching */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  z-index: 2;
+}
+
+[data-theme-transitioning="true"],
+[data-theme-transitioning="true"] *,
+[data-theme-transitioning="true"] *::before,
+[data-theme-transitioning="true"] *::after {
+  transition-duration: 0ms !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   :root {
     --duration-ui: 0.01ms;

@@ -13,7 +13,7 @@ import {
 import type { SelectiveDynamicsFlags, StructureState, Vec3 } from '../core';
 import { idsToIndices, type InteractionMode } from '../editor';
 import { useI18n } from '../i18n';
-import { useLiquidIndicator } from '../motion';
+import { useLiquidIndicator, type ThemeTransitionOrigin } from '../motion';
 import type { SymmetryAnalysisResult, WyckoffOrbit } from '../symmetry';
 import {
   getElementColor,
@@ -22,6 +22,7 @@ import {
   type RenderAtomInstance,
   type RenderPolyhedron,
   type RenderSceneData,
+  type ThemeMode,
   type VectorFieldData,
   type ViewerSettings,
 } from '../viewer';
@@ -59,6 +60,10 @@ export interface InspectorPanelProps {
   readonly maxVectorMagnitude: number;
   readonly xyzVacuumPadding: number;
   readonly onUpdateSettings: (patch: Partial<ViewerSettings>) => void;
+  readonly onChangeTheme?: (
+    theme: ThemeMode,
+    origin: ThemeTransitionOrigin | null,
+  ) => void;
   readonly onChangeVectorField: (next: VectorFieldData | null) => void;
   readonly onSetCustomCutoff: (pairKey: string, value: number | undefined) => void;
   readonly onClearCustomCutoffs: () => void;
@@ -170,6 +175,7 @@ export function InspectorPanel({
   maxVectorMagnitude,
   xyzVacuumPadding,
   onUpdateSettings,
+  onChangeTheme,
   onChangeVectorField,
   onSetCustomCutoff,
   onClearCustomCutoffs,
@@ -350,6 +356,7 @@ export function InspectorPanel({
             maxVectorMagnitude={maxVectorMagnitude}
             xyzVacuumPadding={xyzVacuumPadding}
             onUpdateSettings={onUpdateSettings}
+            onChangeTheme={onChangeTheme}
             onChangeVectorField={onChangeVectorField}
             onSetCustomCutoff={onSetCustomCutoff}
             onClearCustomCutoffs={onClearCustomCutoffs}

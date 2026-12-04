@@ -14,6 +14,12 @@ import {
 } from 'lucide-react';
 import type { InteractionMode } from '../editor';
 import { useI18n } from '../i18n';
+import {
+  getElementCenterOrigin,
+  getMouseEventOrigin,
+  usePopoverMotion,
+  type ThemeTransitionOrigin,
+} from '../motion';
 import type { ThemeMode } from '../viewer';
 import { Button, SegmentedControl, type SegmentedControlOption } from './ui';
 
@@ -28,7 +34,10 @@ export interface AppHeaderProps {
   readonly onOpenImport: () => void;
   readonly onOpenSnapshot: () => void;
   readonly onOpenExport: () => void;
-  readonly onToggleTheme: () => void;
+  readonly onToggleTheme: (
+    origin: ThemeTransitionOrigin | null,
+    beforeCommit?: () => void,
+  ) => void;
   readonly onToggleDesktopInspector: () => void;
 }
 
@@ -50,6 +59,8 @@ export function AppHeader({
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const moreTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const { isRendered: moreMenuRendered, popoverRef: morePopoverRef } =
+    usePopoverMotion<HTMLDivElement>(moreMenuOpen);
 
   useEffect(() => {
     if (!moreMenuOpen) return;
@@ -209,7 +220,7 @@ export function AppHeader({
             variant="ghost"
             size="sm"
             iconOnly
-            onClick={onToggleTheme}
+            onClick={(event) => onToggleTheme(getMouseEventOrigin(event))}
             aria-label={themeToggleLabel}
             title={themeToggleLabel}
             className="w-8!"
@@ -239,11 +250,15 @@ export function AppHeader({
             <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
           </Button>
 
-          {moreMenuOpen && (
+          {moreMenuRendered && (
             <div
+              ref={morePopoverRef}
               role="menu"
               aria-label={t('header.moreActionsAria')}
-              className="absolute right-0 top-full z-40 mt-1.5 w-52 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-1 shadow-xl"
+              aria-hidden={!moreMenuOpen || undefined}
+              className={`absolute right-0 top-full z-40 mt-1.5 w-52 origin-top-right rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-1 shadow-xl ${
+                moreMenuOpen ? '' : 'pointer-events-none'
+              }`.trim()}
             >
               <button
                 type="button"
@@ -278,8 +293,13 @@ export function AppHeader({
                 type="button"
                 role="menuitem"
                 onClick={() => {
-                  setMoreMenuOpen(false);
-                  onToggleTheme();
+                  const origin = getElementCenterOrigin(moreTriggerRef.current);
+                  onToggleTheme(origin, () => {
+                    if (morePopoverRef.current) {
+                      morePopoverRef.current.style.visibility = 'hidden';
+                    }
+                    setMoreMenuOpen(false);
+                  });
                 }}
                 className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[length:var(--text-body)] font-medium leading-[1.4] text-[var(--color-text)] transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]"
               >
