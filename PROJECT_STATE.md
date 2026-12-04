@@ -1,8 +1,8 @@
 # PROJECT_STATE.md — CellStudio
 
 - **專案名稱**：CellStudio（Repo：`cell-studio`）
-- **目前版本**：`v0.6.0`（M1–M7 開發與自動化驗證全數完成；`v0.7.0` 待 GitHub Pages 線上實機 PWA 驗證通過後打 Tag）
-- **當前階段**：M7 已完成並整合 GitHub Pages 自動部署 — 進行線上 PWA 實機驗證
+- **目前版本**：`v0.7.0`（M1–M7 開發、自動化驗證與 GitHub Pages 線上實機 PWA 驗收全數通過）
+- **當前階段**：M7 已結案（`v0.7.0`）— 準備進入多語言支援（i18n）與元件索引建置
 - **最後更新**：2026-12-04
 
 ---
@@ -56,7 +56,7 @@
 - [x] Phase 2（`src/renderer/` + `src/components/` + `src/App.tsx`）：抽離 `PolyhedraLayer.ts`、新增 `LatticePlaneLayer.ts` 與雙 `InstancedMesh` `VectorFieldLayer.ts` 並瘦身 `CrystalViewport.ts`（含 `captureSnapshot` 自動合成）、新增 `LatticePlaneSection` / `VectorOverlaySection` / `SlabBuilderModal` 與分層 `useMemo` 效能隔離及 `AtomSite.id` 向量場生命週期管理
 - [x] `npm.cmd run check`（`tsc --noEmit && vitest run && vite build`）100% 通過（21 個測試檔、179 個案例全數通過，PWA SW 預快取建置正常）
 
-### M7：前端設計系統與架構重構（Design System & UI Overhaul）— `[已完成 · 待線上 PWA 驗收打 Tag]`
+### M7：前端設計系統與架構重構（Design System & UI Overhaul）— `[已完成 · v0.7.0]`
 - 規格書：`docs/M7_SPEC.md`
 - [x] Phase 0（`index.html`、`src/index.css`）：載入 `IBM Plex Sans` / `IBM Plex Mono`、`CellStudio | VASP Crystal Editor` 標題、`#0B0D10` `theme-color`、Gallery Porcelain (Light) / Obsidian Instrument (Dark) 全套語意 Token、3 級內文字號（`>= 13px`）與 `prefers-reduced-motion`
 - [x] Phase 1（`src/hooks/`、`src/App.tsx`、`src/renderer/`）：自 `App.tsx` 拆解 `useViewportSettings`、`useEditorSession`、`useSymmetryState`、`useKeyboardShortcuts`，完整保留三層 `useMemo` 隔離、`pendingCameraStateRef`、`editorRef` 競態防護與 `isDirty` 攔截；同步 `CrystalViewport.ts` 與 `AxisGizmo.ts` 雙主題畫布與線框底色
@@ -120,5 +120,4 @@ cell-studio/
 ---
 
 ## 4. 下一步行動（Next Actions）
-1. 驗證 GitHub Actions `Deploy CellStudio to GitHub Pages` 部署狀態，並於 `https://cool-chi.github.io/cell-studio/` 進行實機 PWA 離線與雙端測試。
-2. 實機 PWA 驗收通過後，為 M7 打上 `v0.7.0` 語意版本標籤並推送至 `origin`。
+1. 建立 `docs/COMPONENTS.md` 元件索引與零依賴多語言系統 `src/i18n/`（`en` / `zh-TW` 雙語切換）。
