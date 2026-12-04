@@ -86,7 +86,7 @@ export function ModalShell({
 
   const content = (
     <>
-      <div className="flex items-start justify-between gap-4 border-b border-[var(--color-border)] px-5 py-3.5">
+      <div className="flex shrink-0 items-start justify-between gap-4 border-b border-[var(--color-border)] px-5 py-3.5">
         <div className="min-w-0 flex-1">
           <h2
             id={titleId}
@@ -116,7 +116,7 @@ export function ModalShell({
       </div>
 
       {subHeader && (
-        <div className="border-b border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-5 py-2">
+        <div className="shrink-0 border-b border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-5 py-2">
           {subHeader}
         </div>
       )}
@@ -130,7 +130,7 @@ export function ModalShell({
       </div>
 
       {hasFooter && (
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--color-border)] bg-[var(--color-surface)] px-5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:pb-3">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-[var(--color-border)] bg-[var(--color-surface)] px-5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:pb-3">
           <div className="min-w-0 flex-1 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
             {footerLeading}
           </div>
@@ -145,7 +145,7 @@ export function ModalShell({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-0 sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center overflow-hidden bg-black/55 p-0 sm:items-center sm:p-4"
       onClick={(event) => {
         if (closeOnBackdrop && event.target === event.currentTarget) {
           onClose();

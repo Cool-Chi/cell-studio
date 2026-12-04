@@ -46,6 +46,8 @@ export const zhTW = {
   'header.expandInspectorAria': '展開檢視側欄',
   'header.hideInspectorTitle': '隱藏檢視側欄',
   'header.showInspectorTitle': '顯示檢視側欄',
+  'header.moreActionsAria': '更多功能',
+  'header.moreSwitchLocale': '切換為 English',
 
   // Workspace Tab Bar
   'tabs.barAria': '已開啟的晶體結構分頁',

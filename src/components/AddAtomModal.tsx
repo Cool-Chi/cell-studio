@@ -234,6 +234,7 @@ export function AddAtomModal({
               </span>
               <input
                 type="number"
+                inputMode="decimal"
                 step="any"
                 aria-label={t('addAtomModal.coordAxisAria', {
                   axis: coordMode === 'Direct' ? ['a', 'b', 'c'][i]! : axisLabel,

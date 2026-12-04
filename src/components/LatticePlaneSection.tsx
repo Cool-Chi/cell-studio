@@ -244,6 +244,7 @@ export function LatticePlaneSection({
               </span>
               <input
                 type="number"
+                inputMode="decimal"
                 step={0.05}
                 min={draftRange.min}
                 max={draftRange.max}
@@ -258,6 +259,7 @@ export function LatticePlaneSection({
               </span>
               <input
                 type="number"
+                inputMode="decimal"
                 min={0.05}
                 max={0.9}
                 step={0.05}

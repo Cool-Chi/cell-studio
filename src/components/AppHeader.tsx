@@ -1,8 +1,11 @@
+import { useEffect, useRef, useState } from 'react';
 import {
   Camera,
   Download,
   FolderOpen,
+  Languages,
   Moon,
+  MoreHorizontal,
   MousePointerClick,
   PanelRightClose,
   PanelRightOpen,
@@ -44,6 +47,35 @@ export function AppHeader({
   onToggleDesktopInspector,
 }: AppHeaderProps) {
   const { locale, toggleLocale, t } = useI18n();
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
+  const moreTriggerRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+
+    const handlePointerDown = (event: PointerEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(event.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        setMoreMenuOpen(false);
+        moreTriggerRef.current?.focus();
+      }
+    };
+
+    window.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown, true);
+    };
+  }, [moreMenuOpen]);
 
   const modeOptions: readonly SegmentedControlOption<InteractionMode>[] = [
     {
@@ -52,7 +84,7 @@ export function AppHeader({
       title: t('header.inspectTitle'),
       label: (
         <span className="inline-flex items-center gap-1.5">
-          <MousePointerClick className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <MousePointerClick className="h-4 w-4 shrink-0 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
           <span className="hidden md:inline">{t('header.inspect')}</span>
         </span>
       ),
@@ -64,7 +96,7 @@ export function AppHeader({
       label: (
         <span className="inline-flex items-center gap-1.5">
           <Ruler
-            className={`h-3.5 w-3.5 shrink-0 ${
+            className={`h-4 w-4 shrink-0 sm:h-3.5 sm:w-3.5 ${
               interactionMode === 'measure' ? 'text-[var(--color-warning)]' : ''
             }`}
             aria-hidden="true"
@@ -79,9 +111,9 @@ export function AppHeader({
     theme === 'dark' ? t('header.switchToLightAria') : t('header.switchToDarkAria');
 
   return (
-    <header className="z-20 flex h-13 shrink-0 items-center justify-between gap-1 border-b border-[var(--color-border)] bg-[var(--color-surface)] px-1.5 sm:gap-3 sm:px-4">
-      {/* Left: Brand wordmark + plain typographic structure & source + Modified state */}
-      <div className="flex min-w-0 shrink-0 items-center gap-1 sm:gap-3">
+    <header className="relative z-40 flex h-13 shrink-0 items-center justify-between gap-1.5 border-b border-[var(--color-border)] bg-[var(--color-surface)] px-2 sm:gap-3 sm:px-4">
+      {/* Left: Brand wordmark + plain typographic structure & source + Modified state (>= sm) */}
+      <div className="flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-3">
         <span className="shrink-0 whitespace-nowrap text-[1.0625rem] font-semibold leading-none tracking-[-0.03em] text-[var(--color-text)] sm:text-[1.125rem]">
           CellStudio
         </span>
@@ -101,14 +133,14 @@ export function AppHeader({
         {isDirty && (
           <span
             data-testid="modified-badge"
-            className="shrink-0 whitespace-nowrap text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-warning)] sm:font-semibold"
+            className="hidden shrink-0 whitespace-nowrap text-[length:var(--text-sm)] font-semibold leading-[1.4] text-[var(--color-warning)] sm:inline"
           >
             {t('header.modified')}
           </span>
         )}
       </div>
 
-      {/* Center: Inspect / Measure segmented switcher */}
+      {/* Center: Inspect / Measure segmented switcher (>= 36px touch targets on < sm) */}
       <div className="shrink-0">
         <SegmentedControl
           options={modeOptions}
@@ -116,75 +148,151 @@ export function AppHeader({
           onChange={onToggleMode}
           ariaLabel={t('header.interactionModeAria')}
           size="sm"
-          className="[&>button]:px-1.5! sm:[&>button]:px-2.5!"
+          className="[&>button]:min-h-9! [&>button]:min-w-9! [&>button]:px-2.5! sm:[&>button]:min-h-7! sm:[&>button]:min-w-0! sm:[&>button]:px-2.5!"
         />
       </div>
 
-      {/* Right: Secondary utilities + single Primary Export CTA + locale, theme & inspector toggles */}
-      <div className="flex shrink-0 items-center gap-0.5 sm:gap-1.5">
+      {/* Right: Secondary utilities + single Primary Export CTA + desktop toggles / mobile More menu */}
+      <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
         <Button
           variant="secondary"
           size="sm"
           onClick={onOpenImport}
           aria-label={t('header.importAria')}
           title={t('header.importAria')}
-          className="w-7! px-0! sm:w-auto! sm:px-3!"
+          className="h-9! min-w-9! w-9! px-0! sm:h-auto! sm:min-w-0! sm:w-auto! sm:px-3!"
         >
-          <FolderOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <FolderOpen className="h-4 w-4 shrink-0 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
           <span className="hidden sm:inline">{t('header.import')}</span>
         </Button>
 
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={onOpenSnapshot}
-          aria-label={t('header.snapshotAria')}
-          title={t('header.snapshotAria')}
-          className="w-7! px-0! lg:w-auto! lg:px-3!"
-        >
-          <Camera className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span className="hidden lg:inline">{t('header.snapshot')}</span>
-        </Button>
+        <div className="hidden shrink-0 sm:flex">
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={onOpenSnapshot}
+            aria-label={t('header.snapshotAria')}
+            title={t('header.snapshotAria')}
+            className="w-8! px-0! lg:w-auto! lg:px-3!"
+          >
+            <Camera className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="hidden lg:inline">{t('header.snapshot')}</span>
+          </Button>
+        </div>
 
         <Button
           variant="primary"
           size="sm"
           onClick={onOpenExport}
           aria-label={t('header.exportAria')}
-          className="px-1.5! sm:px-3!"
+          className="h-9! min-w-9! px-2.5! sm:h-auto! sm:min-w-0! sm:px-3!"
         >
           <Download className="hidden h-3.5 w-3.5 shrink-0 sm:block" aria-hidden="true" />
           <span>{t('header.export')}</span>
         </Button>
 
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={toggleLocale}
-          data-testid="locale-toggle"
-          data-locale={locale}
-          aria-label={t('header.switchLocaleAria')}
-          title={t('header.switchLocaleTitle')}
-          className="min-w-7! px-1! font-medium text-[var(--color-text)] sm:px-2!"
-        >
-          {t('header.localeLabel')}
-        </Button>
+        <div className="hidden shrink-0 items-center gap-1.5 sm:flex">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={toggleLocale}
+            data-testid="locale-toggle"
+            data-locale={locale}
+            aria-label={t('header.switchLocaleAria')}
+            title={t('header.switchLocaleTitle')}
+            className="min-w-8! px-2! font-medium text-[var(--color-text)]"
+          >
+            {t('header.localeLabel')}
+          </Button>
 
-        <Button
-          variant="ghost"
-          size="sm"
-          iconOnly
-          onClick={onToggleTheme}
-          aria-label={themeToggleLabel}
-          title={themeToggleLabel}
-          className="w-7! sm:w-8!"
-        >
-          {theme === 'dark' ? (
-            <Sun className="h-4 w-4" aria-hidden="true" />
-          ) : (
-            <Moon className="h-4 w-4" aria-hidden="true" />
+          <Button
+            variant="ghost"
+            size="sm"
+            iconOnly
+            onClick={onToggleTheme}
+            aria-label={themeToggleLabel}
+            title={themeToggleLabel}
+            className="w-8!"
+          >
+            {theme === 'dark' ? (
+              <Sun className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <Moon className="h-4 w-4" aria-hidden="true" />
+            )}
+          </Button>
+        </div>
+
+        {/* Mobile (< 640px): Accessible More popup menu for Snapshot, Language, and Theme */}
+        <div ref={moreMenuRef} className="relative shrink-0 sm:hidden">
+          <Button
+            ref={moreTriggerRef}
+            variant="ghost"
+            size="sm"
+            iconOnly
+            onClick={() => setMoreMenuOpen((prev) => !prev)}
+            aria-haspopup="menu"
+            aria-expanded={moreMenuOpen}
+            aria-label={t('header.moreActionsAria')}
+            title={t('header.moreActionsAria')}
+            className="h-9! min-w-9! w-9! text-[var(--color-text)]"
+          >
+            <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+          </Button>
+
+          {moreMenuOpen && (
+            <div
+              role="menu"
+              aria-label={t('header.moreActionsAria')}
+              className="absolute right-0 top-full z-40 mt-1.5 w-52 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-1 shadow-xl"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  onOpenSnapshot();
+                }}
+                className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[length:var(--text-body)] font-medium leading-[1.4] text-[var(--color-text)] transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]"
+              >
+                <Camera className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]" aria-hidden="true" />
+                <span>{t('header.snapshot')}</span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  toggleLocale();
+                }}
+                className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[length:var(--text-body)] font-medium leading-[1.4] text-[var(--color-text)] transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]"
+              >
+                <Languages
+                  className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]"
+                  aria-hidden="true"
+                />
+                <span>{t('header.moreSwitchLocale')}</span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  onToggleTheme();
+                }}
+                className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[length:var(--text-body)] font-medium leading-[1.4] text-[var(--color-text)] transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]"
+              >
+                {theme === 'dark' ? (
+                  <Sun className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]" aria-hidden="true" />
+                ) : (
+                  <Moon className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]" aria-hidden="true" />
+                )}
+                <span>{themeToggleLabel}</span>
+              </button>
+            </div>
           )}
-        </Button>
+        </div>
 
         <div className="hidden shrink-0 md:flex">
           <Button

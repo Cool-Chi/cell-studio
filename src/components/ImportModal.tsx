@@ -276,6 +276,7 @@ export function ImportModal({
         <input
           id="xyz-vacuum-padding-input"
           type="number"
+          inputMode="decimal"
           min={0}
           max={50}
           step={0.5}

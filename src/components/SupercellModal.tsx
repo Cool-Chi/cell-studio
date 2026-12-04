@@ -218,6 +218,7 @@ export function SupercellModal({ structure, onConfirm, onClose }: SupercellModal
                 </span>
                 <input
                   type="number"
+                  inputMode="numeric"
                   min={1}
                   step={1}
                   value={simpleDims[i]}
