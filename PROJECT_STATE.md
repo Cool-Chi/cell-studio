@@ -1,8 +1,8 @@
 # PROJECT_STATE.md — CellStudio
 
 - **專案名稱**：CellStudio（Repo：`cell-studio`）
-- **目前版本**：`v0.7.0`（M1–M7 開發、自動化驗證與 GitHub Pages 線上實機 PWA 驗收全數通過）
-- **當前階段**：`feat/i18n-and-component-index` 分支進行中 — 已完成元件索引、雙語介面（Phase 1–2）與重構基準文檔體系
+- **目前版本**：`v0.8.0`（M1–M7 開發、元件索引、雙語介面 `en` / `zh-TW` 與重構基準文檔全數完成）
+- **當前階段**：`v0.8.0` 結案發佈 — M1–M7 功能與多語言系統皆已驗證通過並同步至 GitHub Pages
 - **最後更新**：2026-12-04
 
 ---
@@ -65,11 +65,11 @@
 - [x] Phase 6 與部署準備：全站靜態規範掃描 0 違規、跨視口截圖審查（`docs/screenshots/`）與細捲軸／空貼上防呆精修、支援 `VITE_BASE_PATH` 子路徑 PWA 建置與 `.github/workflows/deploy.yml`
 - [x] `npm.cmd run check`（`tsc --noEmit && vitest run && vite build`）100% 通過（21 個測試檔、179 個案例全數通過，PWA SW 預快取收錄 `moyo_wasm_bg.wasm`）
 
-### 多語言介面與基準文檔重構（`feat/i18n-and-component-index`）— `[進行中]`
+### 多語言介面與基準文檔重構（`feat/i18n-and-component-index`）— `[已完成 · v0.8.0]`
 - [x] 元件索引：掃描 `src/App.tsx` 與 `src/components/` 建立 `docs/COMPONENTS.md`
 - [x] i18n Phase 1–2：建立零依賴 `src/i18n/`（`en` / `zh-TW`）、`AppHeader` 切換鈕、外殼／側欄面板／全 7 個 Modal 接線與 `tests/i18n/i18n.test.ts`（22 個測試檔、186 個案例通過）
-- [x] 基準文檔與路由升級：封存 `M1`–`M7` 規格至 `docs/archive/`，新增 `ARCHITECTURE.md`、`DECISIONS.md`、`DESIGN_SYSTEM.md`、`PLAYBOOKS.md`，升級 `AGENTS.md` 按需路由表
-- [ ] 待辦：`src/hooks/` 動態通知字串雙語化（選做）與合併回 `main`／GitHub Pages 驗證後標記 `v0.8.0`
+- [x] 基準文檔與路由升級：封存 `M1`–`M7` 規格至 `docs/archive/`，新增 `ARCHITECTURE.md`、`DECISIONS.md`、`DESIGN_SYSTEM.md`、`PLAYBOOKS.md`，升級 `AGENTS.md` 按需路由表，並更新 `README.md`
+- [x] `npm.cmd run check`（`tsc --noEmit && vitest run && vite build`）100% 通過（22 個測試檔、186 個案例全數通過，PWA SW 預快取收錄 `moyo_wasm_bg.wasm`）
 
 ---
 
@@ -127,5 +127,4 @@ cell-studio/
 ---
 
 ## 4. 下一步行動（Next Actions）
-1. 視需要將 `src/hooks/` 動態通知與復原標籤納入 `src/i18n/`（i18n Phase 3）。
-2. 將 `feat/i18n-and-component-index` 合併回 `main`、推送 `origin` 並於 GitHub Pages 驗證後打上 `v0.8.0` 標籤。
+1. 視需要將 `src/hooks/` 動態通知與復原標籤納入 `src/i18n/`（i18n Phase 3 選做）。
