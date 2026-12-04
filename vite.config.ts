@@ -3,7 +3,11 @@ import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
+const rawBase = process.env.VITE_BASE_PATH ?? '/';
+const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+
 export default defineConfig({
+  base,
   plugins: [
     react(),
     tailwindcss(),
@@ -14,8 +18,10 @@ export default defineConfig({
         name: 'CellStudio',
         short_name: 'CellStudio',
         description: 'Cross-platform VASP crystal structure viewer and editor',
-        theme_color: '#0f172a',
-        background_color: '#0f172a',
+        start_url: base,
+        scope: base,
+        theme_color: '#0B0D10',
+        background_color: '#0B0D10',
         display: 'standalone',
         icons: [
           {
