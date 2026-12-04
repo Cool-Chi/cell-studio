@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -13,7 +13,12 @@ import {
 import type { SelectiveDynamicsFlags, StructureState, Vec3 } from '../core';
 import { idsToIndices, type InteractionMode } from '../editor';
 import { useI18n } from '../i18n';
-import { useLiquidIndicator, type ThemeTransitionOrigin } from '../motion';
+import {
+  useLiquidIndicator,
+  useMagneticSheet,
+  useTactilePress,
+  type ThemeTransitionOrigin,
+} from '../motion';
 import type { SymmetryAnalysisResult, WyckoffOrbit } from '../symmetry';
 import {
   getElementColor,
@@ -32,8 +37,6 @@ import { SymmetryPanel } from './SymmetryPanel';
 import { Button, SectionHeader } from './ui';
 
 export type MobileSheetSnap = 'collapsed' | 'half' | 'full';
-
-const SHEET_DRAG_THRESHOLD_PX = 36;
 
 export interface InspectorPanelProps {
   readonly structure: StructureState;
@@ -193,100 +196,26 @@ export function InspectorPanel({
 }: InspectorPanelProps) {
   const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<PanelTab>('inspect');
-  const dragStartRef = useRef<{ readonly pointerId: number; readonly startY: number } | null>(null);
-  const suppressCollapsedClickRef = useRef(false);
 
   useEffect(() => {
     onSymmetryTabActiveChange?.(activeTab === 'symmetry');
   }, [activeTab, onSymmetryTabActiveChange]);
 
-  const releasePointerCaptureSafe = (el: HTMLElement, pointerId: number) => {
-    try {
-      if (el.hasPointerCapture(pointerId)) {
-        el.releasePointerCapture(pointerId);
-      }
-    } catch {
-      // Ignore synthetic/non-captured pointer events
-    }
-  };
+  const magneticSheet = useMagneticSheet({
+    snap: mobileSheetSnap,
+    enabled: !isCompactLandscape,
+    onCommitSnap: onChangeMobileSheetSnap,
+  });
 
-  const handleCollapsedPointerDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
-    if (e.button !== 0 && e.pointerType === 'mouse') return;
-    suppressCollapsedClickRef.current = false;
-    dragStartRef.current = { pointerId: e.pointerId, startY: e.clientY };
-  };
-
-  const handleCollapsedPointerMove = (e: ReactPointerEvent<HTMLButtonElement>) => {
-    const start = dragStartRef.current;
-    if (!start || start.pointerId !== e.pointerId) return;
-    const deltaY = e.clientY - start.startY;
-    if (Math.abs(deltaY) < SHEET_DRAG_THRESHOLD_PX) return;
-    suppressCollapsedClickRef.current = true;
-    dragStartRef.current = null;
-    if (deltaY <= -SHEET_DRAG_THRESHOLD_PX) {
-      onChangeMobileSheetSnap('half');
-    }
-  };
-
-  const handleCollapsedPointerEnd = (e: ReactPointerEvent<HTMLButtonElement>) => {
-    const start = dragStartRef.current;
-    if (!start || start.pointerId !== e.pointerId) return;
-    const deltaY = e.clientY - start.startY;
-    dragStartRef.current = null;
-    if (deltaY <= -SHEET_DRAG_THRESHOLD_PX) {
-      suppressCollapsedClickRef.current = true;
-      onChangeMobileSheetSnap('half');
-    }
-  };
+  const landscapeOpenTactile = useTactilePress<HTMLButtonElement>({
+    onClick: () => onChangeMobileSheetSnap('half'),
+  });
 
   const handleCollapsedBarClick = () => {
-    if (suppressCollapsedClickRef.current) {
-      suppressCollapsedClickRef.current = false;
+    if (magneticSheet.consumeSuppressedCollapsedClick()) {
       return;
     }
     onChangeMobileSheetSnap('half');
-  };
-
-  const handleSheetHandlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 && e.pointerType === 'mouse') return;
-    if ((e.target as HTMLElement).closest('button')) return;
-    dragStartRef.current = { pointerId: e.pointerId, startY: e.clientY };
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // Ignore pointer capture errors in synthetic test environments
-    }
-  };
-
-  const handleSheetHandlePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const start = dragStartRef.current;
-    if (!start || start.pointerId !== e.pointerId) return;
-    const deltaY = e.clientY - start.startY;
-    if (Math.abs(deltaY) < SHEET_DRAG_THRESHOLD_PX) return;
-
-    dragStartRef.current = null;
-    releasePointerCaptureSafe(e.currentTarget, e.pointerId);
-
-    if (deltaY <= -SHEET_DRAG_THRESHOLD_PX) {
-      if (mobileSheetSnap === 'half') {
-        onChangeMobileSheetSnap('full');
-      } else if (mobileSheetSnap === 'collapsed') {
-        onChangeMobileSheetSnap('half');
-      }
-    } else if (deltaY >= SHEET_DRAG_THRESHOLD_PX) {
-      if (mobileSheetSnap === 'full') {
-        onChangeMobileSheetSnap('half');
-      } else if (mobileSheetSnap === 'half') {
-        onChangeMobileSheetSnap('collapsed');
-      }
-    }
-  };
-
-  const handleSheetHandlePointerEnd = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const start = dragStartRef.current;
-    if (!start || start.pointerId !== e.pointerId) return;
-    dragStartRef.current = null;
-    releasePointerCaptureSafe(e.currentTarget, e.pointerId);
   };
 
   const selectedIndices = useMemo(
@@ -643,10 +572,10 @@ export function InspectorPanel({
     <div
       role="group"
       aria-label={t('inspector.dragHandleAria')}
-      onPointerDown={handleSheetHandlePointerDown}
-      onPointerMove={handleSheetHandlePointerMove}
-      onPointerUp={handleSheetHandlePointerEnd}
-      onPointerCancel={handleSheetHandlePointerEnd}
+      onPointerDown={(e) => magneticSheet.handleDragPointerDown(e)}
+      onPointerMove={magneticSheet.handleDragPointerMove}
+      onPointerUp={magneticSheet.handleDragPointerEnd}
+      onPointerCancel={magneticSheet.handleDragPointerEnd}
       className="shrink-0 touch-none select-none border-b border-[var(--color-border)] bg-[var(--color-surface)] px-3 pb-1.5 pt-1.5"
     >
       <div
@@ -751,73 +680,89 @@ export function InspectorPanel({
             className="pointer-events-none fixed bottom-2 right-2 z-30 md:hidden"
           >
             <button
+              ref={landscapeOpenTactile.ref}
               type="button"
-              onClick={() => onChangeMobileSheetSnap('half')}
+              onPointerDown={landscapeOpenTactile.onPointerDown}
+              onPointerMove={landscapeOpenTactile.onPointerMove}
+              onPointerUp={landscapeOpenTactile.onPointerUp}
+              onPointerCancel={landscapeOpenTactile.onPointerCancel}
+              onLostPointerCapture={landscapeOpenTactile.onLostPointerCapture}
+              onClick={landscapeOpenTactile.onClick}
               aria-expanded={false}
               aria-label={t('header.expandInspectorAria')}
-              className="pointer-events-auto inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)]/95 px-3 py-1.5 text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)] shadow-lg backdrop-blur-sm transition-[background-color,border-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+              className="tactile-press-surface pointer-events-auto inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)]/95 px-3 py-1.5 text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)] shadow-lg backdrop-blur-sm transition-[background-color,border-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
             >
               <PanelRightOpen className="h-4 w-4 shrink-0 text-[var(--color-accent)]" aria-hidden="true" />
               <span>{t('inspector.openPanel')}</span>
             </button>
           </div>
         )
-      ) : mobileSheetSnap === 'collapsed' ? (
-        <aside
-          aria-label={t('inspector.mobileAsideAria')}
-          data-mobile-sheet-snap="collapsed"
-          className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--color-border)] bg-[var(--color-surface)] pb-[env(safe-area-inset-bottom)] text-[var(--color-text)] shadow-lg md:hidden"
-        >
-          <button
-            type="button"
-            onClick={handleCollapsedBarClick}
-            onPointerDown={handleCollapsedPointerDown}
-            onPointerMove={handleCollapsedPointerMove}
-            onPointerUp={handleCollapsedPointerEnd}
-            onPointerCancel={handleCollapsedPointerEnd}
-            aria-expanded={false}
-            className="flex h-12 w-full touch-none items-center justify-between px-4 text-left transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]"
-          >
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="whitespace-nowrap text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)] tabular-nums">
-                {formula}
-              </span>
-              <span aria-hidden="true" className="text-[var(--color-text-muted)]">
-                ·
-              </span>
-              <span className="truncate text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
-                {mobileSummary}
-              </span>
-            </div>
-            <ChevronUp
-              className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]"
-              aria-hidden="true"
-            />
-          </button>
-        </aside>
-      ) : mobileSheetSnap === 'half' ? (
-        <aside
-          aria-label={t('inspector.mobileAsideAria')}
-          data-mobile-sheet-snap="half"
-          className="relative z-30 flex h-[min(40dvh,340px)] w-full shrink-0 flex-col border-t border-[var(--color-border)] bg-[var(--color-surface)] pb-[env(safe-area-inset-bottom)] text-[var(--color-text)] shadow-lg md:hidden"
-        >
-          {renderMobileHandleBar('half')}
-          <div className="min-h-0 flex-1">{panelBody}</div>
-        </aside>
       ) : (
         <>
-          {/* Keep the 3D WebGL stage at half-sheet height during full overlay to prevent resize jitter */}
-          <div
-            aria-hidden="true"
-            className="h-[min(40dvh,340px)] w-full shrink-0 md:hidden"
-          />
+          {/* Keep the 3D WebGL stage height constant while dragging so ResizeObserver fires once on settle */}
+          {(mobileSheetSnap === 'half' || mobileSheetSnap === 'full') && (
+            <div
+              aria-hidden="true"
+              className="h-[min(40dvh,340px)] w-full shrink-0 md:hidden"
+            />
+          )}
+
           <aside
+            ref={magneticSheet.sheetRef}
             aria-label={t('inspector.mobileAsideAria')}
-            data-mobile-sheet-snap="full"
-            className="fixed inset-x-0 bottom-0 z-30 flex h-[78dvh] flex-col rounded-t-xl border-t border-[var(--color-border)] bg-[var(--color-surface)] pb-[env(safe-area-inset-bottom)] text-[var(--color-text)] shadow-2xl md:hidden"
+            data-mobile-sheet-snap={mobileSheetSnap}
+            className={`fixed inset-x-0 bottom-0 z-30 flex flex-col border-t border-[var(--color-border)] bg-[var(--color-surface)] pb-[env(safe-area-inset-bottom)] text-[var(--color-text)] md:hidden ${
+              mobileSheetSnap === 'full'
+                ? 'h-[78dvh] rounded-t-xl shadow-2xl'
+                : mobileSheetSnap === 'half'
+                  ? 'h-[min(40dvh,340px)] shadow-lg'
+                  : magneticSheet.isDraggingFromCollapsed
+                    ? 'rounded-t-xl shadow-2xl'
+                    : 'shadow-lg'
+            }`}
           >
-            {renderMobileHandleBar('full')}
-            <div className="min-h-0 flex-1">{panelBody}</div>
+            {mobileSheetSnap === 'collapsed' ? (
+              <>
+                <button
+                  type="button"
+                  onClick={handleCollapsedBarClick}
+                  onPointerDown={(e) =>
+                    magneticSheet.handleDragPointerDown(e, { allowInteractiveChild: true })
+                  }
+                  onPointerMove={magneticSheet.handleDragPointerMove}
+                  onPointerUp={magneticSheet.handleDragPointerEnd}
+                  onPointerCancel={magneticSheet.handleDragPointerEnd}
+                  aria-expanded={false}
+                  className="flex h-12 w-full shrink-0 touch-none items-center justify-between px-4 text-left transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="whitespace-nowrap text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)] tabular-nums">
+                      {formula}
+                    </span>
+                    <span aria-hidden="true" className="text-[var(--color-text-muted)]">
+                      ·
+                    </span>
+                    <span className="truncate text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
+                      {mobileSummary}
+                    </span>
+                  </div>
+                  <ChevronUp
+                    className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]"
+                    aria-hidden="true"
+                  />
+                </button>
+                {magneticSheet.isDraggingFromCollapsed && (
+                  <div className="min-h-0 flex-1 border-t border-[var(--color-border)]">
+                    {panelBody}
+                  </div>
+                )}
+              </>
+            ) : (
+              <>
+                {renderMobileHandleBar(mobileSheetSnap)}
+                <div className="min-h-0 flex-1">{panelBody}</div>
+              </>
+            )}
           </aside>
         </>
       )}

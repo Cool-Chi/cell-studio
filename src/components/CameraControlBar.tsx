@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ChevronDown, ChevronUp, RotateCcw } from 'lucide-react';
 import type { BaseAxis } from '../hooks';
 import { useI18n } from '../i18n';
+import { useTactilePress } from '../motion';
 import type { AxisPreset, ProjectionMode } from '../viewer';
 import type { MobileSheetSnap } from './InspectorPanel';
 import { Button, SegmentedControl, type SegmentedControlOption } from './ui';
@@ -16,6 +17,48 @@ export interface CameraControlBarProps {
 }
 
 const AXIS_BUTTONS: readonly BaseAxis[] = ['a', 'b', 'c', 'a*', 'b*', 'c*'];
+
+interface TactileAxisButtonProps {
+  readonly axis: BaseAxis;
+  readonly isActive: boolean;
+  readonly label: string;
+  readonly ariaLabel: string;
+  readonly title: string;
+  readonly onClick: () => void;
+}
+
+function TactileAxisButton({
+  isActive,
+  label,
+  ariaLabel,
+  title,
+  onClick,
+}: TactileAxisButtonProps) {
+  const tactile = useTactilePress<HTMLButtonElement>({ onClick });
+
+  return (
+    <button
+      ref={tactile.ref}
+      type="button"
+      aria-pressed={isActive}
+      onPointerDown={tactile.onPointerDown}
+      onPointerMove={tactile.onPointerMove}
+      onPointerUp={tactile.onPointerUp}
+      onPointerCancel={tactile.onPointerCancel}
+      onLostPointerCapture={tactile.onLostPointerCapture}
+      onClick={tactile.onClick}
+      aria-label={ariaLabel}
+      title={title}
+      className={`tactile-press-surface min-h-7 min-w-7 shrink-0 rounded-md px-1.5 text-[length:var(--text-sm)] font-medium leading-[1.4] whitespace-nowrap tabular-nums transition-[background-color,color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--color-surface)] ${
+        isActive
+          ? 'bg-[var(--color-accent-subtle)] text-[var(--color-text)] ring-1 ring-[var(--color-accent)]/45'
+          : 'text-[var(--color-text-muted)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)]'
+      }`.trim()}
+    >
+      {label}
+    </button>
+  );
+}
 
 export function CameraControlBar({
   projection,
@@ -35,6 +78,10 @@ export function CameraControlBar({
     }
   }, [mobileSheetSnap]);
 
+  const axesToggleTactile = useTactilePress<HTMLButtonElement>({
+    onClick: () => setMobileAxesOpen((prev) => !prev),
+  });
+
   const projectionOptions: readonly SegmentedControlOption<ProjectionMode>[] = [
     { value: 'orthographic', label: t('camera.ortho'), ariaLabel: t('camera.orthoAria') },
     { value: 'perspective', label: t('camera.persp'), ariaLabel: t('camera.perspAria') },
@@ -48,21 +95,15 @@ export function CameraControlBar({
       const label = isNeg ? `-${axis}` : axis;
 
       return (
-        <button
+        <TactileAxisButton
           key={axis}
-          type="button"
-          aria-pressed={isActive}
-          onClick={() => onAxisClick(axis)}
-          aria-label={t('camera.alignAxisAria', { axis })}
+          axis={axis}
+          isActive={isActive}
+          label={label}
+          ariaLabel={t('camera.alignAxisAria', { axis })}
           title={t('camera.alignAxisTitle', { axis })}
-          className={`min-h-7 min-w-7 shrink-0 rounded-md px-1.5 text-[length:var(--text-sm)] font-medium leading-[1.4] whitespace-nowrap tabular-nums transition-[background-color,color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--color-surface)] ${
-            isActive
-              ? 'bg-[var(--color-accent-subtle)] text-[var(--color-text)] ring-1 ring-[var(--color-accent)]/45'
-              : 'text-[var(--color-text-muted)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)]'
-          }`.trim()}
-        >
-          {label}
-        </button>
+          onClick={() => onAxisClick(axis)}
+        />
       );
     });
 
@@ -71,7 +112,7 @@ export function CameraControlBar({
       aria-label={t('camera.barAria')}
       className="pointer-events-auto absolute left-3 top-3 z-10 flex max-w-[calc(100%-1.5rem)] flex-col gap-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)]/92 p-1 shadow-sm backdrop-blur-sm md:left-4 md:top-4 md:flex-row md:items-center md:overflow-x-auto"
     >
-      <div className="flex items-center gap-1 overflow-x-auto md:overflow-visible">
+      <div className="flex touch-pan-x items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:overflow-visible">
         <SegmentedControl
           options={projectionOptions}
           value={projection}
@@ -85,11 +126,17 @@ export function CameraControlBar({
 
         {/* Mobile (< md): Compact collapsible Axes toggle */}
         <button
+          ref={axesToggleTactile.ref}
           type="button"
-          onClick={() => setMobileAxesOpen((prev) => !prev)}
+          onPointerDown={axesToggleTactile.onPointerDown}
+          onPointerMove={axesToggleTactile.onPointerMove}
+          onPointerUp={axesToggleTactile.onPointerUp}
+          onPointerCancel={axesToggleTactile.onPointerCancel}
+          onLostPointerCapture={axesToggleTactile.onLostPointerCapture}
+          onClick={axesToggleTactile.onClick}
           aria-expanded={mobileAxesOpen}
           aria-label={t('camera.axesToggleAria')}
-          className={`inline-flex min-h-7 shrink-0 items-center gap-1 rounded-md px-2 text-[length:var(--text-sm)] font-medium leading-[1.4] whitespace-nowrap transition-[background-color,color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] md:hidden ${
+          className={`tactile-press-surface inline-flex min-h-7 shrink-0 items-center gap-1 rounded-md px-2 text-[length:var(--text-sm)] font-medium leading-[1.4] whitespace-nowrap transition-[background-color,color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] md:hidden ${
             mobileAxesOpen || activeAxisPreset !== null
               ? 'bg-[var(--color-accent-subtle)] text-[var(--color-text)] ring-1 ring-[var(--color-accent)]/45'
               : 'text-[var(--color-text-muted)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)]'
@@ -135,7 +182,7 @@ export function CameraControlBar({
         <div
           role="group"
           aria-label={t('camera.axisViewsAria')}
-          className="flex items-center gap-0.5 overflow-x-auto border-t border-[var(--color-border)] pt-1 md:hidden"
+          className="flex touch-pan-x items-center gap-0.5 overflow-x-auto border-t border-[var(--color-border)] pt-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:hidden"
         >
           {renderAxisButtons()}
         </div>
