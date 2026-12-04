@@ -1,4 +1,9 @@
-import { useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  useLiquidIndicator,
+  useTactilePress,
+  type MeasuredItemRect,
+} from '../../motion';
 
 export type SegmentedControlSize = 'sm' | 'md';
 
@@ -27,6 +32,71 @@ const SIZE_CLASSES: Record<SegmentedControlSize, string> = {
   md: 'min-h-8 px-3 py-1.5 text-[length:var(--text-body)] leading-[1.5]',
 };
 
+const OVERLAY_TEXT_SIZE_CLASSES: Record<SegmentedControlSize, string> = {
+  sm: 'text-[length:var(--text-sm)] leading-[1.4]',
+  md: 'text-[length:var(--text-body)] leading-[1.5]',
+};
+
+interface SegmentButtonProps<T extends string> {
+  readonly option: SegmentedControlOption<T>;
+  readonly isSelected: boolean;
+  readonly isDisabled: boolean;
+  readonly tabIndex: number;
+  readonly fullWidth: boolean;
+  readonly sizeClass: string;
+  readonly onRegisterRef: (el: HTMLButtonElement | null) => void;
+  readonly onSelect: () => void;
+  readonly onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => void;
+}
+
+function SegmentButton<T extends string>({
+  option,
+  isSelected,
+  isDisabled,
+  tabIndex,
+  fullWidth,
+  sizeClass,
+  onRegisterRef,
+  onSelect,
+  onKeyDown,
+}: SegmentButtonProps<T>) {
+  const tactile = useTactilePress<HTMLButtonElement>({
+    disabled: isDisabled,
+    sinkScale: 1,
+    sinkTranslateY: 0,
+    maxDeepenAlpha: 0.08,
+    externalRef: onRegisterRef,
+    onClick: onSelect,
+  });
+
+  return (
+    <button
+      ref={tactile.ref}
+      type="button"
+      role="radio"
+      aria-checked={isSelected}
+      aria-label={option.ariaLabel}
+      title={option.title}
+      disabled={isDisabled}
+      tabIndex={tabIndex}
+      onPointerDown={tactile.onPointerDown}
+      onPointerMove={tactile.onPointerMove}
+      onPointerUp={tactile.onPointerUp}
+      onPointerCancel={tactile.onPointerCancel}
+      onLostPointerCapture={tactile.onLostPointerCapture}
+      onClick={tactile.onClick}
+      onKeyDown={onKeyDown}
+      className={`tactile-press-surface relative z-10 ${fullWidth ? 'min-w-0 flex-1' : 'shrink-0'} inline-flex items-center justify-center rounded-md bg-transparent font-medium whitespace-nowrap tabular-nums transition-[color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--color-surface-subtle)] disabled:pointer-events-none disabled:opacity-45 ${sizeClass} ${
+        isSelected
+          ? 'text-[var(--color-text)]'
+          : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+      }`.trim()}
+    >
+      <span className="truncate">{option.label}</span>
+    </button>
+  );
+}
+
 export function SegmentedControl<T extends string>({
   options,
   value,
@@ -39,12 +109,43 @@ export function SegmentedControl<T extends string>({
   className = '',
 }: SegmentedControlProps<T>) {
   const buttonRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const overlaySlotRefs = useRef<(HTMLSpanElement | null)[]>([]);
 
+  const selectedIndex = options.findIndex((opt) => opt.value === value);
   const selectedEnabledIndex = options.findIndex(
     (opt) => opt.value === value && !disabled && !opt.disabled,
   );
   const firstEnabledIndex = options.findIndex((opt) => !disabled && !opt.disabled);
   const rovingIndex = selectedEnabledIndex >= 0 ? selectedEnabledIndex : firstEnabledIndex;
+
+  const syncOverlaySlots = useCallback(
+    (_containerWidth: number, itemRects: readonly MeasuredItemRect[]) => {
+      for (let i = 0; i < itemRects.length; i += 1) {
+        const slotEl = overlaySlotRefs.current[i];
+        const btnEl = buttonRefs.current[i];
+        const rect = itemRects[i];
+        if (!slotEl || !rect) continue;
+
+        slotEl.style.left = `${rect.left.toFixed(2)}px`;
+        slotEl.style.width = `${rect.width.toFixed(2)}px`;
+
+        if (btnEl && typeof window !== 'undefined') {
+          const computed = window.getComputedStyle(btnEl);
+          slotEl.style.paddingLeft = computed.paddingLeft;
+          slotEl.style.paddingRight = computed.paddingRight;
+        }
+      }
+    },
+    [],
+  );
+
+  const { containerRef, indicatorRef, clipOverlayRef, registerItem } =
+    useLiquidIndicator<HTMLDivElement, HTMLDivElement, HTMLDivElement>({
+      activeIndex: selectedIndex,
+      itemCount: options.length,
+      clipRadiusPx: 6,
+      onLayoutSync: syncOverlaySlots,
+    });
 
   const moveFocusAndSelect = (targetIndex: number) => {
     const opt = options[targetIndex];
@@ -96,46 +197,73 @@ export function SegmentedControl<T extends string>({
 
   return (
     <div
+      ref={containerRef}
       role="radiogroup"
       aria-label={ariaLabel}
       aria-labelledby={ariaLabelledBy}
       aria-disabled={disabled || undefined}
-      className={`${fullWidth ? 'flex w-full' : 'inline-flex'} items-center gap-0.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-0.5 ${className}`.trim()}
+      className={`relative ${fullWidth ? 'flex w-full' : 'inline-flex'} items-center gap-0.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-0.5 ${className}`.trim()}
     >
+      {/* Interactive buttons stay as the first N direct children to preserve [&>button] / [&>button:nth-child(n)] selectors */}
       {options.map((opt, index) => {
         const isSelected = opt.value === value;
         const isDisabled = disabled || Boolean(opt.disabled);
         const tabIndex = isDisabled ? -1 : index === rovingIndex ? 0 : -1;
 
         return (
-          <button
+          <SegmentButton
             key={opt.value}
-            ref={(el) => {
-              buttonRefs.current[index] = el;
-            }}
-            type="button"
-            role="radio"
-            aria-checked={isSelected}
-            aria-label={opt.ariaLabel}
-            title={opt.title}
-            disabled={isDisabled}
+            option={opt}
+            isSelected={isSelected}
+            isDisabled={isDisabled}
             tabIndex={tabIndex}
-            onClick={() => {
+            fullWidth={fullWidth}
+            sizeClass={SIZE_CLASSES[size]}
+            onRegisterRef={(el) => {
+              buttonRefs.current[index] = el;
+              registerItem(index, el);
+            }}
+            onSelect={() => {
               if (!isDisabled && opt.value !== value) {
                 onChange(opt.value);
               }
             }}
             onKeyDown={(e) => handleKeyDown(e, index)}
-            className={`${fullWidth ? 'min-w-0 flex-1' : 'shrink-0'} inline-flex items-center justify-center rounded-md font-medium whitespace-nowrap tabular-nums transition-[background-color,color,box-shadow,border-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--color-surface-subtle)] disabled:pointer-events-none disabled:opacity-45 ${SIZE_CLASSES[size]} ${
-              isSelected
-                ? 'bg-[var(--color-surface)] text-[var(--color-text)] shadow-xs'
-                : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
-            }`.trim()}
-          >
-            <span className="truncate">{opt.label}</span>
-          </button>
+          />
         );
       })}
+
+      {/* Elevated surface liquid capsule providing shadow behind buttons */}
+      <div
+        ref={indicatorRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute top-0.5 bottom-0.5 left-0 z-0 rounded-md bg-[var(--color-surface)] opacity-0 shadow-xs"
+      />
+
+      {/* Pixel-synced upper contrast text layer clipped to the liquid capsule */}
+      <div
+        ref={clipOverlayRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute top-0.5 right-0 bottom-0.5 left-0 z-20 bg-[var(--color-surface)]"
+        style={{ clipPath: 'inset(0 100% 0 0)' }}
+      >
+        {options.map((opt, index) => {
+          const isDisabled = disabled || Boolean(opt.disabled);
+          return (
+            <span
+              key={opt.value}
+              ref={(el) => {
+                overlaySlotRefs.current[index] = el;
+              }}
+              className={`absolute top-0 bottom-0 inline-flex items-center justify-center overflow-hidden font-medium whitespace-nowrap text-[var(--color-text)] tabular-nums ${OVERLAY_TEXT_SIZE_CLASSES[size]} ${
+                isDisabled ? 'opacity-45' : ''
+              }`.trim()}
+            >
+              <span className="truncate">{opt.label}</span>
+            </span>
+          );
+        })}
+      </div>
     </div>
   );
 }
