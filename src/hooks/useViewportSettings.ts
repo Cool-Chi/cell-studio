@@ -34,7 +34,7 @@ import {
   type ViewerSettings,
 } from '../viewer';
 import type { ViewportCanvasHandle } from '../components';
-import type { Vec3 } from '../core';
+import type { StructureState, Vec3 } from '../core';
 
 export type BaseAxis = 'a' | 'b' | 'c' | 'a*' | 'b*' | 'c*';
 
@@ -54,12 +54,22 @@ export interface UseViewportSettingsParams {
   readonly onInfoNotice: Dispatch<SetStateAction<string | null>>;
 }
 
+export interface HydrateViewportSessionInput {
+  readonly structure: StructureState;
+  readonly settings: ViewerSettings;
+  readonly vectorField: VectorFieldData | null;
+  readonly interactionMode: InteractionMode;
+  readonly measurementKeys: readonly string[];
+  readonly activeAxisPreset: AxisPreset | null;
+}
+
 export interface UseViewportSettingsReturn {
   readonly settings: ViewerSettings;
   readonly setSettings: Dispatch<SetStateAction<ViewerSettings>>;
   readonly vectorField: VectorFieldData | null;
   readonly setVectorField: Dispatch<SetStateAction<VectorFieldData | null>>;
   readonly interactionMode: InteractionMode;
+  readonly setInteractionMode: Dispatch<SetStateAction<InteractionMode>>;
   readonly lastPickedAtom: RenderAtomInstance | null;
   readonly setLastPickedAtom: Dispatch<SetStateAction<RenderAtomInstance | null>>;
   readonly measurementKeys: readonly string[];
@@ -74,6 +84,7 @@ export interface UseViewportSettingsReturn {
   readonly latticePlanesData: RenderLatticePlanesData;
   readonly vectorOverlaySettings: VectorOverlaySettings;
   readonly vectorFieldRenderData: RenderVectorFieldData;
+  readonly hydrateViewportSession: (snapshot: HydrateViewportSessionInput) => void;
   readonly handleUpdateSettings: (patch: Partial<ViewerSettings>) => void;
   readonly handleSetCustomCutoff: (pairKey: string, value: number | undefined) => void;
   readonly handleClearCustomCutoffs: () => void;
@@ -100,6 +111,7 @@ export function useViewportSettings({
   const [measurementKeys, setMeasurementKeys] = useState<readonly string[]>([]);
   const [disambiguation, setDisambiguation] = useState<DisambiguationState | null>(null);
   const [activeAxisPreset, setActiveAxisPreset] = useState<AxisPreset | null>(null);
+  const skipPruneForStructureRef = useRef<StructureState | null>(null);
 
   const structure = editor.current;
 
@@ -187,6 +199,12 @@ export function useViewportSettings({
 
   // Prune or clear vectorField when atoms are deleted or replaced (e.g. supercell, slab, standardize)
   useEffect(() => {
+    if (skipPruneForStructureRef.current === structure) {
+      skipPruneForStructureRef.current = null;
+      return;
+    }
+    skipPruneForStructureRef.current = null;
+
     setVectorField((prev) => {
       if (!prev) return null;
       const entries = Object.entries(prev.vectorsByAtomId);
@@ -337,6 +355,17 @@ export function useViewportSettings({
     viewportRef.current?.resetView();
   }, [viewportRef]);
 
+  const hydrateViewportSession = useCallback((snapshot: HydrateViewportSessionInput) => {
+    skipPruneForStructureRef.current = snapshot.structure;
+    setSettings(snapshot.settings);
+    setVectorField(snapshot.vectorField);
+    setInteractionMode(snapshot.interactionMode);
+    setMeasurementKeys(snapshot.measurementKeys);
+    setActiveAxisPreset(snapshot.activeAxisPreset);
+    setLastPickedAtom(null);
+    setDisambiguation(null);
+  }, []);
+
   const handleToggleMode = useCallback((mode: InteractionMode) => {
     setInteractionMode(mode);
     setDisambiguation(null);
@@ -348,6 +377,7 @@ export function useViewportSettings({
     vectorField,
     setVectorField,
     interactionMode,
+    setInteractionMode,
     lastPickedAtom,
     setLastPickedAtom,
     measurementKeys,
@@ -362,6 +392,7 @@ export function useViewportSettings({
     latticePlanesData,
     vectorOverlaySettings,
     vectorFieldRenderData,
+    hydrateViewportSession,
     handleUpdateSettings,
     handleSetCustomCutoff,
     handleClearCustomCutoffs,

@@ -45,6 +45,20 @@ export const en = {
   'header.hideInspectorTitle': 'Hide inspector',
   'header.showInspectorTitle': 'Show inspector',
 
+  // Workspace Tab Bar
+  'tabs.barAria': 'Open crystal structure tabs',
+  'tabs.listAria': 'Crystal structure tabs',
+  'tabs.unsavedIndicatorAria': 'Unsaved modifications',
+  'tabs.closeTabAria': 'Close tab {name}',
+  'tabs.closeTabTitle': 'Close tab',
+  'tabs.newTabAria': 'Open structure in new tab',
+  'tabs.newTabTitle': 'Open structure in new tab',
+  'tabs.duplicateTabAria': 'Duplicate current tab',
+  'tabs.duplicateTabTitle': 'Duplicate current structure and view into a new tab',
+  'tabs.limitReachedShort': 'Maximum {max} tabs open',
+  'tabs.limitReachedNotice':
+    'Maximum {max} workspace tabs are open. Close an idle tab first to open or duplicate another structure.',
+
   // Camera Control Bar
   'camera.barAria': 'Camera and crystallographic view controls',
   'camera.projectionAria': 'Camera projection',
@@ -352,11 +366,16 @@ export const en = {
   'symmetry.toConventional': 'To conventional cell',
   'symmetry.toPrimitive': 'To primitive cell',
 
-  // Inline Unsaved Modifications Modal & Drag Overlay in App.tsx
+  // Inline Unsaved Modifications Modal, Close Tab Modal & Drag Overlay in App.tsx
   'unsavedModal.title': 'Unsaved modifications',
   'unsavedModal.discardAndLoad': 'Discard and load',
   'unsavedModal.bodyPrefix': 'The current structure has unexported edits. Loading ',
   'unsavedModal.bodySuffix': ' will discard your current edits and undo history.',
+  'closeTabModal.title': 'Close tab with unsaved edits',
+  'closeTabModal.confirmClose': 'Discard and close tab',
+  'closeTabModal.bodyPrefix': 'Tab ',
+  'closeTabModal.bodySuffix':
+    ' has unexported modifications. Closing it will discard its edits and undo history.',
   'dragOverlay.title': 'Drop POSCAR, CONTCAR, CIF, XYZ, or .cellstudio.json',
   'dragOverlay.subtitle':
     'Release to auto-detect and load the structure or project archive immediately',
@@ -370,6 +389,13 @@ export const en = {
   'importModal.title': 'Load crystal structure or project',
   'importModal.closeLabel': 'Close import dialog',
   'importModal.parseAndLoad': 'Parse and load',
+  'importModal.targetLabel': 'Open destination',
+  'importModal.targetNewTab': 'New tab',
+  'importModal.targetNewTabTitle': 'Open the imported structure in a new workspace tab',
+  'importModal.targetReplace': 'Replace current',
+  'importModal.targetReplaceTitle': 'Replace the structure in the currently active tab',
+  'importModal.targetLimitHint':
+    'Maximum {max} tabs reached. Close an idle tab to enable opening in a new tab.',
   'importModal.errReadFile': 'Failed to read the selected file.',
   'importModal.errEmptyPaste':
     'Paste POSCAR, CONTCAR, CIF, XYZ, or project JSON text before loading.',

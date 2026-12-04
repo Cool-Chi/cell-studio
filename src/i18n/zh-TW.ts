@@ -47,6 +47,20 @@ export const zhTW = {
   'header.hideInspectorTitle': '隱藏檢視側欄',
   'header.showInspectorTitle': '顯示檢視側欄',
 
+  // Workspace Tab Bar
+  'tabs.barAria': '已開啟的晶體結構分頁',
+  'tabs.listAria': '晶體結構分頁清單',
+  'tabs.unsavedIndicatorAria': '尚有未匯出的變更',
+  'tabs.closeTabAria': '關閉分頁 {name}',
+  'tabs.closeTabTitle': '關閉分頁',
+  'tabs.newTabAria': '於新分頁載入結構',
+  'tabs.newTabTitle': '於新分頁載入結構',
+  'tabs.duplicateTabAria': '複製目前分頁',
+  'tabs.duplicateTabTitle': '將目前結構與視角複製至新分頁',
+  'tabs.limitReachedShort': '已達上限 {max} 個分頁',
+  'tabs.limitReachedNotice':
+    '工作區已開啟上限 {max} 個分頁，請先關閉閒置分頁再新增或複製結構。',
+
   // Camera Control Bar
   'camera.barAria': '相機與晶軸視角控制',
   'camera.projectionAria': '相機投影模式',
@@ -352,11 +366,16 @@ export const zhTW = {
   'symmetry.toConventional': '轉為慣用晶胞',
   'symmetry.toPrimitive': '轉為原胞',
 
-  // Inline Unsaved Modifications Modal & Drag Overlay in App.tsx
+  // Inline Unsaved Modifications Modal, Close Tab Modal & Drag Overlay in App.tsx
   'unsavedModal.title': '尚未匯出的變更',
   'unsavedModal.discardAndLoad': '捨棄變更並載入',
   'unsavedModal.bodyPrefix': '目前結構尚有未匯出的修改。繼續載入 ',
   'unsavedModal.bodySuffix': ' 將清除現有編輯內容與復原歷史紀錄。',
+  'closeTabModal.title': '關閉含有未匯出變更的分頁',
+  'closeTabModal.confirmClose': '捨棄並關閉分頁',
+  'closeTabModal.bodyPrefix': '分頁 ',
+  'closeTabModal.bodySuffix':
+    ' 尚有未匯出的修改。關閉此分頁將清除該分頁的編輯內容與復原歷史紀錄。',
   'dragOverlay.title': '放開以載入 POSCAR、CONTCAR、CIF、XYZ 或 .cellstudio.json',
   'dragOverlay.subtitle': '放開滑鼠後將自動辨識格式並立即載入晶體結構或專案封存檔',
 
@@ -369,6 +388,13 @@ export const zhTW = {
   'importModal.title': '載入晶體結構或專案',
   'importModal.closeLabel': '關閉匯入對話框',
   'importModal.parseAndLoad': '解析並載入',
+  'importModal.targetLabel': '開啟位置',
+  'importModal.targetNewTab': '新分頁',
+  'importModal.targetNewTabTitle': '於新的工作區分頁開啟匯入的結構',
+  'importModal.targetReplace': '取代目前分頁',
+  'importModal.targetReplaceTitle': '取代目前啟用分頁中的晶體結構',
+  'importModal.targetLimitHint':
+    '已達 {max} 個分頁上限，請先關閉閒置分頁後再選擇於新分頁開啟。',
   'importModal.errReadFile': '無法讀取所選取的檔案。',
   'importModal.errEmptyPaste':
     '請先貼上 POSCAR、CONTCAR、CIF、XYZ 或專案 JSON 內容後再載入。',
