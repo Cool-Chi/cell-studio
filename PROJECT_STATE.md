@@ -1,9 +1,9 @@
 # PROJECT_STATE.md — CellStudio
 
 - **專案名稱**：CellStudio（Repo：`cell-studio`）
-- **目前版本**：`v0.8.0`（M1–M7 開發、元件索引、雙語介面 `en` / `zh-TW` 與重構基準文檔全數完成）
-- **當前階段**：`v0.8.0` 結案發佈 — M1–M7 功能與多語言系統皆已驗證通過並同步至 GitHub Pages
-- **最後更新**：2026-12-04
+- **目前版本**：`v0.8.0`（M1–M8.5 開發完成，待本機最終實機驗收與版本發布）
+- **當前階段**：M8（行動端體驗與多晶體分頁）與 M8.5（物理交互與微動效）全數實作完成，核心驗證已於 AI Studio 端通過
+- **最後更新**：2026-12-05
 
 ---
 
@@ -71,6 +71,18 @@
 - [x] 基準文檔與路由升級：封存 `M1`–`M7` 規格至 `docs/archive/`，新增 `ARCHITECTURE.md`、`DECISIONS.md`、`DESIGN_SYSTEM.md`、`PLAYBOOKS.md`，升級 `AGENTS.md` 按需路由表，並更新 `README.md`
 - [x] `npm.cmd run check`（`tsc --noEmit && vitest run && vite build`）100% 通過（22 個測試檔、186 個案例全數通過，PWA SW 預快取收錄 `moyo_wasm_bg.wasm`）
 
+### M8：行動裝置體驗優化與多晶體分頁工作區（Mobile UX & Multi-Crystal Tabs）— `[已完成 · feat/m8-mobile-tabs]`
+- 規格書：`docs/M8_SPEC.md`
+- [x] Phase 1（`workspaceTabs.ts`、`useWorkspaceTabs.ts`、`WorkspaceTabBar.tsx`、`ImportModal.tsx`）：最多 8 分頁獨立狀態與相機快照還原、單一 WebGL Context 共用、`beforeunload` 全分頁防護與雙語文案
+- [x] Phase 2（`InspectorPanel.tsx`、`EditorToolbar.tsx`、`ViewportCanvas.tsx`、`CameraControlBar.tsx`）：行動端三段式抽屜（`collapsed / half / full`）與 `ResizeObserver` 真實視口重框、橫屏短螢幕右側停靠守衛、行動端相機 `Axes` 收合
+- [x] Phase 3（`CrystalViewport.ts`、`AppHeader.tsx`、`ModalShell.tsx`）：6/12px 觸控拾取門檻、多指守衛與 `10px` 觸控補救、`< 640px` `>= 36px` 熱區與無障礙 `More` 選單、`ModalShell` 虛擬鍵盤頭尾鎖定與 `decimal`/`numeric` `inputMode`
+
+### M8.5：物理交互與微動效（Tactile Motion & Fluid Transitions）— `[已完成 · feat/m8.5-motion]`
+- 規格書：`docs/M8_5_SPEC.md`
+- [x] Phase 1（`src/motion/` + `Button` + `SegmentedControl` + `InspectorPanel` Tabs）：無頭二階阻尼彈簧核心、`useTactilePress`（44px 滑出取消與 70ms 橫滑讓步）、`useLiquidIndicator`（雙邊緣拉伸與像素級 `clip-path` 反色裁切）及 `tests/motion/spring.test.ts`
+- [x] Phase 2（`radialThemeTransition.ts` + `useImeAnchor.ts` + `useModalMotion.ts`）：原生 View Transitions 圓形擴散主題切換（雙幀同步 WebGL）、全站彈窗與彈出選單非對稱進退場、行動端 IME 首幀定錨與焦點陷阱及 `tests/motion/phase2.test.ts`
+- [x] Phase 3（`useExpandingTabs.ts` + `useMagneticSheet.ts` + 工具列收尾）：分頁 1.05× 擴張與 FLIP 彈簧補位、雙向 32px 溢位遮罩、行動端抽屜三段跟手磁吸（定錨後一次重框）與 `tests/motion/phase3.test.ts`（AI Studio 端 `npm run check` 26 個測試檔、218 項測試全數通過）
+
 ---
 
 ## 3. 目前檔案結構
@@ -108,18 +120,21 @@ cell-studio/
 │   ├── main.tsx
 │   ├── core/       (M1 無頭核心引擎，唯讀穩定)
 │   ├── editor/     (M3/M6 純 TS 編輯狀態、Undo/Redo、批次選取、輔助與 Slab Builder)
-│   ├── hooks/      (M7 自 App.tsx 拆解之狀態、視口、對稱性與快捷鍵 Hooks)
+│   ├── hooks/      (M7/M8 自 App.tsx 拆解之狀態、多晶體分頁、視口、對稱性與快捷鍵 Hooks)
 │   ├── i18n/       (零依賴 en / zh-TW 雙語字典與 I18nProvider)
 │   ├── io/         (M5/M6 純 TS 多格式 CIF/XYZ/.cellstudio.json 互通與專案存檔)
+│   ├── motion/     (M8.5 無頭物理彈簧引擎、滑出取消、液態切換、圓形主題擴散、IME 定錨與磁吸抽屜)
 │   ├── symmetry/   (M4 @spglib/moyo-wasm 隔離適配與對稱操作)
 │   ├── viewer/     (M2–M6 純 TS 視覺投影、3D 凸包、配位多面體、(hkl) 晶面與向量場)
-│   ├── renderer/   (M2–M7 Three.js 協調器、Polyhedra/LatticePlane/VectorField 圖層、Snapshot 與 AxisGizmo)
-│   └── components/ (M2–M7 跨平台響應式 React UI 與 ui/ 設計系統原語)
+│   ├── renderer/   (M2–M8 Three.js 協調器、圖層、觸控拾取、Snapshot 與 AxisGizmo)
+│   └── components/ (M2–M8.5 跨平台響應式 React UI 與 ui/ 設計系統原語)
 └── tests/
     ├── core/       (4 test files, 75 tests, 11 fixtures)
     ├── editor/     (4 test files, 28 tests)
+    ├── hooks/      (1 test file, workspaceTabs)
     ├── i18n/       (1 test file, 7 tests)
     ├── io/         (4 test files, 23 tests, 8 fixtures)
+    ├── motion/     (3 test files: spring, phase2, phase3)
     ├── symmetry/   (2 test files, 6 tests)
     └── viewer/     (7 test files, 47 tests)
 ```
