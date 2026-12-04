@@ -101,7 +101,12 @@ export function ImportModal({
         </Button>
       }
       primaryAction={
-        <Button variant="primary" size="md" onClick={handlePasteSubmit}>
+        <Button
+          variant="primary"
+          size="md"
+          disabled={!pastedText.trim()}
+          onClick={handlePasteSubmit}
+        >
           Parse and load
         </Button>
       }

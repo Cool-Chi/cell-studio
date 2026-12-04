@@ -559,7 +559,7 @@ export function ExportModal({
             </div>
           </div>
 
-          <div className="divide-y divide-[var(--color-border)] border-y border-[var(--color-border)]">
+          <div className="divide-y divide-[var(--color-border)] border-t border-[var(--color-border)]">
             <div className="py-2">
               <Switch
                 size="sm"

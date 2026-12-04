@@ -320,7 +320,7 @@ export function SlabBuilderModal({ structure, onConfirm, onClose }: SlabBuilderM
         />
 
         {terminations.length > 0 && (
-          <div className="max-h-36 divide-y divide-[var(--color-border)] overflow-y-auto border-y border-[var(--color-border)]">
+          <div className="max-h-36 divide-y divide-[var(--color-border)] overflow-y-auto border-t border-[var(--color-border)]">
             {terminations.map((cand) => {
               const selected = Math.abs(parsedShift - cand.shift) < 1e-3;
               return (
