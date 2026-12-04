@@ -22,6 +22,7 @@ EditorState (src/editor) ─▶ StructureState (src/core) ─▶ RenderSceneData
 | `src/symmetry/` | `@spglib/moyo-wasm` v0.22.3 適配與標準化晶胞 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | **唯一允許** | 嚴禁在其他層直接匯入 `moyo-wasm` |
 | `src/renderer/` | `CrystalViewport`、`AxisGizmo` 與圖層協調 | 嚴禁 | 允許 | 允許 | 嚴禁 | 嚴禁 | 僅負責 WebGL 渲染、拾取與截圖合成 |
 | `src/hooks/` | 狀態機、三層 `useMemo`、對稱快取、快捷鍵 | 允許 | 嚴禁 | `window`/theme | 嚴禁 | 嚴禁 | 不含 JSX |
+| `src/motion/` | 二階阻尼彈簧、觸控滑出、液態切換、主題擴散、IME／磁吸抽屜 | 允許 | 嚴禁 | `RAF`/View Transitions | 嚴禁 | 嚴禁 | 純 DOM `ref` 直寫，動畫期零 `setState` |
 | `src/components/` | UI 原語（`ui/`）、工作區面板與 Modals | 允許 | 嚴禁 | 允許 | 嚴禁 | 嚴禁 | 視覺投影外殼，遵循 `DESIGN_SYSTEM.md` |
 | `src/i18n/` | 零依賴強型別雙語系統（`en` / `zh-TW`） | `Context` | 嚴禁 | `localStorage`/`html` | 嚴禁 | 嚴禁 | 鍵值與 `{param}` 佔位符須 100% 對齊 |
 
@@ -60,3 +61,6 @@ EditorState (src/editor) ─▶ StructureState (src/core) ─▶ RenderSceneData
 2. **非同步與視角防護**：
    - `useEditorSession` 透過 `editorRef` 避免快速連續編輯閉包過期；`pendingCameraStateRef` 確保載入 `.cellstudio.json` 後視角還原不被 `resetView()` 覆蓋。
    - `useSymmetryState` 維護 `(StructureState, symprec)` 雙鍵快取，僅在原子數 `<= 500`（`SYMMETRY_AUTO_ATOM_LIMIT`）時 300ms 防抖自動分析，非同步回傳前比對 `editorRef.current.current` 與 `symprecRef.current` 丟棄過期結果。
+3. **物理動效零 Re-render 契約（`src/motion/`）**：
+   - 連續物理動畫（`useTactilePress`、`useLiquidIndicator`、`useExpandingTabs`、`useMagneticSheet`）一律於 `requestAnimationFrame` 內透過 `ref` 直接寫入 GPU 合成屬性（`transform`、`opacity`、`clip-path`、`--tactile-dim-alpha`），動畫進行中嚴禁呼叫 `setState`。
+   - 行動端三段抽屜拖曳期間僅以 `fixed` GPU `translate3d` 跟手磁吸，保持流內佔位高度不變，待定錨歸位後才一次性提交 `sheetSnap`，確保 3D 視口 `ResizeObserver` 僅於最終定錨時重框一次。

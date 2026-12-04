@@ -26,6 +26,14 @@
 - **雙字體系統**：`--font-sans`（`"IBM Plex Sans", ...`）與 `--font-mono`（`"IBM Plex Mono", ...`）。**`--font-mono` 僅限**原始文字檔貼上／預覽框（`ImportModal` / `ExportModal`）與 `SupercellModal` $3\times 3$ 矩陣格；其餘數值一律 `--font-sans` + `.tabular-nums`。
 - **3 級內文字號（硬下限 `13px`）**：`--text-heading`（`1rem` / `16px`）、`--text-body`（`0.875rem` / `14px`）、`--text-sm`（`0.8125rem` / `13px`）；僅 `AppHeader` 品牌字標 `CellStudio` 豁免為 `1.125rem`（`18px`、`tracking-[-0.03em]`）。
 - **動效與卷軸**：`--duration-ui: 180ms`、`--ease-instrument: cubic-bezier(0.22, 1, 0.36, 1)`，搭配 `@media (prefers-reduced-motion: reduce)`；`:root` / `.dark` 設定對應 `color-scheme`，搭配全域細捲軸與 `.instrument-slider`。
+- **物理彈簧常數與 View Transitions 規則（`src/motion/`）**：
+  - 全部物理動效由 `src/motion/spring.ts`（`dt <= 1/30`、子步積分）驅動且支援 `prefers-reduced-motion: reduce` 瞬時降級：
+    - `useTactilePress`：`sinkScale = 0.94`、`sinkTranslateY = 1.5px`、`cancelRadius = 44px`、`HOLD_LOCK_DELAY_MS = 70`、`touchSlop = 8px`；按下 `ζ=0.85, k=920`、回彈 `ζ=0.82, k=620`、滑回 `ζ=0.85, k=880`（`threshold = 0.002`）。
+    - `useLiquidIndicator`：`fastSpring` `ζ=0.82, k=550`、`slowSpring` `ζ=0.88, k=380`（`threshold = 0.5`）。
+    - `useExpandingTabs`：FLIP 重排 `ζ=0.78, k=460`、自動捲入 `ζ=0.88, k=360`、選中擴張 `1.05×`（僅分頁數 `>= 2`）、雙向 `32px` 漸層遮罩。
+    - `useMagneticSheet`：遲滯 `enterRadius = 72px` / `exitRadius = 90px`、切換 `0.85×`、阻尼彈簧 `ζ=0.85, k=520`（`threshold = 0.5`）。
+    - `useModalMotion`：一般進場 Scrim `180ms` / Panel `220ms`（`translateY 8px, scale 0.98`）；輸入型進場 Scrim `200ms` / Panel `250ms`（`translateY 20px, scale 0.92`）；統一退場 `150ms`。
+  - **View Transitions 主題切換（`radialThemeTransition.ts`）**：`::view-transition-old(root)` 與 `::view-transition-new(root)` 關閉預設動畫並設 `mix-blend-mode: normal`，切換期間於 `<html>` 掛載 `data-theme-transitioning="true"` 凍結子元件色票過渡，以 `flushSync` + 雙幀 `requestAnimationFrame` 同步 Three.js 畫布後，對 `::view-transition-new(root)` 播放 `400ms`（夾限 `200..700ms`）`ease-out` 圓形 `clipPath` 擴散。
 
 ## 3. UI 原語（`src/components/ui/`）與硬性紅線
 - **基礎原語**：`Button`（`primary`/`secondary`/`ghost`/`danger`）、`SegmentedControl`（`radiogroup`）、`Switch`（`switch`）、`ModalShell`（桌面置中／行動抽屜與單一主 CTA Footer）、`SectionHeader`（`1px` 頂部線 + `<h3>`）、`SliderField`（標籤 + `tabular-nums` + 滑桿）。完整元件目錄見 `docs/COMPONENTS.md`。
