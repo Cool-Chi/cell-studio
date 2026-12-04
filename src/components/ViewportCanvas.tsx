@@ -29,6 +29,7 @@ import {
   type PickScreenPoint,
   type SnapshotOptions,
 } from '../renderer';
+import type { MobileSheetSnap } from './InspectorPanel';
 
 export interface ViewportCanvasHandle {
   alignToAxis: (preset: AxisPreset) => void;
@@ -58,6 +59,9 @@ export interface ViewportCanvasProps {
   readonly vectorOverlaySettings: VectorOverlaySettings;
   readonly measurementAtoms: readonly RenderAtomInstance[];
   readonly interactionMode: InteractionMode;
+  readonly mobileSheetSnap?: MobileSheetSnap;
+  readonly isCompactLandscape?: boolean;
+  readonly hasMobileBottomBar?: boolean;
   readonly onPick: (candidates: readonly HitCandidate[], point: PickScreenPoint) => void;
   readonly consumePendingCameraState?: () => CameraSnapshotState | null;
 }
@@ -82,6 +86,9 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
       vectorOverlaySettings,
       measurementAtoms,
       interactionMode,
+      mobileSheetSnap = 'collapsed',
+      isCompactLandscape = false,
+      hasMobileBottomBar = false,
       onPick,
       consumePendingCameraState,
     },
@@ -309,11 +316,23 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
           })}
         </div>
 
-        {/* Bottom-left AxisGizmo (elevated above mobile collapsed drawer + floating dock) */}
+        {/* Bottom-left AxisGizmo (dynamically positioned for mobile drawer & floating dock states) */}
         <canvas
           ref={gizmoCanvasRef}
           aria-label={t('viewport.gizmoAria')}
-          className="pointer-events-none absolute bottom-[calc(6.75rem+env(safe-area-inset-bottom))] left-3 z-10 md:bottom-4 md:left-4"
+          className={`pointer-events-none absolute z-10 ${
+            isCompactLandscape
+              ? mobileSheetSnap === 'collapsed'
+                ? 'bottom-14 left-3'
+                : hasMobileBottomBar
+                  ? 'bottom-14 left-3'
+                  : 'bottom-3 left-3'
+              : mobileSheetSnap === 'collapsed'
+                ? 'bottom-[calc(6.75rem+env(safe-area-inset-bottom))] left-3'
+                : hasMobileBottomBar
+                  ? 'bottom-14 left-3'
+                  : 'bottom-3 left-3'
+          } md:bottom-4 md:left-4`}
         />
 
         {/* WebGL context-lost fallback */}
