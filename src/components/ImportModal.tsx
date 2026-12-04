@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import { FileText, FolderOpen, Upload } from 'lucide-react';
+import { useI18n } from '../i18n';
 import { SAMPLE_STRUCTURES, type SampleStructure } from '../viewer';
 import { Button, ModalShell, SectionHeader } from './ui';
 import type { ParseErrorState } from './WarningBanner';
@@ -15,6 +16,8 @@ export interface ImportModalProps {
   readonly onSelectSample: (sampleId: string) => void;
 }
 
+type LocalImportErrorKey = 'importModal.errReadFile' | 'importModal.errEmptyPaste';
+
 export function ImportModal({
   open,
   activeSampleId,
@@ -25,20 +28,45 @@ export function ImportModal({
   onLoadText,
   onSelectSample,
 }: ImportModalProps) {
+  const { t } = useI18n();
   const [pastedText, setPastedText] = useState('');
   const [dragOver, setDragOver] = useState(false);
-  const [localError, setLocalError] = useState<string | null>(null);
+  const [localErrorKey, setLocalErrorKey] = useState<LocalImportErrorKey | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (open) {
-      setLocalError(null);
+      setLocalErrorKey(null);
       setDragOver(false);
     }
   }, [open]);
 
+  const localError = localErrorKey ? t(localErrorKey) : null;
+
+  const getSampleCopy = (sample: SampleStructure) => {
+    if (sample.id === 'cspbbr3') {
+      return {
+        name: t('importModal.sample.cspbbr3.name'),
+        description: t('importModal.sample.cspbbr3.desc'),
+      };
+    }
+    if (sample.id === 'mg-hcp') {
+      return {
+        name: t('importModal.sample.mghcp.name'),
+        description: t('importModal.sample.mghcp.desc'),
+      };
+    }
+    if (sample.id === 'catio3-triclinic') {
+      return {
+        name: t('importModal.sample.catio3.name'),
+        description: t('importModal.sample.catio3.desc'),
+      };
+    }
+    return { name: sample.name, description: sample.description };
+  };
+
   const readFileAndLoad = async (file: File) => {
-    setLocalError(null);
+    setLocalErrorKey(null);
     try {
       const content = await file.text();
       const ok = onLoadText(content, file.name || 'POSCAR');
@@ -47,7 +75,7 @@ export function ImportModal({
         onClose();
       }
     } catch {
-      setLocalError('Failed to read the selected file.');
+      setLocalErrorKey('importModal.errReadFile');
     }
   };
 
@@ -70,9 +98,9 @@ export function ImportModal({
   };
 
   const handlePasteSubmit = () => {
-    setLocalError(null);
+    setLocalErrorKey(null);
     if (!pastedText.trim()) {
-      setLocalError('Paste POSCAR, CONTCAR, CIF, XYZ, or project JSON text before loading.');
+      setLocalErrorKey('importModal.errEmptyPaste');
       return;
     }
     const ok = onLoadText(pastedText, 'Pasted Input');
@@ -83,7 +111,7 @@ export function ImportModal({
   };
 
   const handleSampleClick = (sample: SampleStructure) => {
-    setLocalError(null);
+    setLocalErrorKey(null);
     onSelectSample(sample.id);
     onClose();
   };
@@ -92,12 +120,12 @@ export function ImportModal({
     <ModalShell
       open={open}
       onClose={onClose}
-      title="Load crystal structure or project"
+      title={t('importModal.title')}
       size="lg"
-      closeLabel="Close import dialog"
+      closeLabel={t('importModal.closeLabel')}
       secondaryActions={
         <Button variant="secondary" size="md" onClick={onClose}>
-          Close
+          {t('common.close')}
         </Button>
       }
       primaryAction={
@@ -107,7 +135,7 @@ export function ImportModal({
           disabled={!pastedText.trim()}
           onClick={handlePasteSubmit}
         >
-          Parse and load
+          {t('importModal.parseAndLoad')}
         </Button>
       }
       bodyClassName="space-y-5"
@@ -119,9 +147,9 @@ export function ImportModal({
           className="rounded-lg border border-[var(--color-danger)]/40 bg-[var(--color-danger-subtle)] px-3.5 py-2.5 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-danger)]"
         >
           <span className="font-semibold">
-            {parseError?.lineNumber !== undefined
-              ? `Parse error (line ${parseError.lineNumber}): `
-              : 'Import error: '}
+            {!localError && parseError?.lineNumber !== undefined
+              ? t('importModal.parseErrorWithLine', { line: parseError.lineNumber })
+              : t('importModal.importErrorPrefix')}
           </span>
           <span>{localError ?? parseError?.message}</span>
         </div>
@@ -144,17 +172,17 @@ export function ImportModal({
         <Upload className="h-5 w-5 text-[var(--color-text-muted)]" aria-hidden="true" />
         <div className="space-y-1">
           <p className="text-[length:var(--text-body)] font-medium leading-[1.5] text-[var(--color-text)]">
-            Drop POSCAR, CONTCAR, CIF, XYZ, or .cellstudio.json here
+            {t('importModal.dropTitle')}
           </p>
           <p className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
-            Auto-detects extensionless VASP files, CIF 1.1, Extended or plain XYZ, and project archives
+            {t('importModal.dropDesc')}
           </p>
         </div>
         {/* Intentionally NO `accept` attribute so extensionless POSCAR/CONTCAR files can be picked */}
         <input
           ref={fileInputRef}
           type="file"
-          aria-label="Choose POSCAR, CONTCAR, CIF, XYZ, or project archive file"
+          aria-label={t('importModal.fileInputAria')}
           onChange={handleFileChange}
           className="sr-only"
         />
@@ -164,7 +192,7 @@ export function ImportModal({
           onClick={() => fileInputRef.current?.click()}
         >
           <FolderOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span>Browse local file</span>
+          <span>{t('importModal.browseFile')}</span>
         </Button>
       </div>
 
@@ -175,10 +203,10 @@ export function ImportModal({
             htmlFor="xyz-vacuum-padding-input"
             className="block text-[length:var(--text-body)] font-medium leading-[1.5] text-[var(--color-text)]"
           >
-            Non-periodic XYZ vacuum padding (Å)
+            {t('importModal.xyzVacuumLabel')}
           </label>
           <p className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
-            Applied per side when generating an orthorhombic box for molecular XYZ files (min 10 Å)
+            {t('importModal.xyzVacuumDesc')}
           </p>
         </div>
         <input
@@ -200,10 +228,11 @@ export function ImportModal({
 
       {/* Built-in Demonstration Structures */}
       <section className="space-y-2.5">
-        <SectionHeader title="Built-in demonstration structures" />
+        <SectionHeader title={t('importModal.samplesTitle')} />
         <div className="divide-y divide-[var(--color-border)] border-y border-[var(--color-border)]">
           {SAMPLE_STRUCTURES.map((sample) => {
             const isActive = activeSampleId === sample.id;
+            const copy = getSampleCopy(sample);
             return (
               <button
                 key={sample.id}
@@ -218,7 +247,7 @@ export function ImportModal({
                 <div className="flex w-full items-baseline justify-between gap-3">
                   <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
                     <span className="text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)]">
-                      {sample.name}
+                      {copy.name}
                     </span>
                     <span className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-accent)]">
                       {sample.formula}
@@ -226,12 +255,12 @@ export function ImportModal({
                   </div>
                   {isActive && (
                     <span className="shrink-0 text-[length:var(--text-sm)] font-semibold leading-[1.4] text-[var(--color-accent)]">
-                      Active
+                      {t('importModal.sampleActive')}
                     </span>
                   )}
                 </div>
                 <span className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
-                  {sample.description}
+                  {copy.description}
                 </span>
               </button>
             );
@@ -241,20 +270,20 @@ export function ImportModal({
 
       {/* Raw Text Paste */}
       <section className="space-y-2.5">
-        <SectionHeader title="Paste raw structure or project text" />
+        <SectionHeader title={t('importModal.pasteTitle')} />
         <label
           htmlFor="poscar-paste-input"
           className="flex items-center gap-1.5 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]"
         >
           <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span>Supports POSCAR, CONTCAR, CIF 1.1, XYZ / Extended XYZ, or .cellstudio.json</span>
+          <span>{t('importModal.pasteLabel')}</span>
         </label>
         <textarea
           id="poscar-paste-input"
           rows={6}
           value={pastedText}
           onChange={(e) => setPastedText(e.target.value)}
-          placeholder="Paste VASP POSCAR/CONTCAR, CIF 1.1 (data_...), XYZ / Extended XYZ, or .cellstudio.json content..."
+          placeholder={t('importModal.pastePlaceholder')}
           className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3 font-mono text-[length:var(--text-sm)] leading-[1.5] text-[var(--color-text)] placeholder:text-[var(--color-text-muted)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
         />
       </section>

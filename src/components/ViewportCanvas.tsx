@@ -8,6 +8,7 @@ import {
 import { AlertTriangle } from 'lucide-react';
 import type { Mat3 } from '../core';
 import type { InteractionMode } from '../editor';
+import { useI18n } from '../i18n';
 import type { CameraSnapshotState } from '../io';
 import type {
   AxisPreset,
@@ -95,6 +96,7 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
     const onPickRef = useRef(onPick);
     const consumePendingCameraStateRef = useRef(consumePendingCameraState);
 
+    const { t } = useI18n();
     const [overlays, setOverlays] = useState<readonly MeasurementOverlayItem[]>([]);
     const [contextLost, setContextLost] = useState(false);
 
@@ -310,7 +312,7 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
         {/* Bottom-left AxisGizmo (elevated above mobile collapsed drawer + floating dock) */}
         <canvas
           ref={gizmoCanvasRef}
-          aria-label="Crystallographic axes orientation gizmo"
+          aria-label={t('viewport.gizmoAria')}
           className="pointer-events-none absolute bottom-[calc(6.75rem+env(safe-area-inset-bottom))] left-3 z-10 md:bottom-4 md:left-4"
         />
 
@@ -322,10 +324,10 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
           >
             <AlertTriangle className="h-7 w-7 text-[var(--color-warning)]" aria-hidden="true" />
             <p className="text-[length:var(--text-heading)] font-semibold leading-[1.35]">
-              WebGL context lost
+              {t('viewport.contextLostTitle')}
             </p>
             <p className="max-w-sm text-[length:var(--text-body)] leading-[1.5] text-[var(--color-text-muted)]">
-              Graphics hardware was temporarily interrupted. Waiting for automatic WebGL recovery.
+              {t('viewport.contextLostDesc')}
             </p>
           </div>
         )}

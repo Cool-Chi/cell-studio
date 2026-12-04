@@ -1,0 +1,60 @@
+# DESIGN_SYSTEM.md — M7 設計系統與 i18n 操作手冊
+
+本文件彙整 CellStudio（Optical Crystallography / Precision Instrument）的視覺 Token、元件原語、靜態紅線與雙語（`en` / `zh-TW`）規範。
+
+## 1. 雙主題語意 Token（`src/index.css`）
+
+| CSS 變數 | Light（Gallery Porcelain） | Dark（Obsidian Instrument） | 用途 |
+|---|---|---|---|
+| `--color-canvas` | `#F5F7FA` | `#0B0D10` | 3D WebGL 畫布與頁面底色（同步 `CrystalViewport` 與 `theme-color`） |
+| `--color-surface` | `#FFFFFF` | `#12161B` | 導覽列、右側欄、行動抽屜、Modal 主表面 |
+| `--color-surface-subtle` | `#EEF1F6` | `#191F26` | 分段軌道、指標平鋪微底色、輸入框底色 |
+| `--color-surface-hover` | `#E4E9F1` | `#222A33` | 次要／無框控制項懸停回饋 |
+| `--color-border` | `#D7DEE8` | `#262F3A` | `1px` 結構髮絲分隔線與輸入框邊框 |
+| `--color-border-strong` | `#B8C3D4` | `#394656` | 懸停邊框與滑桿軌道 |
+| `--color-text` | `#0F1722` | `#F1F5F9` | 主文字（對比度 `> 13:1`） |
+| `--color-text-muted` | `#4A5668` | `#94A3B8` | 次要說明、欄位標籤與單位（對比度 `>= 5.2:1`） |
+| `--color-accent` | `#1D4ED8` | `#3B82F6` | **唯一主強調色**：單一主 CTA、啟用分頁底線、焦點環 |
+| `--color-accent-hover` | `#1E40AF` | `#2563EB` | 主強調色懸停態 |
+| `--color-accent-subtle` | `#E8F0FE` | `#172544` | 啟用項目淡底提示 |
+| `--color-accent-text` | `#FFFFFF` | `#FFFFFF` | 主強調色按鈕文字 |
+| `--color-warning` / `-subtle` | `#B45309` / `#FEF3C7` | `#F59E0B` / `#2B1E08` | 僅限真實警示：`Modified`、POTCAR 異動、量測、大超胞 |
+| `--color-danger` / `-subtle` | `#BE123C` / `#FFE4E6` | `#F43F5E` / `#2E1018` | 僅限破壞性／錯誤態：刪除、解析失敗 |
+| `--color-success` / `-subtle` | `#047857` / `#D1FAE5` | `#10B981` / `#06281E` | 僅限成功回饋：複製成功、POTCAR 順序一致 |
+
+## 2. 字體、3 級字號與動效紀律
+- **雙字體系統**：`--font-sans`（`"IBM Plex Sans", ...`）與 `--font-mono`（`"IBM Plex Mono", ...`）。**`--font-mono` 僅限**原始文字檔貼上／預覽框（`ImportModal` / `ExportModal`）與 `SupercellModal` $3\times 3$ 矩陣格；其餘數值一律 `--font-sans` + `.tabular-nums`。
+- **3 級內文字號（硬下限 `13px`）**：`--text-heading`（`1rem` / `16px`）、`--text-body`（`0.875rem` / `14px`）、`--text-sm`（`0.8125rem` / `13px`）；僅 `AppHeader` 品牌字標 `CellStudio` 豁免為 `1.125rem`（`18px`、`tracking-[-0.03em]`）。
+- **動效與卷軸**：`--duration-ui: 180ms`、`--ease-instrument: cubic-bezier(0.22, 1, 0.36, 1)`，搭配 `@media (prefers-reduced-motion: reduce)`；`:root` / `.dark` 設定對應 `color-scheme`，搭配全域細捲軸與 `.instrument-slider`。
+
+## 3. UI 原語（`src/components/ui/`）與硬性紅線
+- **基礎原語**：`Button`（`primary`/`secondary`/`ghost`/`danger`）、`SegmentedControl`（`radiogroup`）、`Switch`（`switch`）、`ModalShell`（桌面置中／行動抽屜與單一主 CTA Footer）、`SectionHeader`（`1px` 頂部線 + `<h3>`）、`SliderField`（標籤 + `tabular-nums` + 滑桿）。完整元件目錄見 `docs/COMPONENTS.md`。
+- **設計紅線**：單一強調色；每區／Modal Footer 至多 1 個 `primary` 按鈕；零 `transition-all`；零 `< 13px`（禁 `text-xs`、`text-[10px]`、`text-[11px]`、`text-[12px]`）；零硬編碼 `slate-*`/`sky-*`/`emerald-*`；零 em-dash (`—`) 與帶空白 en-dash (` – `)；零 `uppercase` + `tracking-` 眉標；零巢狀圓角卡片與裝飾性膠囊；英文全採 Sentence case。
+
+### PowerShell 靜態違規掃描指令（須全數無輸出）
+```powershell
+$ui = @("index.html","src/index.css","src/App.tsx") + (Get-ChildItem src/components -Recurse -Filter *.tsx).FullName
+Select-String -Path $ui -Pattern 'transition-all|transition:\s*all'
+Select-String -Path $ui -Pattern 'text-\[(8|9|10|11|12)px\]|\btext-xs\b'
+Select-String -Path $ui -Pattern '—| – '
+Select-String -Path $ui -Pattern '\b(slate|sky|emerald)-\d{2,3}\b'
+Select-String -Path $ui -Pattern 'uppercase.*tracking-|tracking-.*uppercase'
+Select-String -Path "src/components/ImportModal.tsx" -Pattern 'accept='
+```
+
+## 4. 多語言系統（`src/i18n/`）與術語對照
+- **架構**：`types.ts`、`en.ts`、`zh-TW.ts`、`I18nContext.tsx`、`index.ts`；透過 `useI18n()` / `t(key, params)` 支援 `{param}` 插值。
+- **持久化與偵測**：鍵名 `cellstudio.locale` 存於 `localStorage`；無紀錄時依 `navigator.language`（`zh*` → `zh-TW`，其餘 `en`）決定初始語系，同步更新 `document.documentElement.lang`，於 `AppHeader` 切換 `EN / 繁中`。
+- **已知邊界與測試**：`tests/i18n/i18n.test.ts` 強制檢查 `en` / `zh-TW` 鍵值對齊、非空與 `{...}` 佔位符一致；匯出之 `POSCAR` / `CIF` / `XYZ` 檔案註解維持 ASCII/英文；`src/hooks/` 產生的部分動態通知字串尚未納入 i18n（留待後續擴充）。
+
+| 英文（Sentence case） | 繁體中文標準術語 | 英文（Sentence case） | 繁體中文標準術語 |
+|---|---|---|---|
+| Unit cell | 晶胞 | Coordination polyhedra | 配位多面體 |
+| Supercell | 擴胞 / 超晶胞 | Miller index `(hkl)` | 密勒指數 `(hkl)` |
+| Surface slab | 表面切層 | Space group | 空間群 |
+| Vacuum thickness | 真空層厚度 | Symmetry tolerance | 對稱容差 |
+| Fractional / Direct | 分數座標 | Standardize cell | 標準化晶胞 |
+| Cartesian `(Å)` | 笛卡兒座標 `(Å)` | Conventional / Primitive cell | 慣用晶胞 / 原胞 |
+| Selective dynamics | 選擇性動力學 | Cubic / Hexagonal / Trigonal | 立方晶系 / 六方晶系 / 三方晶系 |
+
+- **保留不強譯縮寫與符號**：`CellStudio`、`VASP`、`POSCAR`、`CONTCAR`、`CIF`、`XYZ`、`POTCAR`、`INCAR`、`PBC`、`MAGMOM`、`Wyckoff`、`(hkl)`、`Å`、`CN`、`Δd`、`Δf`、`Δr`、`P1`、`PNG`、`MIC`。

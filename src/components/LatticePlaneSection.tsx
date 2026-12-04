@@ -1,6 +1,7 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import type { StructureState } from '../core';
+import { useI18n } from '../i18n';
 import {
   computePlaneDSpacing,
   getPlaneOffsetRange,
@@ -33,12 +34,6 @@ const HKL_PRESETS: readonly {
   { label: '(111)', hkl: [1, 1, 1] },
 ];
 
-const HKL_PRESET_OPTIONS: readonly SegmentedControlOption<string>[] = HKL_PRESETS.map((p) => ({
-  value: p.label,
-  label: p.label,
-  ariaLabel: `Miller index preset ${p.label}`,
-}));
-
 const DEFAULT_PLANE_COLORS: readonly string[] = [
   '#38BDF8',
   '#F59E0B',
@@ -63,8 +58,15 @@ export function LatticePlaneSection({
   settings,
   onUpdateSettings,
 }: LatticePlaneSectionProps) {
+  const { t } = useI18n();
   const planes = settings.latticePlanes ?? [];
   const activeCount = planes.filter((p) => p.enabled).length;
+
+  const hklPresetOptions: readonly SegmentedControlOption<string>[] = HKL_PRESETS.map((p) => ({
+    value: p.label,
+    label: p.label,
+    ariaLabel: t('planes.presetAria', { label: p.label }),
+  }));
 
   const [addOpen, setAddOpen] = useState(false);
   const [hDraft, setHDraft] = useState('1');
@@ -160,10 +162,10 @@ export function LatticePlaneSection({
   return (
     <section className="space-y-3">
       <SectionHeader
-        title="Lattice planes (hkl)"
+        title={t('planes.title')}
         action={
           <span className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
-            {activeCount} active
+            {t('common.activeCount', { count: activeCount })}
           </span>
         }
       />
@@ -175,7 +177,7 @@ export function LatticePlaneSection({
         onClick={() => (addOpen ? setAddOpen(false) : openAddForm())}
       >
         <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        <span>Add plane</span>
+        <span>{t('planes.addPlane')}</span>
       </Button>
 
       {addOpen && (
@@ -184,13 +186,13 @@ export function LatticePlaneSection({
           className="space-y-3 rounded-lg bg-[var(--color-surface-subtle)] p-3"
         >
           <SegmentedControl
-            options={HKL_PRESET_OPTIONS}
+            options={hklPresetOptions}
             value={activePresetLabel}
             onChange={(label) => {
               const found = HKL_PRESETS.find((item) => item.label === label);
               if (found) applyPreset(found.hkl);
             }}
-            ariaLabel="Miller index presets"
+            ariaLabel={t('planes.presetsAria')}
             size="sm"
             fullWidth
             className="[&>button]:px-1.5!"
@@ -211,7 +213,7 @@ export function LatticePlaneSection({
                 <input
                   type="number"
                   step={1}
-                  aria-label={`Miller index ${axis}`}
+                  aria-label={t('planes.axisAria', { axis })}
                   value={val}
                   onChange={(e) => setter(e.target.value)}
                   className="h-8 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-2 text-center text-[length:var(--text-body)] tabular-nums text-[var(--color-text)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
@@ -222,7 +224,7 @@ export function LatticePlaneSection({
 
           {!isValidHkl ? (
             <p className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-danger)]">
-              Enter non-zero integer Miller indices (h, k, l).
+              {t('planes.invalidHkl')}
             </p>
           ) : (
             <div className="flex items-center justify-between text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
@@ -230,7 +232,7 @@ export function LatticePlaneSection({
                 d(hkl) = {draftDSpacing !== null ? `${draftDSpacing.toFixed(3)} Å` : '-'}
               </span>
               <span>
-                offset [{draftRange.min}, {draftRange.max}]
+                {t('planes.offsetRange', { min: draftRange.min, max: draftRange.max })}
               </span>
             </div>
           )}
@@ -238,7 +240,7 @@ export function LatticePlaneSection({
           <div className="grid grid-cols-3 gap-2">
             <label className="space-y-1">
               <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-                Offset
+                {t('planes.offset')}
               </span>
               <input
                 type="number"
@@ -252,7 +254,7 @@ export function LatticePlaneSection({
             </label>
             <label className="space-y-1">
               <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-                Opacity
+                {t('planes.opacity')}
               </span>
               <input
                 type="number"
@@ -271,7 +273,7 @@ export function LatticePlaneSection({
             </label>
             <label className="space-y-1">
               <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-                Color
+                {t('planes.color')}
               </span>
               <input
                 type="color"
@@ -289,7 +291,7 @@ export function LatticePlaneSection({
               onClick={() => setAddOpen(false)}
               className="min-h-7! px-2.5!"
             >
-              Cancel
+              {t('common.cancel')}
             </Button>
             <Button
               type="submit"
@@ -298,7 +300,7 @@ export function LatticePlaneSection({
               disabled={!isValidHkl}
               className="min-h-7! px-3!"
             >
-              Add plane
+              {t('planes.addPlane')}
             </Button>
           </div>
         </form>
@@ -317,13 +319,13 @@ export function LatticePlaneSection({
                   <div className="flex min-w-0 items-center gap-2">
                     <Switch
                       size="sm"
-                      ariaLabel={`Toggle plane ${hklLabel}`}
+                      ariaLabel={t('planes.togglePlaneAria', { hkl: hklLabel })}
                       checked={plane.enabled}
                       onChange={(checked) => handlePatchPlane(plane.id, { enabled: checked })}
                     />
                     <input
                       type="color"
-                      aria-label={`Color for plane ${hklLabel}`}
+                      aria-label={t('planes.colorPlaneAria', { hkl: hklLabel })}
                       value={plane.colorHex}
                       onChange={(e) => handlePatchPlane(plane.id, { colorHex: e.target.value })}
                       className="h-5 w-5 shrink-0 cursor-pointer rounded border border-[var(--color-border)] bg-transparent p-0"
@@ -342,8 +344,8 @@ export function LatticePlaneSection({
                     size="sm"
                     iconOnly
                     onClick={() => handleDeletePlane(plane.id)}
-                    aria-label={`Remove plane ${hklLabel}`}
-                    title={`Remove plane ${hklLabel}`}
+                    aria-label={t('planes.removePlaneAria', { hkl: hklLabel })}
+                    title={t('planes.removePlaneAria', { hkl: hklLabel })}
                     className="text-[var(--color-text-muted)] hover:bg-[var(--color-danger-subtle)] hover:text-[var(--color-danger)]"
                   >
                     <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -352,31 +354,37 @@ export function LatticePlaneSection({
 
                 {/* Offset slider */}
                 <SliderField
-                  label="Offset"
+                  label={t('planes.offset')}
                   min={range.min}
                   max={range.max}
                   step={0.05}
                   value={Math.max(range.min, Math.min(range.max, plane.offset))}
                   formatValue={(v) => `${v.toFixed(2)} d`}
-                  ariaValueText={`Offset ${plane.offset.toFixed(2)} d for plane ${hklLabel}`}
+                  ariaValueText={t('planes.offsetValueText', {
+                    offset: plane.offset.toFixed(2),
+                    hkl: hklLabel,
+                  })}
                   onChange={(val) => handlePatchPlane(plane.id, { offset: val })}
                 />
 
                 {/* Opacity slider */}
                 <SliderField
-                  label="Opacity"
+                  label={t('planes.opacity')}
                   min={0.05}
                   max={0.9}
                   step={0.02}
                   value={plane.opacity}
                   formatValue={(v) => `${Math.round(v * 100)}%`}
-                  ariaValueText={`Opacity ${Math.round(plane.opacity * 100)}% for plane ${hklLabel}`}
+                  ariaValueText={t('planes.opacityValueText', {
+                    opacity: Math.round(plane.opacity * 100),
+                    hkl: hklLabel,
+                  })}
                   onChange={(val) => handlePatchPlane(plane.id, { opacity: val })}
                 />
 
                 <Switch
                   size="sm"
-                  label="Show border"
+                  label={t('planes.showBorder')}
                   checked={plane.showBorder}
                   onChange={(checked) => handlePatchPlane(plane.id, { showBorder: checked })}
                 />

@@ -45,6 +45,7 @@ import {
   useViewportSettings,
   type DisambiguationState,
 } from './hooks';
+import { useI18n } from './i18n';
 
 const ViewportCanvas = lazy(() =>
   import('./components/ViewportCanvas').then((m) => ({ default: m.ViewportCanvas })),
@@ -63,6 +64,7 @@ interface SessionBridgeHandlers {
 const NOOP = () => {};
 
 export function App() {
+  const { t } = useI18n();
   const [desktopInspectorOpen, setDesktopInspectorOpen] = useState<boolean>(true);
   const [parseError, setParseError] = useState<ParseErrorState | null>(null);
   const [operationError, setOperationError] = useState<string | null>(null);
@@ -269,12 +271,10 @@ export function App() {
       bumpCameraResetKey();
       if (atomCount > LARGE_STRUCTURE_ATOM_THRESHOLD) {
         setSettings((prev) => ({ ...prev, showBonds: false, showPolyhedra: false }));
-        setInfoNotice(
-          `Standardized cell (${atomCount} atoms): bonds and polyhedra disabled automatically for smooth rendering. You can re-enable them in the Display tab.`,
-        );
+        setInfoNotice(t('runtime.standardizedLargeCell', { count: atomCount }));
       }
     },
-    [setLastPickedAtom, setActiveAxisPreset, bumpCameraResetKey, setSettings],
+    [setLastPickedAtom, setActiveAxisPreset, bumpCameraResetKey, setSettings, t],
   );
 
   const {
@@ -343,13 +343,16 @@ export function App() {
     onClearSelection: handleClearSelection,
   });
 
-  const handleCaptureSnapshot = useCallback((options: SnapshotOptions): Promise<Blob> => {
-    const handle = viewportRef.current;
-    if (!handle) {
-      return Promise.reject(new Error('3D viewport is not ready yet.'));
-    }
-    return handle.captureSnapshot(options);
-  }, []);
+  const handleCaptureSnapshot = useCallback(
+    (options: SnapshotOptions): Promise<Blob> => {
+      const handle = viewportRef.current;
+      if (!handle) {
+        return Promise.reject(new Error(t('runtime.viewportNotReady')));
+      }
+      return handle.captureSnapshot(options);
+    },
+    [t],
+  );
 
   const toolbarSharedProps = {
     structure,
@@ -608,11 +611,11 @@ export function App() {
       <ModalShell
         open={pendingLoad !== null}
         onClose={() => setPendingLoad(null)}
-        title="Unsaved modifications"
+        title={t('unsavedModal.title')}
         size="sm"
         secondaryActions={
           <Button variant="secondary" size="sm" onClick={() => setPendingLoad(null)}>
-            Cancel
+            {t('common.cancel')}
           </Button>
         }
         primaryAction={
@@ -626,7 +629,7 @@ export function App() {
               executePendingLoad(toLoad);
             }}
           >
-            Discard and load
+            {t('unsavedModal.discardAndLoad')}
           </Button>
         }
       >
@@ -637,11 +640,11 @@ export function App() {
               aria-hidden="true"
             />
             <p className="text-[length:var(--text-body)] leading-[1.5] text-[var(--color-text-muted)]">
-              The current structure has unexported edits. Loading{' '}
+              {t('unsavedModal.bodyPrefix')}
               <strong className="font-semibold text-[var(--color-text)]">
                 {pendingLoad.label}
-              </strong>{' '}
-              will discard your current edits and undo history.
+              </strong>
+              {t('unsavedModal.bodySuffix')}
             </p>
           </div>
         )}
@@ -656,10 +659,10 @@ export function App() {
           <div className="flex flex-col items-center gap-2 rounded-xl border-2 border-dashed border-[var(--color-accent)] bg-[var(--color-surface)] px-10 py-8 text-center text-[var(--color-text)] shadow-2xl">
             <Upload className="h-8 w-8 text-[var(--color-accent)]" aria-hidden="true" />
             <p className="text-[length:var(--text-heading)] font-semibold leading-[1.35]">
-              Drop POSCAR, CONTCAR, CIF, XYZ, or .cellstudio.json
+              {t('dragOverlay.title')}
             </p>
             <p className="text-[length:var(--text-body)] leading-[1.5] text-[var(--color-text-muted)]">
-              Release to auto-detect and load the structure or project archive immediately
+              {t('dragOverlay.subtitle')}
             </p>
           </div>
         </div>

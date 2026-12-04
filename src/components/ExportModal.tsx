@@ -17,6 +17,7 @@ import {
   type ProjectArchiveV1,
 } from '../io';
 import type { VectorFieldData, ViewerSettings } from '../viewer';
+import { useI18n } from '../i18n';
 import {
   Button,
   ModalShell,
@@ -41,22 +42,6 @@ export interface ExportModalProps {
 }
 
 const PREVIEW_COLLAPSED_LINES = 40;
-
-const FORMAT_OPTIONS: readonly SegmentedControlOption<ExportFormatTab>[] = [
-  { value: 'poscar', label: 'POSCAR', ariaLabel: 'Export as POSCAR' },
-  { value: 'cif', label: 'CIF', ariaLabel: 'Export as CIF (P1)' },
-  { value: 'xyz', label: 'XYZ', ariaLabel: 'Export as XYZ' },
-  {
-    value: 'project',
-    label: 'Project',
-    ariaLabel: 'Export as CellStudio project archive (.cellstudio.json)',
-  },
-];
-
-const COORD_MODE_OPTIONS: readonly SegmentedControlOption<'Direct' | 'Cartesian'>[] = [
-  { value: 'Direct', label: 'Direct' },
-  { value: 'Cartesian', label: 'Cartesian' },
-];
 
 function deriveFileStem(sourceLabel: string, fallbackComment: string): string {
   const candidate = (sourceLabel || fallbackComment || 'structure').trim();
@@ -88,6 +73,30 @@ export function ExportModal({
   onExportSuccess,
   onClose,
 }: ExportModalProps) {
+  const { t } = useI18n();
+
+  const formatOptions = useMemo<readonly SegmentedControlOption<ExportFormatTab>[]>(
+    () => [
+      { value: 'poscar', label: t('exportModal.tabPoscar'), ariaLabel: t('exportModal.tabPoscarAria') },
+      { value: 'cif', label: t('exportModal.tabCif'), ariaLabel: t('exportModal.tabCifAria') },
+      { value: 'xyz', label: t('exportModal.tabXyz'), ariaLabel: t('exportModal.tabXyzAria') },
+      {
+        value: 'project',
+        label: t('exportModal.tabProject'),
+        ariaLabel: t('exportModal.tabProjectAria'),
+      },
+    ],
+    [t],
+  );
+
+  const coordModeOptions = useMemo<readonly SegmentedControlOption<'Direct' | 'Cartesian'>[]>(
+    () => [
+      { value: 'Direct', label: t('exportModal.coordDirect') },
+      { value: 'Cartesian', label: t('exportModal.coordCartesian') },
+    ],
+    [t],
+  );
+
   const stem = useMemo(
     () => deriveFileStem(sourceLabel, structure.comment),
     [sourceLabel, structure.comment],
@@ -147,7 +156,7 @@ export function ExportModal({
     } catch (err) {
       return {
         ok: false as const,
-        error: err instanceof Error ? err.message : 'Unable to serialize POSCAR.',
+        error: err instanceof Error ? err.message : t('exportModal.errPoscar'),
       };
     }
   }, [
@@ -158,6 +167,7 @@ export function ExportModal({
     speciesLabel,
     poscarPrecision,
     includeSelectiveDynamics,
+    t,
   ]);
 
   // CIF serialization
@@ -171,10 +181,10 @@ export function ExportModal({
     } catch (err) {
       return {
         ok: false as const,
-        error: err instanceof Error ? err.message : 'Unable to serialize CIF.',
+        error: err instanceof Error ? err.message : t('exportModal.errCif'),
       };
     }
-  }, [structure, cifBlockName, cifPrecision]);
+  }, [structure, cifBlockName, cifPrecision, t]);
 
   // XYZ serialization
   const xyzOutput = useMemo(() => {
@@ -188,10 +198,10 @@ export function ExportModal({
     } catch (err) {
       return {
         ok: false as const,
-        error: err instanceof Error ? err.message : 'Unable to serialize XYZ.',
+        error: err instanceof Error ? err.message : t('exportModal.errXyz'),
       };
     }
-  }, [structure, xyzExtended, xyzPrecision, xyzComment]);
+  }, [structure, xyzExtended, xyzPrecision, xyzComment, t]);
 
   // Project Archive V1 serialization
   const projectOutput = useMemo(() => {
@@ -217,7 +227,7 @@ export function ExportModal({
     } catch (err) {
       return {
         ok: false as const,
-        error: err instanceof Error ? err.message : 'Unable to serialize project archive.',
+        error: err instanceof Error ? err.message : t('exportModal.errProject'),
       };
     }
   }, [
@@ -229,6 +239,7 @@ export function ExportModal({
     vectorField,
     cameraSnapshot,
     symprec,
+    t,
   ]);
 
   const activeSerialization = useMemo(() => {
@@ -287,10 +298,12 @@ export function ExportModal({
     const isLong = totalLines > PREVIEW_COLLAPSED_LINES;
     const text =
       isLong && !expandedPreview
-        ? `${lines.slice(0, PREVIEW_COLLAPSED_LINES).join('\n')}\n... (${totalLines - PREVIEW_COLLAPSED_LINES} more lines)`
+        ? `${lines.slice(0, PREVIEW_COLLAPSED_LINES).join('\n')}\n${t('exportModal.moreLines', {
+            count: totalLines - PREVIEW_COLLAPSED_LINES,
+          })}`
         : activeSerialization.content;
     return { text, totalLines, isLong };
-  }, [activeSerialization, expandedPreview]);
+  }, [activeSerialization, expandedPreview, t]);
 
   const handleCopy = async () => {
     if (!activeSerialization.ok) return;
@@ -344,31 +357,53 @@ export function ExportModal({
 
   const headerSubtitle =
     activeTab === 'poscar'
-      ? 'Unix LF · No BOM · Scale factor normalized to 1.0'
+      ? t('exportModal.subtitlePoscar')
       : activeTab === 'cif'
-        ? 'Standard CIF 1.1 (P1) · Unix LF · No BOM · Wrapped [0, 1)'
+        ? t('exportModal.subtitleCif')
         : activeTab === 'xyz'
-          ? 'Cartesian Å · Unix LF · Extended Lattice or plain XYZ'
-          : 'CellStudio Archive Schema v1 · Full workspace and 3D camera state';
+          ? t('exportModal.subtitleXyz')
+          : t('exportModal.subtitleProject');
 
   const customCutoffCount = Object.keys(viewerSettings.customCutoffs).length;
   const polyRuleCount = viewerSettings.polyhedronRules?.length ?? 0;
   const planeRuleCount = viewerSettings.latticePlanes?.length ?? 0;
   const vectorEntryCount = vectorField ? Object.keys(vectorField.vectorsByAtomId).length : 0;
 
+  const localizedViewerStyle =
+    viewerSettings.style === 'space-filling'
+      ? t('display.styleSpaceFill')
+      : viewerSettings.style === 'stick'
+        ? t('display.styleStick')
+        : t('display.styleBallStick');
+
+  const localizedCameraPose = cameraSnapshot
+    ? cameraSnapshot.projection === 'orthographic'
+      ? t('camera.ortho')
+      : t('camera.persp')
+    : t('exportModal.cameraAutoReset');
+
+  const planeSummaryText =
+    planeRuleCount === 1
+      ? t('exportModal.planesSingle', { count: planeRuleCount })
+      : t('exportModal.planesPlural', { count: planeRuleCount });
+
+  const vectorSummaryText = vectorField
+    ? t('exportModal.vectorsPresent', { label: vectorField.label, count: vectorEntryCount })
+    : t('exportModal.vectorsNone');
+
   return (
     <ModalShell
       onClose={onClose}
-      title="Export structure and project"
+      title={t('exportModal.title')}
       subtitle={headerSubtitle}
       size="lg"
-      closeLabel="Close export dialog"
+      closeLabel={t('exportModal.closeLabel')}
       subHeader={
         <SegmentedControl
-          options={FORMAT_OPTIONS}
+          options={formatOptions}
           value={activeTab}
           onChange={setActiveTab}
-          ariaLabel="Export format"
+          ariaLabel={t('exportModal.formatAria')}
           size="sm"
           fullWidth
         />
@@ -376,13 +411,13 @@ export function ExportModal({
       secondaryActions={
         <>
           <Button variant="ghost" size="md" onClick={onClose} className="px-3! sm:px-4!">
-            Close
+            {t('common.close')}
           </Button>
           <Button
             variant="secondary"
             size="md"
             disabled={!activeSerialization.ok}
-            aria-label={copied ? 'Copied to clipboard' : 'Copy to clipboard'}
+            aria-label={copied ? t('exportModal.copiedAria') : t('exportModal.copyAria')}
             onClick={() => void handleCopy()}
             className="px-3! sm:px-4!"
           >
@@ -392,14 +427,13 @@ export function ExportModal({
                   className="h-4 w-4 shrink-0 text-[var(--color-success)]"
                   aria-hidden="true"
                 />
-                <span>Copied</span>
+                <span>{t('common.copied')}</span>
               </>
             ) : (
               <>
                 <Copy className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>
-                  Copy<span className="hidden sm:inline"> to clipboard</span>
-                </span>
+                <span className="sm:hidden">{t('exportModal.copyShort')}</span>
+                <span className="hidden sm:inline">{t('exportModal.copyFull')}</span>
               </>
             )}
           </Button>
@@ -414,7 +448,7 @@ export function ExportModal({
           className="px-3! sm:px-4!"
         >
           <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>Download file</span>
+          <span>{t('exportModal.downloadFile')}</span>
         </Button>
       }
       bodyClassName="space-y-4"
@@ -444,7 +478,7 @@ export function ExportModal({
                       aria-hidden="true"
                     />
                   )}
-                  <span>POTCAR species order check</span>
+                  <span>{t('exportModal.potcarTitle')}</span>
                 </span>
                 <span
                   className={`text-[length:var(--text-sm)] font-semibold leading-[1.4] ${
@@ -453,19 +487,25 @@ export function ExportModal({
                       : 'text-[var(--color-success)]'
                   }`}
                 >
-                  {poscarOutput.result.speciesOrderChanged ? 'Order changed' : 'Matches source'}
+                  {poscarOutput.result.speciesOrderChanged
+                    ? t('exportModal.potcarChanged')
+                    : t('exportModal.potcarMatches')}
                 </span>
               </div>
 
               <div className="grid grid-cols-2 gap-3 border-t border-[var(--color-border)]/70 pt-2.5 text-[length:var(--text-sm)] leading-[1.4] tabular-nums">
                 <div>
-                  <span className="block text-[var(--color-text-muted)]">Species order</span>
+                  <span className="block text-[var(--color-text-muted)]">
+                    {t('exportModal.speciesOrder')}
+                  </span>
                   <div className="font-semibold text-[var(--color-text)]">
                     {poscarOutput.result.speciesOrder.join('  ')}
                   </div>
                 </div>
                 <div>
-                  <span className="block text-[var(--color-text-muted)]">Counts</span>
+                  <span className="block text-[var(--color-text-muted)]">
+                    {t('exportModal.speciesCounts')}
+                  </span>
                   <div className="font-semibold text-[var(--color-text)]">
                     {poscarOutput.result.speciesCounts.join('  ')}
                   </div>
@@ -474,8 +514,7 @@ export function ExportModal({
 
               {poscarOutput.result.speciesOrderChanged && (
                 <p className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)]">
-                  Species types or ordering changed from source file. Rebuild or verify your POTCAR
-                  in the exact order shown above before running VASP.
+                  {t('exportModal.potcarWarning')}
                 </p>
               )}
             </div>
@@ -491,7 +530,7 @@ export function ExportModal({
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="space-y-1">
               <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-                Filename
+                {t('exportModal.filename')}
               </span>
               <input
                 type="text"
@@ -503,7 +542,7 @@ export function ExportModal({
 
             <label className="space-y-1">
               <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-                Comment (line 1)
+                {t('exportModal.commentLine1')}
               </span>
               <input
                 type="text"
@@ -515,13 +554,13 @@ export function ExportModal({
 
             <div className="space-y-1">
               <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-                Coordinate mode
+                {t('exportModal.coordMode')}
               </span>
               <SegmentedControl
-                options={COORD_MODE_OPTIONS}
+                options={coordModeOptions}
                 value={coordMode}
                 onChange={setCoordMode}
-                ariaLabel="POSCAR coordinate mode"
+                ariaLabel={t('exportModal.poscarCoordAria')}
                 size="md"
                 fullWidth
               />
@@ -530,30 +569,30 @@ export function ExportModal({
             <div className="grid grid-cols-2 gap-2">
               <label className="space-y-1">
                 <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-                  Species label
+                  {t('exportModal.speciesLabel')}
                 </span>
                 <select
                   value={speciesLabel}
                   onChange={(e) => setSpeciesLabel(e.target.value as 'rawLabel' | 'element')}
                   className={FIELD_INPUT_CLASS}
                 >
-                  <option value="rawLabel">rawLabel</option>
-                  <option value="element">element</option>
+                  <option value="rawLabel">{t('exportModal.labelRaw')}</option>
+                  <option value="element">{t('exportModal.labelElement')}</option>
                 </select>
               </label>
 
               <label className="space-y-1">
                 <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-                  Precision
+                  {t('exportModal.precision')}
                 </span>
                 <select
                   value={poscarPrecision}
                   onChange={(e) => setPoscarPrecision(Number(e.target.value))}
                   className={FIELD_INPUT_CLASS}
                 >
-                  <option value={10}>10 digits</option>
-                  <option value={12}>12 digits</option>
-                  <option value={16}>16 digits</option>
+                  <option value={10}>{t('exportModal.digitsCount', { count: 10 })}</option>
+                  <option value={12}>{t('exportModal.digitsCount', { count: 12 })}</option>
+                  <option value={16}>{t('exportModal.digitsCount', { count: 16 })}</option>
                 </select>
               </label>
             </div>
@@ -563,7 +602,7 @@ export function ExportModal({
             <div className="py-2">
               <Switch
                 size="sm"
-                label="Merge identical species"
+                label={t('exportModal.mergeSpecies')}
                 checked={mergeSpecies}
                 onChange={setMergeSpecies}
               />
@@ -571,7 +610,7 @@ export function ExportModal({
             <div className="py-2">
               <Switch
                 size="sm"
-                label="Include Selective dynamics"
+                label={t('exportModal.includeSd')}
                 checked={includeSelectiveDynamics}
                 onChange={setIncludeSelectiveDynamics}
               />
@@ -585,7 +624,7 @@ export function ExportModal({
         <div className="grid gap-3 sm:grid-cols-3">
           <label className="space-y-1">
             <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-              Filename
+              {t('exportModal.filename')}
             </span>
             <input
               type="text"
@@ -597,7 +636,7 @@ export function ExportModal({
 
           <label className="space-y-1">
             <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-              Data block name
+              {t('exportModal.cifBlockName')}
             </span>
             <input
               type="text"
@@ -610,17 +649,17 @@ export function ExportModal({
 
           <label className="space-y-1">
             <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-              Precision
+              {t('exportModal.precision')}
             </span>
             <select
               value={cifPrecision}
               onChange={(e) => setCifPrecision(Number(e.target.value))}
               className={FIELD_INPUT_CLASS}
             >
-              <option value={6}>6 digits</option>
-              <option value={8}>8 digits</option>
-              <option value={10}>10 digits</option>
-              <option value={12}>12 digits</option>
+              <option value={6}>{t('exportModal.digitsCount', { count: 6 })}</option>
+              <option value={8}>{t('exportModal.digitsCount', { count: 8 })}</option>
+              <option value={10}>{t('exportModal.digitsCount', { count: 10 })}</option>
+              <option value={12}>{t('exportModal.digitsCount', { count: 12 })}</option>
             </select>
           </label>
         </div>
@@ -632,7 +671,7 @@ export function ExportModal({
           <div className="grid gap-3 sm:grid-cols-3">
             <label className="space-y-1">
               <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-                Filename
+                {t('exportModal.filename')}
               </span>
               <input
                 type="text"
@@ -644,7 +683,7 @@ export function ExportModal({
 
             <label className="space-y-1">
               <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-                Comment
+                {t('exportModal.comment')}
               </span>
               <input
                 type="text"
@@ -656,17 +695,17 @@ export function ExportModal({
 
             <label className="space-y-1">
               <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-                Precision
+                {t('exportModal.precision')}
               </span>
               <select
                 value={xyzPrecision}
                 onChange={(e) => setXyzPrecision(Number(e.target.value))}
                 className={FIELD_INPUT_CLASS}
               >
-                <option value={6}>6 digits</option>
-                <option value={8}>8 digits</option>
-                <option value={10}>10 digits</option>
-                <option value={12}>12 digits</option>
+                <option value={6}>{t('exportModal.digitsCount', { count: 6 })}</option>
+                <option value={8}>{t('exportModal.digitsCount', { count: 8 })}</option>
+                <option value={10}>{t('exportModal.digitsCount', { count: 10 })}</option>
+                <option value={12}>{t('exportModal.digitsCount', { count: 12 })}</option>
               </select>
             </label>
           </div>
@@ -674,7 +713,7 @@ export function ExportModal({
           <div className="border-y border-[var(--color-border)] py-2">
             <Switch
               size="sm"
-              label="Extended XYZ (include Lattice and Properties)"
+              label={t('exportModal.xyzExtended')}
               checked={xyzExtended}
               onChange={setXyzExtended}
             />
@@ -687,7 +726,7 @@ export function ExportModal({
         <div className="space-y-4">
           <label className="block space-y-1">
             <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-              Archive filename
+              {t('exportModal.archiveFilename')}
             </span>
             <input
               type="text"
@@ -700,58 +739,74 @@ export function ExportModal({
           <div className="space-y-2.5">
             <SectionHeader
               divider={false}
-              title="Included workspace snapshot"
+              title={t('exportModal.snapshotTitle')}
               action={
                 <span className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
-                  Schema v1
+                  {t('exportModal.schemaVersion')}
                 </span>
               }
             />
             <dl className="divide-y divide-[var(--color-border)] border-y border-[var(--color-border)]">
               <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 py-2">
                 <dt className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
-                  Base and current structure
+                  {t('exportModal.projStructures')}
                 </dt>
                 <dd className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)] tabular-nums">
-                  {baseStructure.atoms.length} base · {structure.atoms.length} current atoms
+                  {t('exportModal.projStructuresValue', {
+                    baseCount: baseStructure.atoms.length,
+                    currentCount: structure.atoms.length,
+                  })}
                 </dd>
               </div>
               <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 py-2">
                 <dt className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
-                  Viewer and polyhedra rules
+                  {t('exportModal.projViewerRules')}
                 </dt>
                 <dd className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)] tabular-nums">
-                  {viewerSettings.style} · {polyRuleCount} polyhedra rule
-                  {polyRuleCount === 1 ? '' : 's'}
+                  {polyRuleCount === 1
+                    ? t('exportModal.polyRulesSingle', {
+                        style: localizedViewerStyle,
+                        count: polyRuleCount,
+                      })
+                    : t('exportModal.polyRulesPlural', {
+                        style: localizedViewerStyle,
+                        count: polyRuleCount,
+                      })}
                 </dd>
               </div>
               <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 py-2">
                 <dt className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
-                  Custom bond cutoffs
+                  {t('exportModal.projCutoffs')}
                 </dt>
                 <dd className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)] tabular-nums">
-                  {customCutoffCount} override{customCutoffCount === 1 ? '' : 's'} · tol{' '}
-                  {viewerSettings.bondTolerance.toFixed(2)}×
+                  {customCutoffCount === 1
+                    ? t('exportModal.cutoffsSingle', {
+                        count: customCutoffCount,
+                        tol: viewerSettings.bondTolerance.toFixed(2),
+                      })
+                    : t('exportModal.cutoffsPlural', {
+                        count: customCutoffCount,
+                        tol: viewerSettings.bondTolerance.toFixed(2),
+                      })}
                 </dd>
               </div>
               <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 py-2">
                 <dt className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
-                  3D camera pose and symmetry
+                  {t('exportModal.projCameraSymmetry')}
                 </dt>
                 <dd className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)] tabular-nums">
-                  {cameraSnapshot ? `${cameraSnapshot.projection}` : 'auto-reset'} · symprec{' '}
-                  {symprec.toExponential(0)} Å
+                  {t('exportModal.projCameraValue', {
+                    pose: localizedCameraPose,
+                    symprec: symprec.toExponential(0),
+                  })}
                 </dd>
               </div>
               <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 py-2">
                 <dt className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
-                  Lattice planes and vector overlay
+                  {t('exportModal.projPlanesVectors')}
                 </dt>
                 <dd className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)] tabular-nums">
-                  {planeRuleCount} plane{planeRuleCount === 1 ? '' : 's'} ·{' '}
-                  {vectorField
-                    ? `${vectorField.label} (${vectorEntryCount} vectors)`
-                    : 'No vector field'}
+                  {planeSummaryText} · {vectorSummaryText}
                 </dd>
               </div>
             </dl>
@@ -773,7 +828,7 @@ export function ExportModal({
       {activeSerialization.ok && (
         <div className="space-y-2">
           <SectionHeader
-            title={`Preview (${previewInfo.totalLines} lines)`}
+            title={t('exportModal.previewTitle', { count: previewInfo.totalLines })}
             action={
               previewInfo.isLong ? (
                 <Button
@@ -785,12 +840,12 @@ export function ExportModal({
                   {expandedPreview ? (
                     <>
                       <ChevronUp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      <span>Collapse preview</span>
+                      <span>{t('exportModal.collapsePreview')}</span>
                     </>
                   ) : (
                     <>
                       <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      <span>Expand all {previewInfo.totalLines} lines</span>
+                      <span>{t('exportModal.expandPreview', { count: previewInfo.totalLines })}</span>
                     </>
                   )}
                 </Button>

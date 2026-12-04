@@ -10,6 +10,7 @@ import {
   selectBySlice,
   type SelectionApplyMode,
 } from '../editor';
+import { useI18n } from '../i18n';
 import { getElementColor } from '../viewer';
 import {
   Button,
@@ -29,24 +30,6 @@ export interface BatchSelectModalProps {
 
 type SelectTab = 'element' | 'slice' | 'radius';
 
-const FILTER_TAB_OPTIONS: readonly SegmentedControlOption<SelectTab>[] = [
-  { value: 'element', label: 'By element' },
-  { value: 'slice', label: 'By slice' },
-  { value: 'radius', label: 'By radius' },
-];
-
-const SLICE_AXIS_OPTIONS: readonly SegmentedControlOption<'a' | 'b' | 'c'>[] = [
-  { value: 'a', label: 'Axis a' },
-  { value: 'b', label: 'Axis b' },
-  { value: 'c', label: 'Axis c' },
-];
-
-const APPLY_MODE_OPTIONS: readonly SegmentedControlOption<SelectionApplyMode>[] = [
-  { value: 'replace', label: 'Replace' },
-  { value: 'add', label: 'Add' },
-  { value: 'remove', label: 'Remove' },
-];
-
 const INPUT_CLASS =
   'h-9 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 text-[length:var(--text-body)] leading-[1.5] tabular-nums text-[var(--color-text)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]';
 
@@ -56,6 +39,35 @@ export function BatchSelectModal({
   onApplySelection,
   onClose,
 }: BatchSelectModalProps) {
+  const { t } = useI18n();
+
+  const filterTabOptions = useMemo<readonly SegmentedControlOption<SelectTab>[]>(
+    () => [
+      { value: 'element', label: t('batchSelectModal.tabElement') },
+      { value: 'slice', label: t('batchSelectModal.tabSlice') },
+      { value: 'radius', label: t('batchSelectModal.tabRadius') },
+    ],
+    [t],
+  );
+
+  const sliceAxisOptions = useMemo<readonly SegmentedControlOption<'a' | 'b' | 'c'>[]>(
+    () => [
+      { value: 'a', label: t('batchSelectModal.axisA') },
+      { value: 'b', label: t('batchSelectModal.axisB') },
+      { value: 'c', label: t('batchSelectModal.axisC') },
+    ],
+    [t],
+  );
+
+  const applyModeOptions = useMemo<readonly SegmentedControlOption<SelectionApplyMode>[]>(
+    () => [
+      { value: 'replace', label: t('batchSelectModal.modeReplace') },
+      { value: 'add', label: t('batchSelectModal.modeAdd') },
+      { value: 'remove', label: t('batchSelectModal.modeRemove') },
+    ],
+    [t],
+  );
+
   const initialCenterIndex = useMemo(() => {
     const indices = idsToIndices(structure, currentSelectedIds);
     return indices.length > 0 ? indices[0]! : 0;
@@ -152,15 +164,15 @@ export function BatchSelectModal({
   return (
     <ModalShell
       onClose={onClose}
-      title="Batch select atoms"
+      title={t('batchSelectModal.title')}
       size="md"
-      closeLabel="Close batch select dialog"
+      closeLabel={t('batchSelectModal.closeLabel')}
       subHeader={
         <SegmentedControl
-          options={FILTER_TAB_OPTIONS}
+          options={filterTabOptions}
           value={tab}
           onChange={setTab}
-          ariaLabel="Selection filter mode"
+          ariaLabel={t('batchSelectModal.filterModeAria')}
           size="sm"
           fullWidth
         />
@@ -176,7 +188,7 @@ export function BatchSelectModal({
             }}
             className="min-h-8! px-2!"
           >
-            Select all
+            {t('batchSelectModal.selectAll')}
           </Button>
           <Button
             variant="ghost"
@@ -187,7 +199,7 @@ export function BatchSelectModal({
             }}
             className="min-h-8! px-2!"
           >
-            Invert
+            {t('batchSelectModal.invert')}
           </Button>
           <Button
             variant="ghost"
@@ -198,18 +210,18 @@ export function BatchSelectModal({
             }}
             className="min-h-8! px-2!"
           >
-            Clear
+            {t('common.clear')}
           </Button>
         </div>
       }
       secondaryActions={
         <Button variant="secondary" size="md" onClick={onClose}>
-          Cancel
+          {t('common.cancel')}
         </Button>
       }
       primaryAction={
         <Button variant="primary" size="md" onClick={handleApply}>
-          Apply ({previewResultIds.size})
+          {t('batchSelectModal.applyCount', { count: previewResultIds.size })}
         </Button>
       }
       bodyClassName="space-y-4"
@@ -217,7 +229,7 @@ export function BatchSelectModal({
       {tab === 'element' && (
         <div className="space-y-3">
           <p className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
-            Choose one or more elements to select all matching sites:
+            {t('batchSelectModal.elementHint')}
           </p>
           <div className="flex flex-wrap gap-2">
             {elementCounts.map(([el, count]) => {
@@ -252,13 +264,13 @@ export function BatchSelectModal({
         <div className="space-y-3">
           <div className="space-y-1.5">
             <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-              Fractional axis
+              {t('batchSelectModal.fractionalAxis')}
             </span>
             <SegmentedControl
-              options={SLICE_AXIS_OPTIONS}
+              options={sliceAxisOptions}
               value={sliceAxis}
               onChange={setSliceAxis}
-              ariaLabel="Fractional axis"
+              ariaLabel={t('batchSelectModal.fractionalAxis')}
               size="sm"
               fullWidth
             />
@@ -267,7 +279,7 @@ export function BatchSelectModal({
           <div className="grid grid-cols-2 gap-3">
             <label className="space-y-1">
               <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-                Min (fractional)
+                {t('batchSelectModal.minFrac')}
               </span>
               <input
                 type="number"
@@ -279,7 +291,7 @@ export function BatchSelectModal({
             </label>
             <label className="space-y-1">
               <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-                Max (fractional)
+                {t('batchSelectModal.maxFrac')}
               </span>
               <input
                 type="number"
@@ -292,14 +304,13 @@ export function BatchSelectModal({
           </div>
 
           <p className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
-            Tip: Enter min &gt; max (e.g. 0.9 to 0.1) to select atoms straddling the 0/1 periodic
-            boundary.
+            {t('batchSelectModal.sliceTip')}
           </p>
 
           <div className="border-t border-[var(--color-border)] pt-2">
             <Switch
               size="sm"
-              label="Wrap coordinates into [0, 1) before filtering"
+              label={t('batchSelectModal.wrapBeforeFilter')}
               checked={wrapBeforeFilter}
               onChange={setWrapBeforeFilter}
             />
@@ -311,7 +322,7 @@ export function BatchSelectModal({
         <div className="space-y-3">
           <label className="block space-y-1">
             <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-              Center atom
+              {t('batchSelectModal.centerAtom')}
             </span>
             <select
               value={centerAtomIndex}
@@ -329,7 +340,7 @@ export function BatchSelectModal({
 
           <label className="block space-y-1">
             <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-              Cutoff radius (Å, periodic MIC)
+              {t('batchSelectModal.cutoffRadius')}
             </span>
             <input
               type="number"
@@ -344,7 +355,7 @@ export function BatchSelectModal({
           <div className="border-t border-[var(--color-border)] pt-2">
             <Switch
               size="sm"
-              label="Include center atom"
+              label={t('batchSelectModal.includeCenter')}
               checked={includeCenter}
               onChange={setIncludeCenter}
             />
@@ -354,23 +365,23 @@ export function BatchSelectModal({
 
       {/* Combine Mode & Live Match Count */}
       <section className="space-y-3">
-        <SectionHeader title="Apply mode" />
+        <SectionHeader title={t('batchSelectModal.applyModeTitle')} />
         <SegmentedControl
-          options={APPLY_MODE_OPTIONS}
+          options={applyModeOptions}
           value={applyMode}
           onChange={setApplyMode}
-          ariaLabel="Selection apply mode"
+          ariaLabel={t('batchSelectModal.applyModeAria')}
           size="sm"
           fullWidth
         />
 
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[var(--color-surface-subtle)] px-3.5 py-2.5 text-[length:var(--text-sm)] leading-[1.4] tabular-nums">
           <span className="text-[var(--color-text-muted)]">
-            Matched by filter:{' '}
+            {t('batchSelectModal.matchedByFilter')}{' '}
             <strong className="font-semibold text-[var(--color-text)]">{matchedIds.size}</strong>
           </span>
           <span className="text-[var(--color-text-muted)]">
-            Result selection:{' '}
+            {t('batchSelectModal.resultSelection')}{' '}
             <strong className="font-semibold text-[var(--color-accent)]">
               {previewResultIds.size}
             </strong>
@@ -387,7 +398,7 @@ export function BatchSelectModal({
               onClose();
             }}
           >
-            Select all
+            {t('batchSelectModal.selectAll')}
           </Button>
           <Button
             variant="secondary"
@@ -398,7 +409,7 @@ export function BatchSelectModal({
               onClose();
             }}
           >
-            Invert
+            {t('batchSelectModal.invert')}
           </Button>
           <Button
             variant="secondary"
@@ -409,7 +420,7 @@ export function BatchSelectModal({
               onClose();
             }}
           >
-            Clear
+            {t('common.clear')}
           </Button>
         </div>
       </section>

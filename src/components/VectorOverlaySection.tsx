@@ -1,6 +1,7 @@
 import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { AlertTriangle, Check, Copy, Trash2, Upload } from 'lucide-react';
 import { parsePoscar, type StructureState, type Vec3 } from '../core';
+import { useI18n } from '../i18n';
 import { deserializeProjectArchive, detectImportFormat, parseCif, parseXyz } from '../io';
 import {
   computeRelaxationDiff,
@@ -44,23 +45,6 @@ interface DiffSummary {
   readonly latticeChanged: boolean;
 }
 
-const SOURCE_TAB_OPTIONS: readonly SegmentedControlOption<VectorInputTab>[] = [
-  { value: 'magmom', label: 'MAGMOM' },
-  { value: 'table', label: 'Table' },
-  { value: 'diff', label: 'Relaxation diff' },
-];
-
-const ORIGIN_MODE_OPTIONS: readonly SegmentedControlOption<VectorOriginMode>[] = [
-  { value: 'atom', label: 'Atom' },
-  { value: 'centered', label: 'Centered' },
-];
-
-const COLOR_MODE_OPTIONS: readonly SegmentedControlOption<VectorColorMode>[] = [
-  { value: 'uniform', label: 'Uniform' },
-  { value: 'magnitude', label: 'Magnitude' },
-  { value: 'sign-z', label: '±Z sign' },
-];
-
 export function VectorOverlaySection({
   structure,
   settings,
@@ -72,14 +56,32 @@ export function VectorOverlaySection({
   onUpdateSettings,
   onChangeVectorField,
 }: VectorOverlaySectionProps) {
+  const { t } = useI18n();
   const overlay: VectorOverlaySettings = settings.vectorOverlay ?? DEFAULT_VECTOR_OVERLAY_SETTINGS;
+
+  const sourceTabOptions: readonly SegmentedControlOption<VectorInputTab>[] = [
+    { value: 'magmom', label: t('vectors.tabMagmom') },
+    { value: 'table', label: t('vectors.tabTable') },
+    { value: 'diff', label: t('vectors.tabDiff') },
+  ];
+
+  const originModeOptions: readonly SegmentedControlOption<VectorOriginMode>[] = [
+    { value: 'atom', label: t('vectors.originAtom') },
+    { value: 'centered', label: t('vectors.originCentered') },
+  ];
+
+  const colorModeOptions: readonly SegmentedControlOption<VectorColorMode>[] = [
+    { value: 'uniform', label: t('vectors.colorUniform') },
+    { value: 'magnitude', label: t('vectors.colorMagnitude') },
+    { value: 'sign-z', label: t('vectors.colorSignZ') },
+  ];
 
   const [inputTab, setInputTab] = useState<VectorInputTab>('magmom');
   const [nonCollinear, setNonCollinear] = useState(false);
   const [magmomText, setMagmomText] = useState('');
   const [customAssignZ, setCustomAssignZ] = useState('3.0');
   const [tableText, setTableText] = useState('');
-  const [tableLabel, setTableLabel] = useState('Custom vectors');
+  const [tableLabel, setTableLabel] = useState(() => t('vectors.defaultLabel'));
   const [tableUnit, setTableUnit] = useState('a.u.');
   const [diffSummary, setDiffSummary] = useState<DiffSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -108,7 +110,7 @@ export function VectorOverlaySection({
       onChangeVectorField(parsed);
       updateOverlay({ enabled: true });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to parse MAGMOM string.');
+      setError(err instanceof Error ? err.message : t('vectors.errMagmom'));
     }
   };
 
@@ -168,14 +170,14 @@ export function VectorOverlaySection({
     setError(null);
     try {
       const parsed = parseVectorTable(tableText, structure.atoms, {
-        label: tableLabel.trim() || 'Custom vectors',
+        label: tableLabel.trim() || t('vectors.defaultLabel'),
         unit: tableUnit.trim() || 'a.u.',
       });
       setDiffSummary(null);
       onChangeVectorField(parsed);
       updateOverlay({ enabled: true });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to parse vector table.');
+      setError(err instanceof Error ? err.message : t('vectors.errTable'));
     }
   };
 
@@ -218,7 +220,7 @@ export function VectorOverlaySection({
       setError(
         err instanceof Error
           ? err.message
-          : 'Unable to parse comparison structure for relaxation diff.',
+          : t('vectors.errDiff'),
       );
     }
   };
@@ -233,10 +235,12 @@ export function VectorOverlaySection({
   return (
     <section className="space-y-3">
       <SectionHeader
-        title="3D vector overlay"
+        title={t('vectors.title')}
         action={
           <span className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
-            {vectorField ? `${renderedVectorCount} shown` : 'None'}
+            {vectorField
+              ? t('vectors.shownCount', { count: renderedVectorCount })
+              : t('vectors.none')}
           </span>
         }
       />
@@ -244,7 +248,7 @@ export function VectorOverlaySection({
       {/* Main visibility toggle */}
       <Switch
         size="sm"
-        label="Show vectors"
+        label={t('vectors.showVectors')}
         checked={overlay.enabled}
         disabled={!vectorField}
         onChange={(checked) => updateOverlay({ enabled: checked })}
@@ -265,24 +269,24 @@ export function VectorOverlaySection({
             variant="ghost"
             size="sm"
             onClick={handleClearField}
-            aria-label="Clear vector field"
+            aria-label={t('vectors.clearAria')}
             className="min-h-7! px-2! text-[var(--color-danger)] hover:bg-[var(--color-danger-subtle)] hover:text-[var(--color-danger)]"
           >
             <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>Clear</span>
+            <span>{t('common.clear')}</span>
           </Button>
         </div>
       )}
 
       {/* Source segmented selector */}
       <SegmentedControl
-        options={SOURCE_TAB_OPTIONS}
+        options={sourceTabOptions}
         value={inputTab}
         onChange={(nextTab) => {
           setInputTab(nextTab);
           setError(null);
         }}
-        ariaLabel="Vector field input source"
+        ariaLabel={t('vectors.sourceAria')}
         size="sm"
         className="flex w-full [&>button]:px-1.5! [&>button:nth-child(1)]:flex-1 [&>button:nth-child(2)]:flex-1 [&>button:nth-child(3)]:flex-[1.5]"
       />
@@ -294,15 +298,15 @@ export function VectorOverlaySection({
             <div className="min-w-0 flex-1">
               <Switch
                 size="sm"
-                label="Non-collinear (3N)"
+                label={t('vectors.nonCollinear')}
                 checked={nonCollinear}
                 onChange={setNonCollinear}
               />
             </div>
             <span className="shrink-0 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
-              {nonCollinear
-                ? `${structure.atoms.length * 3} vals`
-                : `${structure.atoms.length} vals`}
+              {t('vectors.valsCount', {
+                count: nonCollinear ? structure.atoms.length * 3 : structure.atoms.length,
+              })}
             </span>
           </div>
 
@@ -313,22 +317,22 @@ export function VectorOverlaySection({
               onChange={(e) => setMagmomText(e.target.value)}
               placeholder={
                 nonCollinear
-                  ? 'e.g. 0 0 5  0 0 -5  ...'
-                  : `e.g. ${structure.atoms.length}*0 or 2*5.0 2*-5.0`
+                  ? t('vectors.magmomPlaceholderNonCollinear')
+                  : t('vectors.magmomPlaceholderCollinear', { count: structure.atoms.length })
               }
-              aria-label="VASP MAGMOM string"
+              aria-label={t('vectors.magmomAria')}
               className="w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 py-2 font-mono text-[length:var(--text-sm)] leading-[1.45] text-[var(--color-text)] placeholder:text-[var(--color-text-muted)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
             />
             <div className="flex items-center gap-2">
               <Button type="submit" variant="primary" size="sm" className="flex-1">
-                Apply MAGMOM
+                {t('vectors.applyMagmom')}
               </Button>
               <Button
                 variant="secondary"
                 size="sm"
                 disabled={!vectorField}
                 onClick={() => void handleCopyMagmom()}
-                title="Copy compressed INCAR MAGMOM string"
+                title={t('vectors.copyIncarTitle')}
               >
                 {copiedMagmom ? (
                   <>
@@ -336,12 +340,12 @@ export function VectorOverlaySection({
                       className="h-3.5 w-3.5 shrink-0 text-[var(--color-success)]"
                       aria-hidden="true"
                     />
-                    <span>Copied</span>
+                    <span>{t('common.copied')}</span>
                   </>
                 ) : (
                   <>
                     <Copy className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span>INCAR</span>
+                    <span>{t('vectors.incarBtn')}</span>
                   </>
                 )}
               </Button>
@@ -351,7 +355,7 @@ export function VectorOverlaySection({
           {/* Quick assign to selected atoms */}
           <div className="space-y-2 rounded-lg bg-[var(--color-surface-subtle)] p-2.5">
             <div className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
-              Quick assign ±z ({selectedAtomIds.size} selected)
+              {t('vectors.quickAssignTitle', { count: selectedAtomIds.size })}
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
               {[5, -5, 0].map((val) => (
@@ -371,7 +375,7 @@ export function VectorOverlaySection({
                 step={0.5}
                 value={customAssignZ}
                 onChange={(e) => setCustomAssignZ(e.target.value)}
-                aria-label="Custom magnetic moment z component"
+                aria-label={t('vectors.customZAria')}
                 className="h-7 w-16 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-1.5 text-right text-[length:var(--text-sm)] tabular-nums text-[var(--color-text)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
               />
               <Button
@@ -381,7 +385,7 @@ export function VectorOverlaySection({
                 onClick={() => handleQuickAssignSelected(Number(customAssignZ))}
                 className="min-h-7! px-2.5!"
               >
-                Set
+                {t('vectors.set')}
               </Button>
             </div>
           </div>
@@ -396,16 +400,16 @@ export function VectorOverlaySection({
               type="text"
               value={tableLabel}
               onChange={(e) => setTableLabel(e.target.value)}
-              placeholder="Label (e.g. Forces)"
-              aria-label="Vector field label"
+              placeholder={t('vectors.labelPlaceholder')}
+              aria-label={t('vectors.labelAria')}
               className="h-8 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 text-[length:var(--text-sm)] text-[var(--color-text)] placeholder:text-[var(--color-text-muted)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
             />
             <input
               type="text"
               value={tableUnit}
               onChange={(e) => setTableUnit(e.target.value)}
-              placeholder="Unit (e.g. eV/Å)"
-              aria-label="Vector field unit"
+              placeholder={t('vectors.unitPlaceholder')}
+              aria-label={t('vectors.unitAria')}
               className="h-8 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 text-[length:var(--text-sm)] text-[var(--color-text)] placeholder:text-[var(--color-text-muted)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
             />
           </div>
@@ -413,12 +417,12 @@ export function VectorOverlaySection({
             rows={4}
             value={tableText}
             onChange={(e) => setTableText(e.target.value)}
-            placeholder={`vx vy vz (${structure.atoms.length} rows, # comments allowed)`}
-            aria-label="Cartesian vector table"
+            placeholder={t('vectors.tablePlaceholder', { count: structure.atoms.length })}
+            aria-label={t('vectors.tableAria')}
             className="w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 py-2 font-mono text-[length:var(--text-sm)] leading-[1.45] text-[var(--color-text)] placeholder:text-[var(--color-text-muted)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
           />
           <Button type="submit" variant="primary" size="sm" fullWidth>
-            Apply vector table
+            {t('vectors.applyTable')}
           </Button>
         </form>
       )}
@@ -427,8 +431,7 @@ export function VectorOverlaySection({
       {inputTab === 'diff' && (
         <div className="space-y-2.5">
           <p className="text-[length:var(--text-sm)] leading-[1.5] text-[var(--color-text-muted)]">
-            Load a relaxed CONTCAR / POSCAR / CIF / XYZ with the same {structure.atoms.length} atoms
-            to visualize MIC displacements.
+            {t('vectors.diffHint', { count: structure.atoms.length })}
           </p>
           {/* Intentionally NO accept attribute so mobile OS file pickers allow extensionless CONTCAR/POSCAR */}
           <input
@@ -444,22 +447,22 @@ export function VectorOverlaySection({
             onClick={() => diffFileInputRef.current?.click()}
           >
             <Upload className="h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" aria-hidden="true" />
-            <span>Compare with CONTCAR / file...</span>
+            <span>{t('vectors.compareBtn')}</span>
           </Button>
 
           {diffSummary && (
             <div className="space-y-2 rounded-lg bg-[var(--color-surface-subtle)] p-3 text-[length:var(--text-sm)] leading-[1.4] tabular-nums">
               <div className="truncate text-[var(--color-text-muted)]">
-                vs. {diffSummary.filename}
+                {t('vectors.vsFile', { filename: diffSummary.filename })}
               </div>
               <div className="flex items-baseline justify-between gap-2">
-                <span className="text-[var(--color-text-muted)]">Max |Δr|</span>
+                <span className="text-[var(--color-text-muted)]">{t('vectors.maxDr')}</span>
                 <span className="font-semibold text-[var(--color-text)]">
                   {diffSummary.maxDisplacement.toFixed(4)} Å
                 </span>
               </div>
               <div className="flex items-baseline justify-between gap-2">
-                <span className="text-[var(--color-text-muted)]">RMS |Δr|</span>
+                <span className="text-[var(--color-text-muted)]">{t('vectors.rmsDr')}</span>
                 <span className="font-semibold text-[var(--color-text)]">
                   {diffSummary.rmsDisplacement.toFixed(4)} Å
                 </span>
@@ -467,10 +470,7 @@ export function VectorOverlaySection({
               {diffSummary.latticeChanged && (
                 <div className="flex items-start gap-2 rounded-md bg-[var(--color-warning-subtle)] px-2.5 py-2 text-[var(--color-warning)]">
                   <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>
-                    Lattice vectors changed (&gt; 10⁻³ Å); fractional displacements are projected in
-                    the current cell basis.
-                  </span>
+                  <span>{t('vectors.latticeChanged')}</span>
                 </div>
               )}
             </div>
@@ -492,7 +492,7 @@ export function VectorOverlaySection({
         <div className="space-y-3 border-t border-[var(--color-border)] pt-3">
           <SliderField
             id="vector-scale-slider"
-            label="Arrow scale"
+            label={t('vectors.arrowScale')}
             min={0.1}
             max={20}
             step={0.1}
@@ -503,7 +503,7 @@ export function VectorOverlaySection({
 
           <label className="flex items-center justify-between gap-2">
             <span className="text-[length:var(--text-body)] font-medium text-[var(--color-text)]">
-              Min magnitude
+              {t('vectors.minMagnitude')}
             </span>
             <input
               type="number"
@@ -523,13 +523,13 @@ export function VectorOverlaySection({
           {/* Origin mode */}
           <div className="space-y-1.5">
             <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-              Arrow origin
+              {t('vectors.arrowOrigin')}
             </span>
             <SegmentedControl
-              options={ORIGIN_MODE_OPTIONS}
+              options={originModeOptions}
               value={overlay.originMode}
               onChange={(originMode) => updateOverlay({ originMode })}
-              ariaLabel="Arrow origin mode"
+              ariaLabel={t('vectors.originAria')}
               size="sm"
               fullWidth
             />
@@ -538,13 +538,13 @@ export function VectorOverlaySection({
           {/* Color mode */}
           <div className="space-y-2">
             <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-              Color mode
+              {t('vectors.colorMode')}
             </span>
             <SegmentedControl
-              options={COLOR_MODE_OPTIONS}
+              options={colorModeOptions}
               value={overlay.colorMode}
               onChange={(colorMode) => updateOverlay({ colorMode })}
-              ariaLabel="Vector color mode"
+              ariaLabel={t('vectors.colorModeAria')}
               size="sm"
               fullWidth
               className="[&>button]:px-2!"
@@ -553,7 +553,7 @@ export function VectorOverlaySection({
             {overlay.colorMode === 'uniform' && (
               <label className="flex items-center justify-between pt-0.5">
                 <span className="text-[length:var(--text-sm)] text-[var(--color-text-muted)]">
-                  Arrow color
+                  {t('vectors.arrowColor')}
                 </span>
                 <input
                   type="color"
@@ -568,7 +568,7 @@ export function VectorOverlaySection({
               <div className="grid grid-cols-2 gap-3 pt-0.5">
                 <label className="flex items-center justify-between gap-2">
                   <span className="text-[length:var(--text-sm)] text-[var(--color-text-muted)] tabular-nums">
-                    +Z up
+                    {t('vectors.zUp')}
                   </span>
                   <input
                     type="color"
@@ -579,7 +579,7 @@ export function VectorOverlaySection({
                 </label>
                 <label className="flex items-center justify-between gap-2">
                   <span className="text-[length:var(--text-sm)] text-[var(--color-text-muted)] tabular-nums">
-                    -Z down
+                    {t('vectors.zDown')}
                   </span>
                   <input
                     type="color"

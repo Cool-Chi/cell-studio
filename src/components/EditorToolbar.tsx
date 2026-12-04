@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { normalizeElementSymbol, type StructureState } from '../core';
 import type { InteractionMode } from '../editor';
+import { useI18n } from '../i18n';
 import { getElementColor } from '../viewer';
 import { Button } from './ui';
 
@@ -93,6 +94,7 @@ export function ViewportEditorBars({
   onDeleteSelected,
   onClearSelection,
 }: ViewportEditorBarsProps) {
+  const { t } = useI18n();
   const [customElement, setCustomElement] = useState('');
 
   const uniqueElements = useMemo(() => {
@@ -126,24 +128,24 @@ export function ViewportEditorBars({
     <div className="pointer-events-none fixed inset-x-2 bottom-[calc(3.25rem+env(safe-area-inset-bottom))] z-20 flex justify-center md:absolute md:inset-x-0 md:bottom-4 md:pl-28 md:pr-4">
       <div
         role="toolbar"
-        aria-label={showSelectionBar ? 'Selection quick actions' : 'Structure editing tools'}
+        aria-label={showSelectionBar ? t('toolbar.selectionAria') : t('toolbar.toolsAria')}
         className="pointer-events-auto flex w-max max-w-full items-center overflow-x-auto rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)]/95 p-1 shadow-lg backdrop-blur-sm"
       >
         {showSelectionBar ? (
           <div className="flex items-center gap-0.5">
             <span className="shrink-0 whitespace-nowrap px-1.5 text-[length:var(--text-sm)] font-semibold leading-[1.4] tabular-nums text-[var(--color-text)]">
-              {selectedCount} selected
+              {t('selection.count', { count: selectedCount })}
             </span>
 
             <Button
               variant="ghost"
               size="sm"
               onClick={onClearSelection}
-              aria-label="Clear atom selection"
+              aria-label={t('selection.clearAria')}
               className="min-h-7! px-1.5!"
             >
               <X className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>Done</span>
+              <span>{t('selection.done')}</span>
             </Button>
 
             <span
@@ -158,7 +160,7 @@ export function ViewportEditorBars({
                 variant="ghost"
                 size="sm"
                 onClick={() => onQuickSubstitute(el)}
-                title={`Substitute selected atom(s) with ${el}`}
+                title={t('selection.substituteTitle', { element: el })}
                 className="min-h-7! px-1.5! text-[var(--color-text)]"
               >
                 <span
@@ -176,8 +178,8 @@ export function ViewportEditorBars({
                 type="text"
                 value={customElement}
                 onChange={(e) => setCustomElement(e.target.value)}
-                placeholder="Sub..."
-                aria-label="Custom substitution element"
+                placeholder={t('selection.customPlaceholder')}
+                aria-label={t('selection.customAria')}
                 className="h-7 w-13 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-1.5 text-[length:var(--text-sm)] text-[var(--color-text)] placeholder:text-[var(--color-text-muted)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
               />
               <Button
@@ -187,7 +189,7 @@ export function ViewportEditorBars({
                 disabled={!canSubmitCustom}
                 className="min-h-7! px-2!"
               >
-                Sub
+                {t('selection.subBtn')}
               </Button>
             </form>
 
@@ -201,7 +203,7 @@ export function ViewportEditorBars({
               size="sm"
               disabled={isSelectingEquivalent}
               onClick={onSelectEquivalent}
-              title="Expand selection to all symmetry-equivalent Wyckoff sites"
+              title={t('selection.equivalentTitle')}
               className="min-h-7! px-2! text-[var(--color-text)]"
             >
               {isSelectingEquivalent ? (
@@ -210,10 +212,14 @@ export function ViewportEditorBars({
                 <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               )}
               <span className="hidden 2xl:inline">
-                {isSelectingEquivalent ? 'Analyzing...' : 'Select equivalent'}
+                {isSelectingEquivalent
+                  ? t('selection.analyzing')
+                  : t('selection.selectEquivalent')}
               </span>
               <span className="2xl:hidden">
-                {isSelectingEquivalent ? 'Analyzing...' : 'Equivalent'}
+                {isSelectingEquivalent
+                  ? t('selection.analyzing')
+                  : t('selection.equivalentShort')}
               </span>
             </Button>
 
@@ -224,14 +230,14 @@ export function ViewportEditorBars({
               onClick={onInsertMidpoint}
               title={
                 selectedCount < 2
-                  ? 'Select at least 2 atoms to insert at their midpoint'
-                  : 'Insert interstitial atom at periodic midpoint'
+                  ? t('selection.midpointDisabledTitle')
+                  : t('selection.midpointTitle')
               }
               className="min-h-7! px-2! text-[var(--color-text)]"
             >
               <Crosshair className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="hidden 2xl:inline">Insert midpoint</span>
-              <span className="2xl:hidden">Midpoint</span>
+              <span className="hidden 2xl:inline">{t('selection.insertMidpoint')}</span>
+              <span className="2xl:hidden">{t('selection.midpointShort')}</span>
             </Button>
 
             <Button
@@ -241,13 +247,13 @@ export function ViewportEditorBars({
               onClick={onDeleteSelected}
               title={
                 cannotDeleteAll
-                  ? 'Cannot delete all atoms in the unit cell'
-                  : 'Delete selected atoms (Del)'
+                  ? t('selection.deleteDisabledTitle')
+                  : t('selection.deleteTitle')
               }
               className="min-h-7! px-2!"
             >
               <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>Delete</span>
+              <span>{t('selection.delete')}</span>
             </Button>
           </div>
         ) : (
@@ -258,12 +264,16 @@ export function ViewportEditorBars({
               size="sm"
               onClick={onUndo}
               disabled={!canUndo}
-              title={lastUndoLabel ? `Undo: ${lastUndoLabel} (Ctrl+Z)` : 'Undo (Ctrl+Z)'}
-              aria-label="Undo last edit"
+              title={
+                lastUndoLabel
+                  ? t('toolbar.undoTitleWithLabel', { label: lastUndoLabel })
+                  : t('toolbar.undoTitle')
+              }
+              aria-label={t('toolbar.undoAria')}
               className="min-h-7! gap-1! px-1.5! text-[var(--color-text)] 2xl:px-2!"
             >
               <Undo2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="hidden sm:inline">Undo</span>
+              <span className="hidden sm:inline">{t('toolbar.undo')}</span>
               {pastCount > 0 && (
                 <span className="hidden tabular-nums text-[var(--color-text-muted)] lg:inline">
                   ({pastCount})
@@ -276,12 +286,16 @@ export function ViewportEditorBars({
               size="sm"
               onClick={onRedo}
               disabled={!canRedo}
-              title={lastRedoLabel ? `Redo: ${lastRedoLabel} (Ctrl+Y)` : 'Redo (Ctrl+Y)'}
-              aria-label="Redo last undone edit"
+              title={
+                lastRedoLabel
+                  ? t('toolbar.redoTitleWithLabel', { label: lastRedoLabel })
+                  : t('toolbar.redoTitle')
+              }
+              aria-label={t('toolbar.redoAria')}
               className="min-h-7! gap-1! px-1.5! text-[var(--color-text)] 2xl:px-2!"
             >
               <Redo2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="hidden sm:inline">Redo</span>
+              <span className="hidden sm:inline">{t('toolbar.redo')}</span>
               {futureCount > 0 && (
                 <span className="hidden tabular-nums text-[var(--color-text-muted)] lg:inline">
                   ({futureCount})
@@ -294,12 +308,12 @@ export function ViewportEditorBars({
               size="sm"
               onClick={onResetToBase}
               disabled={!canResetToBase}
-              aria-label="Reset to initially loaded structure"
-              title="Reset to initially loaded structure (undoable)"
+              aria-label={t('toolbar.resetAria')}
+              title={t('toolbar.resetTitle')}
               className="min-h-7! gap-1! px-1.5! text-[var(--color-text)] 2xl:px-2!"
             >
               <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="hidden sm:inline">Reset</span>
+              <span className="hidden sm:inline">{t('toolbar.reset')}</span>
             </Button>
 
             <span
@@ -313,7 +327,7 @@ export function ViewportEditorBars({
               size="sm"
               aria-pressed={multiSelectMode}
               onClick={onToggleMultiSelect}
-              title="Toggle multi-select mode without holding Shift"
+              title={t('toolbar.multiSelectTitle')}
               className={`min-h-7! gap-1! px-1.5! 2xl:px-2! ${
                 multiSelectMode
                   ? 'bg-[var(--color-accent-subtle)] text-[var(--color-text)] ring-1 ring-[var(--color-accent)]/45 hover:bg-[var(--color-accent-subtle)]'
@@ -321,8 +335,8 @@ export function ViewportEditorBars({
               }`}
             >
               <CheckSquare className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="hidden md:inline">Multi-select</span>
-              <span className="md:hidden">Multi</span>
+              <span className="hidden md:inline">{t('toolbar.multiSelect')}</span>
+              <span className="md:hidden">{t('toolbar.multiSelectShort')}</span>
             </Button>
 
             <Button
@@ -332,8 +346,8 @@ export function ViewportEditorBars({
               className="min-h-7! gap-1! px-1.5! text-[var(--color-text)] 2xl:px-2!"
             >
               <Filter className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="hidden md:inline">Batch select</span>
-              <span className="md:hidden">Select</span>
+              <span className="hidden md:inline">{t('toolbar.batchSelect')}</span>
+              <span className="md:hidden">{t('toolbar.batchSelectShort')}</span>
             </Button>
 
             <span
@@ -349,7 +363,7 @@ export function ViewportEditorBars({
               className="min-h-7! gap-1! px-1.5! text-[var(--color-text)] 2xl:px-2!"
             >
               <Grid3x3 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>Supercell</span>
+              <span>{t('toolbar.supercell')}</span>
             </Button>
 
             <Button
@@ -359,7 +373,7 @@ export function ViewportEditorBars({
               className="min-h-7! gap-1! px-1.5! text-[var(--color-text)] 2xl:px-2!"
             >
               <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>Slab</span>
+              <span>{t('toolbar.slab')}</span>
             </Button>
 
             <Button
@@ -369,20 +383,20 @@ export function ViewportEditorBars({
               className="min-h-7! gap-1! px-1.5! text-[var(--color-text)] 2xl:px-2!"
             >
               <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="hidden md:inline">Add atom</span>
-              <span className="md:hidden">Add</span>
+              <span className="hidden md:inline">{t('toolbar.addAtom')}</span>
+              <span className="md:hidden">{t('toolbar.addAtomShort')}</span>
             </Button>
 
             <Button
               variant="ghost"
               size="sm"
               onClick={onWrapCoordinates}
-              title="Wrap all fractional coordinates into [0, 1)"
+              title={t('toolbar.wrapTitle')}
               className="min-h-7! gap-1! px-1.5! text-[var(--color-text)] 2xl:px-2!"
             >
               <WrapText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="hidden md:inline">Wrap [0,1)</span>
-              <span className="md:hidden">Wrap</span>
+              <span className="hidden md:inline">{t('toolbar.wrap')}</span>
+              <span className="md:hidden">{t('toolbar.wrapShort')}</span>
             </Button>
           </div>
         )}

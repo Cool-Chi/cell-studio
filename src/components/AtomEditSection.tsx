@@ -10,6 +10,7 @@ import {
   type Vec3,
 } from '../core';
 import { checkOverlap, idsToIndices } from '../editor';
+import { useI18n } from '../i18n';
 import { getElementColor, type RenderAtomInstance } from '../viewer';
 import {
   Button,
@@ -29,11 +30,6 @@ export interface AtomEditSectionProps {
   readonly onSetSelectiveDynamics: (indices: readonly number[], flags: SelectiveDynamicsFlags) => void;
   readonly onClearSelection: () => void;
 }
-
-const COORD_MODE_OPTIONS: readonly SegmentedControlOption<'Direct' | 'Cartesian'>[] = [
-  { value: 'Direct', label: 'Direct' },
-  { value: 'Cartesian', label: 'Cart (Å)' },
-];
 
 const SHIFT_MODE_OPTIONS: readonly SegmentedControlOption<'Direct' | 'Cartesian'>[] = [
   { value: 'Direct', label: 'Δf' },
@@ -55,6 +51,13 @@ export function AtomEditSection({
   onSetSelectiveDynamics,
   onClearSelection,
 }: AtomEditSectionProps) {
+  const { t } = useI18n();
+
+  const coordModeOptions: readonly SegmentedControlOption<'Direct' | 'Cartesian'>[] = [
+    { value: 'Direct', label: t('atomEdit.coordDirect') },
+    { value: 'Cartesian', label: t('atomEdit.coordCart') },
+  ];
+
   const selectedIndices = useMemo(
     () => idsToIndices(structure, selectedAtomIds),
     [structure, selectedAtomIds],
@@ -157,10 +160,9 @@ export function AtomEditSection({
   if (selectedIndices.length === 0) {
     return (
       <section className="space-y-2">
-        <SectionHeader title="Atom editor" />
+        <SectionHeader title={t('atomEdit.title')} />
         <p className="text-[length:var(--text-sm)] leading-[1.5] text-[var(--color-text-muted)]">
-          Click or tap an atom in the 3D viewport to inspect and edit its element, position, or
-          Selective dynamics. Hold Shift or toggle Multi-select for batch edits.
+          {t('atomEdit.emptyHint')}
         </p>
       </section>
     );
@@ -230,8 +232,8 @@ export function AtomEditSection({
             size="sm"
             iconOnly
             onClick={onClearSelection}
-            aria-label="Clear selected atom"
-            title="Clear selected atom"
+            aria-label={t('atomEdit.clearAtomAria')}
+            title={t('atomEdit.clearAtomAria')}
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </Button>
@@ -240,14 +242,14 @@ export function AtomEditSection({
         {/* Live Readout (physical AtomSite truth; imageShift shown only if directly picked) */}
         <dl className="space-y-1.5 text-[length:var(--text-sm)] leading-[1.4] tabular-nums">
           <div className="flex items-baseline justify-between gap-2">
-            <dt className="text-[var(--color-text-muted)]">Fractional</dt>
+            <dt className="text-[var(--color-text-muted)]">{t('atomEdit.fractional')}</dt>
             <dd className="font-medium text-[var(--color-text)]">
               ({formatNum(singleAtom.frac[0], 4)}, {formatNum(singleAtom.frac[1], 4)},{' '}
               {formatNum(singleAtom.frac[2], 4)})
             </dd>
           </div>
           <div className="flex items-baseline justify-between gap-2">
-            <dt className="text-[var(--color-text-muted)]">Cartesian (Å)</dt>
+            <dt className="text-[var(--color-text-muted)]">{t('atomEdit.cartesian')}</dt>
             <dd className="font-medium text-[var(--color-text)]">
               ({formatNum(atomCart[0], 3)}, {formatNum(atomCart[1], 3)},{' '}
               {formatNum(atomCart[2], 3)})
@@ -255,7 +257,7 @@ export function AtomEditSection({
           </div>
           {matchingImageShift && (
             <div className="flex items-baseline justify-between gap-2">
-              <dt className="text-[var(--color-text-muted)]">Picked image</dt>
+              <dt className="text-[var(--color-text-muted)]">{t('atomEdit.pickedImage')}</dt>
               <dd className="font-medium text-[var(--color-text-muted)]">
                 [{matchingImageShift.join(', ')}]
               </dd>
@@ -272,7 +274,7 @@ export function AtomEditSection({
             htmlFor="single-atom-element-input"
             className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)]"
           >
-            Substitute element
+            {t('atomEdit.substituteElement')}
           </label>
           <div className="flex gap-1.5">
             <input
@@ -280,12 +282,12 @@ export function AtomEditSection({
               type="text"
               value={elementDraft}
               onChange={(e) => setElementDraft(e.target.value)}
-              placeholder="e.g. Sn, Pb_d"
+              placeholder={t('atomEdit.substitutePlaceholder')}
               className="h-8 min-w-0 flex-1 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 text-[length:var(--text-body)] text-[var(--color-text)] placeholder:text-[var(--color-text-muted)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
             />
             <Button type="submit" variant="primary" size="sm" disabled={!canSubmitSingleElem}>
               <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>Apply</span>
+              <span>{t('atomEdit.apply')}</span>
             </Button>
           </div>
           {singleElemNorm && (
@@ -306,7 +308,7 @@ export function AtomEditSection({
                 </>
               ) : (
                 <span className="text-[var(--color-danger)]">
-                  Unknown element symbol &ldquo;{singleElemNorm.trimmed}&rdquo;
+                  {t('atomEdit.unknownElement', { symbol: singleElemNorm.trimmed })}
                 </span>
               )}
             </div>
@@ -320,13 +322,13 @@ export function AtomEditSection({
         >
           <div className="flex items-center justify-between gap-2">
             <span className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)]">
-              Position
+              {t('atomEdit.position')}
             </span>
             <SegmentedControl
-              options={COORD_MODE_OPTIONS}
+              options={coordModeOptions}
               value={coordMode}
               onChange={setCoordMode}
-              ariaLabel="Coordinate mode"
+              ariaLabel={t('atomEdit.coordModeAria')}
               size="sm"
             />
           </div>
@@ -340,7 +342,10 @@ export function AtomEditSection({
                 <input
                   type="number"
                   step="any"
-                  aria-label={`Atom ${coordMode} ${axisLabel} coordinate`}
+                  aria-label={t('atomEdit.coordInputAria', {
+                    mode: coordMode === 'Direct' ? t('atomEdit.coordDirect') : t('atomEdit.coordCart'),
+                    axis: coordMode === 'Direct' ? ['a', 'b', 'c'][i]! : axisLabel,
+                  })}
                   value={coordDraft[i]}
                   onChange={(e) => {
                     const next: [string, string, string] = [...coordDraft];
@@ -357,12 +362,15 @@ export function AtomEditSection({
             <div className="flex items-start gap-2 rounded-md bg-[var(--color-warning-subtle)] px-2.5 py-2 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-warning)] tabular-nums">
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>
-                Close contact: {singleCoordCheck.overlap.minFound.toFixed(2)} Å to{' '}
-                {singleCoordCheck.overlap.nearestIndex !== null
-                  ? `${structure.atoms[singleCoordCheck.overlap.nearestIndex]!.element} #${
-                      singleCoordCheck.overlap.nearestIndex + 1
-                    }`
-                  : 'neighbor'}
+                {t('atomEdit.closeContact', {
+                  distance: singleCoordCheck.overlap.minFound.toFixed(2),
+                  target:
+                    singleCoordCheck.overlap.nearestIndex !== null
+                      ? `${structure.atoms[singleCoordCheck.overlap.nearestIndex]!.element} #${
+                          singleCoordCheck.overlap.nearestIndex + 1
+                        }`
+                      : t('atomEdit.neighborFallback'),
+                })}
               </span>
             </div>
           )}
@@ -374,7 +382,7 @@ export function AtomEditSection({
             fullWidth
             disabled={!singleCoordCheck?.valid || singleCoordCheck.unchanged}
           >
-            Apply position
+            {t('atomEdit.applyPosition')}
           </Button>
         </form>
 
@@ -382,25 +390,26 @@ export function AtomEditSection({
         <div className="space-y-2 border-t border-[var(--color-border)] pt-3">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)]">
-              Selective dynamics
+              {t('atomEdit.selectiveDynamics')}
             </span>
             <span className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
-              {singleAtom.selectiveDynamics ? 'Custom' : 'Default (T T T)'}
+              {singleAtom.selectiveDynamics ? t('atomEdit.sdCustom') : t('atomEdit.sdDefault')}
             </span>
           </div>
           <div className="divide-y divide-[var(--color-border)]">
             {(['x', 'y', 'z'] as const).map((axis) => {
               const relaxed = sdFlags[axis];
+              const upperAxis = axis.toUpperCase();
               return (
                 <div key={axis} className="py-1.5 first:pt-0 last:pb-0">
                   <Switch
                     size="sm"
                     checked={relaxed}
                     onChange={() => toggleSdAxis(axis)}
-                    ariaLabel={`Relax ${axis.toUpperCase()} axis`}
+                    ariaLabel={t('atomEdit.relaxAxisAria', { axis: upperAxis })}
                     label={
                       <span className="flex items-center justify-between gap-2 tabular-nums">
-                        <span>{axis.toUpperCase()} axis</span>
+                        <span>{t('atomEdit.axisLabel', { axis: upperAxis })}</span>
                         <span
                           className={
                             relaxed
@@ -408,7 +417,7 @@ export function AtomEditSection({
                               : 'font-semibold text-[var(--color-warning)]'
                           }
                         >
-                          {relaxed ? 'Relaxed (T)' : 'Fixed (F)'}
+                          {relaxed ? t('atomEdit.relaxedT') : t('atomEdit.fixedF')}
                         </span>
                       </span>
                     }
@@ -455,7 +464,7 @@ export function AtomEditSection({
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)] tabular-nums">
-            {selectedIndices.length} atoms selected
+            {t('atomEdit.multiTitle', { count: selectedIndices.length })}
           </h3>
           <Button
             variant="ghost"
@@ -463,7 +472,7 @@ export function AtomEditSection({
             onClick={onClearSelection}
             className="min-h-7! px-2!"
           >
-            Clear
+            {t('atomEdit.clear')}
           </Button>
         </div>
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)] tabular-nums">
@@ -496,7 +505,7 @@ export function AtomEditSection({
           htmlFor="batch-element-input"
           className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)]"
         >
-          Batch substitute element
+          {t('atomEdit.batchSubstitute')}
         </label>
         <div className="flex gap-1.5">
           <input
@@ -504,11 +513,11 @@ export function AtomEditSection({
             type="text"
             value={batchElementDraft}
             onChange={(e) => setBatchElementDraft(e.target.value)}
-            placeholder="e.g. I, Sn, Pb_d"
+            placeholder={t('atomEdit.batchPlaceholder')}
             className="h-8 min-w-0 flex-1 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 text-[length:var(--text-body)] text-[var(--color-text)] placeholder:text-[var(--color-text-muted)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
           />
           <Button type="submit" variant="primary" size="sm" disabled={!canSubmitBatchElem}>
-            Apply to {selectedIndices.length}
+            {t('atomEdit.applyToCount', { count: selectedIndices.length })}
           </Button>
         </div>
         {batchElemNorm && (
@@ -529,7 +538,7 @@ export function AtomEditSection({
               </>
             ) : (
               <span className="text-[var(--color-danger)]">
-                Unknown element symbol &ldquo;{batchElemNorm.trimmed}&rdquo;
+                {t('atomEdit.unknownElement', { symbol: batchElemNorm.trimmed })}
               </span>
             )}
           </div>
@@ -543,13 +552,13 @@ export function AtomEditSection({
       >
         <div className="flex items-center justify-between gap-2">
           <span className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)]">
-            Relative shift
+            {t('atomEdit.relativeShift')}
           </span>
           <SegmentedControl
             options={SHIFT_MODE_OPTIONS}
             value={shiftMode}
             onChange={setShiftMode}
-            ariaLabel="Shift coordinate mode"
+            ariaLabel={t('atomEdit.shiftModeAria')}
             size="sm"
           />
         </div>
@@ -563,7 +572,7 @@ export function AtomEditSection({
               <input
                 type="number"
                 step="any"
-                aria-label={`Batch shift ${axisLabel}`}
+                aria-label={t('atomEdit.batchShiftAria', { axis: axisLabel })}
                 value={shiftDraft[i]}
                 onChange={(e) => {
                   const next: [string, string, string] = [...shiftDraft];
@@ -577,14 +586,14 @@ export function AtomEditSection({
         </div>
 
         <Button type="submit" variant="secondary" size="sm" fullWidth disabled={!shiftNonZero}>
-          Apply shift
+          {t('atomEdit.applyShift')}
         </Button>
       </form>
 
       {/* Batch Selective Dynamics Presets */}
       <div className="space-y-2 border-t border-[var(--color-border)] pt-3">
         <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)]">
-          Batch selective dynamics
+          {t('atomEdit.batchSdTitle')}
         </span>
         <div className="grid grid-cols-3 gap-1.5">
           <Button
@@ -594,10 +603,10 @@ export function AtomEditSection({
             onClick={() =>
               onSetSelectiveDynamics(selectedIndices, { x: false, y: false, z: false })
             }
-            title="Fix all axes [F F F]"
+            title={t('atomEdit.fixAllTitle')}
             className="px-2!"
           >
-            Fix all
+            {t('atomEdit.fixAll')}
           </Button>
           <Button
             variant="secondary"
@@ -606,10 +615,10 @@ export function AtomEditSection({
             onClick={() =>
               onSetSelectiveDynamics(selectedIndices, { x: true, y: true, z: true })
             }
-            title="Relax all axes [T T T]"
+            title={t('atomEdit.relaxAllTitle')}
             className="px-2!"
           >
-            Relax all
+            {t('atomEdit.relaxAll')}
           </Button>
           <Button
             variant="secondary"
@@ -618,14 +627,14 @@ export function AtomEditSection({
             onClick={() =>
               onSetSelectiveDynamics(selectedIndices, { x: true, y: true, z: false })
             }
-            title="Fix Z axis only [T T F]"
+            title={t('atomEdit.fixZTitle')}
             className="px-2!"
           >
-            Fix Z
+            {t('atomEdit.fixZ')}
           </Button>
         </div>
         <p className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
-          Sets [F F F], [T T T], or [T T F] constraints on all selected atoms.
+          {t('atomEdit.batchSdHint')}
         </p>
       </div>
     </section>
