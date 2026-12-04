@@ -1,15 +1,15 @@
 # PROJECT_STATE.md — CellStudio
 
 - **專案名稱**：CellStudio（Repo：`cell-studio`）
-- **目前版本**：`v0.8.0`（M1–M8.5 開發完成，待本機最終實機驗收與版本發布）
-- **當前階段**：M8（行動端體驗與多晶體分頁）與 M8.5（物理交互與微動效）全數實作完成，核心驗證已於 AI Studio 端通過
+- **目前版本**：`v0.9.5`（`main` 已合併並標記 `v0.9.0`、`v0.9.5` 推送至 `origin`，本地保留 `feat/m8.5-motion` 分支待實機測試微調）
+- **當前階段**：M8（行動端體驗與多晶體分頁）與 M8.5（物理交互與微動效）已實作並推送至 GitHub Pages，等待手機與桌面實機測試回饋
 - **最後更新**：2026-12-05
 
 ---
 
 ## 1. 已定案之技術與架構決策
 - **跨平台架構**：純前端 Web App + PWA（TypeScript + Vite + React 19 + Three.js + Tailwind CSS v4 + `vite-plugin-pwa`），預留未來以 Tauri 封裝 Windows 桌面版之彈性。
-- **分層隔離**：`src/core/`、`src/viewer/`、`src/editor/` 零 React/Three.js/DOM/Node/WASM 依賴；所有 `@spglib/moyo-wasm` 呼叫隔離於 `src/symmetry/`。
+- **分層隔離**：`src/core/`、`src/viewer/`、`src/editor/`、`src/io/` 零 React/Three.js/DOM/Node/WASM 依賴；所有 `@spglib/moyo-wasm` 呼叫隔離於 `src/symmetry/`；`src/motion/` 僅透過 DOM `ref` 操作合成層屬性且零 React re-render。
 - **數學慣例**：全面採用 VASP 列向量慣例（$\mathbf{r} = \mathbf{f}\mathbf{A}$），非正交晶胞一律以自適應 MIC（$\ge 27$ 影像）搜尋。
 - **對稱性引擎**：整合 `@spglib/moyo-wasm` v0.22.3（`moyo_wasm_bg.wasm` 由 PWA Workbox 預快取以支援完全離線運作）。
 
@@ -71,14 +71,14 @@
 - [x] 基準文檔與路由升級：封存 `M1`–`M7` 規格至 `docs/archive/`，新增 `ARCHITECTURE.md`、`DECISIONS.md`、`DESIGN_SYSTEM.md`、`PLAYBOOKS.md`，升級 `AGENTS.md` 按需路由表，並更新 `README.md`
 - [x] `npm.cmd run check`（`tsc --noEmit && vitest run && vite build`）100% 通過（22 個測試檔、186 個案例全數通過，PWA SW 預快取收錄 `moyo_wasm_bg.wasm`）
 
-### M8：行動裝置體驗優化與多晶體分頁工作區（Mobile UX & Multi-Crystal Tabs）— `[已完成 · feat/m8-mobile-tabs]`
-- 規格書：`docs/M8_SPEC.md`
+### M8：行動裝置體驗優化與多晶體分頁工作區（Mobile UX & Multi-Crystal Tabs）— `[已完成 · v0.9.0]`
+- 規格書：`docs/archive/M8_SPEC.md`
 - [x] Phase 1（`workspaceTabs.ts`、`useWorkspaceTabs.ts`、`WorkspaceTabBar.tsx`、`ImportModal.tsx`）：最多 8 分頁獨立狀態與相機快照還原、單一 WebGL Context 共用、`beforeunload` 全分頁防護與雙語文案
 - [x] Phase 2（`InspectorPanel.tsx`、`EditorToolbar.tsx`、`ViewportCanvas.tsx`、`CameraControlBar.tsx`）：行動端三段式抽屜（`collapsed / half / full`）與 `ResizeObserver` 真實視口重框、橫屏短螢幕右側停靠守衛、行動端相機 `Axes` 收合
 - [x] Phase 3（`CrystalViewport.ts`、`AppHeader.tsx`、`ModalShell.tsx`）：6/12px 觸控拾取門檻、多指守衛與 `10px` 觸控補救、`< 640px` `>= 36px` 熱區與無障礙 `More` 選單、`ModalShell` 虛擬鍵盤頭尾鎖定與 `decimal`/`numeric` `inputMode`
 
-### M8.5：物理交互與微動效（Tactile Motion & Fluid Transitions）— `[已完成 · feat/m8.5-motion]`
-- 規格書：`docs/M8_5_SPEC.md`
+### M8.5：物理交互與微動效（Tactile Motion & Fluid Transitions）— `[已完成 · v0.9.5]`
+- 規格書：`docs/archive/M8_5_SPEC.md`
 - [x] Phase 1（`src/motion/` + `Button` + `SegmentedControl` + `InspectorPanel` Tabs）：無頭二階阻尼彈簧核心、`useTactilePress`（44px 滑出取消與 70ms 橫滑讓步）、`useLiquidIndicator`（雙邊緣拉伸與像素級 `clip-path` 反色裁切）及 `tests/motion/spring.test.ts`
 - [x] Phase 2（`radialThemeTransition.ts` + `useImeAnchor.ts` + `useModalMotion.ts`）：原生 View Transitions 圓形擴散主題切換（雙幀同步 WebGL）、全站彈窗與彈出選單非對稱進退場、行動端 IME 首幀定錨與焦點陷阱及 `tests/motion/phase2.test.ts`
 - [x] Phase 3（`useExpandingTabs.ts` + `useMagneticSheet.ts` + 工具列收尾）：分頁 1.05× 擴張與 FLIP 彈簧補位、雙向 32px 溢位遮罩、行動端抽屜三段跟手磁吸（定錨後一次重框）與 `tests/motion/phase3.test.ts`（AI Studio 端 `npm run check` 26 個測試檔、218 項測試全數通過）
@@ -108,7 +108,7 @@ cell-studio/
 │   ├── DECISIONS.md
 │   ├── DESIGN_SYSTEM.md
 │   ├── PLAYBOOKS.md
-│   ├── archive/    (M1_SPEC.md – M7_SPEC.md 歷史規格封存)
+│   ├── archive/    (M1_SPEC.md – M8_5_SPEC.md 歷史規格封存)
 │   ├── screenshots/ (M7 Phase 6 Desktop & Mobile visual verification)
 │   └── skills/
 │       └── gemini-frontend-design.md
@@ -142,4 +142,5 @@ cell-studio/
 ---
 
 ## 4. 下一步行動（Next Actions）
-1. 視需要將 `src/hooks/` 動態通知與復原標籤納入 `src/i18n/`（i18n Phase 3 選做）。
+1. 於手機與桌面瀏覽器實測 `v0.9.5`（GitHub Pages PWA），若需微調動效參數或手感可於保留中的 `feat/m8.5-motion` 分支持續調整。
+2. 視需要將 `src/hooks/` 動態通知與復原標籤納入 `src/i18n/`（i18n Phase 3 選做）。
