@@ -73,10 +73,10 @@ export interface CrystalViewportCallbacks {
   readonly onContextLostChange?: (lost: boolean) => void;
 }
 
-const DARK_BG = 0x0f172a;
-const LIGHT_BG = 0xf8fafc;
+const DARK_BG = 0x0b0d10;
+const LIGHT_BG = 0xf5f7fa;
 const DARK_CELL_EDGE = 0x64748b;
-const LIGHT_CELL_EDGE = 0x475569;
+const LIGHT_CELL_EDGE = 0x4a5668;
 const PERSPECTIVE_FOV = 40;
 const TAP_DRAG_THRESHOLD_PX = 6;
 

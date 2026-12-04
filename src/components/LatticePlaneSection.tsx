@@ -7,6 +7,14 @@ import {
   type LatticePlaneRule,
   type ViewerSettings,
 } from '../viewer';
+import {
+  Button,
+  SectionHeader,
+  SegmentedControl,
+  SliderField,
+  Switch,
+  type SegmentedControlOption,
+} from './ui';
 
 export interface LatticePlaneSectionProps {
   readonly structure: StructureState;
@@ -24,6 +32,12 @@ const HKL_PRESETS: readonly {
   { label: '(110)', hkl: [1, 1, 0] },
   { label: '(111)', hkl: [1, 1, 1] },
 ];
+
+const HKL_PRESET_OPTIONS: readonly SegmentedControlOption<string>[] = HKL_PRESETS.map((p) => ({
+  value: p.label,
+  label: p.label,
+  ariaLabel: `Miller index preset ${p.label}`,
+}));
 
 const DEFAULT_PLANE_COLORS: readonly string[] = [
   '#38BDF8',
@@ -68,6 +82,14 @@ export function LatticePlaneSection({
     Number.isInteger(parsedK) &&
     Number.isInteger(parsedL) &&
     (parsedH !== 0 || parsedK !== 0 || parsedL !== 0);
+
+  const activePresetLabel = useMemo(() => {
+    if (!isValidHkl) return '';
+    const match = HKL_PRESETS.find(
+      (p) => p.hkl[0] === parsedH && p.hkl[1] === parsedK && p.hkl[2] === parsedL,
+    );
+    return match?.label ?? '';
+  }, [isValidHkl, parsedH, parsedK, parsedL]);
 
   const draftRange = useMemo(
     () => (isValidHkl ? getPlaneOffsetRange(parsedH, parsedK, parsedL) : { min: 0, max: 0 }),
@@ -136,42 +158,43 @@ export function LatticePlaneSection({
   };
 
   return (
-    <section className="space-y-3 border-t border-slate-200 pt-4 dark:border-slate-800">
-      <div className="flex items-center justify-between">
-        <h3 className="font-semibold text-slate-700 dark:text-slate-300">
-          Lattice Planes (hkl)
-        </h3>
-        <span className="font-mono text-[10px] tabular-nums text-slate-500 dark:text-slate-400">
-          {activeCount} active
-        </span>
-      </div>
+    <section className="space-y-3">
+      <SectionHeader
+        title="Lattice planes (hkl)"
+        action={
+          <span className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
+            {activeCount} active
+          </span>
+        }
+      />
 
-      <button
-        type="button"
+      <Button
+        variant="secondary"
+        size="sm"
+        fullWidth
         onClick={() => (addOpen ? setAddOpen(false) : openAddForm())}
-        className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 whitespace-nowrap"
       >
-        <Plus className="h-3 w-3" aria-hidden="true" />
-        Add Plane
-      </button>
+        <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span>Add plane</span>
+      </Button>
 
       {addOpen && (
         <form
           onSubmit={handleAddSubmit}
-          className="space-y-2.5 rounded-lg border border-sky-200 bg-sky-50/50 p-2.5 dark:border-sky-900/70 dark:bg-sky-950/30"
+          className="space-y-3 rounded-lg bg-[var(--color-surface-subtle)] p-3"
         >
-          <div className="flex flex-wrap gap-1">
-            {HKL_PRESETS.map((preset) => (
-              <button
-                key={preset.label}
-                type="button"
-                onClick={() => applyPreset(preset.hkl)}
-                className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-700 hover:border-sky-400 hover:bg-sky-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-sky-500"
-              >
-                {preset.label}
-              </button>
-            ))}
-          </div>
+          <SegmentedControl
+            options={HKL_PRESET_OPTIONS}
+            value={activePresetLabel}
+            onChange={(label) => {
+              const found = HKL_PRESETS.find((item) => item.label === label);
+              if (found) applyPreset(found.hkl);
+            }}
+            ariaLabel="Miller index presets"
+            size="sm"
+            fullWidth
+            className="[&>button]:px-1.5!"
+          />
 
           <div className="grid grid-cols-3 gap-2">
             {(
@@ -182,7 +205,7 @@ export function LatticePlaneSection({
               ] as const
             ).map(([axis, val, setter]) => (
               <label key={axis} className="space-y-1">
-                <span className="block font-mono text-[10px] font-semibold text-slate-600 dark:text-slate-400">
+                <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
                   {axis}
                 </span>
                 <input
@@ -191,30 +214,30 @@ export function LatticePlaneSection({
                   aria-label={`Miller index ${axis}`}
                   value={val}
                   onChange={(e) => setter(e.target.value)}
-                  className="w-full rounded border border-slate-300 bg-white px-2 py-1 text-center font-mono text-xs tabular-nums text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                  className="h-8 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-2 text-center text-[length:var(--text-body)] tabular-nums text-[var(--color-text)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
                 />
               </label>
             ))}
           </div>
 
           {!isValidHkl ? (
-            <p className="text-[11px] text-rose-600 dark:text-rose-400">
+            <p className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-danger)]">
               Enter non-zero integer Miller indices (h, k, l).
             </p>
           ) : (
-            <div className="flex items-center justify-between font-mono text-[10px] tabular-nums text-slate-600 dark:text-slate-400">
+            <div className="flex items-center justify-between text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
               <span>
-                d<sub>hkl</sub> = {draftDSpacing !== null ? `${draftDSpacing.toFixed(3)} Å` : '—'}
+                d(hkl) = {draftDSpacing !== null ? `${draftDSpacing.toFixed(3)} Å` : '-'}
               </span>
               <span>
-                offset ∈ [{draftRange.min}, {draftRange.max}]
+                offset [{draftRange.min}, {draftRange.max}]
               </span>
             </div>
           )}
 
           <div className="grid grid-cols-3 gap-2">
             <label className="space-y-1">
-              <span className="block text-[10px] font-medium text-slate-600 dark:text-slate-400">
+              <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
                 Offset
               </span>
               <input
@@ -224,11 +247,11 @@ export function LatticePlaneSection({
                 max={draftRange.max}
                 value={offsetDraft}
                 onChange={(e) => setOffsetDraft(e.target.value)}
-                className="w-full rounded border border-slate-300 bg-white px-1.5 py-1 font-mono text-xs tabular-nums text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                className="h-8 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-2 text-[length:var(--text-sm)] tabular-nums text-[var(--color-text)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
               />
             </label>
             <label className="space-y-1">
-              <span className="block text-[10px] font-medium text-slate-600 dark:text-slate-400">
+              <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
                 Opacity
               </span>
               <input
@@ -243,145 +266,120 @@ export function LatticePlaneSection({
                     setOpacityDraft(Math.max(0.05, Math.min(0.9, v)));
                   }
                 }}
-                className="w-full rounded border border-slate-300 bg-white px-1.5 py-1 font-mono text-xs tabular-nums text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                className="h-8 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-2 text-[length:var(--text-sm)] tabular-nums text-[var(--color-text)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
               />
             </label>
             <label className="space-y-1">
-              <span className="block text-[10px] font-medium text-slate-600 dark:text-slate-400">
+              <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
                 Color
               </span>
               <input
                 type="color"
                 value={colorDraft}
                 onChange={(e) => setColorDraft(e.target.value)}
-                className="h-[26px] w-full cursor-pointer rounded border border-slate-300 bg-white p-0.5 dark:border-slate-700 dark:bg-slate-900"
+                className="h-8 w-full cursor-pointer rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] p-0.5"
               />
             </label>
           </div>
 
           <div className="flex items-center justify-end gap-1.5 pt-0.5">
-            <button
-              type="button"
+            <Button
+              variant="ghost"
+              size="sm"
               onClick={() => setAddOpen(false)}
-              className="rounded px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800"
+              className="min-h-7! px-2.5!"
             >
               Cancel
-            </button>
-            <button
+            </Button>
+            <Button
               type="submit"
+              variant="primary"
+              size="sm"
               disabled={!isValidHkl}
-              className="rounded bg-sky-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-40"
+              className="min-h-7! px-3!"
             >
-              Add Plane
-            </button>
+              Add plane
+            </Button>
           </div>
         </form>
       )}
 
       {planes.length > 0 && (
-        <div className="space-y-2">
+        <div className="divide-y divide-[var(--color-border)] border-y border-[var(--color-border)]">
           {planes.map((plane) => {
             const range = getPlaneOffsetRange(plane.h, plane.k, plane.l);
             const dSpacing = computePlaneDSpacing(structure.lattice, plane.h, plane.k, plane.l);
             const hklLabel = formatHkl(plane.h, plane.k, plane.l);
 
             return (
-              <div
-                key={plane.id}
-                className="space-y-2 rounded-md border border-slate-200/80 bg-slate-50/70 p-2 dark:border-slate-800 dark:bg-slate-950/60"
-              >
+              <div key={plane.id} className="space-y-2.5 py-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    <input
-                      type="checkbox"
-                      aria-label={`Toggle plane ${hklLabel}`}
+                  <div className="flex min-w-0 items-center gap-2">
+                    <Switch
+                      size="sm"
+                      ariaLabel={`Toggle plane ${hklLabel}`}
                       checked={plane.enabled}
-                      onChange={(e) => handlePatchPlane(plane.id, { enabled: e.target.checked })}
-                      className="h-3.5 w-3.5 rounded border-slate-300 text-sky-600 focus:ring-sky-500 dark:border-slate-700 dark:bg-slate-900"
+                      onChange={(checked) => handlePatchPlane(plane.id, { enabled: checked })}
                     />
                     <input
                       type="color"
                       aria-label={`Color for plane ${hklLabel}`}
                       value={plane.colorHex}
                       onChange={(e) => handlePatchPlane(plane.id, { colorHex: e.target.value })}
-                      className="h-4 w-4 shrink-0 cursor-pointer rounded border border-black/20 bg-transparent p-0"
+                      className="h-5 w-5 shrink-0 cursor-pointer rounded border border-[var(--color-border)] bg-transparent p-0"
                     />
-                    <span className="font-mono text-xs font-semibold text-slate-800 dark:text-slate-200">
+                    <span className="text-[length:var(--text-body)] font-semibold text-[var(--color-text)] tabular-nums">
                       {hklLabel}
                     </span>
                     {dSpacing !== null && (
-                      <span className="truncate font-mono text-[10px] tabular-nums text-slate-500 dark:text-slate-400">
+                      <span className="truncate text-[length:var(--text-sm)] text-[var(--color-text-muted)] tabular-nums">
                         d={dSpacing.toFixed(3)} Å
                       </span>
                     )}
                   </div>
-                  <button
-                    type="button"
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    iconOnly
                     onClick={() => handleDeletePlane(plane.id)}
                     aria-label={`Remove plane ${hklLabel}`}
-                    className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
+                    title={`Remove plane ${hklLabel}`}
+                    className="text-[var(--color-text-muted)] hover:bg-[var(--color-danger-subtle)] hover:text-[var(--color-danger)]"
                   >
-                    <Trash2 className="h-3 w-3" aria-hidden="true" />
-                  </button>
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Button>
                 </div>
 
                 {/* Offset slider */}
-                <div className="space-y-1 pl-5">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-slate-500 dark:text-slate-400">Offset</span>
-                    <span className="font-mono tabular-nums text-slate-800 dark:text-slate-200">
-                      {plane.offset.toFixed(2)} d
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={range.min}
-                    max={range.max}
-                    step={0.05}
-                    aria-label={`Offset for plane ${hklLabel}`}
-                    value={Math.max(range.min, Math.min(range.max, plane.offset))}
-                    onChange={(e) =>
-                      handlePatchPlane(plane.id, { offset: Number(e.target.value) })
-                    }
-                    className="w-full accent-sky-500"
-                  />
-                </div>
+                <SliderField
+                  label="Offset"
+                  min={range.min}
+                  max={range.max}
+                  step={0.05}
+                  value={Math.max(range.min, Math.min(range.max, plane.offset))}
+                  formatValue={(v) => `${v.toFixed(2)} d`}
+                  ariaValueText={`Offset ${plane.offset.toFixed(2)} d for plane ${hklLabel}`}
+                  onChange={(val) => handlePatchPlane(plane.id, { offset: val })}
+                />
 
-                {/* Opacity + Border */}
-                <div className="flex items-center gap-3 pl-5">
-                  <div className="flex-1 space-y-0.5">
-                    <div className="flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400">
-                      <span>Opacity</span>
-                      <span className="font-mono tabular-nums">
-                        {Math.round(plane.opacity * 100)}%
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.05}
-                      max={0.9}
-                      step={0.02}
-                      aria-label={`Opacity for plane ${hklLabel}`}
-                      value={plane.opacity}
-                      onChange={(e) =>
-                        handlePatchPlane(plane.id, { opacity: Number(e.target.value) })
-                      }
-                      className="w-full accent-sky-500"
-                    />
-                  </div>
+                {/* Opacity slider */}
+                <SliderField
+                  label="Opacity"
+                  min={0.05}
+                  max={0.9}
+                  step={0.02}
+                  value={plane.opacity}
+                  formatValue={(v) => `${Math.round(v * 100)}%`}
+                  ariaValueText={`Opacity ${Math.round(plane.opacity * 100)}% for plane ${hklLabel}`}
+                  onChange={(val) => handlePatchPlane(plane.id, { opacity: val })}
+                />
 
-                  <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                    <input
-                      type="checkbox"
-                      checked={plane.showBorder}
-                      onChange={(e) =>
-                        handlePatchPlane(plane.id, { showBorder: e.target.checked })
-                      }
-                      className="h-3.5 w-3.5 rounded border-slate-300 text-sky-600 focus:ring-sky-500 dark:border-slate-700 dark:bg-slate-900"
-                    />
-                    <span>Border</span>
-                  </label>
-                </div>
+                <Switch
+                  size="sm"
+                  label="Show border"
+                  checked={plane.showBorder}
+                  onChange={(checked) => handlePatchPlane(plane.id, { showBorder: checked })}
+                />
               </div>
             );
           })}

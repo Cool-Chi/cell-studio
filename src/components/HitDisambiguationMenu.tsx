@@ -10,8 +10,8 @@ export interface HitDisambiguationMenuProps {
 }
 
 const VIEWPORT_MARGIN = 12;
-const ESTIMATED_WIDTH = 256;
-const ESTIMATED_HEIGHT = 220;
+const ESTIMATED_WIDTH = 272;
+const ESTIMATED_HEIGHT = 240;
 
 function clampPosition(
   anchorX: number,
@@ -55,8 +55,18 @@ export function HitDisambiguationMenu({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target;
+      if (menuRef.current && target instanceof Node && !menuRef.current.contains(target)) {
+        onClose();
+      }
+    };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('pointerdown', onPointerDown);
+    };
   }, [onClose]);
 
   if (candidates.length <= 1) return null;
@@ -67,22 +77,22 @@ export function HitDisambiguationMenu({
       role="menu"
       aria-label="Overlapping atom candidates"
       style={{ left: `${pos.left}px`, top: `${pos.top}px` }}
-      className="fixed z-40 w-64 overflow-hidden rounded-lg border border-slate-200 bg-white text-slate-900 shadow-xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+      className="fixed z-40 w-68 overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text)] shadow-xl"
     >
-      <div className="flex items-center justify-between border-b border-slate-200 px-3 py-1.5 text-[11px] font-semibold text-slate-600 dark:border-slate-800 dark:text-slate-300">
-        <span>Select Overlapping Atom</span>
-        <span className="font-mono text-[10px] font-normal text-slate-400">
+      <div className="flex items-center justify-between border-b border-[var(--color-border)] px-3 py-2 text-[length:var(--text-sm)] leading-[1.4]">
+        <span className="font-semibold text-[var(--color-text)]">Select overlapping atom</span>
+        <span className="tabular-nums text-[var(--color-text-muted)]">
           {candidates.length} hits
         </span>
       </div>
-      <ul className="max-h-56 divide-y divide-slate-100 overflow-y-auto dark:divide-slate-800">
+      <ul className="max-h-60 divide-y divide-[var(--color-border)] overflow-y-auto">
         {candidates.map((cand) => (
           <li key={cand.instanceKey}>
             <button
               type="button"
               role="menuitem"
               onClick={() => onSelect(cand)}
-              className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors hover:bg-sky-50 focus-visible:bg-sky-50 focus-visible:outline-none dark:hover:bg-slate-800 dark:focus-visible:bg-slate-800"
+              className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-[length:var(--text-sm)] leading-[1.4] transition-[background-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:bg-[var(--color-surface-hover)] focus-visible:outline-none"
             >
               <div className="min-w-0 space-y-0.5">
                 <div className="flex items-center gap-1.5">
@@ -91,18 +101,16 @@ export function HitDisambiguationMenu({
                     style={{ backgroundColor: getElementColor(cand.element) }}
                     aria-hidden="true"
                   />
-                  <span className="font-semibold text-slate-900 dark:text-slate-100">
-                    {cand.element}
-                  </span>
-                  <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                  <span className="font-semibold text-[var(--color-text)]">{cand.element}</span>
+                  <span className="tabular-nums text-[var(--color-text-muted)]">
                     #{cand.atomIndex + 1}
                   </span>
                 </div>
-                <div className="truncate font-mono text-[10px] tabular-nums text-slate-500 dark:text-slate-400">
+                <div className="truncate tabular-nums text-[var(--color-text-muted)]">
                   ({cand.frac[0].toFixed(2)}, {cand.frac[1].toFixed(2)}, {cand.frac[2].toFixed(2)})
                 </div>
               </div>
-              <span className="shrink-0 font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+              <span className="shrink-0 tabular-nums text-[var(--color-text-muted)]">
                 {cand.cameraDistance.toFixed(1)} Å
               </span>
             </button>

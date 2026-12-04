@@ -1,0 +1,253 @@
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type MutableRefObject,
+  type SetStateAction,
+} from 'react';
+import type { StructureState } from '../core';
+import { setSelectedAtomIds, type EditorState } from '../editor';
+import {
+  DEFAULT_SYMPREC,
+  buildStandardizedStructure,
+  moyoSymmetryEngine,
+  selectEquivalentSites,
+  type SymmetryAnalysisResult,
+  type WyckoffOrbit,
+} from '../symmetry';
+import { SYMMETRY_AUTO_ATOM_LIMIT } from '../components';
+
+export interface UseSymmetryStateParams {
+  readonly structure: StructureState;
+  readonly editorRef: MutableRefObject<EditorState>;
+  readonly setEditor: Dispatch<SetStateAction<EditorState>>;
+  readonly runEdit: (
+    actionLabel: string,
+    transform: (s: StructureState) => StructureState,
+  ) => boolean;
+  readonly onClearLastPickedAtom: () => void;
+  readonly onStandardizeCameraReset: (atomCount: number) => void;
+  readonly onOperationError: Dispatch<SetStateAction<string | null>>;
+}
+
+export interface UseSymmetryStateReturn {
+  readonly symprec: number;
+  readonly setSymprec: Dispatch<SetStateAction<number>>;
+  readonly setSymmetryTabActive: Dispatch<SetStateAction<boolean>>;
+  readonly symmetryAnalysis: SymmetryAnalysisResult | null;
+  readonly isSymmetryAnalyzing: boolean;
+  readonly isSymmetryCacheFresh: boolean;
+  readonly isSelectingEquivalent: boolean;
+  readonly isStandardizing: boolean;
+  readonly symmetryError: string | null;
+  readonly resetSymmetryState: (nextSymprec?: number) => void;
+  readonly handleAnalyzeSymmetryManual: () => void;
+  readonly handleSelectWyckoffOrbit: (orbit: WyckoffOrbit) => void;
+  readonly handleSelectEquivalent: () => Promise<void>;
+  readonly handleStandardizeCell: (mode: 'conventional' | 'primitive') => Promise<void>;
+}
+
+export function useSymmetryState({
+  structure,
+  editorRef,
+  setEditor,
+  runEdit,
+  onClearLastPickedAtom,
+  onStandardizeCameraReset,
+  onOperationError,
+}: UseSymmetryStateParams): UseSymmetryStateReturn {
+  const [symprec, setSymprec] = useState<number>(DEFAULT_SYMPREC);
+  const [symmetryTabActive, setSymmetryTabActive] = useState<boolean>(false);
+  const [symmetryAnalysis, setSymmetryAnalysis] = useState<SymmetryAnalysisResult | null>(null);
+  const [symmetryResultKey, setSymmetryResultKey] = useState<{
+    readonly structure: StructureState;
+    readonly symprec: number;
+  } | null>(null);
+  const [isSymmetryAnalyzing, setIsSymmetryAnalyzing] = useState<boolean>(false);
+  const [isSelectingEquivalent, setIsSelectingEquivalent] = useState<boolean>(false);
+  const [isStandardizing, setIsStandardizing] = useState<boolean>(false);
+  const [symmetryError, setSymmetryError] = useState<string | null>(null);
+
+  const symprecRef = useRef<number>(symprec);
+  symprecRef.current = symprec;
+  const symmetryCacheRef = useRef<{
+    readonly structure: StructureState;
+    readonly symprec: number;
+    readonly result: SymmetryAnalysisResult;
+  } | null>(null);
+
+  const resetSymmetryState = useCallback((nextSymprec?: number) => {
+    symmetryCacheRef.current = null;
+    setSymmetryAnalysis(null);
+    setSymmetryResultKey(null);
+    setSymmetryError(null);
+    if (nextSymprec !== undefined) {
+      symprecRef.current = nextSymprec;
+      setSymprec(nextSymprec);
+    }
+  }, []);
+
+  // Dual-key (structureRef, symprec) cached symmetry analysis with async race guard
+  const ensureSymmetryAnalysis = useCallback(
+    async (reqStructure: StructureState, reqSymprec: number): Promise<SymmetryAnalysisResult> => {
+      const cached = symmetryCacheRef.current;
+      if (cached && cached.structure === reqStructure && cached.symprec === reqSymprec) {
+        if (editorRef.current.current === reqStructure && symprecRef.current === reqSymprec) {
+          setSymmetryAnalysis(cached.result);
+          setSymmetryResultKey({ structure: reqStructure, symprec: reqSymprec });
+          setSymmetryError(null);
+        }
+        return cached.result;
+      }
+
+      const result = await moyoSymmetryEngine.analyze(reqStructure, reqSymprec);
+      if (editorRef.current.current === reqStructure && symprecRef.current === reqSymprec) {
+        symmetryCacheRef.current = { structure: reqStructure, symprec: reqSymprec, result };
+        setSymmetryAnalysis(result);
+        setSymmetryResultKey({ structure: reqStructure, symprec: reqSymprec });
+        setSymmetryError(null);
+      }
+      return result;
+    },
+    [editorRef],
+  );
+
+  const runSymmetryAnalysis = useCallback(
+    async (reqStructure: StructureState, reqSymprec: number) => {
+      setIsSymmetryAnalyzing(true);
+      setSymmetryError(null);
+      try {
+        await ensureSymmetryAnalysis(reqStructure, reqSymprec);
+      } catch (err) {
+        if (editorRef.current.current === reqStructure && symprecRef.current === reqSymprec) {
+          setSymmetryError(
+            err instanceof Error ? err.message : 'Space group analysis failed.',
+          );
+        }
+      } finally {
+        if (editorRef.current.current === reqStructure && symprecRef.current === reqSymprec) {
+          setIsSymmetryAnalyzing(false);
+        }
+      }
+    },
+    [editorRef, ensureSymmetryAnalysis],
+  );
+
+  const isSymmetryCacheFresh =
+    symmetryAnalysis !== null &&
+    symmetryResultKey !== null &&
+    symmetryResultKey.structure === structure &&
+    symmetryResultKey.symprec === symprec;
+
+  // Debounced auto-analysis when Symmetry tab is open and atom count <= 500
+  useEffect(() => {
+    if (!symmetryTabActive || isSymmetryCacheFresh) return;
+    if (structure.atoms.length > SYMMETRY_AUTO_ATOM_LIMIT) {
+      return;
+    }
+    const reqStructure = structure;
+    const reqSymprec = symprec;
+    const timer = window.setTimeout(() => {
+      void runSymmetryAnalysis(reqStructure, reqSymprec);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [symmetryTabActive, isSymmetryCacheFresh, structure, symprec, runSymmetryAnalysis]);
+
+  const handleAnalyzeSymmetryManual = useCallback(() => {
+    void runSymmetryAnalysis(editorRef.current.current, symprecRef.current);
+  }, [editorRef, runSymmetryAnalysis]);
+
+  const handleSelectWyckoffOrbit = useCallback(
+    (orbit: WyckoffOrbit) => {
+      onClearLastPickedAtom();
+      setEditor((prev) => setSelectedAtomIds(prev, orbit.atomIds));
+    },
+    [onClearLastPickedAtom, setEditor],
+  );
+
+  const handleSelectEquivalent = useCallback(async () => {
+    if (isSelectingEquivalent) return;
+    const reqStructure = editorRef.current.current;
+    const reqSymprec = symprecRef.current;
+    const seedIds = new Set(editorRef.current.selectedAtomIds);
+    if (seedIds.size === 0) return;
+
+    setIsSelectingEquivalent(true);
+    onOperationError(null);
+    try {
+      const analysis = await ensureSymmetryAnalysis(reqStructure, reqSymprec);
+      // Discard stale async result if structure or tolerance changed in flight
+      if (editorRef.current.current !== reqStructure || symprecRef.current !== reqSymprec) {
+        return;
+      }
+      const eqIds = selectEquivalentSites(reqStructure, analysis, seedIds);
+      setEditor((prev) =>
+        prev.current === reqStructure ? setSelectedAtomIds(prev, eqIds) : prev,
+      );
+    } catch (err) {
+      if (editorRef.current.current === reqStructure && symprecRef.current === reqSymprec) {
+        onOperationError(
+          err instanceof Error ? err.message : 'Unable to determine symmetry-equivalent sites.',
+        );
+      }
+    } finally {
+      setIsSelectingEquivalent(false);
+    }
+  }, [isSelectingEquivalent, editorRef, onOperationError, ensureSymmetryAnalysis, setEditor]);
+
+  const handleStandardizeCell = useCallback(
+    async (mode: 'conventional' | 'primitive') => {
+      if (isStandardizing) return;
+      const reqStructure = editorRef.current.current;
+      const reqSymprec = symprecRef.current;
+
+      setIsStandardizing(true);
+      setSymmetryError(null);
+      onOperationError(null);
+      try {
+        const std = await moyoSymmetryEngine.standardize(reqStructure, mode, reqSymprec);
+        // Discard stale async result if structure or tolerance changed in flight
+        if (editorRef.current.current !== reqStructure || symprecRef.current !== reqSymprec) {
+          return;
+        }
+        const label =
+          mode === 'conventional'
+            ? 'Standardize to conventional cell'
+            : 'Standardize to primitive cell';
+        const ok = runEdit(label, (s) => buildStandardizedStructure(s, std, mode));
+        if (ok) {
+          const atomCount = editorRef.current.current.atoms.length;
+          onStandardizeCameraReset(atomCount);
+        }
+      } catch (err) {
+        if (editorRef.current.current === reqStructure && symprecRef.current === reqSymprec) {
+          setSymmetryError(
+            err instanceof Error ? err.message : 'Cell standardization failed.',
+          );
+        }
+      } finally {
+        setIsStandardizing(false);
+      }
+    },
+    [isStandardizing, editorRef, onOperationError, runEdit, onStandardizeCameraReset],
+  );
+
+  return {
+    symprec,
+    setSymprec,
+    setSymmetryTabActive,
+    symmetryAnalysis,
+    isSymmetryAnalyzing,
+    isSymmetryCacheFresh,
+    isSelectingEquivalent,
+    isStandardizing,
+    symmetryError,
+    resetSymmetryState,
+    handleAnalyzeSymmetryManual,
+    handleSelectWyckoffOrbit,
+    handleSelectEquivalent,
+    handleStandardizeCell,
+  };
+}

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { AlertTriangle, Check, Lock, Move, Unlock, X } from 'lucide-react';
+import { AlertTriangle, Check, X } from 'lucide-react';
 import {
   cartToFrac,
   fracToCart,
@@ -11,6 +11,13 @@ import {
 } from '../core';
 import { checkOverlap, idsToIndices } from '../editor';
 import { getElementColor, type RenderAtomInstance } from '../viewer';
+import {
+  Button,
+  SectionHeader,
+  SegmentedControl,
+  Switch,
+  type SegmentedControlOption,
+} from './ui';
 
 export interface AtomEditSectionProps {
   readonly structure: StructureState;
@@ -22,6 +29,16 @@ export interface AtomEditSectionProps {
   readonly onSetSelectiveDynamics: (indices: readonly number[], flags: SelectiveDynamicsFlags) => void;
   readonly onClearSelection: () => void;
 }
+
+const COORD_MODE_OPTIONS: readonly SegmentedControlOption<'Direct' | 'Cartesian'>[] = [
+  { value: 'Direct', label: 'Direct' },
+  { value: 'Cartesian', label: 'Cart (Å)' },
+];
+
+const SHIFT_MODE_OPTIONS: readonly SegmentedControlOption<'Direct' | 'Cartesian'>[] = [
+  { value: 'Direct', label: 'Δf' },
+  { value: 'Cartesian', label: 'Δr (Å)' },
+];
 
 function formatNum(value: number, digits: number): string {
   const clean = Math.abs(value) < 1e-12 ? 0 : value;
@@ -139,11 +156,11 @@ export function AtomEditSection({
   // Empty selection
   if (selectedIndices.length === 0) {
     return (
-      <section className="space-y-2 border-t border-slate-200 pt-4 dark:border-slate-800">
-        <h3 className="font-semibold text-slate-800 dark:text-slate-200">Atom Editor</h3>
-        <p className="leading-relaxed text-slate-500 dark:text-slate-400">
+      <section className="space-y-2">
+        <SectionHeader title="Atom editor" />
+        <p className="text-[length:var(--text-sm)] leading-[1.5] text-[var(--color-text-muted)]">
           Click or tap an atom in the 3D viewport to inspect and edit its element, position, or
-          Selective dynamics. Hold Shift or toggle Multi-Select for batch edits.
+          Selective dynamics. Hold Shift or toggle Multi-select for batch edits.
         </p>
       </section>
     );
@@ -187,55 +204,59 @@ export function AtomEditSection({
     };
 
     return (
-      <section className="space-y-4 border-t border-slate-200 pt-4 dark:border-slate-800">
+      <section className="space-y-4 border-t border-[var(--color-border)] pt-4">
         {/* Identity Header */}
         <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="flex min-w-0 items-center gap-2 tabular-nums">
             <span
               className="h-3.5 w-3.5 shrink-0 rounded-full border border-black/20"
               style={{ backgroundColor: getElementColor(singleAtom.element) }}
               aria-hidden="true"
             />
-            <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            <span className="text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)]">
               {singleAtom.element}
             </span>
-            <span className="font-mono text-slate-500 dark:text-slate-400">
+            <span className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
               #{singleIndex + 1}
             </span>
-            <span className="truncate rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-              {singleAtom.rawLabel}
-            </span>
+            {singleAtom.rawLabel !== singleAtom.element && (
+              <span className="truncate text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
+                ({singleAtom.rawLabel})
+              </span>
+            )}
           </div>
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="sm"
+            iconOnly
             onClick={onClearSelection}
             aria-label="Clear selected atom"
-            className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+            title="Clear selected atom"
           >
-            <X className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
+            <X className="h-4 w-4" aria-hidden="true" />
+          </Button>
         </div>
 
         {/* Live Readout (physical AtomSite truth; imageShift shown only if directly picked) */}
-        <dl className="space-y-1 font-mono text-[11px] tabular-nums">
+        <dl className="space-y-1.5 text-[length:var(--text-sm)] leading-[1.4] tabular-nums">
           <div className="flex items-baseline justify-between gap-2">
-            <dt className="font-sans text-slate-500 dark:text-slate-400">Fractional</dt>
-            <dd className="text-slate-900 dark:text-slate-100">
+            <dt className="text-[var(--color-text-muted)]">Fractional</dt>
+            <dd className="font-medium text-[var(--color-text)]">
               ({formatNum(singleAtom.frac[0], 4)}, {formatNum(singleAtom.frac[1], 4)},{' '}
               {formatNum(singleAtom.frac[2], 4)})
             </dd>
           </div>
           <div className="flex items-baseline justify-between gap-2">
-            <dt className="font-sans text-slate-500 dark:text-slate-400">Cartesian (Å)</dt>
-            <dd className="text-slate-900 dark:text-slate-100">
+            <dt className="text-[var(--color-text-muted)]">Cartesian (Å)</dt>
+            <dd className="font-medium text-[var(--color-text)]">
               ({formatNum(atomCart[0], 3)}, {formatNum(atomCart[1], 3)},{' '}
               {formatNum(atomCart[2], 3)})
             </dd>
           </div>
           {matchingImageShift && (
             <div className="flex items-baseline justify-between gap-2">
-              <dt className="font-sans text-slate-500 dark:text-slate-400">Picked Image</dt>
-              <dd className="text-slate-600 dark:text-slate-300">
+              <dt className="text-[var(--color-text-muted)]">Picked image</dt>
+              <dd className="font-medium text-[var(--color-text-muted)]">
                 [{matchingImageShift.join(', ')}]
               </dd>
             </div>
@@ -243,12 +264,15 @@ export function AtomEditSection({
         </dl>
 
         {/* Substitute Element */}
-        <form onSubmit={handleSingleSubSubmit} className="space-y-1.5">
+        <form
+          onSubmit={handleSingleSubSubmit}
+          className="space-y-2 border-t border-[var(--color-border)] pt-3"
+        >
           <label
             htmlFor="single-atom-element-input"
-            className="block font-semibold text-slate-700 dark:text-slate-300"
+            className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)]"
           >
-            Substitute Element
+            Substitute element
           </label>
           <div className="flex gap-1.5">
             <input
@@ -257,19 +281,15 @@ export function AtomEditSection({
               value={elementDraft}
               onChange={(e) => setElementDraft(e.target.value)}
               placeholder="e.g. Sn, Pb_d"
-              className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2 py-1.5 font-mono text-xs text-slate-900 focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              className="h-8 min-w-0 flex-1 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 text-[length:var(--text-body)] text-[var(--color-text)] placeholder:text-[var(--color-text-muted)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
             />
-            <button
-              type="submit"
-              disabled={!canSubmitSingleElem}
-              className="inline-flex items-center gap-1 rounded-md bg-sky-600 px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap"
-            >
-              <Check className="h-3.5 w-3.5" aria-hidden="true" />
-              Apply
-            </button>
+            <Button type="submit" variant="primary" size="sm" disabled={!canSubmitSingleElem}>
+              <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Apply</span>
+            </Button>
           </div>
           {singleElemNorm && (
-            <div className="flex items-center gap-1.5 text-[11px]">
+            <div className="flex items-center gap-1.5 text-[length:var(--text-sm)] leading-[1.4] tabular-nums">
               {singleElemNorm.norm.isKnown ? (
                 <>
                   <span
@@ -277,7 +297,7 @@ export function AtomEditSection({
                     style={{ backgroundColor: getElementColor(singleElemNorm.norm.element) }}
                     aria-hidden="true"
                   />
-                  <span className="text-slate-600 dark:text-slate-400">
+                  <span className="text-[var(--color-text-muted)]">
                     {singleElemNorm.norm.element}
                     {singleElemNorm.info
                       ? ` · Z=${singleElemNorm.info.z}, r=${singleElemNorm.info.covalentRadius.toFixed(2)} Å`
@@ -285,7 +305,7 @@ export function AtomEditSection({
                   </span>
                 </>
               ) : (
-                <span className="text-rose-600 dark:text-rose-400">
+                <span className="text-[var(--color-danger)]">
                   Unknown element symbol &ldquo;{singleElemNorm.trimmed}&rdquo;
                 </span>
               )}
@@ -294,36 +314,27 @@ export function AtomEditSection({
         </form>
 
         {/* Coordinates Editor */}
-        <form onSubmit={handleSingleCoordSubmit} className="space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="font-semibold text-slate-700 dark:text-slate-300">Position</span>
-            <div
-              role="group"
-              aria-label="Coordinate mode"
-              className="flex rounded bg-slate-100 p-0.5 dark:bg-slate-950"
-            >
-              {(['Direct', 'Cartesian'] as const).map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  aria-pressed={coordMode === m}
-                  onClick={() => setCoordMode(m)}
-                  className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
-                    coordMode === m
-                      ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-slate-100'
-                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
-                  }`}
-                >
-                  {m === 'Direct' ? 'Direct' : 'Cart (Å)'}
-                </button>
-              ))}
-            </div>
+        <form
+          onSubmit={handleSingleCoordSubmit}
+          className="space-y-2.5 border-t border-[var(--color-border)] pt-3"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)]">
+              Position
+            </span>
+            <SegmentedControl
+              options={COORD_MODE_OPTIONS}
+              value={coordMode}
+              onChange={setCoordMode}
+              ariaLabel="Coordinate mode"
+              size="sm"
+            />
           </div>
 
           <div className="grid grid-cols-3 gap-1.5">
             {(['x', 'y', 'z'] as const).map((axisLabel, i) => (
-              <label key={axisLabel} className="space-y-0.5">
-                <span className="block text-[10px] font-mono uppercase text-slate-500 dark:text-slate-400">
+              <label key={axisLabel} className="space-y-1">
+                <span className="block text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
                   {coordMode === 'Direct' ? ['a', 'b', 'c'][i] : axisLabel}
                 </span>
                 <input
@@ -336,15 +347,15 @@ export function AtomEditSection({
                     next[i] = e.target.value;
                     setCoordDraft(next);
                   }}
-                  className="w-full rounded border border-slate-300 bg-white px-1.5 py-1 font-mono text-xs tabular-nums text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  className="h-8 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2 text-[length:var(--text-sm)] tabular-nums text-[var(--color-text)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
                 />
               </label>
             ))}
           </div>
 
           {singleCoordCheck?.valid && singleCoordCheck.overlap.hasOverlap && (
-            <div className="flex items-start gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-900 dark:border-amber-800/80 dark:bg-amber-950/60 dark:text-amber-200">
-              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" aria-hidden="true" />
+            <div className="flex items-start gap-2 rounded-md bg-[var(--color-warning-subtle)] px-2.5 py-2 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-warning)] tabular-nums">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>
                 Close contact: {singleCoordCheck.overlap.minFound.toFixed(2)} Å to{' '}
                 {singleCoordCheck.overlap.nearestIndex !== null
@@ -356,49 +367,53 @@ export function AtomEditSection({
             </div>
           )}
 
-          <button
+          <Button
             type="submit"
+            variant="secondary"
+            size="sm"
+            fullWidth
             disabled={!singleCoordCheck?.valid || singleCoordCheck.unchanged}
-            className="w-full rounded-md border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-800 transition-colors hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
           >
-            Apply Position
-          </button>
+            Apply position
+          </Button>
         </form>
 
         {/* Selective Dynamics */}
-        <div className="space-y-2 border-t border-slate-200/80 pt-3 dark:border-slate-800/80">
-          <div className="flex items-center justify-between">
-            <span className="font-semibold text-slate-700 dark:text-slate-300">
-              Selective Dynamics
+        <div className="space-y-2 border-t border-[var(--color-border)] pt-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)]">
+              Selective dynamics
             </span>
-            <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
-              {singleAtom.selectiveDynamics ? 'Active' : 'Default (T T T)'}
+            <span className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
+              {singleAtom.selectiveDynamics ? 'Custom' : 'Default (T T T)'}
             </span>
           </div>
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="divide-y divide-[var(--color-border)]">
             {(['x', 'y', 'z'] as const).map((axis) => {
               const relaxed = sdFlags[axis];
               return (
-                <label
-                  key={axis}
-                  className={`flex cursor-pointer items-center justify-between rounded-md border px-2 py-1.5 font-mono text-xs transition-colors ${
-                    relaxed
-                      ? 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300'
-                      : 'border-orange-400/70 bg-orange-50 text-orange-900 dark:border-orange-500/60 dark:bg-orange-950/50 dark:text-orange-200'
-                  }`}
-                >
-                  <span className="uppercase">{axis}</span>
-                  <span className="flex items-center gap-1">
-                    <span className="font-semibold">{relaxed ? 'T' : 'F'}</span>
-                    <input
-                      type="checkbox"
-                      checked={relaxed}
-                      onChange={() => toggleSdAxis(axis)}
-                      aria-label={`Relax ${axis.toUpperCase()} axis`}
-                      className="h-3.5 w-3.5 rounded border-slate-300 text-sky-600 focus:ring-sky-500 dark:border-slate-700 dark:bg-slate-900"
-                    />
-                  </span>
-                </label>
+                <div key={axis} className="py-1.5 first:pt-0 last:pb-0">
+                  <Switch
+                    size="sm"
+                    checked={relaxed}
+                    onChange={() => toggleSdAxis(axis)}
+                    ariaLabel={`Relax ${axis.toUpperCase()} axis`}
+                    label={
+                      <span className="flex items-center justify-between gap-2 tabular-nums">
+                        <span>{axis.toUpperCase()} axis</span>
+                        <span
+                          className={
+                            relaxed
+                              ? 'text-[var(--color-text-muted)]'
+                              : 'font-semibold text-[var(--color-warning)]'
+                          }
+                        >
+                          {relaxed ? 'Relaxed (T)' : 'Fixed (F)'}
+                        </span>
+                      </span>
+                    }
+                  />
+                </div>
               );
             })}
           </div>
@@ -435,45 +450,53 @@ export function AtomEditSection({
   };
 
   return (
-    <section className="space-y-4 border-t border-slate-200 pt-4 dark:border-slate-800">
+    <section className="space-y-4 border-t border-[var(--color-border)] pt-4">
       {/* Multi-selection Summary */}
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-2">
-          <h3 className="font-semibold text-slate-900 dark:text-slate-100">
-            {selectedIndices.length} Atoms Selected
+          <h3 className="text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)] tabular-nums">
+            {selectedIndices.length} atoms selected
           </h3>
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="sm"
             onClick={onClearSelection}
-            className="text-[11px] font-medium text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+            className="min-h-7! px-2!"
           >
             Clear
-          </button>
+          </Button>
         </div>
-        <div className="flex flex-wrap gap-1.5">
-          {multiComposition.map(([el, count]) => (
-            <span
-              key={el}
-              className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[11px] text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300"
-            >
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)] tabular-nums">
+          {multiComposition.map(([el, count], idx) => (
+            <span key={el} className="inline-flex items-center gap-1.5">
+              {idx > 0 && (
+                <span aria-hidden="true" className="text-[var(--color-text-muted)]">
+                  ·
+                </span>
+              )}
               <span
-                className="h-2 w-2 rounded-full border border-black/20"
+                className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/20"
                 style={{ backgroundColor: getElementColor(el) }}
                 aria-hidden="true"
               />
-              {count} {el}
+              <span>
+                {count} {el}
+              </span>
             </span>
           ))}
         </div>
       </div>
 
       {/* Batch Element Substitution */}
-      <form onSubmit={handleBatchSubSubmit} className="space-y-1.5">
+      <form
+        onSubmit={handleBatchSubSubmit}
+        className="space-y-2 border-t border-[var(--color-border)] pt-3"
+      >
         <label
           htmlFor="batch-element-input"
-          className="block font-semibold text-slate-700 dark:text-slate-300"
+          className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)]"
         >
-          Batch Substitute Element
+          Batch substitute element
         </label>
         <div className="flex gap-1.5">
           <input
@@ -482,18 +505,14 @@ export function AtomEditSection({
             value={batchElementDraft}
             onChange={(e) => setBatchElementDraft(e.target.value)}
             placeholder="e.g. I, Sn, Pb_d"
-            className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2 py-1.5 font-mono text-xs text-slate-900 focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+            className="h-8 min-w-0 flex-1 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 text-[length:var(--text-body)] text-[var(--color-text)] placeholder:text-[var(--color-text-muted)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
           />
-          <button
-            type="submit"
-            disabled={!canSubmitBatchElem}
-            className="rounded-md bg-sky-600 px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap"
-          >
+          <Button type="submit" variant="primary" size="sm" disabled={!canSubmitBatchElem}>
             Apply to {selectedIndices.length}
-          </button>
+          </Button>
         </div>
         {batchElemNorm && (
-          <div className="flex items-center gap-1.5 text-[11px]">
+          <div className="flex items-center gap-1.5 text-[length:var(--text-sm)] leading-[1.4] tabular-nums">
             {batchElemNorm.norm.isKnown ? (
               <>
                 <span
@@ -501,7 +520,7 @@ export function AtomEditSection({
                   style={{ backgroundColor: getElementColor(batchElemNorm.norm.element) }}
                   aria-hidden="true"
                 />
-                <span className="text-slate-600 dark:text-slate-400">
+                <span className="text-[var(--color-text-muted)]">
                   {batchElemNorm.norm.element}
                   {batchElemNorm.info
                     ? ` · Z=${batchElemNorm.info.z}, r=${batchElemNorm.info.covalentRadius.toFixed(2)} Å`
@@ -509,7 +528,7 @@ export function AtomEditSection({
                 </span>
               </>
             ) : (
-              <span className="text-rose-600 dark:text-rose-400">
+              <span className="text-[var(--color-danger)]">
                 Unknown element symbol &ldquo;{batchElemNorm.trimmed}&rdquo;
               </span>
             )}
@@ -518,39 +537,27 @@ export function AtomEditSection({
       </form>
 
       {/* Batch Relative Shift */}
-      <form onSubmit={handleBatchShiftSubmit} className="space-y-2">
-        <div className="flex items-center justify-between">
-          <span className="flex items-center gap-1 font-semibold text-slate-700 dark:text-slate-300">
-            <Move className="h-3.5 w-3.5 text-sky-500" aria-hidden="true" />
-            Relative Shift
+      <form
+        onSubmit={handleBatchShiftSubmit}
+        className="space-y-2.5 border-t border-[var(--color-border)] pt-3"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)]">
+            Relative shift
           </span>
-          <div
-            role="group"
-            aria-label="Shift coordinate mode"
-            className="flex rounded bg-slate-100 p-0.5 dark:bg-slate-950"
-          >
-            {(['Direct', 'Cartesian'] as const).map((m) => (
-              <button
-                key={m}
-                type="button"
-                aria-pressed={shiftMode === m}
-                onClick={() => setShiftMode(m)}
-                className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
-                  shiftMode === m
-                    ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-slate-100'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
-                }`}
-              >
-                {m === 'Direct' ? 'Δf' : 'Δr (Å)'}
-              </button>
-            ))}
-          </div>
+          <SegmentedControl
+            options={SHIFT_MODE_OPTIONS}
+            value={shiftMode}
+            onChange={setShiftMode}
+            ariaLabel="Shift coordinate mode"
+            size="sm"
+          />
         </div>
 
         <div className="grid grid-cols-3 gap-1.5">
           {(['x', 'y', 'z'] as const).map((axisLabel, i) => (
-            <label key={axisLabel} className="space-y-0.5">
-              <span className="block text-[10px] font-mono text-slate-500 dark:text-slate-400">
+            <label key={axisLabel} className="space-y-1">
+              <span className="block text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
                 {shiftMode === 'Direct' ? `Δ${['a', 'b', 'c'][i]}` : `Δ${axisLabel}`}
               </span>
               <input
@@ -563,67 +570,63 @@ export function AtomEditSection({
                   next[i] = e.target.value;
                   setShiftDraft(next);
                 }}
-                className="w-full rounded border border-slate-300 bg-white px-1.5 py-1 font-mono text-xs tabular-nums text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                className="h-8 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2 text-[length:var(--text-sm)] tabular-nums text-[var(--color-text)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
               />
             </label>
           ))}
         </div>
 
-        <button
-          type="submit"
-          disabled={!shiftNonZero}
-          className="w-full rounded-md border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-800 transition-colors hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
-        >
-          Apply Shift
-        </button>
+        <Button type="submit" variant="secondary" size="sm" fullWidth disabled={!shiftNonZero}>
+          Apply shift
+        </Button>
       </form>
 
       {/* Batch Selective Dynamics Presets */}
-      <div className="space-y-2 border-t border-slate-200/80 pt-3 dark:border-slate-800/80">
-        <span className="block font-semibold text-slate-700 dark:text-slate-300">
-          Batch Selective Dynamics
+      <div className="space-y-2 border-t border-[var(--color-border)] pt-3">
+        <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)]">
+          Batch selective dynamics
         </span>
-        <div className="grid grid-cols-1 gap-1.5">
-          <button
-            type="button"
+        <div className="grid grid-cols-3 gap-1.5">
+          <Button
+            variant="secondary"
+            size="sm"
+            fullWidth
             onClick={() =>
               onSetSelectiveDynamics(selectedIndices, { x: false, y: false, z: false })
             }
-            className="inline-flex items-center justify-between rounded-md border border-orange-300/80 bg-orange-50 px-2.5 py-1.5 text-xs font-medium text-orange-900 transition-colors hover:bg-orange-100 dark:border-orange-800/80 dark:bg-orange-950/50 dark:text-orange-200 dark:hover:bg-orange-950"
+            title="Fix all axes [F F F]"
+            className="px-2!"
           >
-            <span className="inline-flex items-center gap-1.5">
-              <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-              Fix All
-            </span>
-            <span className="font-mono text-[11px]">[F F F]</span>
-          </button>
-          <button
-            type="button"
+            Fix all
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            fullWidth
             onClick={() =>
               onSetSelectiveDynamics(selectedIndices, { x: true, y: true, z: true })
             }
-            className="inline-flex items-center justify-between rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-800 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            title="Relax all axes [T T T]"
+            className="px-2!"
           >
-            <span className="inline-flex items-center gap-1.5">
-              <Unlock className="h-3.5 w-3.5" aria-hidden="true" />
-              Relax All
-            </span>
-            <span className="font-mono text-[11px]">[T T T]</span>
-          </button>
-          <button
-            type="button"
+            Relax all
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            fullWidth
             onClick={() =>
               onSetSelectiveDynamics(selectedIndices, { x: true, y: true, z: false })
             }
-            className="inline-flex items-center justify-between rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-800 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            title="Fix Z axis only [T T F]"
+            className="px-2!"
           >
-            <span className="inline-flex items-center gap-1.5">
-              <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-              Fix Z
-            </span>
-            <span className="font-mono text-[11px]">[T T F]</span>
-          </button>
+            Fix Z
+          </Button>
         </div>
+        <p className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
+          Sets [F F F], [T T T], or [T T F] constraints on all selected atoms.
+        </p>
       </div>
     </section>
   );

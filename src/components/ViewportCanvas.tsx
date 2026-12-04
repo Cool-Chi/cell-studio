@@ -282,7 +282,7 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
                   style={{
                     transform: `translate3d(${item.x}px, ${item.y}px, 0) translate(-50%, -50%)`,
                   }}
-                  className="absolute left-0 top-0 flex h-5 w-5 items-center justify-center rounded-full border border-amber-300 bg-amber-500 text-[11px] font-semibold font-mono text-slate-950 shadow-sm"
+                  className="absolute left-0 top-0 flex h-6 min-w-6 items-center justify-center rounded-full border border-[var(--color-warning)] bg-[var(--color-warning-subtle)] px-1.5 text-[length:var(--text-sm)] font-semibold leading-none tabular-nums text-[var(--color-warning)] shadow-sm"
                 >
                   {item.text}
                 </div>
@@ -295,10 +295,10 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
                 style={{
                   transform: `translate3d(${item.x}px, ${item.y}px, 0) translate(-50%, -50%)`,
                 }}
-                className={`absolute left-0 top-0 rounded border px-1.5 py-0.5 text-xs font-medium font-mono tabular-nums shadow-sm whitespace-nowrap ${
+                className={`absolute left-0 top-0 rounded-md border bg-[var(--color-surface)]/95 px-2 py-0.5 text-[length:var(--text-sm)] font-medium leading-[1.4] tabular-nums shadow-sm whitespace-nowrap backdrop-blur-xs ${
                   item.kind === 'angle'
-                    ? 'border-sky-400/70 bg-slate-950/92 text-sky-200 dark:bg-slate-950/92'
-                    : 'border-amber-400/70 bg-slate-950/92 text-amber-200 dark:bg-slate-950/92'
+                    ? 'border-[var(--color-accent)]/60 text-[var(--color-accent)]'
+                    : 'border-[var(--color-warning)]/60 text-[var(--color-warning)]'
                 }`}
               >
                 {item.text}
@@ -307,22 +307,24 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
           })}
         </div>
 
-        {/* Bottom-left AxisGizmo (elevated above mobile collapsed drawer + floating EditorToolbar) */}
+        {/* Bottom-left AxisGizmo (elevated above mobile collapsed drawer + floating dock) */}
         <canvas
           ref={gizmoCanvasRef}
           aria-label="Crystallographic axes orientation gizmo"
-          className="pointer-events-none absolute bottom-28 left-3 z-10 md:bottom-4 md:left-4"
+          className="pointer-events-none absolute bottom-[calc(6.75rem+env(safe-area-inset-bottom))] left-3 z-10 md:bottom-4 md:left-4"
         />
 
         {/* WebGL context-lost fallback */}
         {contextLost && (
           <div
             role="alert"
-            className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-slate-950/90 px-6 text-center text-slate-100"
+            className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-[var(--color-canvas)]/92 px-6 text-center text-[var(--color-text)]"
           >
-            <AlertTriangle className="h-7 w-7 text-amber-400" aria-hidden="true" />
-            <p className="text-sm font-semibold">WebGL context lost</p>
-            <p className="max-w-sm text-xs text-slate-300">
+            <AlertTriangle className="h-7 w-7 text-[var(--color-warning)]" aria-hidden="true" />
+            <p className="text-[length:var(--text-heading)] font-semibold leading-[1.35]">
+              WebGL context lost
+            </p>
+            <p className="max-w-sm text-[length:var(--text-body)] leading-[1.5] text-[var(--color-text-muted)]">
               Graphics hardware was temporarily interrupted. Waiting for automatic WebGL recovery.
             </p>
           </div>

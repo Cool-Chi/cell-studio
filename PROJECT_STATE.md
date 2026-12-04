@@ -1,9 +1,9 @@
 # PROJECT_STATE.md — CellStudio
 
 - **專案名稱**：CellStudio（Repo：`cell-studio`）
-- **目前版本**：`v0.6.0`（M1–M6 核心功能全數完成並通過自動化與實機驗收）
-- **當前階段**：M6 已結案 — 準備進入 M7 規劃與發想
-- **最後更新**：2026-12-03
+- **目前版本**：`v0.6.0`（M1–M7 開發與自動化驗證全數完成；`v0.7.0` 待 GitHub Pages 線上實機 PWA 驗證通過後打 Tag）
+- **當前階段**：M7 已完成並整合 GitHub Pages 自動部署 — 進行線上 PWA 實機驗證
+- **最後更新**：2026-12-04
 
 ---
 
@@ -56,12 +56,24 @@
 - [x] Phase 2（`src/renderer/` + `src/components/` + `src/App.tsx`）：抽離 `PolyhedraLayer.ts`、新增 `LatticePlaneLayer.ts` 與雙 `InstancedMesh` `VectorFieldLayer.ts` 並瘦身 `CrystalViewport.ts`（含 `captureSnapshot` 自動合成）、新增 `LatticePlaneSection` / `VectorOverlaySection` / `SlabBuilderModal` 與分層 `useMemo` 效能隔離及 `AtomSite.id` 向量場生命週期管理
 - [x] `npm.cmd run check`（`tsc --noEmit && vitest run && vite build`）100% 通過（21 個測試檔、179 個案例全數通過，PWA SW 預快取建置正常）
 
+### M7：前端設計系統與架構重構（Design System & UI Overhaul）— `[已完成 · 待線上 PWA 驗收打 Tag]`
+- 規格書：`docs/M7_SPEC.md`
+- [x] Phase 0（`index.html`、`src/index.css`）：載入 `IBM Plex Sans` / `IBM Plex Mono`、`CellStudio | VASP Crystal Editor` 標題、`#0B0D10` `theme-color`、Gallery Porcelain (Light) / Obsidian Instrument (Dark) 全套語意 Token、3 級內文字號（`>= 13px`）與 `prefers-reduced-motion`
+- [x] Phase 1（`src/hooks/`、`src/App.tsx`、`src/renderer/`）：自 `App.tsx` 拆解 `useViewportSettings`、`useEditorSession`、`useSymmetryState`、`useKeyboardShortcuts`，完整保留三層 `useMemo` 隔離、`pendingCameraStateRef`、`editorRef` 競態防護與 `isDirty` 攔截；同步 `CrystalViewport.ts` 與 `AxisGizmo.ts` 雙主題畫布與線框底色
+- [x] Phase 2（`src/components/ui/`）：建立零外部依賴設計系統原語（`Button`、`SegmentedControl`、`Switch`、`ModalShell`、`SectionHeader`、`SliderField`）
+- [x] Phase 3–5B（`src/components/`）：單行 `AppHeader`、左上角 `CameraControlBar`、底部置中統一浮動工具塢與上下文 Selection Action Bar、無巢狀卡片 `InspectorPanel` / `ControlPanel` / `SymmetryPanel` / `AtomEditSection` / 圖層子面板，以及全 7 個 Modal 全面遷移至 `ModalShell`（嚴格保留 `ImportModal` 無 `accept` 限制）
+- [x] Phase 6 與部署準備：全站靜態規範掃描 0 違規、跨視口截圖審查（`docs/screenshots/`）與細捲軸／空貼上防呆精修、支援 `VITE_BASE_PATH` 子路徑 PWA 建置與 `.github/workflows/deploy.yml`
+- [x] `npm.cmd run check`（`tsc --noEmit && vitest run && vite build`）100% 通過（21 個測試檔、179 個案例全數通過，PWA SW 預快取收錄 `moyo_wasm_bg.wasm`）
+
 ---
 
 ## 3. 目前檔案結構
 
 ```text
 cell-studio/
+├── .github/
+│   └── workflows/
+│       └── deploy.yml
 ├── .gitattributes
 ├── .gitignore
 ├── AGENTS.md
@@ -78,7 +90,11 @@ cell-studio/
 │   ├── M3_SPEC.md
 │   ├── M4_SPEC.md
 │   ├── M5_SPEC.md
-│   └── M6_SPEC.md
+│   ├── M6_SPEC.md
+│   ├── M7_SPEC.md
+│   ├── screenshots/ (M7 Phase 6 Desktop & Mobile visual verification)
+│   └── skills/
+│       └── gemini-frontend-design.md
 ├── public/
 │   └── icons/ (icon.svg, pwa-192x192.png, pwa-512x512.png, pwa-maskable-512x512.png)
 ├── src/
@@ -87,11 +103,12 @@ cell-studio/
 │   ├── main.tsx
 │   ├── core/       (M1 無頭核心引擎，唯讀穩定)
 │   ├── editor/     (M3/M6 純 TS 編輯狀態、Undo/Redo、批次選取、輔助與 Slab Builder)
+│   ├── hooks/      (M7 自 App.tsx 拆解之狀態、視口、對稱性與快捷鍵 Hooks)
 │   ├── io/         (M5/M6 純 TS 多格式 CIF/XYZ/.cellstudio.json 互通與專案存檔)
 │   ├── symmetry/   (M4 @spglib/moyo-wasm 隔離適配與對稱操作)
 │   ├── viewer/     (M2–M6 純 TS 視覺投影、3D 凸包、配位多面體、(hkl) 晶面與向量場)
-│   ├── renderer/   (M2–M6 Three.js 協調器、Polyhedra/LatticePlane/VectorField 圖層、Snapshot 與 AxisGizmo)
-│   └── components/ (M2–M6 跨平台響應式 React UI)
+│   ├── renderer/   (M2–M7 Three.js 協調器、Polyhedra/LatticePlane/VectorField 圖層、Snapshot 與 AxisGizmo)
+│   └── components/ (M2–M7 跨平台響應式 React UI 與 ui/ 設計系統原語)
 └── tests/
     ├── core/       (4 test files, 75 tests, 11 fixtures)
     ├── editor/     (4 test files, 28 tests)
@@ -103,4 +120,5 @@ cell-studio/
 ---
 
 ## 4. 下一步行動（Next Actions）
-1. 構思並撰寫 `docs/M7_SPEC.md`（全面 UI/UX 設計系統重構、`App.tsx` Hooks 拆解與視覺升級）。
+1. 驗證 GitHub Actions `Deploy CellStudio to GitHub Pages` 部署狀態，並於 `https://cool-chi.github.io/cell-studio/` 進行實機 PWA 離線與雙端測試。
+2. 實機 PWA 驗收通過後，為 M7 打上 `v0.7.0` 語意版本標籤並推送至 `origin`。
