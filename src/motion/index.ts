@@ -85,3 +85,43 @@ export {
   type UseModalMotionReturn,
   type UsePopoverMotionReturn,
 } from './useModalMotion';
+
+export {
+  TAB_EXPAND_SCALE,
+  TAB_FLIP_MAX_DELTA_PX,
+  TAB_FLIP_SPRING,
+  TAB_MASK_FADE_PX,
+  TAB_MASK_OVERFLOW_EPSILON,
+  TAB_SCALE_SPRING,
+  TAB_SCROLL_MARGIN_PX,
+  TAB_SCROLL_SPRING,
+  buildScrollMaskImage,
+  clampFlipDelta,
+  computeAutoScrollTarget,
+  computeScrollMaskState,
+  useExpandingTabs,
+  type ScrollMaskState,
+  type UseExpandingTabsOptions,
+  type UseExpandingTabsReturn,
+} from './useExpandingTabs';
+
+export {
+  SHEET_COLLAPSED_HEIGHT_PX,
+  SHEET_DRAG_SLOP_PX,
+  SHEET_ENTER_RADIUS_PX,
+  SHEET_EXIT_RADIUS_PX,
+  SHEET_FLICK_VELOCITY_PX_PER_SEC,
+  SHEET_FOLLOW_SPRING,
+  SHEET_FULL_VIEWPORT_RATIO,
+  SHEET_HALF_MAX_HEIGHT_PX,
+  SHEET_HALF_VIEWPORT_RATIO,
+  SHEET_RELEASE_WEIGHT_THRESHOLD,
+  computeBlendedMagneticHeight,
+  computeSheetAnchors,
+  getAnchorPosition,
+  resolveSheetReleaseSnap,
+  useMagneticSheet,
+  type SheetSnapId,
+  type UseMagneticSheetOptions,
+  type UseMagneticSheetReturn,
+} from './useMagneticSheet';

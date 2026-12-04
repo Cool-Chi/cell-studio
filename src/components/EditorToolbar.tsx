@@ -151,7 +151,7 @@ export function ViewportEditorBars({
       <div
         role="toolbar"
         aria-label={showSelectionBar ? t('toolbar.selectionAria') : t('toolbar.toolsAria')}
-        className="pointer-events-auto flex w-max max-w-full items-center overflow-x-auto rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)]/95 p-1 shadow-lg backdrop-blur-sm"
+        className="pointer-events-auto flex w-max max-w-full touch-pan-x items-center overflow-x-auto rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)]/95 p-1 shadow-lg backdrop-blur-sm [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {showSelectionBar ? (
           <div className="flex items-center gap-0.5">
