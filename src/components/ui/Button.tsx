@@ -1,4 +1,5 @@
 import type { ButtonHTMLAttributes, Ref } from 'react';
+import { useTactilePress } from '../../motion';
 
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
 export type ButtonSize = 'sm' | 'md';
@@ -8,6 +9,7 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   readonly size?: ButtonSize;
   readonly iconOnly?: boolean;
   readonly fullWidth?: boolean;
+  readonly disableTactile?: boolean;
   readonly ref?: Ref<HTMLButtonElement>;
 }
 
@@ -37,20 +39,46 @@ export function Button({
   size = 'md',
   iconOnly = false,
   fullWidth = false,
+  disableTactile = false,
+  disabled = false,
   type = 'button',
   className = '',
   ref,
+  onPointerDown,
+  onPointerMove,
+  onPointerUp,
+  onPointerCancel,
+  onLostPointerCapture,
+  onClick,
   children,
   ...rest
 }: ButtonProps) {
   const sizeClass = iconOnly ? ICON_SIZE_CLASSES[size] : TEXT_SIZE_CLASSES[size];
   const widthClass = fullWidth && !iconOnly ? 'w-full' : '';
 
+  const tactile = useTactilePress<HTMLButtonElement>({
+    disabled: disabled || disableTactile,
+    externalRef: ref,
+    onPointerDown,
+    onPointerMove,
+    onPointerUp,
+    onPointerCancel,
+    onLostPointerCapture,
+    onClick,
+  });
+
   return (
     <button
-      ref={ref}
+      ref={tactile.ref}
       type={type}
-      className={`inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md font-medium whitespace-nowrap transition-[background-color,border-color,color,box-shadow,opacity] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--color-surface)] disabled:pointer-events-none disabled:opacity-45 ${VARIANT_CLASSES[variant]} ${sizeClass} ${widthClass} ${className}`.trim()}
+      disabled={disabled}
+      onPointerDown={tactile.onPointerDown}
+      onPointerMove={tactile.onPointerMove}
+      onPointerUp={tactile.onPointerUp}
+      onPointerCancel={tactile.onPointerCancel}
+      onLostPointerCapture={tactile.onLostPointerCapture}
+      onClick={tactile.onClick}
+      className={`tactile-press-surface inline-flex shrink-0 items-center justify-center gap-1.5 rounded-md font-medium whitespace-nowrap transition-[background-color,border-color,color,box-shadow,opacity] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--color-surface)] disabled:pointer-events-none disabled:opacity-45 ${VARIANT_CLASSES[variant]} ${sizeClass} ${widthClass} ${className}`.trim()}
       {...rest}
     >
       {children}

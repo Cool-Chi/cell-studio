@@ -13,6 +13,7 @@ import {
 import type { SelectiveDynamicsFlags, StructureState, Vec3 } from '../core';
 import { idsToIndices, type InteractionMode } from '../editor';
 import { useI18n } from '../i18n';
+import { useLiquidIndicator } from '../motion';
 import type { SymmetryAnalysisResult, WyckoffOrbit } from '../symmetry';
 import {
   getElementColor,
@@ -85,6 +86,64 @@ const TAB_CONFIG: readonly {
   { id: 'display', labelKey: 'inspector.tabDisplay', Icon: SlidersHorizontal },
   { id: 'symmetry', labelKey: 'inspector.tabSymmetry', Icon: Sparkles },
 ];
+
+interface InspectorTabBarProps {
+  readonly activeTab: PanelTab;
+  readonly onChangeTab: (tab: PanelTab) => void;
+}
+
+function InspectorTabBar({ activeTab, onChangeTab }: InspectorTabBarProps) {
+  const { t } = useI18n();
+  const activeTabIndex = TAB_CONFIG.findIndex((tab) => tab.id === activeTab);
+  const { containerRef, indicatorRef, registerItem } = useLiquidIndicator<
+    HTMLDivElement,
+    HTMLDivElement
+  >({
+    activeIndex: activeTabIndex >= 0 ? activeTabIndex : 0,
+    itemCount: TAB_CONFIG.length,
+  });
+
+  return (
+    <div
+      ref={containerRef}
+      role="tablist"
+      aria-label={t('inspector.tabsAria')}
+      className="relative grid shrink-0 grid-cols-3 border-b border-[var(--color-border)] bg-[var(--color-surface)] px-2 pt-1"
+    >
+      {TAB_CONFIG.map(({ id, labelKey, Icon }, index) => {
+        const isActive = activeTab === id;
+        return (
+          <button
+            key={id}
+            ref={(el) => registerItem(index, el)}
+            type="button"
+            role="tab"
+            aria-selected={isActive}
+            onClick={() => onChangeTab(id)}
+            className={`inline-flex items-center justify-center gap-1.5 border-b-2 border-transparent px-2 py-2.5 text-[length:var(--text-body)] font-medium leading-[1.4] whitespace-nowrap transition-[color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${
+              isActive
+                ? 'text-[var(--color-text)]'
+                : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
+            }`}
+          >
+            <Icon
+              className={`h-4 w-4 shrink-0 ${
+                isActive ? 'text-[var(--color-accent)]' : 'text-[var(--color-text-muted)]'
+              }`}
+              aria-hidden="true"
+            />
+            <span>{t(labelKey)}</span>
+          </button>
+        );
+      })}
+      <div
+        ref={indicatorRef}
+        aria-hidden="true"
+        className="pointer-events-none absolute bottom-0 left-0 h-0.5 bg-[var(--color-accent)] opacity-0"
+      />
+    </div>
+  );
+}
 
 export function InspectorPanel({
   structure,
@@ -277,37 +336,7 @@ export function InspectorPanel({
   const panelBody = (
     <div className="flex h-full min-h-0 flex-col bg-[var(--color-surface)] text-[var(--color-text)]">
       {/* Tab Switcher */}
-      <div
-        role="tablist"
-        aria-label={t('inspector.tabsAria')}
-        className="grid shrink-0 grid-cols-3 border-b border-[var(--color-border)] bg-[var(--color-surface)] px-2 pt-1"
-      >
-        {TAB_CONFIG.map(({ id, labelKey, Icon }) => {
-          const isActive = activeTab === id;
-          return (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={isActive}
-              onClick={() => setActiveTab(id)}
-              className={`inline-flex items-center justify-center gap-1.5 border-b-2 px-2 py-2.5 text-[length:var(--text-body)] font-medium leading-[1.4] whitespace-nowrap transition-[color,border-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${
-                isActive
-                  ? 'border-[var(--color-accent)] text-[var(--color-text)]'
-                  : 'border-transparent text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
-              }`}
-            >
-              <Icon
-                className={`h-4 w-4 shrink-0 ${
-                  isActive ? 'text-[var(--color-accent)]' : 'text-[var(--color-text-muted)]'
-                }`}
-                aria-hidden="true"
-              />
-              <span>{t(labelKey)}</span>
-            </button>
-          );
-        })}
-      </div>
+      <InspectorTabBar activeTab={activeTab} onChangeTab={setActiveTab} />
 
       {/* Content */}
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
