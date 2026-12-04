@@ -248,6 +248,7 @@ export function ControlPanel({
                   <div className="flex shrink-0 items-center gap-1.5">
                     <input
                       type="number"
+                      inputMode="decimal"
                       min={0}
                       max={10}
                       step={0.05}

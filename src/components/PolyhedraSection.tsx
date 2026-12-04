@@ -262,6 +262,7 @@ export function PolyhedraSection({
               </span>
               <input
                 type="number"
+                inputMode="decimal"
                 min={0.5}
                 max={10}
                 step={0.05}
@@ -276,6 +277,7 @@ export function PolyhedraSection({
               </span>
               <input
                 type="number"
+                inputMode="numeric"
                 min={4}
                 max={24}
                 step={1}
@@ -370,6 +372,7 @@ export function PolyhedraSection({
                     <span>{t('polyhedra.maxDist')}</span>
                     <input
                       type="number"
+                      inputMode="decimal"
                       min={0.5}
                       max={10}
                       step={0.05}
@@ -391,6 +394,7 @@ export function PolyhedraSection({
                     <span>{t('polyhedra.minCn')}</span>
                     <input
                       type="number"
+                      inputMode="numeric"
                       min={4}
                       max={24}
                       step={1}

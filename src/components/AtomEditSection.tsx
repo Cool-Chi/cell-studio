@@ -341,6 +341,7 @@ export function AtomEditSection({
                 </span>
                 <input
                   type="number"
+                  inputMode="decimal"
                   step="any"
                   aria-label={t('atomEdit.coordInputAria', {
                     mode: coordMode === 'Direct' ? t('atomEdit.coordDirect') : t('atomEdit.coordCart'),
@@ -571,6 +572,7 @@ export function AtomEditSection({
               </span>
               <input
                 type="number"
+                inputMode="decimal"
                 step="any"
                 aria-label={t('atomEdit.batchShiftAria', { axis: axisLabel })}
                 value={shiftDraft[i]}

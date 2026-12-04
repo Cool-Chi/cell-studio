@@ -271,6 +271,7 @@ export function SlabBuilderModal({ structure, onConfirm, onClose }: SlabBuilderM
           </span>
           <input
             type="number"
+            inputMode="numeric"
             min={1}
             step={1}
             value={layersDraft}
@@ -284,6 +285,7 @@ export function SlabBuilderModal({ structure, onConfirm, onClose }: SlabBuilderM
           </span>
           <input
             type="number"
+            inputMode="decimal"
             min={0}
             step={0.5}
             value={vacuumDraft}
@@ -323,6 +325,7 @@ export function SlabBuilderModal({ structure, onConfirm, onClose }: SlabBuilderM
               <span>{t('slabModal.shift')}</span>
               <input
                 type="number"
+                inputMode="decimal"
                 min={0}
                 max={1}
                 step={0.01}
@@ -400,6 +403,7 @@ export function SlabBuilderModal({ structure, onConfirm, onClose }: SlabBuilderM
             </span>
             <input
               type="number"
+              inputMode="decimal"
               min={0}
               max={fixBottomMode === 'layers-fraction' ? 1 : undefined}
               step={fixBottomMode === 'layers-fraction' ? 0.05 : 0.5}

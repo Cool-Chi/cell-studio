@@ -44,6 +44,8 @@ export const en = {
   'header.expandInspectorAria': 'Expand inspector panel',
   'header.hideInspectorTitle': 'Hide inspector',
   'header.showInspectorTitle': 'Show inspector',
+  'header.moreActionsAria': 'More actions',
+  'header.moreSwitchLocale': 'Switch to 繁體中文',
 
   // Workspace Tab Bar
   'tabs.barAria': 'Open crystal structure tabs',

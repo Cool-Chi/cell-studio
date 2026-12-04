@@ -372,6 +372,7 @@ export function VectorOverlaySection({
               ))}
               <input
                 type="number"
+                inputMode="decimal"
                 step={0.5}
                 value={customAssignZ}
                 onChange={(e) => setCustomAssignZ(e.target.value)}
@@ -507,6 +508,7 @@ export function VectorOverlaySection({
             </span>
             <input
               type="number"
+              inputMode="decimal"
               min={0}
               step={0.01}
               value={overlay.minMagnitude}

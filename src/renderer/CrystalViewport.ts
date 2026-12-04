@@ -78,7 +78,9 @@ const LIGHT_BG = 0xf5f7fa;
 const DARK_CELL_EDGE = 0x64748b;
 const LIGHT_CELL_EDGE = 0x4a5668;
 const PERSPECTIVE_FOV = 40;
-const TAP_DRAG_THRESHOLD_PX = 6;
+const MOUSE_TAP_THRESHOLD_PX = 6;
+const TOUCH_TAP_THRESHOLD_PX = 12;
+const TOUCH_HIT_ASSIST_PX = 10;
 
 const UP_Y = new THREE.Vector3(0, 1, 0);
 
@@ -175,8 +177,10 @@ export class CrystalViewport {
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointerNdc = new THREE.Vector2();
 
-  // Pointer tap vs drag tracking
+  // Pointer tap vs drag & multi-touch tracking
   private pointerDownPos: { x: number; y: number; pointerId: number } | null = null;
+  private readonly activePointerIds = new Set<number>();
+  private gestureHadMultiTouch = false;
 
   // Render scheduling & transitions
   private disposed = false;
@@ -327,6 +331,7 @@ export class CrystalViewport {
     dom.addEventListener('pointerdown', this.handlePointerDown);
     dom.addEventListener('pointerup', this.handlePointerUp);
     dom.addEventListener('pointercancel', this.handlePointerCancel);
+    window.addEventListener('blur', this.handleWindowBlur);
     dom.addEventListener('webglcontextlost', this.handleContextLost, false);
     dom.addEventListener('webglcontextrestored', this.handleContextRestored, false);
 
@@ -1274,8 +1279,27 @@ export class CrystalViewport {
     this.requestRender();
   };
 
+  private readonly handleWindowBlur = (): void => {
+    this.activePointerIds.clear();
+    this.gestureHadMultiTouch = false;
+    this.pointerDownPos = null;
+  };
+
   private readonly handlePointerDown = (event: PointerEvent): void => {
     if (event.button !== 0 && event.pointerType === 'mouse') return;
+
+    this.activePointerIds.add(event.pointerId);
+    if (this.activePointerIds.size >= 2) {
+      this.gestureHadMultiTouch = true;
+      this.pointerDownPos = null;
+      return;
+    }
+
+    if (this.gestureHadMultiTouch) {
+      this.pointerDownPos = null;
+      return;
+    }
+
     this.pointerDownPos = {
       x: event.clientX,
       y: event.clientY,
@@ -1283,17 +1307,105 @@ export class CrystalViewport {
     };
   };
 
-  private readonly handlePointerCancel = (): void => {
+  private readonly handlePointerCancel = (event: PointerEvent): void => {
+    this.activePointerIds.delete(event.pointerId);
+    if (this.activePointerIds.size === 0) {
+      this.gestureHadMultiTouch = false;
+    }
     this.pointerDownPos = null;
   };
 
+  private findTouchAssistCandidate(
+    localX: number,
+    localY: number,
+    rectWidth: number,
+    rectHeight: number,
+  ): HitCandidate | null {
+    if (!this.sceneData || rectWidth <= 0 || rectHeight <= 0) return null;
+
+    const atoms = this.sceneData.atoms;
+    if (atoms.length === 0) return null;
+
+    const isOrtho = this.activeCamera === this.orthoCamera;
+    const orthoPxPerUnit = isOrtho
+      ? (rectHeight * this.orthoCamera.zoom) /
+        Math.max(this.orthoCamera.top - this.orthoCamera.bottom, 1e-6)
+      : 0;
+    const perspTanHalfFov = !isOrtho
+      ? Math.tan(THREE.MathUtils.degToRad(this.perspCamera.fov * 0.5))
+      : 0;
+
+    let bestAtom: RenderAtomInstance | null = null;
+    let bestEdgeDist = Infinity;
+    let bestCameraDist = Infinity;
+
+    for (let i = 0; i < atoms.length; i++) {
+      const atom = atoms[i]!;
+      this.scratchVecA.set(atom.cart[0], atom.cart[1], atom.cart[2]);
+
+      let screenRadiusPx: number;
+      if (isOrtho) {
+        screenRadiusPx = atom.radius * orthoPxPerUnit;
+      } else {
+        this.scratchVecB.copy(this.scratchVecA).applyMatrix4(this.perspCamera.matrixWorldInverse);
+        const viewDepth = -this.scratchVecB.z;
+        if (viewDepth <= this.perspCamera.near) continue;
+        const visibleWorldHeight = (2 * viewDepth * perspTanHalfFov) / this.perspCamera.zoom;
+        if (visibleWorldHeight <= 1e-6) continue;
+        screenRadiusPx = (atom.radius * rectHeight) / visibleWorldHeight;
+      }
+
+      const cameraDist = this.scratchVecA.distanceTo(this.activeCamera.position);
+      this.scratchVecA.project(this.activeCamera);
+      if (this.scratchVecA.z < -1 || this.scratchVecA.z > 1) continue;
+
+      const sx = (this.scratchVecA.x * 0.5 + 0.5) * rectWidth;
+      const sy = (-this.scratchVecA.y * 0.5 + 0.5) * rectHeight;
+      const centerDist = Math.hypot(sx - localX, sy - localY);
+      const edgeDist = Math.max(0, centerDist - screenRadiusPx);
+
+      if (edgeDist > TOUCH_HIT_ASSIST_PX) continue;
+
+      const isBetter =
+        edgeDist < bestEdgeDist - 0.5 ||
+        (Math.abs(edgeDist - bestEdgeDist) <= 0.5 && cameraDist < bestCameraDist);
+
+      if (isBetter) {
+        bestAtom = atom;
+        bestEdgeDist = edgeDist;
+        bestCameraDist = cameraDist;
+      }
+    }
+
+    if (!bestAtom) return null;
+
+    return {
+      instanceKey: bestAtom.instanceKey,
+      atomIndex: bestAtom.atomIndex,
+      atomId: bestAtom.atomId,
+      element: bestAtom.element,
+      rawLabel: bestAtom.rawLabel,
+      frac: bestAtom.frac,
+      imageShift: bestAtom.imageShift,
+      cameraDistance: bestCameraDist,
+    };
+  }
+
   private readonly handlePointerUp = (event: PointerEvent): void => {
+    this.activePointerIds.delete(event.pointerId);
+    const hadMultiTouch = this.gestureHadMultiTouch;
+    if (this.activePointerIds.size === 0) {
+      this.gestureHadMultiTouch = false;
+    }
+
     const down = this.pointerDownPos;
     this.pointerDownPos = null;
-    if (!down || down.pointerId !== event.pointerId) return;
+    if (hadMultiTouch || !down || down.pointerId !== event.pointerId) return;
 
+    const tapThreshold =
+      event.pointerType === 'touch' ? TOUCH_TAP_THRESHOLD_PX : MOUSE_TAP_THRESHOLD_PX;
     const travel = Math.hypot(event.clientX - down.x, event.clientY - down.y);
-    if (travel > TAP_DRAG_THRESHOLD_PX) return;
+    if (travel > tapThreshold) return;
 
     const rect = this.renderer.domElement.getBoundingClientRect();
     const localX = event.clientX - rect.left;
@@ -1347,6 +1459,15 @@ export class CrystalViewport {
     }
 
     candidates.sort((a, b) => a.cameraDistance - b.cameraDistance);
+
+    // Touch-only proximity assist when exact 3D raycast misses small/distant atoms
+    if (candidates.length === 0 && event.pointerType === 'touch') {
+      const assist = this.findTouchAssistCandidate(localX, localY, rect.width, rect.height);
+      if (assist) {
+        candidates.push(assist);
+      }
+    }
+
     this.callbacks.onPick(candidates, point);
   };
 
@@ -1507,6 +1628,7 @@ export class CrystalViewport {
     dom.removeEventListener('pointerdown', this.handlePointerDown);
     dom.removeEventListener('pointerup', this.handlePointerUp);
     dom.removeEventListener('pointercancel', this.handlePointerCancel);
+    window.removeEventListener('blur', this.handleWindowBlur);
     dom.removeEventListener('webglcontextlost', this.handleContextLost);
     dom.removeEventListener('webglcontextrestored', this.handleContextRestored);
 
