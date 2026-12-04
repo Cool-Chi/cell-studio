@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, Camera, Download, Eye, Loader2 } from 'lucide-react';
+import { useI18n } from '../i18n';
 import type { SnapshotBackground, SnapshotOptions } from '../renderer';
 import {
   Button,
@@ -29,13 +30,12 @@ interface ResolutionPreset {
   readonly height: number;
 }
 
-const PREVIEW_MAX_EDGE = 1280;
+interface SnapshotErrorState {
+  readonly message: string | null;
+  readonly fallbackKey: 'snapshotModal.errPreview' | 'snapshotModal.errExport';
+}
 
-const BACKGROUND_OPTIONS: readonly SegmentedControlOption<SnapshotBackground>[] = [
-  { value: 'transparent', label: 'Transparent' },
-  { value: 'white', label: 'White' },
-  { value: 'current', label: 'Match canvas' },
-];
+const PREVIEW_MAX_EDGE = 1280;
 
 function clampDimensions(
   width: number,
@@ -73,20 +73,31 @@ export function SnapshotModal({
   onCapture,
   onClose,
 }: SnapshotModalProps) {
+  const { t } = useI18n();
+
+  const backgroundOptions = useMemo<readonly SegmentedControlOption<SnapshotBackground>[]>(
+    () => [
+      { value: 'transparent', label: t('snapshotModal.bgTransparent') },
+      { value: 'white', label: t('snapshotModal.bgWhite') },
+      { value: 'current', label: t('snapshotModal.bgCurrent') },
+    ],
+    [t],
+  );
+
   const presets = useMemo<readonly ResolutionPreset[]>(
     () => [
       {
         id: 'viewport',
-        label: 'Current viewport',
+        label: t('snapshotModal.presetViewport'),
         width: Math.max(1, Math.round(viewportSize.width)),
         height: Math.max(1, Math.round(viewportSize.height)),
       },
-      { id: 'fhd', label: 'Full HD', width: 1920, height: 1080 },
-      { id: '2k', label: '2K QHD', width: 2560, height: 1440 },
-      { id: '4k', label: '4K UHD', width: 3840, height: 2160 },
-      { id: 'square', label: 'Square', width: 2048, height: 2048 },
+      { id: 'fhd', label: t('snapshotModal.presetFhd'), width: 1920, height: 1080 },
+      { id: '2k', label: t('snapshotModal.preset2k'), width: 2560, height: 1440 },
+      { id: '4k', label: t('snapshotModal.preset4k'), width: 3840, height: 2160 },
+      { id: 'square', label: t('snapshotModal.presetSquare'), width: 2048, height: 2048 },
     ],
-    [viewportSize.width, viewportSize.height],
+    [viewportSize.width, viewportSize.height, t],
   );
 
   const [presetId, setPresetId] = useState<ResolutionPresetId>('2k');
@@ -101,7 +112,7 @@ export function SnapshotModal({
   const [previewWasTransparent, setPreviewWasTransparent] = useState<boolean>(true);
   const [isGeneratingPreview, setIsGeneratingPreview] = useState<boolean>(false);
   const [isExporting, setIsExporting] = useState<boolean>(false);
-  const [error, setError] = useState<string | null>(null);
+  const [errorState, setErrorState] = useState<SnapshotErrorState | null>(null);
 
   const previewUrlRef = useRef<string | null>(null);
 
@@ -121,7 +132,7 @@ export function SnapshotModal({
   const isPreviewOutdated = previewUrl !== null && previewParamKey !== currentParamKey;
 
   const handleGeneratePreview = async () => {
-    setError(null);
+    setErrorState(null);
     setIsGeneratingPreview(true);
     try {
       const previewTarget = clampDimensions(
@@ -147,14 +158,17 @@ export function SnapshotModal({
       setPreviewDims({ width: previewTarget.width, height: previewTarget.height });
       setPreviewWasTransparent(background === 'transparent');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to generate snapshot preview.');
+      setErrorState({
+        message: err instanceof Error ? err.message : null,
+        fallbackKey: 'snapshotModal.errPreview',
+      });
     } finally {
       setIsGeneratingPreview(false);
     }
   };
 
   const handleDownloadPng = async () => {
-    setError(null);
+    setErrorState(null);
     setIsExporting(true);
     try {
       const blob = await onCapture({
@@ -174,20 +188,24 @@ export function SnapshotModal({
       document.body.removeChild(link);
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to export PNG snapshot.');
+      setErrorState({
+        message: err instanceof Error ? err.message : null,
+        fallbackKey: 'snapshotModal.errExport',
+      });
     } finally {
       setIsExporting(false);
     }
   };
 
   const outputFilename = `${sanitizeFileStem(sourceLabel)}_snapshot.png`;
+  const displayedError = errorState ? (errorState.message ?? t(errorState.fallbackKey)) : null;
 
   return (
     <ModalShell
       onClose={onClose}
-      title="Export publication snapshot (PNG)"
+      title={t('snapshotModal.title')}
       size="lg"
-      closeLabel="Close snapshot export dialog"
+      closeLabel={t('snapshotModal.closeLabel')}
       footerLeading={
         <span className="block truncate tabular-nums" title={outputFilename}>
           {outputFilename}
@@ -195,7 +213,7 @@ export function SnapshotModal({
       }
       secondaryActions={
         <Button variant="secondary" size="md" onClick={onClose}>
-          Close
+          {t('common.close')}
         </Button>
       }
       primaryAction={
@@ -210,7 +228,9 @@ export function SnapshotModal({
           ) : (
             <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
           )}
-          <span>{isExporting ? 'Rendering...' : 'Download PNG'}</span>
+          <span>
+            {isExporting ? t('snapshotModal.rendering') : t('snapshotModal.downloadPng')}
+          </span>
         </Button>
       }
       bodyClassName="space-y-5"
@@ -219,18 +239,26 @@ export function SnapshotModal({
       <section className="space-y-2.5">
         <SectionHeader
           divider={false}
-          title="Resolution"
+          title={t('snapshotModal.resolution')}
           action={
             <span className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
-              Output: {targetDims.width} × {targetDims.height} px
-              {targetDims.clamped ? ` (GPU max ${maxRenderSize} px)` : ''}
+              {targetDims.clamped
+                ? t('snapshotModal.outputDimsClamped', {
+                    width: targetDims.width,
+                    height: targetDims.height,
+                    max: maxRenderSize,
+                  })
+                : t('snapshotModal.outputDims', {
+                    width: targetDims.width,
+                    height: targetDims.height,
+                  })}
             </span>
           }
         />
         <label className="block space-y-1">
-          <span className="sr-only">Snapshot resolution preset</span>
+          <span className="sr-only">{t('snapshotModal.presetAria')}</span>
           <select
-            aria-label="Snapshot resolution preset"
+            aria-label={t('snapshotModal.presetAria')}
             value={presetId}
             onChange={(e) => setPresetId(e.target.value as ResolutionPresetId)}
             className="h-9 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 text-[length:var(--text-body)] leading-[1.5] text-[var(--color-text)] tabular-nums transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
@@ -239,7 +267,11 @@ export function SnapshotModal({
               const clamped = clampDimensions(preset.width, preset.height, maxRenderSize);
               return (
                 <option key={preset.id} value={preset.id}>
-                  {preset.label} ({clamped.width} × {clamped.height} px)
+                  {t('snapshotModal.presetOption', {
+                    label: preset.label,
+                    width: clamped.width,
+                    height: clamped.height,
+                  })}
                 </option>
               );
             })}
@@ -250,12 +282,12 @@ export function SnapshotModal({
       {/* Background & Overlays */}
       <div className="grid grid-cols-1 gap-5 sm:grid-cols-[1.18fr_1fr]">
         <section className="space-y-2.5">
-          <SectionHeader divider={false} title="Background" />
+          <SectionHeader divider={false} title={t('snapshotModal.background')} />
           <SegmentedControl
-            options={BACKGROUND_OPTIONS}
+            options={backgroundOptions}
             value={background}
             onChange={setBackground}
-            ariaLabel="Snapshot background"
+            ariaLabel={t('snapshotModal.backgroundAria')}
             size="sm"
             fullWidth
             className="[&>button]:px-2! [&>button:nth-child(1)]:flex-[1.15] [&>button:nth-child(2)]:flex-[0.75] [&>button:nth-child(3)]:flex-[1.25]"
@@ -263,12 +295,12 @@ export function SnapshotModal({
         </section>
 
         <section className="space-y-2">
-          <SectionHeader divider={false} title="Overlays" />
+          <SectionHeader divider={false} title={t('snapshotModal.overlays')} />
           <div className="divide-y divide-[var(--color-border)] border-y border-[var(--color-border)]">
             <div className="py-1.5">
               <Switch
                 size="sm"
-                label="Include axis gizmo"
+                label={t('snapshotModal.includeGizmo')}
                 checked={includeGizmo}
                 onChange={setIncludeGizmo}
               />
@@ -276,7 +308,11 @@ export function SnapshotModal({
             <div className="py-1.5">
               <Switch
                 size="sm"
-                label={`Include selection rings${hasSelection ? '' : ' (none active)'}`}
+                label={
+                  hasSelection
+                    ? t('snapshotModal.includeSelection')
+                    : t('snapshotModal.includeSelectionNone')
+                }
                 checked={includeSelection}
                 onChange={setIncludeSelection}
               />
@@ -284,7 +320,11 @@ export function SnapshotModal({
             <div className="py-1.5">
               <Switch
                 size="sm"
-                label={`Include measurements${hasMeasurements ? '' : ' (none active)'}`}
+                label={
+                  hasMeasurements
+                    ? t('snapshotModal.includeMeasurements')
+                    : t('snapshotModal.includeMeasurementsNone')
+                }
                 checked={includeMeasurements}
                 onChange={setIncludeMeasurements}
               />
@@ -294,20 +334,20 @@ export function SnapshotModal({
       </div>
 
       {/* Error Notice */}
-      {error && (
+      {displayedError && (
         <div
           role="alert"
           className="flex items-start gap-2 rounded-lg border border-[var(--color-danger)]/40 bg-[var(--color-danger-subtle)] px-3.5 py-2.5 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-danger)]"
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>{error}</span>
+          <span>{displayedError}</span>
         </div>
       )}
 
       {/* Lightweight Preview (<= 1280px) */}
       <section className="space-y-2.5">
         <SectionHeader
-          title="Preview (≤ 1280 px)"
+          title={t('snapshotModal.previewTitle')}
           action={
             <Button
               variant="secondary"
@@ -320,7 +360,11 @@ export function SnapshotModal({
               ) : (
                 <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               )}
-              <span>{previewUrl ? 'Refresh preview' : 'Generate preview'}</span>
+              <span>
+                {previewUrl
+                  ? t('snapshotModal.refreshPreview')
+                  : t('snapshotModal.generatePreview')}
+              </span>
             </Button>
           }
         />
@@ -329,7 +373,10 @@ export function SnapshotModal({
           <div className="flex flex-wrap items-center justify-between gap-2 text-[length:var(--text-sm)] leading-[1.4]">
             {previewDims ? (
               <span className="text-[var(--color-text-muted)] tabular-nums">
-                Preview size: {previewDims.width} × {previewDims.height} px
+                {t('snapshotModal.previewSize', {
+                  width: previewDims.width,
+                  height: previewDims.height,
+                })}
               </span>
             ) : (
               <span />
@@ -339,7 +386,7 @@ export function SnapshotModal({
                 data-testid="preview-outdated-badge"
                 className="font-semibold text-[var(--color-warning)]"
               >
-                Preview outdated
+                {t('snapshotModal.previewOutdated')}
               </span>
             )}
           </div>
@@ -355,18 +402,17 @@ export function SnapshotModal({
           {previewUrl ? (
             <img
               src={previewUrl}
-              alt="Rendered crystal structure snapshot preview"
+              alt={t('snapshotModal.previewImgAlt')}
               className="max-h-64 w-auto max-w-full rounded object-contain shadow-sm"
             />
           ) : (
             <div className="max-w-sm space-y-1.5 text-center text-[var(--color-text-muted)]">
               <Camera className="mx-auto h-6 w-6 opacity-60" aria-hidden="true" />
               <p className="text-[length:var(--text-body)] font-medium leading-[1.5] text-[var(--color-text)]">
-                No preview rendered yet
+                {t('snapshotModal.noPreviewTitle')}
               </p>
               <p className="text-[length:var(--text-sm)] leading-[1.4]">
-                Click Generate preview to inspect framing and transparency, or download directly at
-                full resolution.
+                {t('snapshotModal.noPreviewDesc')}
               </p>
             </div>
           )}

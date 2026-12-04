@@ -10,6 +10,7 @@ import {
   type Vec3,
 } from '../core';
 import { checkOverlap, computeSelectionCentroid, idsToIndices } from '../editor';
+import { useI18n } from '../i18n';
 import { getElementColor } from '../viewer';
 import {
   Button,
@@ -32,11 +33,6 @@ export interface AddAtomModalProps {
   readonly onClose: () => void;
 }
 
-const COORD_MODE_OPTIONS: readonly SegmentedControlOption<'Direct' | 'Cartesian'>[] = [
-  { value: 'Direct', label: 'Direct' },
-  { value: 'Cartesian', label: 'Cartesian (Å)' },
-];
-
 const INPUT_CLASS =
   'h-9 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 text-[length:var(--text-body)] leading-[1.5] tabular-nums text-[var(--color-text)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]';
 
@@ -52,6 +48,7 @@ export function AddAtomModal({
   onConfirm,
   onClose,
 }: AddAtomModalProps) {
+  const { t } = useI18n();
   const [elementInput, setElementInput] = useState('H');
   const [coordMode, setCoordMode] = useState<'Direct' | 'Cartesian'>('Direct');
   const [coords, setCoords] = useState<[string, string, string]>(() => {
@@ -60,6 +57,14 @@ export function AddAtomModal({
   });
   const [enableSd, setEnableSd] = useState<boolean>(structure.hasSelectiveDynamics);
   const [sdFlags, setSdFlags] = useState<SelectiveDynamicsFlags>({ x: true, y: true, z: true });
+
+  const coordModeOptions = useMemo<readonly SegmentedControlOption<'Direct' | 'Cartesian'>[]>(
+    () => [
+      { value: 'Direct', label: t('atomEdit.coordDirect') },
+      { value: 'Cartesian', label: t('addAtomModal.coordCart') },
+    ],
+    [t],
+  );
 
   const selectedIndices = useMemo(
     () => idsToIndices(structure, selectedAtomIds),
@@ -125,21 +130,28 @@ export function AddAtomModal({
     onClose();
   };
 
+  const overlapTarget =
+    parsedCoord?.overlap.nearestIndex !== null && parsedCoord?.overlap.nearestIndex !== undefined
+      ? `${structure.atoms[parsedCoord.overlap.nearestIndex]!.element} #${
+          parsedCoord.overlap.nearestIndex + 1
+        }`
+      : t('atomEdit.neighborFallback');
+
   return (
     <ModalShell
       onClose={onClose}
       onSubmit={handleSubmit}
-      title={initialFrac ? 'Insert interstitial atom' : 'Add atom'}
+      title={initialFrac ? t('addAtomModal.titleInterstitial') : t('addAtomModal.titleAdd')}
       size="sm"
-      closeLabel="Close add atom dialog"
+      closeLabel={t('addAtomModal.closeLabel')}
       secondaryActions={
         <Button variant="secondary" size="md" onClick={onClose}>
-          Cancel
+          {t('common.cancel')}
         </Button>
       }
       primaryAction={
         <Button type="submit" variant="primary" size="md" disabled={!canSubmit}>
-          Add atom
+          {t('addAtomModal.submit')}
         </Button>
       }
       bodyClassName="space-y-4"
@@ -150,7 +162,7 @@ export function AddAtomModal({
           htmlFor="add-atom-element"
           className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]"
         >
-          Element symbol (or POTCAR label)
+          {t('addAtomModal.elementLabel')}
         </label>
         <input
           id="add-atom-element"
@@ -158,7 +170,7 @@ export function AddAtomModal({
           autoFocus
           value={elementInput}
           onChange={(e) => setElementInput(e.target.value)}
-          placeholder="e.g. Li, O, Pb_d"
+          placeholder={t('addAtomModal.elementPlaceholder')}
           className={INPUT_CLASS}
         />
         {elemCheck && (
@@ -179,7 +191,7 @@ export function AddAtomModal({
               </>
             ) : (
               <span className="font-medium text-[var(--color-danger)]">
-                Unknown element symbol &ldquo;{elemCheck.trimmed}&rdquo;
+                {t('atomEdit.unknownElement', { symbol: elemCheck.trimmed })}
               </span>
             )}
           </div>
@@ -189,7 +201,7 @@ export function AddAtomModal({
       {/* Coordinates */}
       <section className="space-y-2.5">
         <SectionHeader
-          title="Position"
+          title={t('atomEdit.position')}
           action={
             selectedIndices.length > 0 ? (
               <Button
@@ -199,17 +211,17 @@ export function AddAtomModal({
                 className="min-h-7! px-2.5!"
               >
                 <Crosshair className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>Fill selected centroid</span>
+                <span>{t('addAtomModal.fillCentroid')}</span>
               </Button>
             ) : undefined
           }
         />
 
         <SegmentedControl
-          options={COORD_MODE_OPTIONS}
+          options={coordModeOptions}
           value={coordMode}
           onChange={handleModeSwitch}
-          ariaLabel="Coordinate mode"
+          ariaLabel={t('atomEdit.coordModeAria')}
           size="sm"
           fullWidth
         />
@@ -223,7 +235,9 @@ export function AddAtomModal({
               <input
                 type="number"
                 step="any"
-                aria-label={`Coordinate ${coordMode === 'Direct' ? ['a', 'b', 'c'][i] : axisLabel}`}
+                aria-label={t('addAtomModal.coordAxisAria', {
+                  axis: coordMode === 'Direct' ? ['a', 'b', 'c'][i]! : axisLabel,
+                })}
                 value={coords[i]}
                 onChange={(e) => {
                   const next: [string, string, string] = [...coords];
@@ -246,17 +260,11 @@ export function AddAtomModal({
               aria-hidden="true"
             />
             <span>
-              Overlap warning: nearest existing atom is{' '}
+              {t('addAtomModal.overlapPrefix')}
               <strong className="font-semibold tabular-nums">
                 {parsedCoord.overlap.minFound.toFixed(2)} Å
-              </strong>{' '}
-              away (
-              {parsedCoord.overlap.nearestIndex !== null
-                ? `${structure.atoms[parsedCoord.overlap.nearestIndex]!.element} #${
-                    parsedCoord.overlap.nearestIndex + 1
-                  }`
-                : 'neighbor'}
-              ). You may still add this atom.
+              </strong>
+              {t('addAtomModal.overlapSuffix', { target: overlapTarget })}
             </span>
           </div>
         )}
@@ -264,10 +272,10 @@ export function AddAtomModal({
 
       {/* Selective Dynamics */}
       <section className="space-y-2.5">
-        <SectionHeader title="Selective dynamics" />
+        <SectionHeader title={t('atomEdit.selectiveDynamics')} />
         <Switch
           size="sm"
-          label="Set Selective dynamics flags"
+          label={t('addAtomModal.enableSd')}
           checked={enableSd}
           onChange={setEnableSd}
         />
@@ -278,7 +286,10 @@ export function AddAtomModal({
               <div key={axis} className="py-1.5">
                 <Switch
                   size="sm"
-                  label={`${axis.toUpperCase()} axis (${sdFlags[axis] ? 'T · relaxed' : 'F · fixed'})`}
+                  label={t(
+                    sdFlags[axis] ? 'addAtomModal.sdAxisRelaxed' : 'addAtomModal.sdAxisFixed',
+                    { axis: axis.toUpperCase() },
+                  )}
                   checked={sdFlags[axis]}
                   onChange={(checked) => setSdFlags((prev) => ({ ...prev, [axis]: checked }))}
                 />

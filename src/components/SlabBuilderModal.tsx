@@ -10,6 +10,7 @@ import {
   type SlabFixBottomMode,
   type SlabTerminationCandidate,
 } from '../editor';
+import { useI18n } from '../i18n';
 import {
   Button,
   ModalShell,
@@ -39,22 +40,11 @@ const SLAB_HKL_PRESETS: readonly {
   { label: '(111)', hkl: [1, 1, 1] },
 ];
 
-const SLAB_HKL_OPTIONS: readonly SegmentedControlOption<string>[] = SLAB_HKL_PRESETS.map((p) => ({
-  value: p.label,
-  label: p.label,
-  ariaLabel: `Miller index preset ${p.label}`,
-}));
-
-const FIX_BOTTOM_OPTIONS: readonly SegmentedControlOption<SlabFixBottomMode>[] = [
-  { value: 'none', label: 'None' },
-  { value: 'layers-fraction', label: 'Fraction' },
-  { value: 'thickness-angstrom', label: 'Thickness (Å)' },
-];
-
 const INPUT_CLASS =
   'h-9 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 text-[length:var(--text-body)] leading-[1.5] tabular-nums text-[var(--color-text)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]';
 
 export function SlabBuilderModal({ structure, onConfirm, onClose }: SlabBuilderModalProps) {
+  const { t } = useI18n();
   const [hDraft, setHDraft] = useState('0');
   const [kDraft, setKDraft] = useState('0');
   const [lDraft, setLDraft] = useState('1');
@@ -66,7 +56,28 @@ export function SlabBuilderModal({ structure, onConfirm, onClose }: SlabBuilderM
   const [fixBottomMode, setFixBottomMode] = useState<SlabFixBottomMode>('none');
   const [fixBottomValueDraft, setFixBottomValueDraft] = useState('0.5');
   const [disableBondsForHeavy, setDisableBondsForHeavy] = useState(true);
-  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [submitErrorState, setSubmitErrorState] = useState<{
+    readonly message: string | null;
+  } | null>(null);
+
+  const slabHklOptions = useMemo<readonly SegmentedControlOption<string>[]>(
+    () =>
+      SLAB_HKL_PRESETS.map((p) => ({
+        value: p.label,
+        label: p.label,
+        ariaLabel: t('slabModal.hklPresetAria', { label: p.label }),
+      })),
+    [t],
+  );
+
+  const fixBottomOptions = useMemo<readonly SegmentedControlOption<SlabFixBottomMode>[]>(
+    () => [
+      { value: 'none', label: t('slabModal.fixNone') },
+      { value: 'layers-fraction', label: t('slabModal.fixFraction') },
+      { value: 'thickness-angstrom', label: t('slabModal.fixThickness') },
+    ],
+    [t],
+  );
 
   const parsedHkl: readonly [number, number, number] = useMemo(
     () => [Number(hDraft), Number(kDraft), Number(lDraft)],
@@ -149,17 +160,17 @@ export function SlabBuilderModal({ structure, onConfirm, onClose }: SlabBuilderM
       return { result: buildSlab(structure, buildParams) };
     } catch (err) {
       return {
-        error: err instanceof Error ? err.message : 'Unable to preview slab geometry.',
+        error: err instanceof Error ? err.message : t('slabModal.errPreview'),
       };
     }
-  }, [structure, buildParams, estimate.isHeavy]);
+  }, [structure, buildParams, estimate.isHeavy, t]);
 
   const applyPreset = (hkl: readonly [number, number, number]) => {
     setHDraft(String(hkl[0]));
     setKDraft(String(hkl[1]));
     setLDraft(String(hkl[2]));
     setTerminationShiftDraft('0');
-    setSubmitError(null);
+    setSubmitErrorState(null);
   };
 
   const handleModeChange = (nextMode: SlabFixBottomMode) => {
@@ -174,48 +185,53 @@ export function SlabBuilderModal({ structure, onConfirm, onClose }: SlabBuilderM
   const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!buildParams) return;
-    setSubmitError(null);
+    setSubmitErrorState(null);
     try {
       const result = exactPreview.result ?? buildSlab(structure, buildParams);
       onConfirm(result, buildParams, estimate.isHeavy && disableBondsForHeavy);
       onClose();
     } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : 'Failed to build surface slab.');
+      setSubmitErrorState({
+        message: err instanceof Error ? err.message : null,
+      });
     }
   };
 
   const canSubmit = buildParams !== null && !exactPreview.error;
+  const submitError = submitErrorState
+    ? (submitErrorState.message ?? t('slabModal.errSubmit'))
+    : null;
 
   return (
     <ModalShell
       onClose={onClose}
       onSubmit={handleSubmit}
-      title="Surface slab builder"
+      title={t('slabModal.title')}
       size="md"
-      closeLabel="Close slab builder dialog"
+      closeLabel={t('slabModal.closeLabel')}
       secondaryActions={
         <Button variant="secondary" size="md" onClick={onClose}>
-          Cancel
+          {t('common.cancel')}
         </Button>
       }
       primaryAction={
         <Button type="submit" variant="primary" size="md" disabled={!canSubmit}>
-          Build slab
+          {t('slabModal.submit')}
         </Button>
       }
       bodyClassName="space-y-4"
     >
       {/* Miller indices (h, k, l) + presets */}
       <section className="space-y-2.5">
-        <SectionHeader divider={false} title="Surface orientation (h k l)" />
+        <SectionHeader divider={false} title={t('slabModal.orientationTitle')} />
         <SegmentedControl
-          options={SLAB_HKL_OPTIONS}
+          options={slabHklOptions}
           value={activePresetLabel}
           onChange={(label) => {
             const found = SLAB_HKL_PRESETS.find((p) => p.label === label);
             if (found) applyPreset(found.hkl);
           }}
-          ariaLabel="Surface orientation presets"
+          ariaLabel={t('slabModal.presetsAria')}
           size="sm"
           fullWidth
         />
@@ -234,11 +250,11 @@ export function SlabBuilderModal({ structure, onConfirm, onClose }: SlabBuilderM
               <input
                 type="number"
                 step={1}
-                aria-label={`Surface Miller index ${label}`}
+                aria-label={t('slabModal.hklInputAria', { axis: label })}
                 value={val}
                 onChange={(e) => {
                   setter(e.target.value);
-                  setSubmitError(null);
+                  setSubmitErrorState(null);
                 }}
                 className={`${INPUT_CLASS} text-center`}
               />
@@ -251,7 +267,7 @@ export function SlabBuilderModal({ structure, onConfirm, onClose }: SlabBuilderM
       <div className="grid grid-cols-2 gap-3">
         <label className="space-y-1">
           <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-            Repeating layers
+            {t('slabModal.repeatingLayers')}
           </span>
           <input
             type="number"
@@ -264,7 +280,7 @@ export function SlabBuilderModal({ structure, onConfirm, onClose }: SlabBuilderM
         </label>
         <label className="space-y-1">
           <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-            Vacuum thickness (Å)
+            {t('slabModal.vacuumThickness')}
           </span>
           <input
             type="number"
@@ -282,7 +298,7 @@ export function SlabBuilderModal({ structure, onConfirm, onClose }: SlabBuilderM
         <div className="py-2">
           <Switch
             size="sm"
-            label="Orthogonalize c-axis"
+            label={t('slabModal.orthogonalizeC')}
             checked={orthogonalizeC}
             onChange={setOrthogonalizeC}
           />
@@ -290,7 +306,7 @@ export function SlabBuilderModal({ structure, onConfirm, onClose }: SlabBuilderM
         <div className="py-2">
           <Switch
             size="sm"
-            label="Center slab in cell"
+            label={t('slabModal.centerSlab')}
             checked={centerSlab}
             onChange={setCenterSlab}
           />
@@ -301,16 +317,16 @@ export function SlabBuilderModal({ structure, onConfirm, onClose }: SlabBuilderM
       <section className="space-y-2.5">
         <SectionHeader
           divider={false}
-          title="Surface termination"
+          title={t('slabModal.terminationTitle')}
           action={
             <label className="flex items-center gap-2 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
-              <span>Shift</span>
+              <span>{t('slabModal.shift')}</span>
               <input
                 type="number"
                 min={0}
                 max={1}
                 step={0.01}
-                aria-label="Termination fractional shift"
+                aria-label={t('slabModal.shiftAria')}
                 value={terminationShiftDraft}
                 onChange={(e) => setTerminationShiftDraft(e.target.value)}
                 className="h-8 w-22 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2 text-right text-[length:var(--text-sm)] tabular-nums text-[var(--color-text)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
@@ -344,12 +360,15 @@ export function SlabBuilderModal({ structure, onConfirm, onClose }: SlabBuilderM
                       </span>
                     </div>
                     <div className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
-                      gap {cand.gapAngstrom.toFixed(2)} Å · s = {cand.shift.toFixed(3)}
+                      {t('slabModal.terminationGap', {
+                        gap: cand.gapAngstrom.toFixed(2),
+                        shift: cand.shift.toFixed(3),
+                      })}
                     </div>
                   </div>
                   {selected && (
                     <span className="shrink-0 text-[length:var(--text-sm)] font-semibold leading-[1.4] text-[var(--color-accent)]">
-                      Selected
+                      {t('slabModal.selected')}
                     </span>
                   )}
                 </button>
@@ -361,12 +380,12 @@ export function SlabBuilderModal({ structure, onConfirm, onClose }: SlabBuilderM
 
       {/* Selective Dynamics Bottom Fixing */}
       <section className="space-y-2.5">
-        <SectionHeader title="Selective dynamics (fix bottom layers)" />
+        <SectionHeader title={t('slabModal.sdTitle')} />
         <SegmentedControl
-          options={FIX_BOTTOM_OPTIONS}
+          options={fixBottomOptions}
           value={fixBottomMode}
           onChange={handleModeChange}
-          ariaLabel="Bottom fixing mode"
+          ariaLabel={t('slabModal.fixModeAria')}
           size="sm"
           fullWidth
           className="[&>button]:px-2! [&>button:nth-child(1)]:flex-[0.85] [&>button:nth-child(2)]:flex-[0.95] [&>button:nth-child(3)]:flex-[1.2]"
@@ -376,15 +395,15 @@ export function SlabBuilderModal({ structure, onConfirm, onClose }: SlabBuilderM
           <label className="flex items-center justify-between gap-3 rounded-lg bg-[var(--color-surface-subtle)] px-3.5 py-2.5">
             <span className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
               {fixBottomMode === 'layers-fraction'
-                ? 'Fixed fraction (0 to 1)'
-                : 'Fixed bottom thickness (Å)'}
+                ? t('slabModal.fixedFractionLabel')
+                : t('slabModal.fixedThicknessLabel')}
             </span>
             <input
               type="number"
               min={0}
               max={fixBottomMode === 'layers-fraction' ? 1 : undefined}
               step={fixBottomMode === 'layers-fraction' ? 0.05 : 0.5}
-              aria-label="Bottom fixing threshold value"
+              aria-label={t('slabModal.fixValueAria')}
               value={fixBottomValueDraft}
               onChange={(e) => setFixBottomValueDraft(e.target.value)}
               className="h-8 w-28 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-right text-[length:var(--text-body)] tabular-nums text-[var(--color-text)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
@@ -397,28 +416,31 @@ export function SlabBuilderModal({ structure, onConfirm, onClose }: SlabBuilderM
       <div className="space-y-2.5 rounded-lg bg-[var(--color-surface-subtle)] p-3.5 text-[length:var(--text-sm)] leading-[1.4] tabular-nums">
         {!estimate.isValid ? (
           <p className="font-medium text-[var(--color-danger)]">
-            {estimate.error ?? 'Invalid slab orientation or layer count.'}
+            {estimate.error ?? t('slabModal.errInvalidParams')}
           </p>
         ) : exactPreview.error ? (
           <p className="font-medium text-[var(--color-danger)]">{exactPreview.error}</p>
         ) : !buildParams ? (
           <p className="font-medium text-[var(--color-danger)]">
-            Check vacuum thickness (&ge; 0), shift, and bottom-fixing value.
+            {t('slabModal.errInvalidDraft')}
           </p>
         ) : (
           <>
             <div className="flex items-center justify-between gap-3">
-              <span className="text-[var(--color-text-muted)]">Resulting atoms</span>
+              <span className="text-[var(--color-text-muted)]">
+                {t('slabModal.resultingAtoms')}
+              </span>
               <span
                 className={`font-semibold ${
                   estimate.isHeavy ? 'text-[var(--color-warning)]' : 'text-[var(--color-accent)]'
                 }`}
               >
-                {structure.atoms.length} →{' '}
-                {exactPreview.result
-                  ? exactPreview.result.structure.atoms.length
-                  : estimate.estimatedAtoms}{' '}
-                atoms
+                {t('supercellModal.atomsTransition', {
+                  from: structure.atoms.length,
+                  to: exactPreview.result
+                    ? exactPreview.result.structure.atoms.length
+                    : estimate.estimatedAtoms,
+                })}
               </span>
             </div>
             <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 border-t border-[var(--color-border)] pt-2.5 text-[var(--color-text)]">
@@ -427,22 +449,28 @@ export function SlabBuilderModal({ structure, onConfirm, onClose }: SlabBuilderM
                 <span>{estimate.dSpacing.toFixed(3)} Å</span>
               </div>
               <div className="flex justify-between gap-2">
-                <span className="text-[var(--color-text-muted)]">Area</span>
+                <span className="text-[var(--color-text-muted)]">{t('slabModal.area')}</span>
                 <span>{estimate.surfaceAreaAngstrom2.toFixed(2)} Å²</span>
               </div>
               {exactPreview.result && (
                 <>
                   <div className="flex justify-between gap-2">
-                    <span className="text-[var(--color-text-muted)]">Slab</span>
+                    <span className="text-[var(--color-text-muted)]">
+                      {t('slabModal.slabThickness')}
+                    </span>
                     <span>{exactPreview.result.slabThicknessAngstrom.toFixed(2)} Å</span>
                   </div>
                   <div className="flex justify-between gap-2">
-                    <span className="text-[var(--color-text-muted)]">Total c</span>
+                    <span className="text-[var(--color-text-muted)]">
+                      {t('slabModal.totalC')}
+                    </span>
                     <span>{exactPreview.result.totalHeightAngstrom.toFixed(2)} Å</span>
                   </div>
                   {fixBottomMode !== 'none' && (
                     <div className="col-span-2 flex justify-between gap-2 border-t border-[var(--color-border)] pt-2">
-                      <span className="text-[var(--color-text-muted)]">Fixed bottom atoms</span>
+                      <span className="text-[var(--color-text-muted)]">
+                        {t('slabModal.fixedBottomAtoms')}
+                      </span>
                       <span className="font-semibold text-[var(--color-warning)]">
                         {exactPreview.result.fixedAtomCount} /{' '}
                         {exactPreview.result.structure.atoms.length} (F F F)
@@ -468,16 +496,15 @@ export function SlabBuilderModal({ structure, onConfirm, onClose }: SlabBuilderM
               aria-hidden="true"
             />
             <p className="text-[length:var(--text-sm)] leading-[1.45]">
-              Large slab detected (
-              <strong className="font-semibold tabular-nums">{estimate.estimatedAtoms}</strong>{' '}
-              atoms). Bond generation can be heavy on mobile GPUs; you can keep or toggle the
-              protection below.
+              {t('slabModal.heavyPrefix')}
+              <strong className="font-semibold tabular-nums">{estimate.estimatedAtoms}</strong>
+              {t('slabModal.heavySuffix')}
             </p>
           </div>
           <div className="border-t border-[var(--color-border)]/70 pt-2">
             <Switch
               size="sm"
-              label="Disable bonds for large slab"
+              label={t('slabModal.disableBonds')}
               checked={disableBondsForHeavy}
               onChange={setDisableBondsForHeavy}
             />

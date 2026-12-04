@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import type { Mat3, StructureState } from '../core';
 import { estimateSupercellSize } from '../editor';
+import { useI18n } from '../i18n';
 import {
   Button,
   ModalShell,
@@ -17,11 +18,7 @@ export interface SupercellModalProps {
 }
 
 type SupercellMode = 'simple' | 'matrix';
-
-const MODE_OPTIONS: readonly SegmentedControlOption<SupercellMode>[] = [
-  { value: 'simple', label: 'Simple (na × nb × nc)' },
-  { value: 'matrix', label: '3×3 matrix (P)' },
-];
+type MatrixPresetId = 'sqrt2' | '222' | 'identity';
 
 const SIMPLE_PRESETS: readonly { readonly label: string; readonly dims: [number, number, number] }[] =
   [
@@ -31,16 +28,13 @@ const SIMPLE_PRESETS: readonly { readonly label: string; readonly dims: [number,
     { label: '3×3×3', dims: [3, 3, 3] },
   ];
 
-const SIMPLE_PRESET_OPTIONS: readonly SegmentedControlOption<string>[] = SIMPLE_PRESETS.map(
-  (p) => ({
-    value: p.label,
-    label: p.label,
-    ariaLabel: `Supercell preset ${p.label}`,
-  }),
-);
-
-const MATRIX_PRESETS: readonly { readonly label: string; readonly matrix: Mat3 }[] = [
+const MATRIX_PRESETS: readonly {
+  readonly id: MatrixPresetId;
+  readonly label?: string;
+  readonly matrix: Mat3;
+}[] = [
   {
+    id: 'sqrt2',
     label: '√2×√2×1',
     matrix: [
       [1, 1, 0],
@@ -49,6 +43,7 @@ const MATRIX_PRESETS: readonly { readonly label: string; readonly matrix: Mat3 }
     ],
   },
   {
+    id: '222',
     label: '2×2×2',
     matrix: [
       [2, 0, 0],
@@ -57,7 +52,7 @@ const MATRIX_PRESETS: readonly { readonly label: string; readonly matrix: Mat3 }
     ],
   },
   {
-    label: 'Identity',
+    id: 'identity',
     matrix: [
       [1, 0, 0],
       [0, 1, 0],
@@ -66,18 +61,11 @@ const MATRIX_PRESETS: readonly { readonly label: string; readonly matrix: Mat3 }
   },
 ];
 
-const MATRIX_PRESET_OPTIONS: readonly SegmentedControlOption<string>[] = MATRIX_PRESETS.map(
-  (p) => ({
-    value: p.label,
-    label: p.label,
-    ariaLabel: `Matrix preset ${p.label}`,
-  }),
-);
-
 const INPUT_CLASS =
   'h-9 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 text-[length:var(--text-body)] leading-[1.5] tabular-nums text-[var(--color-text)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]';
 
 export function SupercellModal({ structure, onConfirm, onClose }: SupercellModalProps) {
+  const { t } = useI18n();
   const [mode, setMode] = useState<SupercellMode>('simple');
   const [simpleDims, setSimpleDims] = useState<[string, string, string]>(['2', '2', '2']);
   const [matrixDraft, setMatrixDraft] = useState<[string, string, string][]>([
@@ -86,6 +74,37 @@ export function SupercellModal({ structure, onConfirm, onClose }: SupercellModal
     ['0', '0', '2'],
   ]);
   const [disableBondsForHeavy, setDisableBondsForHeavy] = useState(true);
+
+  const modeOptions = useMemo<readonly SegmentedControlOption<SupercellMode>[]>(
+    () => [
+      { value: 'simple', label: t('supercellModal.modeSimple') },
+      { value: 'matrix', label: t('supercellModal.modeMatrix') },
+    ],
+    [t],
+  );
+
+  const simplePresetOptions = useMemo<readonly SegmentedControlOption<string>[]>(
+    () =>
+      SIMPLE_PRESETS.map((p) => ({
+        value: p.label,
+        label: p.label,
+        ariaLabel: t('supercellModal.simplePresetAria', { label: p.label }),
+      })),
+    [t],
+  );
+
+  const matrixPresetOptions = useMemo<readonly SegmentedControlOption<MatrixPresetId>[]>(
+    () =>
+      MATRIX_PRESETS.map((p) => {
+        const displayLabel = p.label ?? t('supercellModal.identityPreset');
+        return {
+          value: p.id,
+          label: displayLabel,
+          ariaLabel: t('supercellModal.matrixPresetAria', { label: displayLabel }),
+        };
+      }),
+    [t],
+  );
 
   const parsedMatrix: Mat3 = useMemo(() => {
     if (mode === 'simple') {
@@ -133,7 +152,7 @@ export function SupercellModal({ structure, onConfirm, onClose }: SupercellModal
         row.every((val, c) => Number(matrixDraft[r]?.[c]) === val),
       ),
     );
-    return match?.label ?? '';
+    return match?.id ?? ('' as MatrixPresetId | '');
   }, [matrixDraft]);
 
   const applySimplePreset = (dims: [number, number, number]) => {
@@ -164,27 +183,27 @@ export function SupercellModal({ structure, onConfirm, onClose }: SupercellModal
     <ModalShell
       onClose={onClose}
       onSubmit={handleSubmit}
-      title="Build supercell"
+      title={t('supercellModal.title')}
       size="md"
-      closeLabel="Close supercell dialog"
+      closeLabel={t('supercellModal.closeLabel')}
       subHeader={
         <SegmentedControl
-          options={MODE_OPTIONS}
+          options={modeOptions}
           value={mode}
           onChange={setMode}
-          ariaLabel="Supercell definition mode"
+          ariaLabel={t('supercellModal.modeAria')}
           size="sm"
           fullWidth
         />
       }
       secondaryActions={
         <Button variant="secondary" size="md" onClick={onClose}>
-          Cancel
+          {t('common.cancel')}
         </Button>
       }
       primaryAction={
         <Button type="submit" variant="primary" size="md" disabled={!estimate.isValid}>
-          Generate supercell
+          {t('supercellModal.submit')}
         </Button>
       }
       bodyClassName="space-y-4"
@@ -214,16 +233,16 @@ export function SupercellModal({ structure, onConfirm, onClose }: SupercellModal
           </div>
           <div className="space-y-1.5">
             <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-              Presets
+              {t('supercellModal.presets')}
             </span>
             <SegmentedControl
-              options={SIMPLE_PRESET_OPTIONS}
+              options={simplePresetOptions}
               value={activeSimplePreset}
               onChange={(label) => {
                 const found = SIMPLE_PRESETS.find((p) => p.label === label);
                 if (found) applySimplePreset(found.dims);
               }}
-              ariaLabel="Simple supercell presets"
+              ariaLabel={t('supercellModal.simplePresetsAria')}
               size="sm"
               fullWidth
             />
@@ -232,7 +251,7 @@ export function SupercellModal({ structure, onConfirm, onClose }: SupercellModal
       ) : (
         <div className="space-y-3">
           <p className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
-            Row-vector convention: A&prime; = P · A with integer entries and det(P) &gt; 0.
+            {t('supercellModal.matrixHint')}
           </p>
           <div className="grid grid-cols-3 gap-2">
             {[0, 1, 2].map((r) =>
@@ -241,7 +260,7 @@ export function SupercellModal({ structure, onConfirm, onClose }: SupercellModal
                   key={`${r}-${c}`}
                   type="number"
                   step={1}
-                  aria-label={`Matrix P row ${r + 1} col ${c + 1}`}
+                  aria-label={t('supercellModal.matrixCellAria', { row: r + 1, col: c + 1 })}
                   value={matrixDraft[r]![c]}
                   onChange={(e) => {
                     const next = matrixDraft.map((row) => [...row] as [string, string, string]);
@@ -255,16 +274,16 @@ export function SupercellModal({ structure, onConfirm, onClose }: SupercellModal
           </div>
           <div className="space-y-1.5">
             <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-              Presets
+              {t('supercellModal.presets')}
             </span>
             <SegmentedControl
-              options={MATRIX_PRESET_OPTIONS}
-              value={activeMatrixPreset}
-              onChange={(label) => {
-                const found = MATRIX_PRESETS.find((p) => p.label === label);
+              options={matrixPresetOptions}
+              value={activeMatrixPreset as MatrixPresetId}
+              onChange={(id) => {
+                const found = MATRIX_PRESETS.find((p) => p.id === id);
                 if (found) applyMatrixPreset(found.matrix);
               }}
-              ariaLabel="Matrix supercell presets"
+              ariaLabel={t('supercellModal.matrixPresetsAria')}
               size="sm"
               fullWidth
             />
@@ -276,25 +295,33 @@ export function SupercellModal({ structure, onConfirm, onClose }: SupercellModal
       <div className="space-y-2.5 rounded-lg bg-[var(--color-surface-subtle)] p-3.5 text-[length:var(--text-sm)] leading-[1.4] tabular-nums">
         {!estimate.isValid || !estimate.newLatticeParams ? (
           <p className="font-medium text-[var(--color-danger)]">
-            Invalid supercell matrix: all 9 entries must be integers with det(P) &gt; 0 (current det
-            = {Number.isFinite(estimate.determinant) ? estimate.determinant : 'NaN'}).
+            {t('supercellModal.invalidMatrix', {
+              det: Number.isFinite(estimate.determinant) ? estimate.determinant : 'NaN',
+            })}
           </p>
         ) : (
           <>
             <div className="flex items-center justify-between gap-3">
-              <span className="text-[var(--color-text-muted)]">Volume multiplier</span>
+              <span className="text-[var(--color-text-muted)]">
+                {t('supercellModal.volumeMultiplier')}
+              </span>
               <span className="font-semibold text-[var(--color-text)]">
                 det(P) = {estimate.determinant}×
               </span>
             </div>
             <div className="flex items-center justify-between gap-3">
-              <span className="text-[var(--color-text-muted)]">Estimated atoms</span>
+              <span className="text-[var(--color-text-muted)]">
+                {t('supercellModal.estimatedAtoms')}
+              </span>
               <span
                 className={`font-semibold ${
                   estimate.isHeavy ? 'text-[var(--color-warning)]' : 'text-[var(--color-accent)]'
                 }`}
               >
-                {structure.atoms.length} → {estimate.resultingAtoms} atoms
+                {t('supercellModal.atomsTransition', {
+                  from: structure.atoms.length,
+                  to: estimate.resultingAtoms,
+                })}
               </span>
             </div>
             <div className="grid grid-cols-3 gap-x-3 gap-y-1.5 border-t border-[var(--color-border)] pt-2.5 text-[var(--color-text)]">
@@ -324,7 +351,9 @@ export function SupercellModal({ structure, onConfirm, onClose }: SupercellModal
               </div>
             </div>
             <div className="flex items-center justify-between gap-3 border-t border-[var(--color-border)] pt-2.5">
-              <span className="text-[var(--color-text-muted)]">New volume</span>
+              <span className="text-[var(--color-text-muted)]">
+                {t('supercellModal.newVolume')}
+              </span>
               <span className="font-semibold text-[var(--color-text)]">
                 {estimate.newLatticeParams.volume.toFixed(2)} Å³
               </span>
@@ -345,16 +374,15 @@ export function SupercellModal({ structure, onConfirm, onClose }: SupercellModal
               aria-hidden="true"
             />
             <p className="text-[length:var(--text-sm)] leading-[1.45]">
-              Large supercell detected (
-              <strong className="font-semibold tabular-nums">{estimate.resultingAtoms}</strong>{' '}
-              atoms). Bond generation can be heavy on mobile GPUs; you can keep or toggle the
-              protection below.
+              {t('supercellModal.heavyPrefix')}
+              <strong className="font-semibold tabular-nums">{estimate.resultingAtoms}</strong>
+              {t('supercellModal.heavySuffix')}
             </p>
           </div>
           <div className="border-t border-[var(--color-border)]/70 pt-2">
             <Switch
               size="sm"
-              label="Disable bonds for large supercell"
+              label={t('supercellModal.disableBonds')}
               checked={disableBondsForHeavy}
               onChange={setDisableBondsForHeavy}
             />
