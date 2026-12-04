@@ -2,6 +2,7 @@ import {
   Suspense,
   lazy,
   useCallback,
+  useEffect,
   useRef,
   useState,
   type Dispatch,
@@ -33,17 +34,24 @@ import {
   SupercellModal,
   ViewportEditorBars,
   WarningBanner,
+  WorkspaceTabBar,
+  type MobileSheetSnap,
   type ParseErrorState,
   type ViewportCanvasHandle,
 } from './components';
 import { Button, ModalShell } from './components/ui';
 import {
   LARGE_STRUCTURE_ATOM_THRESHOLD,
+  MAX_WORKSPACE_TABS,
+  createDefaultWorkspaceTab,
   useEditorSession,
   useKeyboardShortcuts,
   useSymmetryState,
   useViewportSettings,
+  useWorkspaceTabs,
   type DisambiguationState,
+  type ImportTarget,
+  type WorkspaceTab,
 } from './hooks';
 import { useI18n } from './i18n';
 
@@ -62,16 +70,39 @@ interface SessionBridgeHandlers {
 }
 
 const NOOP = () => {};
+const COMPACT_LANDSCAPE_MEDIA_QUERY = '(max-width: 767px) and (max-height: 520px)';
 
 export function App() {
   const { t } = useI18n();
+  const [initialTab] = useState<WorkspaceTab>(() => createDefaultWorkspaceTab());
   const [desktopInspectorOpen, setDesktopInspectorOpen] = useState<boolean>(true);
+  const [mobileSheetSnap, setMobileSheetSnap] = useState<MobileSheetSnap>('collapsed');
+  const [isCompactLandscape, setIsCompactLandscape] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return false;
+    }
+    return window.matchMedia(COMPACT_LANDSCAPE_MEDIA_QUERY).matches;
+  });
   const [parseError, setParseError] = useState<ParseErrorState | null>(null);
   const [operationError, setOperationError] = useState<string | null>(null);
   const [infoNotice, setInfoNotice] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mql = window.matchMedia(COMPACT_LANDSCAPE_MEDIA_QUERY);
+    const update = () => setIsCompactLandscape(mql.matches);
+    update();
+    if (typeof mql.addEventListener === 'function') {
+      mql.addEventListener('change', update);
+      return () => mql.removeEventListener('change', update);
+    }
+    mql.addListener(update);
+    return () => mql.removeListener(update);
+  }, []);
+
   // Modals
   const [importOpen, setImportOpen] = useState<boolean>(false);
+  const [importTarget, setImportTarget] = useState<ImportTarget>('replace');
   const [batchSelectOpen, setBatchSelectOpen] = useState<boolean>(false);
   const [addAtomOpen, setAddAtomOpen] = useState<boolean>(false);
   const [addAtomInitialFrac, setAddAtomInitialFrac] = useState<Vec3 | null>(null);
@@ -81,6 +112,7 @@ export function App() {
   const [snapshotOpen, setSnapshotOpen] = useState<boolean>(false);
 
   const viewportRef = useRef<ViewportCanvasHandle | null>(null);
+  const windowDropHandlerRef = useRef<(content: string, filename: string) => void>(NOOP);
 
   const sessionBridgeRef = useRef<SessionBridgeHandlers>({
     setSettings: NOOP,
@@ -126,10 +158,11 @@ export function App() {
     const restoredProjection =
       archive.cameraState?.projection ?? archive.viewerSettings.projection;
     sessionBridgeRef.current.setVectorField(archive.vectorField ?? null);
-    sessionBridgeRef.current.setSettings({
+    sessionBridgeRef.current.setSettings((prev) => ({
       ...archive.viewerSettings,
       projection: restoredProjection,
-    });
+      theme: prev.theme,
+    }));
   }, []);
 
   const handleLargeEditViewportGuard = useCallback(
@@ -174,6 +207,10 @@ export function App() {
     setAddAtomOpen(true);
   }, []);
 
+  const handleWindowDropBridge = useCallback((content: string, filename: string) => {
+    windowDropHandlerRef.current(content, filename);
+  }, []);
+
   const {
     editor,
     setEditor,
@@ -185,6 +222,7 @@ export function App() {
     bumpCameraResetKey,
     activeSampleId,
     sourceLabel,
+    ioWarnings,
     combinedWarnings,
     xyzVacuumPadding,
     setXyzVacuumPadding,
@@ -194,9 +232,10 @@ export function App() {
     lastUndoLabel,
     lastRedoLabel,
     consumePendingCameraState,
+    hydrateEditorSession,
+    parseTextToAction,
+    requestLoadAction,
     executePendingLoad,
-    handleLoadText,
-    handleSelectSample,
     runEdit,
     handleUndo,
     handleRedo,
@@ -214,6 +253,9 @@ export function App() {
     handleSlabConfirm,
     handleExportSuccess,
   } = useEditorSession({
+    initialEditor: initialTab.editor,
+    disableBeforeUnload: true,
+    onWindowDropFile: handleWindowDropBridge,
     onClearTransientViewport: handleClearTransientViewport,
     onNewStructureViewportReset: handleNewStructureViewportReset,
     onProjectArchiveViewportRestore: handleProjectArchiveViewportRestore,
@@ -234,7 +276,8 @@ export function App() {
     interactionMode,
     lastPickedAtom,
     setLastPickedAtom,
-     setMeasurementKeys,
+    measurementKeys,
+    setMeasurementKeys,
     measurementAtoms,
     disambiguation,
     setDisambiguation,
@@ -245,6 +288,7 @@ export function App() {
     latticePlanesData,
     vectorOverlaySettings,
     vectorFieldRenderData,
+    hydrateViewportSession,
     handleUpdateSettings,
     handleSetCustomCutoff,
     handleClearCustomCutoffs,
@@ -288,6 +332,7 @@ export function App() {
     isStandardizing,
     symmetryError,
     resetSymmetryState,
+    hydrateSymmetryState,
     handleAnalyzeSymmetryManual,
     handleSelectWyckoffOrbit,
     handleSelectEquivalent,
@@ -302,6 +347,51 @@ export function App() {
     onOperationError: setOperationError,
   });
 
+  const getTabLimitNotice = useCallback(
+    (maxTabs: number) => t('tabs.limitReachedNotice', { max: maxTabs }),
+    [t],
+  );
+
+  const {
+    tabItems,
+    canAddTab,
+    pendingCloseTab,
+    handleSwitchTab,
+    handleDuplicateActiveTab,
+    handleRequestCloseTab,
+    handleConfirmCloseTab,
+    handleCancelCloseTab,
+    handleImportLoadText,
+    handleImportSelectSample,
+    handleWindowDropFile,
+    handleSyncTheme,
+  } = useWorkspaceTabs({
+    initialTab,
+    viewportRef,
+    editor,
+    formula,
+    sourceLabel,
+    activeSampleId,
+    ioWarnings,
+    settings,
+    vectorField,
+    interactionMode,
+    measurementKeys,
+    activeAxisPreset,
+    symprec,
+    symmetryAnalysis,
+    hydrateEditorSession,
+    hydrateViewportSession,
+    hydrateSymmetryState,
+    parseTextToAction,
+    requestLoadAction,
+    onCloseImportModal: handleCloseImportModal,
+    onInfoNotice: setInfoNotice,
+    getTabLimitNotice,
+  });
+
+  windowDropHandlerRef.current = handleWindowDropFile;
+
   sessionBridgeRef.current = {
     setSettings,
     setVectorField,
@@ -312,6 +402,26 @@ export function App() {
     resetSymmetryState,
   };
 
+  const handleUpdateSettingsWithThemeSync = useCallback(
+    (patch: Partial<ViewerSettings>) => {
+      handleUpdateSettings(patch);
+      if (patch.theme !== undefined) {
+        handleSyncTheme(patch.theme);
+      }
+    },
+    [handleUpdateSettings, handleSyncTheme],
+  );
+
+  const handleOpenImportReplace = useCallback(() => {
+    setImportTarget('replace');
+    setImportOpen(true);
+  }, []);
+
+  const handleOpenImportNewTab = useCallback(() => {
+    setImportTarget(canAddTab ? 'new-tab' : 'replace');
+    setImportOpen(true);
+  }, [canAddTab]);
+
   const anyModalOpen =
     importOpen ||
     batchSelectOpen ||
@@ -320,7 +430,8 @@ export function App() {
     slabOpen ||
     exportOpen ||
     snapshotOpen ||
-    pendingLoad !== null;
+    pendingLoad !== null ||
+    pendingCloseTab !== null;
 
   const handleDismissDisambiguation = useCallback(() => {
     setDisambiguation(null);
@@ -376,6 +487,9 @@ export function App() {
     onWrapCoordinates: handleWrapCoordinates,
   };
 
+  const hasMobileSelectionBar =
+    interactionMode === 'inspect' && editor.selectedAtomIds.size > 0;
+
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-[var(--color-canvas)] text-[var(--color-text)]">
       {/* Single-Row Top Header */}
@@ -387,21 +501,36 @@ export function App() {
         theme={settings.theme}
         desktopInspectorOpen={desktopInspectorOpen}
         onToggleMode={handleToggleMode}
-        onOpenImport={() => setImportOpen(true)}
+        onOpenImport={handleOpenImportReplace}
         onOpenSnapshot={() => setSnapshotOpen(true)}
         onOpenExport={() => setExportOpen(true)}
         onToggleTheme={() =>
-          handleUpdateSettings({
+          handleUpdateSettingsWithThemeSync({
             theme: settings.theme === 'dark' ? 'light' : 'dark',
           })
         }
         onToggleDesktopInspector={() => setDesktopInspectorOpen((prev) => !prev)}
       />
 
+      {/* Multi-Crystal Workspace Tab Bar */}
+      <WorkspaceTabBar
+        tabs={tabItems}
+        maxTabs={MAX_WORKSPACE_TABS}
+        canAddTab={canAddTab}
+        onSelectTab={handleSwitchTab}
+        onCloseTab={handleRequestCloseTab}
+        onNewTab={handleOpenImportNewTab}
+        onDuplicateTab={handleDuplicateActiveTab}
+      />
+
       {/* Main Split Workspace */}
-      <main className="relative flex min-h-0 flex-1 overflow-hidden">
+      <main
+        className={`relative flex min-h-0 flex-1 overflow-hidden ${
+          isCompactLandscape ? 'flex-row' : 'flex-col md:flex-row'
+        }`}
+      >
         {/* 3D Viewport Stage */}
-        <div className="relative min-w-0 flex-1">
+        <div className="relative min-h-0 min-w-0 flex-1">
           <Suspense fallback={<div className="h-full w-full" />}>
             <ViewportCanvas
               ref={viewportRef}
@@ -422,6 +551,9 @@ export function App() {
               vectorOverlaySettings={vectorOverlaySettings}
               measurementAtoms={measurementAtoms}
               interactionMode={interactionMode}
+              mobileSheetSnap={mobileSheetSnap}
+              isCompactLandscape={isCompactLandscape}
+              hasMobileBottomBar={hasMobileSelectionBar}
               onPick={handleViewportPick}
               consumePendingCameraState={consumePendingCameraState}
             />
@@ -431,6 +563,7 @@ export function App() {
           <CameraControlBar
             projection={settings.projection}
             activeAxisPreset={activeAxisPreset}
+            mobileSheetSnap={mobileSheetSnap}
             onChangeProjection={(projection) => handleUpdateSettings({ projection })}
             onAxisClick={handleAxisClick}
             onResetView={handleResetView}
@@ -454,6 +587,8 @@ export function App() {
             {...toolbarSharedProps}
             interactionMode={interactionMode}
             selectedAtomIds={editor.selectedAtomIds}
+            mobileSheetSnap={mobileSheetSnap}
+            isCompactLandscape={isCompactLandscape}
             isSelectingEquivalent={isSelectingEquivalent}
             onSelectEquivalent={() => void handleSelectEquivalent()}
             onQuickSubstitute={handleQuickSubstitute}
@@ -465,6 +600,16 @@ export function App() {
             }}
           />
         </div>
+
+        {/* Exposed 3D viewport tap zone when mobile sheet is in full (78dvh) state */}
+        {!isCompactLandscape && mobileSheetSnap === 'full' && (
+          <button
+            type="button"
+            aria-label={t('inspector.backdropReturnHalfAria')}
+            onClick={() => setMobileSheetSnap('half')}
+            className="absolute inset-0 z-[25] bg-black/25 backdrop-blur-[1px] transition-[opacity] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] md:hidden"
+          />
+        )}
 
         {/* Responsive Inspector & Display Panel */}
         <InspectorPanel
@@ -478,6 +623,9 @@ export function App() {
           lastPickedAtom={lastPickedAtom}
           measurementAtoms={measurementAtoms}
           desktopOpen={desktopInspectorOpen}
+          mobileSheetSnap={mobileSheetSnap}
+          isCompactLandscape={isCompactLandscape}
+          onChangeMobileSheetSnap={setMobileSheetSnap}
           symprec={symprec}
           symmetryAnalysis={symmetryAnalysis}
           isSymmetryAnalyzing={isSymmetryAnalyzing}
@@ -488,7 +636,7 @@ export function App() {
           renderedVectorCount={vectorFieldRenderData.vectors.length}
           maxVectorMagnitude={vectorFieldRenderData.maxMagnitude}
           xyzVacuumPadding={xyzVacuumPadding}
-          onUpdateSettings={handleUpdateSettings}
+          onUpdateSettings={handleUpdateSettingsWithThemeSync}
           onChangeVectorField={setVectorField}
           onSetCustomCutoff={handleSetCustomCutoff}
           onClearCustomCutoffs={handleClearCustomCutoffs}
@@ -526,10 +674,14 @@ export function App() {
         activeSampleId={activeSampleId}
         parseError={parseError}
         xyzVacuumPadding={xyzVacuumPadding}
+        importTarget={importTarget}
+        canAddTab={canAddTab}
+        maxTabs={MAX_WORKSPACE_TABS}
+        onChangeImportTarget={setImportTarget}
         onChangeXyzVacuumPadding={setXyzVacuumPadding}
         onClose={() => setImportOpen(false)}
-        onLoadText={handleLoadText}
-        onSelectSample={handleSelectSample}
+        onLoadText={handleImportLoadText}
+        onSelectSample={handleImportSelectSample}
       />
 
       {/* Batch Select Modal (conditionally mounted for clean state reset) */}
@@ -645,6 +797,43 @@ export function App() {
                 {pendingLoad.label}
               </strong>
               {t('unsavedModal.bodySuffix')}
+            </p>
+          </div>
+        )}
+      </ModalShell>
+
+      {/* Close Dirty Tab Confirmation Modal */}
+      <ModalShell
+        open={pendingCloseTab !== null}
+        onClose={handleCancelCloseTab}
+        title={t('closeTabModal.title')}
+        size="sm"
+        secondaryActions={
+          <Button variant="secondary" size="sm" onClick={handleCancelCloseTab}>
+            {t('common.cancel')}
+          </Button>
+        }
+        primaryAction={
+          <Button variant="danger" size="sm" onClick={handleConfirmCloseTab}>
+            {t('closeTabModal.confirmClose')}
+          </Button>
+        }
+      >
+        {pendingCloseTab && (
+          <div className="flex items-start gap-3">
+            <AlertTriangle
+              className="mt-0.5 h-5 w-5 shrink-0 text-[var(--color-warning)]"
+              aria-hidden="true"
+            />
+            <p className="text-[length:var(--text-body)] leading-[1.5] text-[var(--color-text-muted)]">
+              {t('closeTabModal.bodyPrefix')}
+              <strong className="font-semibold text-[var(--color-text)]">
+                {pendingCloseTab.sourceLabel &&
+                pendingCloseTab.sourceLabel !== pendingCloseTab.formula
+                  ? `${pendingCloseTab.sourceLabel} (${pendingCloseTab.formula})`
+                  : pendingCloseTab.formula}
+              </strong>
+              {t('closeTabModal.bodySuffix')}
             </p>
           </div>
         )}

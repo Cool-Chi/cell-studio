@@ -1,0 +1,541 @@
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type RefObject,
+  type SetStateAction,
+} from 'react';
+import type { StructureState } from '../core';
+import { createEditorState, type EditorState, type InteractionMode } from '../editor';
+import type { IoWarning } from '../io';
+import type { SymmetryAnalysisResult } from '../symmetry/types';
+import {
+  DEFAULT_SAMPLE_ID,
+  DEFAULT_VECTOR_OVERLAY_SETTINGS,
+  DEFAULT_VIEWER_SETTINGS,
+  getSampleById,
+  loadSampleStructure,
+  type AxisPreset,
+  type ThemeMode,
+  type VectorFieldData,
+  type ViewerSettings,
+} from '../viewer';
+import type { ViewportCanvasHandle } from '../components';
+import {
+  LARGE_STRUCTURE_ATOM_THRESHOLD,
+  formatChemicalFormula,
+  type HydrateEditorSessionInput,
+  type PendingLoadAction,
+} from './useEditorSession';
+import type { HydrateViewportSessionInput } from './useViewportSettings';
+import {
+  MAX_WORKSPACE_TABS,
+  addWorkspaceTab,
+  closeWorkspaceTab,
+  createInitialWorkspaceTabsState,
+  createWorkspaceTab,
+  duplicateWorkspaceTab,
+  getActiveWorkspaceTab,
+  hasAnyDirtyTab,
+  switchWorkspaceTab,
+  syncWorkspaceTheme,
+  type WorkspaceTab,
+  type WorkspaceTabSnapshotPatch,
+  type WorkspaceTabsState,
+} from './workspaceTabs';
+
+export type ImportTarget = 'new-tab' | 'replace';
+
+export interface WorkspaceTabDisplayItem {
+  readonly id: string;
+  readonly formula: string;
+  readonly sourceLabel: string;
+  readonly isDirty: boolean;
+  readonly isActive: boolean;
+}
+
+export interface PendingCloseTabInfo {
+  readonly id: string;
+  readonly formula: string;
+  readonly sourceLabel: string;
+}
+
+export interface UseWorkspaceTabsParams {
+  readonly initialTab: WorkspaceTab;
+  readonly viewportRef: RefObject<ViewportCanvasHandle | null>;
+  readonly editor: EditorState;
+  readonly formula: string;
+  readonly sourceLabel: string;
+  readonly activeSampleId: string | null;
+  readonly ioWarnings: readonly IoWarning[];
+  readonly settings: ViewerSettings;
+  readonly vectorField: VectorFieldData | null;
+  readonly interactionMode: InteractionMode;
+  readonly measurementKeys: readonly string[];
+  readonly activeAxisPreset: AxisPreset | null;
+  readonly symprec: number;
+  readonly symmetryAnalysis: SymmetryAnalysisResult | null;
+  readonly hydrateEditorSession: (snapshot: HydrateEditorSessionInput) => void;
+  readonly hydrateViewportSession: (snapshot: HydrateViewportSessionInput) => void;
+  readonly hydrateSymmetryState: (
+    nextStructure: StructureState,
+    nextSymprec: number,
+    nextAnalysis: SymmetryAnalysisResult | null,
+  ) => void;
+  readonly parseTextToAction: (content: string, label: string) => PendingLoadAction | null;
+  readonly requestLoadAction: (action: PendingLoadAction) => void;
+  readonly onCloseImportModal: () => void;
+  readonly onInfoNotice: Dispatch<SetStateAction<string | null>>;
+  readonly getTabLimitNotice: (maxTabs: number) => string;
+}
+
+export interface UseWorkspaceTabsReturn {
+  readonly tabItems: readonly WorkspaceTabDisplayItem[];
+  readonly activeTabId: string;
+  readonly tabCount: number;
+  readonly canAddTab: boolean;
+  readonly anyTabDirty: boolean;
+  readonly pendingCloseTab: PendingCloseTabInfo | null;
+  readonly handleSwitchTab: (targetTabId: string) => void;
+  readonly handleDuplicateActiveTab: () => void;
+  readonly handleRequestCloseTab: (tabId: string) => void;
+  readonly handleConfirmCloseTab: () => void;
+  readonly handleCancelCloseTab: () => void;
+  readonly handleImportLoadText: (
+    content: string,
+    label: string,
+    target: ImportTarget,
+  ) => boolean;
+  readonly handleImportSelectSample: (sampleId: string, target: ImportTarget) => boolean;
+  readonly handleWindowDropFile: (content: string, filename: string) => void;
+  readonly handleSyncTheme: (theme: ThemeMode) => void;
+}
+
+interface LiveSessionSnapshot {
+  readonly editor: EditorState;
+  readonly formula: string;
+  readonly sourceLabel: string;
+  readonly activeSampleId: string | null;
+  readonly ioWarnings: readonly IoWarning[];
+  readonly settings: ViewerSettings;
+  readonly vectorField: VectorFieldData | null;
+  readonly interactionMode: InteractionMode;
+  readonly measurementKeys: readonly string[];
+  readonly activeAxisPreset: AxisPreset | null;
+  readonly symprec: number;
+  readonly symmetryAnalysis: SymmetryAnalysisResult | null;
+}
+
+export function useWorkspaceTabs({
+  initialTab,
+  viewportRef,
+  editor,
+  formula,
+  sourceLabel,
+  activeSampleId,
+  ioWarnings,
+  settings,
+  vectorField,
+  interactionMode,
+  measurementKeys,
+  activeAxisPreset,
+  symprec,
+  symmetryAnalysis,
+  hydrateEditorSession,
+  hydrateViewportSession,
+  hydrateSymmetryState,
+  parseTextToAction,
+  requestLoadAction,
+  onCloseImportModal,
+  onInfoNotice,
+  getTabLimitNotice,
+}: UseWorkspaceTabsParams): UseWorkspaceTabsReturn {
+  const [tabsState, setTabsState] = useState<WorkspaceTabsState>(() =>
+    createInitialWorkspaceTabsState(initialTab),
+  );
+  const [pendingCloseTab, setPendingCloseTab] = useState<PendingCloseTabInfo | null>(null);
+  const pendingCloseTabRef = useRef<PendingCloseTabInfo | null>(pendingCloseTab);
+  pendingCloseTabRef.current = pendingCloseTab;
+
+  const tabsStateRef = useRef<WorkspaceTabsState>(tabsState);
+  tabsStateRef.current = tabsState;
+
+  const liveRef = useRef<LiveSessionSnapshot>({
+    editor,
+    formula,
+    sourceLabel,
+    activeSampleId,
+    ioWarnings,
+    settings,
+    vectorField,
+    interactionMode,
+    measurementKeys,
+    activeAxisPreset,
+    symprec,
+    symmetryAnalysis,
+  });
+  liveRef.current = {
+    editor,
+    formula,
+    sourceLabel,
+    activeSampleId,
+    ioWarnings,
+    settings,
+    vectorField,
+    interactionMode,
+    measurementKeys,
+    activeAxisPreset,
+    symprec,
+    symmetryAnalysis,
+  };
+
+  const getTabLimitNoticeRef = useRef(getTabLimitNotice);
+  getTabLimitNoticeRef.current = getTabLimitNotice;
+
+  const anyTabDirty = useMemo(
+    () => hasAnyDirtyTab(tabsState, editor.isDirty),
+    [tabsState, editor.isDirty],
+  );
+
+  // Global beforeunload guard: warn if ANY workspace tab has unexported edits
+  useEffect(() => {
+    if (!anyTabDirty) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [anyTabDirty]);
+
+  const captureLiveSnapshot = useCallback((): WorkspaceTabSnapshotPatch => {
+    const live = liveRef.current;
+    const cameraState = viewportRef.current?.getCameraState() ?? null;
+    const alignedSettings: ViewerSettings =
+      cameraState && cameraState.projection !== live.settings.projection
+        ? { ...live.settings, projection: cameraState.projection }
+        : live.settings;
+    return {
+      sourceLabel: live.sourceLabel,
+      activeSampleId: live.activeSampleId,
+      editor: live.editor,
+      settings: alignedSettings,
+      vectorField: live.vectorField,
+      cameraState,
+      symprec: live.symprec,
+      symmetryAnalysis: live.symmetryAnalysis,
+      ioWarnings: live.ioWarnings,
+      interactionMode: live.interactionMode,
+      measurementKeys: live.measurementKeys,
+      activeAxisPreset: live.activeAxisPreset,
+    };
+  }, [viewportRef]);
+
+  const hydrateFromTab = useCallback(
+    (tab: WorkspaceTab, options?: { readonly infoNotice?: string | null }) => {
+      const globalTheme = liveRef.current.settings.theme;
+      const effectiveSettings: ViewerSettings = {
+        ...tab.settings,
+        theme: globalTheme,
+        projection: tab.cameraState?.projection ?? tab.settings.projection,
+      };
+      hydrateEditorSession({
+        editor: tab.editor,
+        sourceLabel: tab.sourceLabel,
+        activeSampleId: tab.activeSampleId,
+        ioWarnings: tab.ioWarnings,
+        cameraState: tab.cameraState,
+      });
+      hydrateViewportSession({
+        structure: tab.editor.current,
+        settings: effectiveSettings,
+        vectorField: tab.vectorField,
+        interactionMode: tab.interactionMode,
+        measurementKeys: tab.measurementKeys,
+        activeAxisPreset: tab.activeAxisPreset,
+      });
+      hydrateSymmetryState(tab.editor.current, tab.symprec, tab.symmetryAnalysis);
+      onInfoNotice(options?.infoNotice ?? null);
+    },
+    [hydrateEditorSession, hydrateViewportSession, hydrateSymmetryState, onInfoNotice],
+  );
+
+  const openActionInNewTab = useCallback(
+    (action: PendingLoadAction): boolean => {
+      if (tabsStateRef.current.tabs.length >= MAX_WORKSPACE_TABS) {
+        onInfoNotice(getTabLimitNoticeRef.current(MAX_WORKSPACE_TABS));
+        return false;
+      }
+
+      const leavingSnapshot = captureLiveSnapshot();
+      const globalTheme = liveRef.current.settings.theme;
+
+      let newTab: WorkspaceTab;
+      let notice: string | null = null;
+
+      if (action.kind === 'project') {
+        const { archive } = action;
+        const restoredEditor: EditorState = {
+          baseState: archive.structure.base,
+          cleanState: archive.structure.current,
+          current: archive.structure.current,
+          past: [],
+          future: [],
+          isDirty: false,
+          selectedAtomIds: new Set<string>(),
+          multiSelectMode: false,
+        };
+        const restoredProjection =
+          archive.cameraState?.projection ?? archive.viewerSettings.projection;
+        newTab = createWorkspaceTab({
+          sourceLabel: archive.sourceLabel || action.label,
+          activeSampleId: null,
+          editor: restoredEditor,
+          settings: {
+            ...archive.viewerSettings,
+            projection: restoredProjection,
+            theme: globalTheme,
+          },
+          theme: globalTheme,
+          vectorField: archive.vectorField ?? null,
+          cameraState: archive.cameraState,
+          symprec: archive.symmetry.symprec,
+          symmetryAnalysis: null,
+          ioWarnings: action.ioWarnings,
+        });
+        notice = `Restored CellStudio project "${archive.sourceLabel || action.label}"${
+          archive.cameraState ? ' with saved 3D camera pose.' : '.'
+        }`;
+      } else {
+        const isLarge = action.structure.atoms.length > LARGE_STRUCTURE_ATOM_THRESHOLD;
+        newTab = createWorkspaceTab({
+          sourceLabel: action.label,
+          activeSampleId: action.sampleId,
+          editor: createEditorState(action.structure),
+          settings: {
+            ...DEFAULT_VIEWER_SETTINGS,
+            theme: globalTheme,
+            showBonds: !isLarge,
+            showPolyhedra: false,
+            polyhedronRules: [],
+            latticePlanes: [],
+            vectorOverlay: DEFAULT_VECTOR_OVERLAY_SETTINGS,
+            customCutoffs: {},
+          },
+          theme: globalTheme,
+          vectorField: null,
+          cameraState: null,
+          ioWarnings: action.ioWarnings,
+        });
+        notice = isLarge
+          ? `Large structure (${action.structure.atoms.length} atoms): bonds and polyhedra disabled automatically for smooth rendering. You can re-enable them in the Display tab.`
+          : null;
+      }
+
+      const result = addWorkspaceTab(tabsStateRef.current, newTab, {
+        leavingSnapshot,
+        activate: true,
+      });
+      if (!result.ok) {
+        onInfoNotice(getTabLimitNoticeRef.current(MAX_WORKSPACE_TABS));
+        return false;
+      }
+
+      tabsStateRef.current = result.state;
+      setTabsState(result.state);
+      hydrateFromTab(result.tab, { infoNotice: notice });
+      return true;
+    },
+    [captureLiveSnapshot, hydrateFromTab, onInfoNotice],
+  );
+
+  const handleSwitchTab = useCallback(
+    (targetTabId: string) => {
+      if (targetTabId === tabsStateRef.current.activeTabId) return;
+      const leavingSnapshot = captureLiveSnapshot();
+      const nextState = switchWorkspaceTab(tabsStateRef.current, targetTabId, leavingSnapshot);
+      if (nextState === tabsStateRef.current) return;
+
+      tabsStateRef.current = nextState;
+      setTabsState(nextState);
+      hydrateFromTab(getActiveWorkspaceTab(nextState));
+    },
+    [captureLiveSnapshot, hydrateFromTab],
+  );
+
+  const handleDuplicateActiveTab = useCallback(() => {
+    const sourceSnapshot = captureLiveSnapshot();
+    const result = duplicateWorkspaceTab(
+      tabsStateRef.current,
+      tabsStateRef.current.activeTabId,
+      { sourceSnapshot },
+    );
+    if (!result.ok) {
+      if (result.reason === 'limit-reached') {
+        onInfoNotice(getTabLimitNoticeRef.current(MAX_WORKSPACE_TABS));
+      }
+      return;
+    }
+
+    tabsStateRef.current = result.state;
+    setTabsState(result.state);
+    hydrateFromTab(result.tab);
+  }, [captureLiveSnapshot, hydrateFromTab, onInfoNotice]);
+
+  const executeCloseTab = useCallback(
+    (tabId: string) => {
+      const result = closeWorkspaceTab(tabsStateRef.current, tabId, {
+        fallbackTheme: liveRef.current.settings.theme,
+      });
+      tabsStateRef.current = result.state;
+      setTabsState(result.state);
+      if (result.activeTabChanged) {
+        hydrateFromTab(getActiveWorkspaceTab(result.state));
+      }
+    },
+    [hydrateFromTab],
+  );
+
+  const handleRequestCloseTab = useCallback(
+    (tabId: string) => {
+      const current = tabsStateRef.current;
+      const target = current.tabs.find((t) => t.id === tabId);
+      if (!target) return;
+
+      const isActive = target.id === current.activeTabId;
+      const isDirty = isActive ? liveRef.current.editor.isDirty : target.editor.isDirty;
+      if (isDirty) {
+        setPendingCloseTab({
+          id: target.id,
+          formula: isActive
+            ? liveRef.current.formula
+            : formatChemicalFormula(target.editor.current),
+          sourceLabel: isActive ? liveRef.current.sourceLabel : target.sourceLabel,
+        });
+        return;
+      }
+
+      executeCloseTab(tabId);
+    },
+    [executeCloseTab],
+  );
+
+  const handleConfirmCloseTab = useCallback(() => {
+    const target = pendingCloseTabRef.current;
+    if (!target) return;
+    setPendingCloseTab(null);
+    executeCloseTab(target.id);
+  }, [executeCloseTab]);
+
+  const handleCancelCloseTab = useCallback(() => {
+    setPendingCloseTab(null);
+  }, []);
+
+  const handleImportLoadText = useCallback(
+    (content: string, label: string, target: ImportTarget): boolean => {
+      const action = parseTextToAction(content, label);
+      if (!action) return false;
+      if (target === 'new-tab') {
+        return openActionInNewTab(action);
+      }
+      requestLoadAction(action);
+      return true;
+    },
+    [parseTextToAction, openActionInNewTab, requestLoadAction],
+  );
+
+  const handleImportSelectSample = useCallback(
+    (sampleId: string, target: ImportTarget): boolean => {
+      const sample = getSampleById(sampleId);
+      const parsed = loadSampleStructure(sample.id);
+      const action: PendingLoadAction = {
+        kind: 'structure',
+        structure: parsed,
+        label: sample.name,
+        sampleId: sample.id,
+        ioWarnings: [],
+      };
+      if (target === 'new-tab') {
+        return openActionInNewTab(action);
+      }
+      requestLoadAction(action);
+      return true;
+    },
+    [openActionInNewTab, requestLoadAction],
+  );
+
+  const handleWindowDropFile = useCallback(
+    (content: string, filename: string) => {
+      const action = parseTextToAction(content, filename);
+      if (!action) return;
+
+      const live = liveRef.current;
+      const isPristineDefault =
+        live.activeSampleId === DEFAULT_SAMPLE_ID &&
+        !live.editor.isDirty &&
+        live.editor.past.length === 0 &&
+        live.editor.current === live.editor.baseState;
+
+      if (isPristineDefault) {
+        requestLoadAction(action);
+        onCloseImportModal();
+        return;
+      }
+
+      if (tabsStateRef.current.tabs.length < MAX_WORKSPACE_TABS) {
+        const opened = openActionInNewTab(action);
+        if (opened) {
+          onCloseImportModal();
+        }
+        return;
+      }
+
+      onInfoNotice(getTabLimitNoticeRef.current(MAX_WORKSPACE_TABS));
+    },
+    [parseTextToAction, requestLoadAction, openActionInNewTab, onCloseImportModal, onInfoNotice],
+  );
+
+  const handleSyncTheme = useCallback((theme: ThemeMode) => {
+    const next = syncWorkspaceTheme(tabsStateRef.current, theme);
+    if (next !== tabsStateRef.current) {
+      tabsStateRef.current = next;
+      setTabsState(next);
+    }
+  }, []);
+
+  const tabItems = useMemo<readonly WorkspaceTabDisplayItem[]>(
+    () =>
+      tabsState.tabs.map((tab) => {
+        const isActive = tab.id === tabsState.activeTabId;
+        return {
+          id: tab.id,
+          formula: isActive ? formula : formatChemicalFormula(tab.editor.current),
+          sourceLabel: isActive ? sourceLabel : tab.sourceLabel,
+          isDirty: isActive ? editor.isDirty : tab.editor.isDirty,
+          isActive,
+        };
+      }),
+    [tabsState.tabs, tabsState.activeTabId, formula, sourceLabel, editor.isDirty],
+  );
+
+  return {
+    tabItems,
+    activeTabId: tabsState.activeTabId,
+    tabCount: tabsState.tabs.length,
+    canAddTab: tabsState.tabs.length < MAX_WORKSPACE_TABS,
+    anyTabDirty,
+    pendingCloseTab,
+    handleSwitchTab,
+    handleDuplicateActiveTab,
+    handleRequestCloseTab,
+    handleConfirmCloseTab,
+    handleCancelCloseTab,
+    handleImportLoadText,
+    handleImportSelectSample,
+    handleWindowDropFile,
+    handleSyncTheme,
+  };
+}

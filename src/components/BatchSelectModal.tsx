@@ -283,6 +283,7 @@ export function BatchSelectModal({
               </span>
               <input
                 type="number"
+                inputMode="decimal"
                 step="0.05"
                 value={sliceMin}
                 onChange={(e) => setSliceMin(e.target.value)}
@@ -295,6 +296,7 @@ export function BatchSelectModal({
               </span>
               <input
                 type="number"
+                inputMode="decimal"
                 step="0.05"
                 value={sliceMax}
                 onChange={(e) => setSliceMax(e.target.value)}
@@ -344,6 +346,7 @@ export function BatchSelectModal({
             </span>
             <input
               type="number"
+              inputMode="decimal"
               min={0.1}
               step={0.1}
               value={radiusInput}
