@@ -12,6 +12,7 @@ import {
 } from './ui';
 
 export interface SupercellModalProps {
+  readonly open?: boolean;
   readonly structure: StructureState;
   readonly onConfirm: (matrix: Mat3, disableBonds: boolean) => void;
   readonly onClose: () => void;
@@ -64,7 +65,12 @@ const MATRIX_PRESETS: readonly {
 const INPUT_CLASS =
   'h-9 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 text-[length:var(--text-body)] leading-[1.5] tabular-nums text-[var(--color-text)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]';
 
-export function SupercellModal({ structure, onConfirm, onClose }: SupercellModalProps) {
+export function SupercellModal({
+  open = true,
+  structure,
+  onConfirm,
+  onClose,
+}: SupercellModalProps) {
   const { t } = useI18n();
   const [mode, setMode] = useState<SupercellMode>('simple');
   const [simpleDims, setSimpleDims] = useState<[string, string, string]>(['2', '2', '2']);
@@ -181,10 +187,12 @@ export function SupercellModal({ structure, onConfirm, onClose }: SupercellModal
 
   return (
     <ModalShell
+      open={open}
       onClose={onClose}
       onSubmit={handleSubmit}
       title={t('supercellModal.title')}
       size="md"
+      isTextInput
       closeLabel={t('supercellModal.closeLabel')}
       subHeader={
         <SegmentedControl

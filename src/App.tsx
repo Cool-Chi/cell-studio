@@ -15,6 +15,7 @@ import {
   DEFAULT_VECTOR_OVERLAY_SETTINGS,
   type AxisPreset,
   type RenderAtomInstance,
+  type ThemeMode,
   type VectorFieldData,
   type ViewerSettings,
 } from './viewer';
@@ -54,6 +55,11 @@ import {
   type WorkspaceTab,
 } from './hooks';
 import { useI18n } from './i18n';
+import {
+  triggerRadialThemeTransition,
+  useExitPresence,
+  type ThemeTransitionOrigin,
+} from './motion';
 
 const ViewportCanvas = lazy(() =>
   import('./components/ViewportCanvas').then((m) => ({ default: m.ViewportCanvas })),
@@ -412,6 +418,58 @@ export function App() {
     [handleUpdateSettings, handleSyncTheme],
   );
 
+  const handleChangeThemeWithTransition = useCallback(
+    (
+      nextTheme: ThemeMode,
+      origin: ThemeTransitionOrigin | null,
+      beforeCommit?: () => void,
+    ) => {
+      if (nextTheme === settings.theme) {
+        beforeCommit?.();
+        return;
+      }
+
+      triggerRadialThemeTransition(origin, () => {
+        beforeCommit?.();
+        const isDark = nextTheme === 'dark';
+        document.documentElement.classList.toggle('dark', isDark);
+        const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+        if (meta) {
+          meta.content = isDark ? '#0B0D10' : '#F5F7FA';
+        }
+        handleUpdateSettingsWithThemeSync({ theme: nextTheme });
+      });
+    },
+    [settings.theme, handleUpdateSettingsWithThemeSync],
+  );
+
+  // Preserve conditionally mounted modals and disambiguation popover for 150ms exit transitions
+  const batchSelectPresent = useExitPresence(batchSelectOpen);
+  const addAtomPresent = useExitPresence(addAtomOpen);
+  const supercellPresent = useExitPresence(supercellOpen);
+  const slabPresent = useExitPresence(slabOpen);
+  const exportPresent = useExitPresence(exportOpen);
+  const snapshotPresent = useExitPresence(snapshotOpen);
+  const disambiguationPresent = useExitPresence(disambiguation !== null);
+
+  const lastDisambiguationRef = useRef<DisambiguationState | null>(disambiguation);
+  if (disambiguation !== null) {
+    lastDisambiguationRef.current = disambiguation;
+  }
+  const activeDisambiguation = disambiguation ?? lastDisambiguationRef.current;
+
+  const lastPendingLoadRef = useRef(pendingLoad);
+  if (pendingLoad !== null) {
+    lastPendingLoadRef.current = pendingLoad;
+  }
+  const displayedPendingLoad = pendingLoad ?? lastPendingLoadRef.current;
+
+  const lastPendingCloseTabRef = useRef(pendingCloseTab);
+  if (pendingCloseTab !== null) {
+    lastPendingCloseTabRef.current = pendingCloseTab;
+  }
+  const displayedPendingCloseTab = pendingCloseTab ?? lastPendingCloseTabRef.current;
+
   const handleOpenImportReplace = useCallback(() => {
     setImportTarget('replace');
     setImportOpen(true);
@@ -504,10 +562,12 @@ export function App() {
         onOpenImport={handleOpenImportReplace}
         onOpenSnapshot={() => setSnapshotOpen(true)}
         onOpenExport={() => setExportOpen(true)}
-        onToggleTheme={() =>
-          handleUpdateSettingsWithThemeSync({
-            theme: settings.theme === 'dark' ? 'light' : 'dark',
-          })
+        onToggleTheme={(origin, beforeCommit) =>
+          handleChangeThemeWithTransition(
+            settings.theme === 'dark' ? 'light' : 'dark',
+            origin,
+            beforeCommit,
+          )
         }
         onToggleDesktopInspector={() => setDesktopInspectorOpen((prev) => !prev)}
       />
@@ -637,6 +697,9 @@ export function App() {
           maxVectorMagnitude={vectorFieldRenderData.maxMagnitude}
           xyzVacuumPadding={xyzVacuumPadding}
           onUpdateSettings={handleUpdateSettingsWithThemeSync}
+          onChangeTheme={(nextTheme, origin) =>
+            handleChangeThemeWithTransition(nextTheme, origin)
+          }
           onChangeVectorField={setVectorField}
           onSetCustomCutoff={handleSetCustomCutoff}
           onClearCustomCutoffs={handleClearCustomCutoffs}
@@ -658,11 +721,12 @@ export function App() {
       </main>
 
       {/* Overlapping Atom Raycast Disambiguation Menu */}
-      {disambiguation && (
+      {disambiguationPresent && activeDisambiguation && (
         <HitDisambiguationMenu
-          candidates={disambiguation.candidates}
-          anchorX={disambiguation.x}
-          anchorY={disambiguation.y}
+          open={disambiguation !== null}
+          candidates={activeDisambiguation.candidates}
+          anchorX={activeDisambiguation.x}
+          anchorY={activeDisambiguation.y}
           onSelect={handleDisambiguationSelect}
           onClose={() => setDisambiguation(null)}
         />
@@ -684,9 +748,10 @@ export function App() {
         onSelectSample={handleImportSelectSample}
       />
 
-      {/* Batch Select Modal (conditionally mounted for clean state reset) */}
-      {batchSelectOpen && (
+      {/* Batch Select Modal (unmounts after 150ms exit for clean state reset) */}
+      {batchSelectPresent && (
         <BatchSelectModal
+          open={batchSelectOpen}
           structure={structure}
           currentSelectedIds={editor.selectedAtomIds}
           onApplySelection={(nextIds) => {
@@ -697,9 +762,10 @@ export function App() {
         />
       )}
 
-      {/* Add Atom Modal (conditionally mounted for clean state reset) */}
-      {addAtomOpen && (
+      {/* Add Atom Modal (unmounts after 150ms exit for clean state reset) */}
+      {addAtomPresent && (
         <AddAtomModal
+          open={addAtomOpen}
           structure={structure}
           selectedAtomIds={editor.selectedAtomIds}
           initialFrac={addAtomInitialFrac}
@@ -711,27 +777,30 @@ export function App() {
         />
       )}
 
-      {/* Supercell Modal (conditionally mounted for clean state reset) */}
-      {supercellOpen && (
+      {/* Supercell Modal (unmounts after 150ms exit for clean state reset) */}
+      {supercellPresent && (
         <SupercellModal
+          open={supercellOpen}
           structure={structure}
           onConfirm={handleSupercellConfirm}
           onClose={() => setSupercellOpen(false)}
         />
       )}
 
-      {/* Surface Slab Builder Modal (conditionally mounted for clean state reset) */}
-      {slabOpen && (
+      {/* Surface Slab Builder Modal (unmounts after 150ms exit for clean state reset) */}
+      {slabPresent && (
         <SlabBuilderModal
+          open={slabOpen}
           structure={structure}
           onConfirm={handleSlabConfirm}
           onClose={() => setSlabOpen(false)}
         />
       )}
 
-      {/* Export Structure & Project Modal (conditionally mounted for clean state reset) */}
-      {exportOpen && (
+      {/* Export Structure & Project Modal (unmounts after 150ms exit for clean state reset) */}
+      {exportPresent && (
         <ExportModal
+          open={exportOpen}
           structure={structure}
           baseStructure={editor.baseState}
           viewerSettings={settings}
@@ -745,8 +814,9 @@ export function App() {
       )}
 
       {/* Publication Snapshot PNG Export Modal */}
-      {snapshotOpen && (
+      {snapshotPresent && (
         <SnapshotModal
+          open={snapshotOpen}
           sourceLabel={sourceLabel}
           viewportSize={
             viewportRef.current?.getViewportSize() ?? { width: 1280, height: 720 }
@@ -785,7 +855,7 @@ export function App() {
           </Button>
         }
       >
-        {pendingLoad && (
+        {displayedPendingLoad && (
           <div className="flex items-start gap-3">
             <AlertTriangle
               className="mt-0.5 h-5 w-5 shrink-0 text-[var(--color-warning)]"
@@ -794,7 +864,7 @@ export function App() {
             <p className="text-[length:var(--text-body)] leading-[1.5] text-[var(--color-text-muted)]">
               {t('unsavedModal.bodyPrefix')}
               <strong className="font-semibold text-[var(--color-text)]">
-                {pendingLoad.label}
+                {displayedPendingLoad.label}
               </strong>
               {t('unsavedModal.bodySuffix')}
             </p>
@@ -819,7 +889,7 @@ export function App() {
           </Button>
         }
       >
-        {pendingCloseTab && (
+        {displayedPendingCloseTab && (
           <div className="flex items-start gap-3">
             <AlertTriangle
               className="mt-0.5 h-5 w-5 shrink-0 text-[var(--color-warning)]"
@@ -828,10 +898,10 @@ export function App() {
             <p className="text-[length:var(--text-body)] leading-[1.5] text-[var(--color-text-muted)]">
               {t('closeTabModal.bodyPrefix')}
               <strong className="font-semibold text-[var(--color-text)]">
-                {pendingCloseTab.sourceLabel &&
-                pendingCloseTab.sourceLabel !== pendingCloseTab.formula
-                  ? `${pendingCloseTab.sourceLabel} (${pendingCloseTab.formula})`
-                  : pendingCloseTab.formula}
+                {displayedPendingCloseTab.sourceLabel &&
+                displayedPendingCloseTab.sourceLabel !== displayedPendingCloseTab.formula
+                  ? `${displayedPendingCloseTab.sourceLabel} (${displayedPendingCloseTab.formula})`
+                  : displayedPendingCloseTab.formula}
               </strong>
               {t('closeTabModal.bodySuffix')}
             </p>

@@ -1,4 +1,10 @@
-import { useCallback, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  useCallback,
+  useRef,
+  type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+} from 'react';
 import {
   useLiquidIndicator,
   useTactilePress,
@@ -18,7 +24,7 @@ export interface SegmentedControlOption<T extends string> {
 export interface SegmentedControlProps<T extends string> {
   readonly options: readonly SegmentedControlOption<T>[];
   readonly value: T;
-  readonly onChange: (value: T) => void;
+  readonly onChange: (value: T, event?: ReactMouseEvent<HTMLButtonElement>) => void;
   readonly ariaLabel?: string;
   readonly ariaLabelledBy?: string;
   readonly size?: SegmentedControlSize;
@@ -45,7 +51,7 @@ interface SegmentButtonProps<T extends string> {
   readonly fullWidth: boolean;
   readonly sizeClass: string;
   readonly onRegisterRef: (el: HTMLButtonElement | null) => void;
-  readonly onSelect: () => void;
+  readonly onSelect: (event: ReactMouseEvent<HTMLButtonElement>) => void;
   readonly onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => void;
 }
 
@@ -223,9 +229,9 @@ export function SegmentedControl<T extends string>({
               buttonRefs.current[index] = el;
               registerItem(index, el);
             }}
-            onSelect={() => {
+            onSelect={(event) => {
               if (!isDisabled && opt.value !== value) {
-                onChange(opt.value);
+                onChange(opt.value, event);
               }
             }}
             onKeyDown={(e) => handleKeyDown(e, index)}

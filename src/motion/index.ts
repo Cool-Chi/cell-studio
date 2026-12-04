@@ -37,3 +37,51 @@ export {
   type LiquidIndicatorOptions,
   type MeasuredItemRect,
 } from './useLiquidIndicator';
+
+export {
+  RADIAL_THEME_DEFAULT_DURATION_MS,
+  RADIAL_THEME_MAX_DURATION_MS,
+  RADIAL_THEME_MIN_DURATION_MS,
+  clampRadialDuration,
+  getElementCenterOrigin,
+  getMouseEventOrigin,
+  resolveRadialOrigin,
+  triggerRadialThemeTransition,
+  type RadialThemeTransitionOptions,
+  type ThemeTransitionOrigin,
+} from './radialThemeTransition';
+
+export {
+  DEFAULT_TOUCH_IME_HEIGHT_PX,
+  IME_DISMISS_DROP_PX,
+  IME_DISMISS_GUARD_MS,
+  IME_EDGE_SWIPE_GUARD_PX,
+  IME_LEARN_STABLE_MS,
+  IME_MIN_LEARN_HEIGHT_PX,
+  IME_PEAK_DETECT_PX,
+  computeImeExtraPx,
+  computeSafeImeAnchorOffset,
+  detectTouchMobileDevice,
+  getRememberedImeHeightPx,
+  isWithinEdgeSwipeGuard,
+  resetRememberedImeHeightForTest,
+  updateRememberedImeHeightPx,
+  useImeAnchor,
+  type UseImeAnchorReturn,
+} from './useImeAnchor';
+
+export {
+  MODAL_EXIT_DURATION_MS,
+  MODAL_INPUT_PANEL_ENTER_MS,
+  MODAL_INPUT_SCRIM_ENTER_MS,
+  MODAL_PANEL_ENTER_MS,
+  MODAL_SCRIM_ENTER_MS,
+  POPOVER_ENTER_DURATION_MS,
+  POPOVER_EXIT_DURATION_MS,
+  useExitPresence,
+  useModalMotion,
+  usePopoverMotion,
+  type UseModalMotionOptions,
+  type UseModalMotionReturn,
+  type UsePopoverMotionReturn,
+} from './useModalMotion';

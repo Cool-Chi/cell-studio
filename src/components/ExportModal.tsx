@@ -30,6 +30,7 @@ import {
 export type ExportFormatTab = 'poscar' | 'cif' | 'xyz' | 'project';
 
 export interface ExportModalProps {
+  readonly open?: boolean;
   readonly structure: StructureState;
   readonly baseStructure: StructureState;
   readonly viewerSettings: ViewerSettings;
@@ -63,6 +64,7 @@ const FIELD_INPUT_CLASS =
   'h-9 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 text-[length:var(--text-body)] leading-[1.5] text-[var(--color-text)] tabular-nums transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]';
 
 export function ExportModal({
+  open = true,
   structure,
   baseStructure,
   viewerSettings,
@@ -393,6 +395,7 @@ export function ExportModal({
 
   return (
     <ModalShell
+      open={open}
       onClose={onClose}
       title={t('exportModal.title')}
       subtitle={headerSubtitle}

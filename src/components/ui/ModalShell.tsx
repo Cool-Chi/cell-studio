@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, type FormEvent, type ReactNode } from 'react';
+import { useId, type FormEvent, type ReactNode } from 'react';
 import { X } from 'lucide-react';
+import { useModalMotion } from '../../motion';
 import { Button } from './Button';
 
 export type ModalShellSize = 'sm' | 'md' | 'lg';
@@ -15,6 +16,7 @@ export interface ModalShellProps {
   readonly secondaryActions?: ReactNode;
   readonly primaryAction?: ReactNode;
   readonly size?: ModalShellSize;
+  readonly isTextInput?: boolean;
   readonly closeOnBackdrop?: boolean;
   readonly closeOnEscape?: boolean;
   readonly closeLabel?: string;
@@ -39,6 +41,7 @@ export function ModalShell({
   secondaryActions,
   primaryAction,
   size = 'md',
+  isTextInput = false,
   closeOnBackdrop = true,
   closeOnEscape = true,
   closeLabel = 'Close dialog',
@@ -47,42 +50,29 @@ export function ModalShell({
 }: ModalShellProps) {
   const titleId = useId();
   const subtitleId = useId();
-  const panelRef = useRef<HTMLDivElement | null>(null);
-  const formRef = useRef<HTMLFormElement | null>(null);
 
-  useEffect(() => {
-    if (!open) return;
+  const {
+    isRendered,
+    scrimRef,
+    imeWrapperRef,
+    setPanelElement,
+    handleBackdropPointerDown,
+    handleBackdropClick,
+  } = useModalMotion({
+    open,
+    isTextInput,
+    closeOnBackdrop,
+    closeOnEscape,
+    onClose,
+  });
 
-    const previouslyFocused =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const container = onSubmit ? formRef.current : panelRef.current;
-
-    if (container && !container.contains(document.activeElement)) {
-      container.focus({ preventScroll: true });
-    }
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (closeOnEscape && event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-      if (previouslyFocused && previouslyFocused.isConnected) {
-        previouslyFocused.focus({ preventScroll: true });
-      }
-    };
-  }, [open, closeOnEscape, onClose, onSubmit]);
-
-  if (!open) return null;
+  if (!isRendered) return null;
 
   const hasFooter = Boolean(footerLeading || secondaryActions || primaryAction);
 
-  const panelClassName = `flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-xl border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text)] shadow-2xl outline-none sm:max-h-[90dvh] sm:rounded-xl ${SIZE_CLASSES[size]}`;
+  const panelClassName = `${
+    open ? 'pointer-events-auto' : 'pointer-events-none'
+  } flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-xl border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text)] shadow-2xl outline-none sm:max-h-[90dvh] sm:rounded-xl`;
 
   const content = (
     <>
@@ -145,39 +135,46 @@ export function ModalShell({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center overflow-hidden bg-black/55 p-0 sm:items-center sm:p-4"
-      onClick={(event) => {
-        if (closeOnBackdrop && event.target === event.currentTarget) {
-          onClose();
-        }
-      }}
+      ref={scrimRef}
+      aria-hidden={!open || undefined}
+      className={`fixed inset-0 z-50 flex items-end justify-center overflow-hidden bg-[rgba(7,8,10,0.58)] p-0 sm:items-center sm:p-4 ${
+        open ? '' : 'pointer-events-none'
+      }`.trim()}
+      onPointerDown={handleBackdropPointerDown}
+      onClick={handleBackdropClick}
     >
-      {onSubmit ? (
-        <form
-          ref={formRef}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby={titleId}
-          aria-describedby={subtitle ? subtitleId : undefined}
-          tabIndex={-1}
-          onSubmit={onSubmit}
-          className={panelClassName}
-        >
-          {content}
-        </form>
-      ) : (
-        <div
-          ref={panelRef}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby={titleId}
-          aria-describedby={subtitle ? subtitleId : undefined}
-          tabIndex={-1}
-          className={panelClassName}
-        >
-          {content}
-        </div>
-      )}
+      {/* Separate GPU wrapper for mobile IME first-frame anchoring so it never fights enter/exit scale */}
+      <div
+        ref={imeWrapperRef}
+        className={`pointer-events-none flex w-full justify-center ${SIZE_CLASSES[size]}`}
+      >
+        {onSubmit ? (
+          <form
+            ref={setPanelElement}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={titleId}
+            aria-describedby={subtitle ? subtitleId : undefined}
+            tabIndex={-1}
+            onSubmit={onSubmit}
+            className={panelClassName}
+          >
+            {content}
+          </form>
+        ) : (
+          <div
+            ref={setPanelElement}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={titleId}
+            aria-describedby={subtitle ? subtitleId : undefined}
+            tabIndex={-1}
+            className={panelClassName}
+          >
+            {content}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

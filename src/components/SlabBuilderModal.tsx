@@ -21,6 +21,7 @@ import {
 } from './ui';
 
 export interface SlabBuilderModalProps {
+  readonly open?: boolean;
   readonly structure: StructureState;
   readonly onConfirm: (
     result: SlabBuildResult,
@@ -43,7 +44,12 @@ const SLAB_HKL_PRESETS: readonly {
 const INPUT_CLASS =
   'h-9 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 text-[length:var(--text-body)] leading-[1.5] tabular-nums text-[var(--color-text)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]';
 
-export function SlabBuilderModal({ structure, onConfirm, onClose }: SlabBuilderModalProps) {
+export function SlabBuilderModal({
+  open = true,
+  structure,
+  onConfirm,
+  onClose,
+}: SlabBuilderModalProps) {
   const { t } = useI18n();
   const [hDraft, setHDraft] = useState('0');
   const [kDraft, setKDraft] = useState('0');
@@ -204,10 +210,12 @@ export function SlabBuilderModal({ structure, onConfirm, onClose }: SlabBuilderM
 
   return (
     <ModalShell
+      open={open}
       onClose={onClose}
       onSubmit={handleSubmit}
       title={t('slabModal.title')}
       size="md"
+      isTextInput
       closeLabel={t('slabModal.closeLabel')}
       secondaryActions={
         <Button variant="secondary" size="md" onClick={onClose}>

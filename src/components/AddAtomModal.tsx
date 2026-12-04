@@ -22,6 +22,7 @@ import {
 } from './ui';
 
 export interface AddAtomModalProps {
+  readonly open?: boolean;
   readonly structure: StructureState;
   readonly selectedAtomIds: ReadonlySet<string>;
   readonly initialFrac?: Vec3 | null;
@@ -42,6 +43,7 @@ function fmt(n: number, digits: number): string {
 }
 
 export function AddAtomModal({
+  open = true,
   structure,
   selectedAtomIds,
   initialFrac = null,
@@ -139,10 +141,12 @@ export function AddAtomModal({
 
   return (
     <ModalShell
+      open={open}
       onClose={onClose}
       onSubmit={handleSubmit}
       title={initialFrac ? t('addAtomModal.titleInterstitial') : t('addAtomModal.titleAdd')}
       size="sm"
+      isTextInput
       closeLabel={t('addAtomModal.closeLabel')}
       secondaryActions={
         <Button variant="secondary" size="md" onClick={onClose}>
