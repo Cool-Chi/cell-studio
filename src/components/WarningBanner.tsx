@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { AlertCircle, AlertTriangle, ChevronDown, ChevronUp, Info, X } from 'lucide-react';
 import type { ParseWarning } from '../core';
+import { useI18n, type TranslateFn } from '../i18n';
 import type { ImportFormat, IoWarning } from '../io';
 import { Button } from './ui';
 
@@ -27,18 +28,18 @@ const INFO_NOTICE_CODES = new Set<string>([
   'XYZ_GENERATED_BBOX',
 ]);
 
-function formatErrorHeading(parseError: ParseErrorState): string {
+function formatErrorHeading(parseError: ParseErrorState, t: TranslateFn): string {
   const prefix =
     parseError.format === 'cif'
-      ? 'CIF parse error'
+      ? t('warning.formatCif')
       : parseError.format === 'xyz'
-        ? 'XYZ parse error'
+        ? t('warning.formatXyz')
         : parseError.format === 'project'
-          ? 'Project archive error'
-          : 'POSCAR parse error';
+          ? t('warning.formatProject')
+          : t('warning.formatPoscar');
   return parseError.lineNumber !== undefined
-    ? `${prefix} (line ${parseError.lineNumber}): `
-    : `${prefix}: `;
+    ? t('warning.errorWithLine', { prefix, line: parseError.lineNumber })
+    : t('warning.errorNoLine', { prefix });
 }
 
 export function WarningBanner({
@@ -50,6 +51,7 @@ export function WarningBanner({
   infoNotice = null,
   onDismissInfoNotice,
 }: WarningBannerProps) {
+  const { t } = useI18n();
   const [expanded, setExpanded] = useState(false);
   const [dismissedWarnings, setDismissedWarnings] = useState(false);
 
@@ -64,12 +66,13 @@ export function WarningBanner({
   const isInfoOnly =
     warnings.length > 0 && warnings.every((w) => INFO_NOTICE_CODES.has(w.code));
 
+  const codes = warnings.map((w) => w.code).join(', ');
   const infoSummary =
     warnings.length === 1 && warnings[0]!.code === 'VELOCITY_BLOCK_STRIPPED'
-      ? 'Loaded CONTCAR (velocity tail stripped)'
+      ? t('warning.contcarVelocityStripped')
       : warnings.length === 1 && warnings[0]!.code === 'XYZ_GENERATED_BBOX'
-        ? 'Loaded non-periodic XYZ (automatic bounding box generated)'
-        : `Loaded with ${warnings.length} info notices (${warnings.map((w) => w.code).join(', ')})`;
+        ? t('warning.xyzGeneratedBbox')
+        : t('warning.loadedInfoNotices', { count: warnings.length, codes });
 
   return (
     <div className="pointer-events-auto flex flex-col gap-1.5 px-3 pt-2 md:px-4">
@@ -85,7 +88,7 @@ export function WarningBanner({
             />
             <div className="min-w-0">
               <span className="font-semibold text-[var(--color-danger)]">
-                {formatErrorHeading(parseError)}
+                {formatErrorHeading(parseError, t)}
               </span>
               <span>{parseError.message}</span>
             </div>
@@ -95,7 +98,7 @@ export function WarningBanner({
             size="sm"
             iconOnly
             onClick={onDismissError}
-            aria-label="Dismiss parse error"
+            aria-label={t('warning.dismissParseErrorAria')}
             className="-mr-1 -mt-0.5 h-7 w-7 text-[var(--color-text)]"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
@@ -114,7 +117,9 @@ export function WarningBanner({
               aria-hidden="true"
             />
             <div className="min-w-0">
-              <span className="font-semibold text-[var(--color-danger)]">Operation error: </span>
+              <span className="font-semibold text-[var(--color-danger)]">
+                {t('warning.operationError')}
+              </span>
               <span>{operationError}</span>
             </div>
           </div>
@@ -124,7 +129,7 @@ export function WarningBanner({
               size="sm"
               iconOnly
               onClick={onDismissOperationError}
-              aria-label="Dismiss operation error"
+              aria-label={t('warning.dismissOperationErrorAria')}
               className="-mr-1 -mt-0.5 h-7 w-7 text-[var(--color-text)]"
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
@@ -151,7 +156,7 @@ export function WarningBanner({
               size="sm"
               iconOnly
               onClick={onDismissInfoNotice}
-              aria-label="Dismiss notice"
+              aria-label={t('warning.dismissInfoNoticeAria')}
               className="-mr-1 -mt-0.5 h-7 w-7 text-[var(--color-text)]"
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
@@ -192,8 +197,8 @@ export function WarningBanner({
                   {isInfoOnly
                     ? infoSummary
                     : warnings.length === 1
-                      ? `Loaded with 1 notice: ${warnings[0]!.code}`
-                      : `Loaded with ${warnings.length} notices (${warnings.map((w) => w.code).join(', ')})`}
+                      ? t('warning.loadedSingleNotice', { code: warnings[0]!.code })
+                      : t('warning.loadedMultiNotices', { count: warnings.length, codes })}
                 </span>
               </span>
               {expanded ? (
@@ -207,7 +212,7 @@ export function WarningBanner({
               size="sm"
               iconOnly
               onClick={() => setDismissedWarnings(true)}
-              aria-label="Dismiss parser notices"
+              aria-label={t('warning.dismissParserNoticesAria')}
               className="-mr-1 h-7 w-7 text-[var(--color-text)]"
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />

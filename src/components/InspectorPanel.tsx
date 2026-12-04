@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import type { SelectiveDynamicsFlags, StructureState, Vec3 } from '../core';
 import { idsToIndices, type InteractionMode } from '../editor';
+import { useI18n } from '../i18n';
 import type { SymmetryAnalysisResult, WyckoffOrbit } from '../symmetry';
 import {
   getElementColor,
@@ -65,14 +66,14 @@ export interface InspectorPanelProps {
 
 type PanelTab = 'inspect' | 'display' | 'symmetry';
 
-const TAB_ITEMS: readonly {
+const TAB_CONFIG: readonly {
   readonly id: PanelTab;
-  readonly label: string;
+  readonly labelKey: 'inspector.tabInspect' | 'inspector.tabDisplay' | 'inspector.tabSymmetry';
   readonly Icon: typeof Info;
 }[] = [
-  { id: 'inspect', label: 'Inspect', Icon: Info },
-  { id: 'display', label: 'Display', Icon: SlidersHorizontal },
-  { id: 'symmetry', label: 'Symmetry', Icon: Sparkles },
+  { id: 'inspect', labelKey: 'inspector.tabInspect', Icon: Info },
+  { id: 'display', labelKey: 'inspector.tabDisplay', Icon: SlidersHorizontal },
+  { id: 'symmetry', labelKey: 'inspector.tabSymmetry', Icon: Sparkles },
 ];
 
 export function InspectorPanel({
@@ -112,6 +113,7 @@ export function InspectorPanel({
   onStandardizeCell,
   onSymmetryTabActiveChange,
 }: InspectorPanelProps) {
+  const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<PanelTab>('inspect');
   const [mobileExpanded, setMobileExpanded] = useState(false);
 
@@ -156,25 +158,28 @@ export function InspectorPanel({
 
   const mobileSummary = useMemo(() => {
     if (selectedIndices.length > 1) {
-      return `${selectedIndices.length} atoms selected`;
+      return t('inspector.mobileSelectedMultiple', { count: selectedIndices.length });
     }
     if (selectedIndices.length === 1) {
       const idx = selectedIndices[0]!;
       const atom = structure.atoms[idx];
       if (atom) return `${atom.element} #${idx + 1}`;
     }
-    return `${structure.atoms.length} atoms · V=${latticeParams.volume.toFixed(1)} Å³`;
-  }, [selectedIndices, structure.atoms, latticeParams.volume]);
+    return t('inspector.mobileSummary', {
+      count: structure.atoms.length,
+      volume: latticeParams.volume.toFixed(1),
+    });
+  }, [selectedIndices, structure.atoms, latticeParams.volume, t]);
 
   const panelBody = (
     <div className="flex h-full flex-col bg-[var(--color-surface)] text-[var(--color-text)]">
       {/* Tab Switcher */}
       <div
         role="tablist"
-        aria-label="Inspector sections"
+        aria-label={t('inspector.tabsAria')}
         className="grid shrink-0 grid-cols-3 border-b border-[var(--color-border)] bg-[var(--color-surface)] px-2 pt-1"
       >
-        {TAB_ITEMS.map(({ id, label, Icon }) => {
+        {TAB_CONFIG.map(({ id, labelKey, Icon }) => {
           const isActive = activeTab === id;
           return (
             <button
@@ -195,7 +200,7 @@ export function InspectorPanel({
                 }`}
                 aria-hidden="true"
               />
-              <span>{label}</span>
+              <span>{t(labelKey)}</span>
             </button>
           );
         })}
@@ -254,11 +259,11 @@ export function InspectorPanel({
                   </p>
                 )}
                 <div className="flex flex-wrap items-center gap-x-2 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
-                  <span>{structure.atoms.length} unit-cell atoms</span>
+                  <span>{t('inspector.unitCellAtoms', { count: structure.atoms.length })}</span>
                   <span aria-hidden="true">·</span>
-                  <span>{sceneData.atoms.length} rendered</span>
+                  <span>{t('inspector.renderedAtoms', { count: sceneData.atoms.length })}</span>
                   <span aria-hidden="true">·</span>
-                  <span>{sceneData.bondHalves.length / 2} bonds</span>
+                  <span>{t('inspector.bondsCount', { count: sceneData.bondHalves.length / 2 })}</span>
                 </div>
               </div>
 
@@ -313,7 +318,7 @@ export function InspectorPanel({
                 </div>
                 <div className="col-span-3 flex items-baseline justify-between border-t border-[var(--color-border)] pt-2.5">
                   <span className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
-                    Cell volume
+                    {t('inspector.cellVolume')}
                   </span>
                   <span className="text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)]">
                     {latticeParams.volume.toFixed(2)} Å³
@@ -326,7 +331,7 @@ export function InspectorPanel({
             {(interactionMode === 'measure' || measurementAtoms.length > 0) && (
               <section className="space-y-3">
                 <SectionHeader
-                  title="Measurement"
+                  title={t('inspector.measurementTitle')}
                   action={
                     measurementAtoms.length > 0 ? (
                       <Button
@@ -336,7 +341,7 @@ export function InspectorPanel({
                         className="min-h-7! px-2! text-[var(--color-danger)] hover:bg-[var(--color-danger-subtle)] hover:text-[var(--color-danger)]"
                       >
                         <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        <span>Clear</span>
+                        <span>{t('inspector.measurementClear')}</span>
                       </Button>
                     ) : undefined
                   }
@@ -344,8 +349,7 @@ export function InspectorPanel({
 
                 {measurementAtoms.length === 0 ? (
                   <p className="text-[length:var(--text-sm)] leading-[1.5] text-[var(--color-text-muted)]">
-                    Pick 2 atoms for bond length, or 3 atoms for bond angle. Picking a 4th atom
-                    starts a new measurement.
+                    {t('inspector.measurementHint')}
                   </p>
                 ) : (
                   <div className="space-y-3">
@@ -401,7 +405,7 @@ export function InspectorPanel({
                               </span>
                               <span className="text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-accent)]">
                                 {angle123.degenerate
-                                  ? 'Degenerate'
+                                  ? t('inspector.angleDegenerate')
                                   : `${angle123.angleDeg.toFixed(2)}°`}
                               </span>
                             </div>
@@ -418,7 +422,7 @@ export function InspectorPanel({
             {selectedPolyhedron && (
               <section data-testid="polyhedron-metrics-card" className="space-y-3">
                 <SectionHeader
-                  title="Coordination polyhedron"
+                  title={t('inspector.polyhedronTitle')}
                   action={
                     <span className="inline-flex items-center gap-1.5 text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
                       <span
@@ -436,7 +440,7 @@ export function InspectorPanel({
                 <div className="grid grid-cols-2 gap-x-3 gap-y-2.5 rounded-lg bg-[var(--color-surface-subtle)] p-3 tabular-nums">
                   <div>
                     <div className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
-                      CN
+                      {t('inspector.polyhedronCn')}
                     </div>
                     <div className="text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)]">
                       {selectedPolyhedron.metrics.coordinationNumber}
@@ -444,7 +448,7 @@ export function InspectorPanel({
                   </div>
                   <div>
                     <div className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
-                      Avg bond (Å)
+                      {t('inspector.polyhedronAvgBond')}
                     </div>
                     <div className="text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)]">
                       {selectedPolyhedron.metrics.avgBondLength.toFixed(4)}
@@ -452,7 +456,7 @@ export function InspectorPanel({
                   </div>
                   <div>
                     <div className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
-                      Distortion Δd
+                      {t('inspector.polyhedronDistortion')}
                     </div>
                     <div className="text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)]">
                       {selectedPolyhedron.metrics.distortionIndex.toFixed(5)}
@@ -460,14 +464,16 @@ export function InspectorPanel({
                   </div>
                   <div>
                     <div className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
-                      Volume (Å³)
+                      {t('inspector.polyhedronVolume')}
                     </div>
                     <div className="text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)]">
                       {selectedPolyhedron.metrics.volume.toFixed(3)}
                     </div>
                   </div>
                   <div className="col-span-2 flex items-baseline justify-between gap-2 border-t border-[var(--color-border)] pt-2 text-[length:var(--text-sm)] leading-[1.4]">
-                    <span className="text-[var(--color-text-muted)]">Min / max bond</span>
+                    <span className="text-[var(--color-text-muted)]">
+                      {t('inspector.polyhedronMinMax')}
+                    </span>
                     <span className="font-medium text-[var(--color-text)]">
                       {selectedPolyhedron.metrics.minBondLength.toFixed(3)} /{' '}
                       {selectedPolyhedron.metrics.maxBondLength.toFixed(3)} Å
@@ -499,7 +505,7 @@ export function InspectorPanel({
       {/* Desktop (>= 768px): Collapsible right inspector sidebar */}
       {desktopOpen && (
         <aside
-          aria-label="Structure inspector and display settings"
+          aria-label={t('inspector.desktopAsideAria')}
           className="hidden h-full w-[344px] shrink-0 border-l border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text)] md:block"
         >
           {panelBody}
@@ -508,7 +514,7 @@ export function InspectorPanel({
 
       {/* Mobile (< 768px): Collapsible bottom drawer with safe-area-inset-bottom */}
       <aside
-        aria-label="Mobile inspector drawer"
+        aria-label={t('inspector.mobileAsideAria')}
         className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--color-border)] bg-[var(--color-surface)] pb-[env(safe-area-inset-bottom)] text-[var(--color-text)] shadow-lg md:hidden"
       >
         <button

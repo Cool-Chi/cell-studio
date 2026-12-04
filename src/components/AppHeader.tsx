@@ -10,6 +10,7 @@ import {
   Sun,
 } from 'lucide-react';
 import type { InteractionMode } from '../editor';
+import { useI18n } from '../i18n';
 import type { ThemeMode } from '../viewer';
 import { Button, SegmentedControl, type SegmentedControlOption } from './ui';
 
@@ -42,22 +43,24 @@ export function AppHeader({
   onToggleTheme,
   onToggleDesktopInspector,
 }: AppHeaderProps) {
+  const { locale, toggleLocale, t } = useI18n();
+
   const modeOptions: readonly SegmentedControlOption<InteractionMode>[] = [
     {
       value: 'inspect',
-      ariaLabel: 'Inspect mode',
-      title: 'Inspect and select atoms',
+      ariaLabel: t('header.inspectAria'),
+      title: t('header.inspectTitle'),
       label: (
         <span className="inline-flex items-center gap-1.5">
           <MousePointerClick className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span className="hidden md:inline">Inspect</span>
+          <span className="hidden md:inline">{t('header.inspect')}</span>
         </span>
       ),
     },
     {
       value: 'measure',
-      ariaLabel: 'Measure mode',
-      title: 'Measure bond lengths and angles',
+      ariaLabel: t('header.measureAria'),
+      title: t('header.measureTitle'),
       label: (
         <span className="inline-flex items-center gap-1.5">
           <Ruler
@@ -66,17 +69,20 @@ export function AppHeader({
             }`}
             aria-hidden="true"
           />
-          <span className="hidden md:inline">Measure</span>
+          <span className="hidden md:inline">{t('header.measure')}</span>
         </span>
       ),
     },
   ];
 
+  const themeToggleLabel =
+    theme === 'dark' ? t('header.switchToLightAria') : t('header.switchToDarkAria');
+
   return (
-    <header className="z-20 flex h-13 shrink-0 items-center justify-between gap-1 border-b border-[var(--color-border)] bg-[var(--color-surface)] px-2 sm:gap-3 sm:px-4">
+    <header className="z-20 flex h-13 shrink-0 items-center justify-between gap-1 border-b border-[var(--color-border)] bg-[var(--color-surface)] px-1.5 sm:gap-3 sm:px-4">
       {/* Left: Brand wordmark + plain typographic structure & source + Modified state */}
-      <div className="flex shrink-0 items-center gap-1.5 sm:gap-3">
-        <span className="shrink-0 whitespace-nowrap text-[1.125rem] font-semibold leading-none tracking-[-0.03em] text-[var(--color-text)]">
+      <div className="flex min-w-0 shrink-0 items-center gap-1 sm:gap-3">
+        <span className="shrink-0 whitespace-nowrap text-[1.0625rem] font-semibold leading-none tracking-[-0.03em] text-[var(--color-text)] sm:text-[1.125rem]">
           CellStudio
         </span>
 
@@ -97,7 +103,7 @@ export function AppHeader({
             data-testid="modified-badge"
             className="shrink-0 whitespace-nowrap text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-warning)] sm:font-semibold"
           >
-            Modified
+            {t('header.modified')}
           </span>
         )}
       </div>
@@ -108,47 +114,60 @@ export function AppHeader({
           options={modeOptions}
           value={interactionMode}
           onChange={onToggleMode}
-          ariaLabel="Interaction mode"
+          ariaLabel={t('header.interactionModeAria')}
           size="sm"
           className="[&>button]:px-1.5! sm:[&>button]:px-2.5!"
         />
       </div>
 
-      {/* Right: Secondary utilities + single Primary Export CTA + theme & inspector toggles */}
+      {/* Right: Secondary utilities + single Primary Export CTA + locale, theme & inspector toggles */}
       <div className="flex shrink-0 items-center gap-0.5 sm:gap-1.5">
         <Button
           variant="secondary"
           size="sm"
           onClick={onOpenImport}
-          aria-label="Import structure or project"
-          title="Import structure or project"
-          className="w-8 px-0! sm:w-auto sm:px-3!"
+          aria-label={t('header.importAria')}
+          title={t('header.importAria')}
+          className="w-7! px-0! sm:w-auto! sm:px-3!"
         >
           <FolderOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span className="hidden sm:inline">Import</span>
+          <span className="hidden sm:inline">{t('header.import')}</span>
         </Button>
 
         <Button
           variant="secondary"
           size="sm"
           onClick={onOpenSnapshot}
-          aria-label="Export PNG snapshot"
-          title="Export PNG snapshot"
-          className="w-8 px-0! lg:w-auto lg:px-3!"
+          aria-label={t('header.snapshotAria')}
+          title={t('header.snapshotAria')}
+          className="w-7! px-0! lg:w-auto! lg:px-3!"
         >
           <Camera className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span className="hidden lg:inline">Snapshot</span>
+          <span className="hidden lg:inline">{t('header.snapshot')}</span>
         </Button>
 
         <Button
           variant="primary"
           size="sm"
           onClick={onOpenExport}
-          aria-label="Export structure or project"
-          className="px-2! sm:px-3!"
+          aria-label={t('header.exportAria')}
+          className="px-1.5! sm:px-3!"
         >
           <Download className="hidden h-3.5 w-3.5 shrink-0 sm:block" aria-hidden="true" />
-          <span>Export</span>
+          <span>{t('header.export')}</span>
+        </Button>
+
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={toggleLocale}
+          data-testid="locale-toggle"
+          data-locale={locale}
+          aria-label={t('header.switchLocaleAria')}
+          title={t('header.switchLocaleTitle')}
+          className="min-w-7! px-1! font-medium text-[var(--color-text)] sm:px-2!"
+        >
+          {t('header.localeLabel')}
         </Button>
 
         <Button
@@ -156,8 +175,9 @@ export function AppHeader({
           size="sm"
           iconOnly
           onClick={onToggleTheme}
-          aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
-          title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+          aria-label={themeToggleLabel}
+          title={themeToggleLabel}
+          className="w-7! sm:w-8!"
         >
           {theme === 'dark' ? (
             <Sun className="h-4 w-4" aria-hidden="true" />
@@ -172,8 +192,16 @@ export function AppHeader({
             size="sm"
             iconOnly
             onClick={onToggleDesktopInspector}
-            aria-label={desktopInspectorOpen ? 'Collapse inspector panel' : 'Expand inspector panel'}
-            title={desktopInspectorOpen ? 'Hide inspector' : 'Show inspector'}
+            aria-label={
+              desktopInspectorOpen
+                ? t('header.collapseInspectorAria')
+                : t('header.expandInspectorAria')
+            }
+            title={
+              desktopInspectorOpen
+                ? t('header.hideInspectorTitle')
+                : t('header.showInspectorTitle')
+            }
           >
             {desktopInspectorOpen ? (
               <PanelRightClose className="h-4 w-4" aria-hidden="true" />

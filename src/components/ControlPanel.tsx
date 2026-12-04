@@ -1,5 +1,6 @@
 import { RotateCcw } from 'lucide-react';
 import type { StructureState } from '../core';
+import { useI18n } from '../i18n';
 import {
   getCovalentRadiusOrDefault,
   getElementColor,
@@ -35,17 +36,6 @@ export interface ControlPanelProps {
   readonly onClearCustomCutoffs: () => void;
 }
 
-const STYLE_OPTIONS: readonly SegmentedControlOption<DisplayStyle>[] = [
-  { value: 'ball-and-stick', label: 'Ball & stick' },
-  { value: 'space-filling', label: 'Space-fill' },
-  { value: 'stick', label: 'Stick' },
-];
-
-const THEME_OPTIONS: readonly SegmentedControlOption<ThemeMode>[] = [
-  { value: 'dark', label: 'Dark' },
-  { value: 'light', label: 'Light' },
-];
-
 export function ControlPanel({
   structure,
   settings,
@@ -59,26 +49,38 @@ export function ControlPanel({
   onSetCustomCutoff,
   onClearCustomCutoffs,
 }: ControlPanelProps) {
+  const { t } = useI18n();
   const elementPairs = listElementPairs(structure);
   const customCount = Object.keys(settings.customCutoffs).length;
 
+  const styleOptions: readonly SegmentedControlOption<DisplayStyle>[] = [
+    { value: 'ball-and-stick', label: t('display.styleBallStick') },
+    { value: 'space-filling', label: t('display.styleSpaceFill') },
+    { value: 'stick', label: t('display.styleStick') },
+  ];
+
+  const themeOptions: readonly SegmentedControlOption<ThemeMode>[] = [
+    { value: 'dark', label: t('display.themeDark') },
+    { value: 'light', label: t('display.themeLight') },
+  ];
+
   const atomScaleDisabledReason =
     settings.style === 'space-filling'
-      ? 'Space-fill uses fixed 1.45× covalent radius.'
+      ? t('display.atomScaleSpaceFillHint')
       : settings.style === 'stick'
-        ? 'Stick mode matches atom joints to bond radius.'
+        ? t('display.atomScaleStickHint')
         : undefined;
 
   return (
     <div className="space-y-5 text-[length:var(--text-body)]">
       {/* Display Style */}
       <section className="space-y-2.5">
-        <SectionHeader title="Display style" divider={false} />
+        <SectionHeader title={t('display.styleTitle')} divider={false} />
         <SegmentedControl
-          options={STYLE_OPTIONS}
+          options={styleOptions}
           value={settings.style}
           onChange={(style) => onUpdateSettings({ style })}
-          ariaLabel="Display style"
+          ariaLabel={t('display.styleAria')}
           size="sm"
           fullWidth
           className="[&>button]:px-2!"
@@ -87,12 +89,12 @@ export function ControlPanel({
 
       {/* Canvas Theme */}
       <section className="space-y-2.5">
-        <SectionHeader title="Canvas theme" divider={false} />
+        <SectionHeader title={t('display.themeTitle')} divider={false} />
         <SegmentedControl
-          options={THEME_OPTIONS}
+          options={themeOptions}
           value={settings.theme}
           onChange={(theme) => onUpdateSettings({ theme })}
-          ariaLabel="Canvas theme"
+          ariaLabel={t('display.themeAria')}
           size="sm"
           fullWidth
         />
@@ -100,29 +102,29 @@ export function ControlPanel({
 
       {/* Cell & Periodicity */}
       <section className="space-y-2.5">
-        <SectionHeader title="Cell & periodicity" />
+        <SectionHeader title={t('display.cellPeriodicityTitle')} />
         <div className="space-y-1.5">
           <Switch
             size="sm"
-            label="Show unit cell frame"
+            label={t('display.showUnitCell')}
             checked={settings.showUnitCell}
             onChange={(checked) => onUpdateSettings({ showUnitCell: checked })}
           />
           <Switch
             size="sm"
-            label="PBC boundary atoms"
+            label={t('display.showBoundaryAtoms')}
             checked={settings.showBoundaryAtoms}
             onChange={(checked) => onUpdateSettings({ showBoundaryAtoms: checked })}
           />
           <Switch
             size="sm"
-            label="Show bonds"
+            label={t('display.showBonds')}
             checked={settings.showBonds}
             onChange={(checked) => onUpdateSettings({ showBonds: checked })}
           />
           <Switch
             size="sm"
-            label="Selective dynamics markers"
+            label={t('display.showSelectiveDynamics')}
             checked={settings.showSelectiveDynamics}
             onChange={(checked) => onUpdateSettings({ showSelectiveDynamics: checked })}
           />
@@ -158,11 +160,11 @@ export function ControlPanel({
 
       {/* Geometry Scales */}
       <section className="space-y-4">
-        <SectionHeader title="Geometry scales" />
+        <SectionHeader title={t('display.geometryScalesTitle')} />
 
         <SliderField
           id="bond-tolerance-slider"
-          label="Bond cutoff factor"
+          label={t('display.bondCutoffFactor')}
           min={0.6}
           max={1.6}
           step={0.02}
@@ -174,7 +176,7 @@ export function ControlPanel({
 
         <SliderField
           id="atom-scale-slider"
-          label="Atom sphere scale"
+          label={t('display.atomSphereScale')}
           min={0.2}
           max={0.8}
           step={0.01}
@@ -189,7 +191,7 @@ export function ControlPanel({
       {/* Per-Element-Pair Custom Cutoffs */}
       <section className="space-y-3">
         <SectionHeader
-          title="Pair cutoffs (Å)"
+          title={t('display.pairCutoffsTitle')}
           action={
             customCount > 0 ? (
               <Button
@@ -199,7 +201,7 @@ export function ControlPanel({
                 className="min-h-7! px-2! text-[var(--color-accent)] hover:text-[var(--color-accent-hover)]"
               >
                 <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>Reset all</span>
+                <span>{t('display.resetAll')}</span>
               </Button>
             ) : undefined
           }
@@ -207,7 +209,7 @@ export function ControlPanel({
 
         {elementPairs.length === 0 ? (
           <p className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
-            No element pairs in structure.
+            {t('display.noPairs')}
           </p>
         ) : (
           <div className="divide-y divide-[var(--color-border)] border-y border-[var(--color-border)]">
@@ -249,7 +251,7 @@ export function ControlPanel({
                       min={0}
                       max={10}
                       step={0.05}
-                      aria-label={`Bond cutoff for ${pairKey} in Angstroms`}
+                      aria-label={t('display.pairCutoffAria', { pair: pairKey })}
                       value={Number(activeValue.toFixed(2))}
                       onChange={(e) => {
                         const raw = e.target.value;
@@ -274,8 +276,8 @@ export function ControlPanel({
                         size="sm"
                         iconOnly
                         onClick={() => onSetCustomCutoff(pairKey, undefined)}
-                        aria-label={`Reset ${pairKey} cutoff`}
-                        title={`Reset ${pairKey} cutoff`}
+                        aria-label={t('display.resetPairAria', { pair: pairKey })}
+                        title={t('display.resetPairAria', { pair: pairKey })}
                       >
                         <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                       </Button>

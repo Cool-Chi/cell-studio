@@ -1,6 +1,7 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { Plus, Sparkles, Trash2 } from 'lucide-react';
 import type { StructureState } from '../core';
+import { useI18n } from '../i18n';
 import {
   autoDetectPolyhedronRules,
   getCovalentRadiusOrDefault,
@@ -38,6 +39,7 @@ export function PolyhedraSection({
   settings,
   onUpdateSettings,
 }: PolyhedraSectionProps) {
+  const { t } = useI18n();
   const showPolyhedra = settings.showPolyhedra ?? false;
   const polyhedronOpacity = settings.polyhedronOpacity ?? 0.42;
   const showPolyhedronEdges = settings.showPolyhedronEdges ?? true;
@@ -62,7 +64,7 @@ export function PolyhedraSection({
   const [newMaxDist, setNewMaxDist] = useState<string>('3.20');
   const [newMinCN, setNewMinCN] = useState<string>('4');
   const [newColor, setNewColor] = useState<string>('#38bdf8');
-  const [detectHint, setDetectHint] = useState<string | null>(null);
+  const [detectHint, setDetectHint] = useState<'hintEmptyToggle' | 'hintEmptyDetect' | null>(null);
 
   const openAddForm = () => {
     const first = uniqueElements[0] ?? 'Fe';
@@ -84,7 +86,7 @@ export function PolyhedraSection({
         customCutoffs: settings.customCutoffs,
       });
       if (detected.length === 0) {
-        setDetectHint('No automatic centers (CN >= 4) found. Use Add rule to define one.');
+        setDetectHint('hintEmptyToggle');
       }
       onUpdateSettings({ showPolyhedra: true, polyhedronRules: detected });
       return;
@@ -98,7 +100,7 @@ export function PolyhedraSection({
       customCutoffs: settings.customCutoffs,
     });
     if (detected.length === 0) {
-      setDetectHint('No automatic metal/metalloid centers (CN >= 4) detected.');
+      setDetectHint('hintEmptyDetect');
       onUpdateSettings({ polyhedronRules: [] });
       return;
     }
@@ -156,10 +158,10 @@ export function PolyhedraSection({
   return (
     <section className="space-y-3">
       <SectionHeader
-        title="Coordination polyhedra"
+        title={t('polyhedra.title')}
         action={
           <span className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
-            {rules.filter((r) => r.enabled).length} active
+            {t('common.activeCount', { count: rules.filter((r) => r.enabled).length })}
           </span>
         }
       />
@@ -167,7 +169,7 @@ export function PolyhedraSection({
       {/* Main Visibility Toggle */}
       <Switch
         size="sm"
-        label="Show polyhedra"
+        label={t('polyhedra.showToggle')}
         checked={showPolyhedra}
         onChange={handleToggleShow}
       />
@@ -181,7 +183,7 @@ export function PolyhedraSection({
           className="flex-1 px-2.5!"
         >
           <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" aria-hidden="true" />
-          <span>Auto-detect rules</span>
+          <span>{t('polyhedra.autoDetect')}</span>
         </Button>
         <Button
           variant="secondary"
@@ -191,13 +193,15 @@ export function PolyhedraSection({
           className="px-2.5!"
         >
           <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span>Add rule</span>
+          <span>{t('polyhedra.addRule')}</span>
         </Button>
       </div>
 
       {detectHint && (
         <p className="rounded-md bg-[var(--color-warning-subtle)] px-3 py-2 text-[length:var(--text-sm)] leading-[1.45] text-[var(--color-warning)]">
-          {detectHint}
+          {detectHint === 'hintEmptyToggle'
+            ? t('polyhedra.hintEmptyToggle')
+            : t('polyhedra.hintEmptyDetect')}
         </p>
       )}
 
@@ -210,7 +214,7 @@ export function PolyhedraSection({
           <div className="grid grid-cols-2 gap-2">
             <label className="space-y-1">
               <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-                Center
+                {t('polyhedra.center')}
               </span>
               <select
                 value={newCenter}
@@ -231,7 +235,7 @@ export function PolyhedraSection({
             </label>
             <label className="space-y-1">
               <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-                Ligand
+                {t('polyhedra.ligand')}
               </span>
               <select
                 value={newLigand}
@@ -254,7 +258,7 @@ export function PolyhedraSection({
           <div className="grid grid-cols-3 gap-2">
             <label className="space-y-1">
               <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-                Cutoff (Å)
+                {t('polyhedra.cutoff')}
               </span>
               <input
                 type="number"
@@ -268,7 +272,7 @@ export function PolyhedraSection({
             </label>
             <label className="space-y-1">
               <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-                Min CN
+                {t('polyhedra.minCn')}
               </span>
               <input
                 type="number"
@@ -282,7 +286,7 @@ export function PolyhedraSection({
             </label>
             <label className="space-y-1">
               <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-                Color
+                {t('polyhedra.color')}
               </span>
               <input
                 type="color"
@@ -300,10 +304,10 @@ export function PolyhedraSection({
               onClick={() => setAddOpen(false)}
               className="min-h-7! px-2.5!"
             >
-              Cancel
+              {t('common.cancel')}
             </Button>
             <Button type="submit" variant="primary" size="sm" className="min-h-7! px-3!">
-              Add rule
+              {t('polyhedra.addRule')}
             </Button>
           </div>
         </form>
@@ -320,13 +324,19 @@ export function PolyhedraSection({
                   <div className="flex min-w-0 items-center gap-2">
                     <Switch
                       size="sm"
-                      ariaLabel={`Enable ${rule.centerElement} to ${rule.ligandElement} polyhedron`}
+                      ariaLabel={t('polyhedra.toggleRuleAria', {
+                        center: rule.centerElement,
+                        ligand: rule.ligandElement,
+                      })}
                       checked={rule.enabled}
                       onChange={(checked) => handleRulePatch(rule.id, { enabled: checked })}
                     />
                     <input
                       type="color"
-                      aria-label={`Polyhedron color for ${rule.centerElement}-${rule.ligandElement}`}
+                      aria-label={t('polyhedra.colorRuleAria', {
+                        center: rule.centerElement,
+                        ligand: rule.ligandElement,
+                      })}
                       value={swatchColor}
                       onChange={(e) => handleRulePatch(rule.id, { colorHex: e.target.value })}
                       className="h-5 w-5 shrink-0 cursor-pointer rounded border border-[var(--color-border)] bg-transparent p-0"
@@ -341,8 +351,14 @@ export function PolyhedraSection({
                     size="sm"
                     iconOnly
                     onClick={() => handleDeleteRule(rule.id)}
-                    aria-label={`Remove ${rule.centerElement} to ${rule.ligandElement} rule`}
-                    title={`Remove ${rule.centerElement} to ${rule.ligandElement} rule`}
+                    aria-label={t('polyhedra.removeRuleAria', {
+                      center: rule.centerElement,
+                      ligand: rule.ligandElement,
+                    })}
+                    title={t('polyhedra.removeRuleAria', {
+                      center: rule.centerElement,
+                      ligand: rule.ligandElement,
+                    })}
                     className="text-[var(--color-text-muted)] hover:bg-[var(--color-danger-subtle)] hover:text-[var(--color-danger)]"
                   >
                     <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
@@ -351,13 +367,16 @@ export function PolyhedraSection({
 
                 <div className="grid grid-cols-2 gap-2">
                   <label className="flex items-center justify-between gap-1.5 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
-                    <span>Max d</span>
+                    <span>{t('polyhedra.maxDist')}</span>
                     <input
                       type="number"
                       min={0.5}
                       max={10}
                       step={0.05}
-                      aria-label={`Max bond distance for ${rule.centerElement}-${rule.ligandElement}`}
+                      aria-label={t('polyhedra.maxDistAria', {
+                        center: rule.centerElement,
+                        ligand: rule.ligandElement,
+                      })}
                       value={Number(rule.maxDistance.toFixed(2))}
                       onChange={(e) => {
                         const v = Number(e.target.value);
@@ -369,13 +388,16 @@ export function PolyhedraSection({
                     />
                   </label>
                   <label className="flex items-center justify-between gap-1.5 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
-                    <span>Min CN</span>
+                    <span>{t('polyhedra.minCn')}</span>
                     <input
                       type="number"
                       min={4}
                       max={24}
                       step={1}
-                      aria-label={`Minimum coordination number for ${rule.centerElement}-${rule.ligandElement}`}
+                      aria-label={t('polyhedra.minCnAria', {
+                        center: rule.centerElement,
+                        ligand: rule.ligandElement,
+                      })}
                       value={rule.minCoordination}
                       onChange={(e) => {
                         const v = Math.round(Number(e.target.value));
@@ -398,7 +420,7 @@ export function PolyhedraSection({
         <div className="space-y-3 pt-1">
           <SliderField
             id="polyhedron-opacity-slider"
-            label="Face opacity"
+            label={t('polyhedra.faceOpacity')}
             min={0.1}
             max={0.9}
             step={0.02}
@@ -410,14 +432,14 @@ export function PolyhedraSection({
           <div className="space-y-1.5">
             <Switch
               size="sm"
-              label="Show edges"
+              label={t('polyhedra.showEdges')}
               checked={showPolyhedronEdges}
               onChange={(checked) => onUpdateSettings({ showPolyhedronEdges: checked })}
             />
             <Switch
               size="sm"
-              label="Complete boundary polyhedra"
-              title="Complete partial coordination shells across periodic cell boundaries"
+              label={t('polyhedra.completeBoundary')}
+              title={t('polyhedra.completeBoundaryTitle')}
               checked={completeBoundaryPolyhedra}
               onChange={(checked) => onUpdateSettings({ completeBoundaryPolyhedra: checked })}
             />

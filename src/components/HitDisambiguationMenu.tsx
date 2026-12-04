@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useI18n } from '../i18n';
 import { getElementColor, type HitCandidate } from '../viewer';
 
 export interface HitDisambiguationMenuProps {
@@ -38,6 +39,7 @@ export function HitDisambiguationMenu({
   onSelect,
   onClose,
 }: HitDisambiguationMenuProps) {
+  const { t } = useI18n();
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [pos, setPos] = useState(() =>
     clampPosition(anchorX, anchorY, ESTIMATED_WIDTH, ESTIMATED_HEIGHT),
@@ -75,14 +77,14 @@ export function HitDisambiguationMenu({
     <div
       ref={menuRef}
       role="menu"
-      aria-label="Overlapping atom candidates"
+      aria-label={t('disambiguation.menuAria')}
       style={{ left: `${pos.left}px`, top: `${pos.top}px` }}
       className="fixed z-40 w-68 overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text)] shadow-xl"
     >
       <div className="flex items-center justify-between border-b border-[var(--color-border)] px-3 py-2 text-[length:var(--text-sm)] leading-[1.4]">
-        <span className="font-semibold text-[var(--color-text)]">Select overlapping atom</span>
+        <span className="font-semibold text-[var(--color-text)]">{t('disambiguation.title')}</span>
         <span className="tabular-nums text-[var(--color-text-muted)]">
-          {candidates.length} hits
+          {t('disambiguation.hits', { count: candidates.length })}
         </span>
       </div>
       <ul className="max-h-60 divide-y divide-[var(--color-border)] overflow-y-auto">
