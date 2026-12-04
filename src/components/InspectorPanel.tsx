@@ -1,11 +1,14 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   ChevronDown,
   ChevronUp,
   Info,
+  PanelRightClose,
+  PanelRightOpen,
   SlidersHorizontal,
   Sparkles,
   Trash2,
+  X,
 } from 'lucide-react';
 import type { SelectiveDynamicsFlags, StructureState, Vec3 } from '../core';
 import { idsToIndices, type InteractionMode } from '../editor';
@@ -26,6 +29,10 @@ import { ControlPanel } from './ControlPanel';
 import { SymmetryPanel } from './SymmetryPanel';
 import { Button, SectionHeader } from './ui';
 
+export type MobileSheetSnap = 'collapsed' | 'half' | 'full';
+
+const SHEET_DRAG_THRESHOLD_PX = 36;
+
 export interface InspectorPanelProps {
   readonly structure: StructureState;
   readonly formula: string;
@@ -37,6 +44,9 @@ export interface InspectorPanelProps {
   readonly lastPickedAtom: RenderAtomInstance | null;
   readonly measurementAtoms: readonly RenderAtomInstance[];
   readonly desktopOpen: boolean;
+  readonly mobileSheetSnap: MobileSheetSnap;
+  readonly isCompactLandscape: boolean;
+  readonly onChangeMobileSheetSnap: (next: MobileSheetSnap) => void;
   readonly symprec: number;
   readonly symmetryAnalysis: SymmetryAnalysisResult | null;
   readonly isSymmetryAnalyzing: boolean;
@@ -87,6 +97,9 @@ export function InspectorPanel({
   lastPickedAtom,
   measurementAtoms,
   desktopOpen,
+  mobileSheetSnap,
+  isCompactLandscape,
+  onChangeMobileSheetSnap,
   symprec,
   symmetryAnalysis,
   isSymmetryAnalyzing,
@@ -115,11 +128,101 @@ export function InspectorPanel({
 }: InspectorPanelProps) {
   const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<PanelTab>('inspect');
-  const [mobileExpanded, setMobileExpanded] = useState(false);
+  const dragStartRef = useRef<{ readonly pointerId: number; readonly startY: number } | null>(null);
+  const suppressCollapsedClickRef = useRef(false);
 
   useEffect(() => {
     onSymmetryTabActiveChange?.(activeTab === 'symmetry');
   }, [activeTab, onSymmetryTabActiveChange]);
+
+  const releasePointerCaptureSafe = (el: HTMLElement, pointerId: number) => {
+    try {
+      if (el.hasPointerCapture(pointerId)) {
+        el.releasePointerCapture(pointerId);
+      }
+    } catch {
+      // Ignore synthetic/non-captured pointer events
+    }
+  };
+
+  const handleCollapsedPointerDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    suppressCollapsedClickRef.current = false;
+    dragStartRef.current = { pointerId: e.pointerId, startY: e.clientY };
+  };
+
+  const handleCollapsedPointerMove = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    const start = dragStartRef.current;
+    if (!start || start.pointerId !== e.pointerId) return;
+    const deltaY = e.clientY - start.startY;
+    if (Math.abs(deltaY) < SHEET_DRAG_THRESHOLD_PX) return;
+    suppressCollapsedClickRef.current = true;
+    dragStartRef.current = null;
+    if (deltaY <= -SHEET_DRAG_THRESHOLD_PX) {
+      onChangeMobileSheetSnap('half');
+    }
+  };
+
+  const handleCollapsedPointerEnd = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    const start = dragStartRef.current;
+    if (!start || start.pointerId !== e.pointerId) return;
+    const deltaY = e.clientY - start.startY;
+    dragStartRef.current = null;
+    if (deltaY <= -SHEET_DRAG_THRESHOLD_PX) {
+      suppressCollapsedClickRef.current = true;
+      onChangeMobileSheetSnap('half');
+    }
+  };
+
+  const handleCollapsedBarClick = () => {
+    if (suppressCollapsedClickRef.current) {
+      suppressCollapsedClickRef.current = false;
+      return;
+    }
+    onChangeMobileSheetSnap('half');
+  };
+
+  const handleSheetHandlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    if ((e.target as HTMLElement).closest('button')) return;
+    dragStartRef.current = { pointerId: e.pointerId, startY: e.clientY };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore pointer capture errors in synthetic test environments
+    }
+  };
+
+  const handleSheetHandlePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const start = dragStartRef.current;
+    if (!start || start.pointerId !== e.pointerId) return;
+    const deltaY = e.clientY - start.startY;
+    if (Math.abs(deltaY) < SHEET_DRAG_THRESHOLD_PX) return;
+
+    dragStartRef.current = null;
+    releasePointerCaptureSafe(e.currentTarget, e.pointerId);
+
+    if (deltaY <= -SHEET_DRAG_THRESHOLD_PX) {
+      if (mobileSheetSnap === 'half') {
+        onChangeMobileSheetSnap('full');
+      } else if (mobileSheetSnap === 'collapsed') {
+        onChangeMobileSheetSnap('half');
+      }
+    } else if (deltaY >= SHEET_DRAG_THRESHOLD_PX) {
+      if (mobileSheetSnap === 'full') {
+        onChangeMobileSheetSnap('half');
+      } else if (mobileSheetSnap === 'half') {
+        onChangeMobileSheetSnap('collapsed');
+      }
+    }
+  };
+
+  const handleSheetHandlePointerEnd = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const start = dragStartRef.current;
+    if (!start || start.pointerId !== e.pointerId) return;
+    dragStartRef.current = null;
+    releasePointerCaptureSafe(e.currentTarget, e.pointerId);
+  };
 
   const selectedIndices = useMemo(
     () => idsToIndices(structure, selectedAtomIds),
@@ -172,7 +275,7 @@ export function InspectorPanel({
   }, [selectedIndices, structure.atoms, latticeParams.volume, t]);
 
   const panelBody = (
-    <div className="flex h-full flex-col bg-[var(--color-surface)] text-[var(--color-text)]">
+    <div className="flex h-full min-h-0 flex-col bg-[var(--color-surface)] text-[var(--color-text)]">
       {/* Tab Switcher */}
       <div
         role="tablist"
@@ -207,7 +310,7 @@ export function InspectorPanel({
       </div>
 
       {/* Content */}
-      <div className="flex-1 overflow-y-auto p-4">
+      <div className="min-h-0 flex-1 overflow-y-auto p-4">
         {activeTab === 'display' ? (
           <ControlPanel
             structure={structure}
@@ -500,6 +603,75 @@ export function InspectorPanel({
     </div>
   );
 
+  const renderMobileHandleBar = (snap: 'half' | 'full') => (
+    <div
+      role="group"
+      aria-label={t('inspector.dragHandleAria')}
+      onPointerDown={handleSheetHandlePointerDown}
+      onPointerMove={handleSheetHandlePointerMove}
+      onPointerUp={handleSheetHandlePointerEnd}
+      onPointerCancel={handleSheetHandlePointerEnd}
+      className="shrink-0 touch-none select-none border-b border-[var(--color-border)] bg-[var(--color-surface)] px-3 pb-1.5 pt-1.5"
+    >
+      <div
+        aria-hidden="true"
+        className="mx-auto mb-1.5 h-1 w-9 rounded-full bg-[var(--color-border-strong)]"
+      />
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="whitespace-nowrap text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)] tabular-nums">
+            {formula}
+          </span>
+          <span aria-hidden="true" className="text-[var(--color-text-muted)]">
+            ·
+          </span>
+          <span className="truncate text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
+            {mobileSummary}
+          </span>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1">
+          {snap === 'half' ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => onChangeMobileSheetSnap('full')}
+              className="min-h-7! px-2!"
+            >
+              <ChevronUp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{t('inspector.expandMore')}</span>
+            </Button>
+          ) : (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => onChangeMobileSheetSnap('half')}
+              className="min-h-7! px-2!"
+            >
+              <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{t('inspector.halfHeight')}</span>
+            </Button>
+          )}
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => onChangeMobileSheetSnap('collapsed')}
+            className="min-h-7! px-2!"
+          >
+            {snap === 'half' ? (
+              <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            ) : (
+              <X className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            )}
+            <span>{t('inspector.collapseSheet')}</span>
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+
+  const isMobileExpanded = mobileSheetSnap !== 'collapsed';
+
   return (
     <>
       {/* Desktop (>= 768px): Collapsible right inspector sidebar */}
@@ -512,45 +684,107 @@ export function InspectorPanel({
         </aside>
       )}
 
-      {/* Mobile (< 768px): Collapsible bottom drawer with safe-area-inset-bottom */}
-      <aside
-        aria-label={t('inspector.mobileAsideAria')}
-        className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--color-border)] bg-[var(--color-surface)] pb-[env(safe-area-inset-bottom)] text-[var(--color-text)] shadow-lg md:hidden"
-      >
-        <button
-          type="button"
-          onClick={() => setMobileExpanded((prev) => !prev)}
-          aria-expanded={mobileExpanded}
-          className="flex h-12 w-full items-center justify-between px-4 text-left transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]"
-        >
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="whitespace-nowrap text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)] tabular-nums">
-              {formula}
-            </span>
-            <span aria-hidden="true" className="text-[var(--color-text-muted)]">
-              ·
-            </span>
-            <span className="truncate text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
-              {mobileSummary}
-            </span>
+      {/* Mobile (< 768px): Landscape short-screen guard vs Portrait three-snap sheet */}
+      {isCompactLandscape ? (
+        isMobileExpanded ? (
+          <aside
+            aria-label={t('inspector.mobileAsideAria')}
+            data-mobile-sheet-snap="landscape-docked"
+            className="flex h-full w-[min(320px,48vw)] shrink-0 flex-col border-l border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text)] md:hidden"
+          >
+            <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-[var(--color-border)] px-3">
+              <span className="min-w-0 truncate text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)] tabular-nums">
+                {formula}
+              </span>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => onChangeMobileSheetSnap('collapsed')}
+                aria-label={t('inspector.collapseSheet')}
+                className="min-h-7! shrink-0 px-2!"
+              >
+                <PanelRightClose className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{t('inspector.collapseSheet')}</span>
+              </Button>
+            </div>
+            <div className="min-h-0 flex-1">{panelBody}</div>
+          </aside>
+        ) : (
+          <div
+            data-mobile-sheet-snap="landscape-collapsed"
+            className="pointer-events-none fixed bottom-2 right-2 z-30 md:hidden"
+          >
+            <button
+              type="button"
+              onClick={() => onChangeMobileSheetSnap('half')}
+              aria-expanded={false}
+              aria-label={t('header.expandInspectorAria')}
+              className="pointer-events-auto inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)]/95 px-3 py-1.5 text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)] shadow-lg backdrop-blur-sm transition-[background-color,border-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+            >
+              <PanelRightOpen className="h-4 w-4 shrink-0 text-[var(--color-accent)]" aria-hidden="true" />
+              <span>{t('inspector.openPanel')}</span>
+            </button>
           </div>
-          {mobileExpanded ? (
-            <ChevronDown
-              className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]"
-              aria-hidden="true"
-            />
-          ) : (
+        )
+      ) : mobileSheetSnap === 'collapsed' ? (
+        <aside
+          aria-label={t('inspector.mobileAsideAria')}
+          data-mobile-sheet-snap="collapsed"
+          className="fixed inset-x-0 bottom-0 z-30 border-t border-[var(--color-border)] bg-[var(--color-surface)] pb-[env(safe-area-inset-bottom)] text-[var(--color-text)] shadow-lg md:hidden"
+        >
+          <button
+            type="button"
+            onClick={handleCollapsedBarClick}
+            onPointerDown={handleCollapsedPointerDown}
+            onPointerMove={handleCollapsedPointerMove}
+            onPointerUp={handleCollapsedPointerEnd}
+            onPointerCancel={handleCollapsedPointerEnd}
+            aria-expanded={false}
+            className="flex h-12 w-full touch-none items-center justify-between px-4 text-left transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]"
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="whitespace-nowrap text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)] tabular-nums">
+                {formula}
+              </span>
+              <span aria-hidden="true" className="text-[var(--color-text-muted)]">
+                ·
+              </span>
+              <span className="truncate text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
+                {mobileSummary}
+              </span>
+            </div>
             <ChevronUp
               className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]"
               aria-hidden="true"
             />
-          )}
-        </button>
-
-        {mobileExpanded && (
-          <div className="h-[58vh] border-t border-[var(--color-border)]">{panelBody}</div>
-        )}
-      </aside>
+          </button>
+        </aside>
+      ) : mobileSheetSnap === 'half' ? (
+        <aside
+          aria-label={t('inspector.mobileAsideAria')}
+          data-mobile-sheet-snap="half"
+          className="relative z-30 flex h-[min(40dvh,340px)] w-full shrink-0 flex-col border-t border-[var(--color-border)] bg-[var(--color-surface)] pb-[env(safe-area-inset-bottom)] text-[var(--color-text)] shadow-lg md:hidden"
+        >
+          {renderMobileHandleBar('half')}
+          <div className="min-h-0 flex-1">{panelBody}</div>
+        </aside>
+      ) : (
+        <>
+          {/* Keep the 3D WebGL stage at half-sheet height during full overlay to prevent resize jitter */}
+          <div
+            aria-hidden="true"
+            className="h-[min(40dvh,340px)] w-full shrink-0 md:hidden"
+          />
+          <aside
+            aria-label={t('inspector.mobileAsideAria')}
+            data-mobile-sheet-snap="full"
+            className="fixed inset-x-0 bottom-0 z-30 flex h-[78dvh] flex-col rounded-t-xl border-t border-[var(--color-border)] bg-[var(--color-surface)] pb-[env(safe-area-inset-bottom)] text-[var(--color-text)] shadow-2xl md:hidden"
+          >
+            {renderMobileHandleBar('full')}
+            <div className="min-h-0 flex-1">{panelBody}</div>
+          </aside>
+        </>
+      )}
     </>
   );
 }

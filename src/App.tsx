@@ -2,6 +2,7 @@ import {
   Suspense,
   lazy,
   useCallback,
+  useEffect,
   useRef,
   useState,
   type Dispatch,
@@ -34,6 +35,7 @@ import {
   ViewportEditorBars,
   WarningBanner,
   WorkspaceTabBar,
+  type MobileSheetSnap,
   type ParseErrorState,
   type ViewportCanvasHandle,
 } from './components';
@@ -68,14 +70,35 @@ interface SessionBridgeHandlers {
 }
 
 const NOOP = () => {};
+const COMPACT_LANDSCAPE_MEDIA_QUERY = '(max-width: 767px) and (max-height: 520px)';
 
 export function App() {
   const { t } = useI18n();
   const [initialTab] = useState<WorkspaceTab>(() => createDefaultWorkspaceTab());
   const [desktopInspectorOpen, setDesktopInspectorOpen] = useState<boolean>(true);
+  const [mobileSheetSnap, setMobileSheetSnap] = useState<MobileSheetSnap>('collapsed');
+  const [isCompactLandscape, setIsCompactLandscape] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return false;
+    }
+    return window.matchMedia(COMPACT_LANDSCAPE_MEDIA_QUERY).matches;
+  });
   const [parseError, setParseError] = useState<ParseErrorState | null>(null);
   const [operationError, setOperationError] = useState<string | null>(null);
   const [infoNotice, setInfoNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mql = window.matchMedia(COMPACT_LANDSCAPE_MEDIA_QUERY);
+    const update = () => setIsCompactLandscape(mql.matches);
+    update();
+    if (typeof mql.addEventListener === 'function') {
+      mql.addEventListener('change', update);
+      return () => mql.removeEventListener('change', update);
+    }
+    mql.addListener(update);
+    return () => mql.removeListener(update);
+  }, []);
 
   // Modals
   const [importOpen, setImportOpen] = useState<boolean>(false);
@@ -464,6 +487,9 @@ export function App() {
     onWrapCoordinates: handleWrapCoordinates,
   };
 
+  const hasMobileSelectionBar =
+    interactionMode === 'inspect' && editor.selectedAtomIds.size > 0;
+
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-[var(--color-canvas)] text-[var(--color-text)]">
       {/* Single-Row Top Header */}
@@ -498,9 +524,13 @@ export function App() {
       />
 
       {/* Main Split Workspace */}
-      <main className="relative flex min-h-0 flex-1 overflow-hidden">
+      <main
+        className={`relative flex min-h-0 flex-1 overflow-hidden ${
+          isCompactLandscape ? 'flex-row' : 'flex-col md:flex-row'
+        }`}
+      >
         {/* 3D Viewport Stage */}
-        <div className="relative min-w-0 flex-1">
+        <div className="relative min-h-0 min-w-0 flex-1">
           <Suspense fallback={<div className="h-full w-full" />}>
             <ViewportCanvas
               ref={viewportRef}
@@ -521,6 +551,9 @@ export function App() {
               vectorOverlaySettings={vectorOverlaySettings}
               measurementAtoms={measurementAtoms}
               interactionMode={interactionMode}
+              mobileSheetSnap={mobileSheetSnap}
+              isCompactLandscape={isCompactLandscape}
+              hasMobileBottomBar={hasMobileSelectionBar}
               onPick={handleViewportPick}
               consumePendingCameraState={consumePendingCameraState}
             />
@@ -530,6 +563,7 @@ export function App() {
           <CameraControlBar
             projection={settings.projection}
             activeAxisPreset={activeAxisPreset}
+            mobileSheetSnap={mobileSheetSnap}
             onChangeProjection={(projection) => handleUpdateSettings({ projection })}
             onAxisClick={handleAxisClick}
             onResetView={handleResetView}
@@ -553,6 +587,8 @@ export function App() {
             {...toolbarSharedProps}
             interactionMode={interactionMode}
             selectedAtomIds={editor.selectedAtomIds}
+            mobileSheetSnap={mobileSheetSnap}
+            isCompactLandscape={isCompactLandscape}
             isSelectingEquivalent={isSelectingEquivalent}
             onSelectEquivalent={() => void handleSelectEquivalent()}
             onQuickSubstitute={handleQuickSubstitute}
@@ -564,6 +600,16 @@ export function App() {
             }}
           />
         </div>
+
+        {/* Exposed 3D viewport tap zone when mobile sheet is in full (78dvh) state */}
+        {!isCompactLandscape && mobileSheetSnap === 'full' && (
+          <button
+            type="button"
+            aria-label={t('inspector.backdropReturnHalfAria')}
+            onClick={() => setMobileSheetSnap('half')}
+            className="absolute inset-0 z-[25] bg-black/25 backdrop-blur-[1px] transition-[opacity] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] md:hidden"
+          />
+        )}
 
         {/* Responsive Inspector & Display Panel */}
         <InspectorPanel
@@ -577,6 +623,9 @@ export function App() {
           lastPickedAtom={lastPickedAtom}
           measurementAtoms={measurementAtoms}
           desktopOpen={desktopInspectorOpen}
+          mobileSheetSnap={mobileSheetSnap}
+          isCompactLandscape={isCompactLandscape}
+          onChangeMobileSheetSnap={setMobileSheetSnap}
           symprec={symprec}
           symmetryAnalysis={symmetryAnalysis}
           isSymmetryAnalyzing={isSymmetryAnalyzing}

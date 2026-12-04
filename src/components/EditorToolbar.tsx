@@ -19,6 +19,7 @@ import { normalizeElementSymbol, type StructureState } from '../core';
 import type { InteractionMode } from '../editor';
 import { useI18n } from '../i18n';
 import { getElementColor } from '../viewer';
+import type { MobileSheetSnap } from './InspectorPanel';
 import { Button } from './ui';
 
 export interface EditorToolbarProps {
@@ -45,6 +46,8 @@ export interface EditorToolbarProps {
 export interface ViewportEditorBarsProps extends EditorToolbarProps {
   readonly interactionMode: InteractionMode;
   readonly selectedAtomIds: ReadonlySet<string>;
+  readonly mobileSheetSnap?: MobileSheetSnap;
+  readonly isCompactLandscape?: boolean;
   readonly isSelectingEquivalent: boolean;
   readonly onSelectEquivalent: () => void;
   readonly onQuickSubstitute: (element: string) => void;
@@ -78,6 +81,8 @@ export function ViewportEditorBars({
   multiSelectMode,
   interactionMode,
   selectedAtomIds,
+  mobileSheetSnap = 'collapsed',
+  isCompactLandscape = false,
   onUndo,
   onRedo,
   onResetToBase,
@@ -117,6 +122,19 @@ export function ViewportEditorBars({
   const showSelectionBar = selectedCount > 0 && interactionMode === 'inspect';
   const cannotDeleteAll = selectedCount >= structure.atoms.length;
 
+  const isMobileExpanded = mobileSheetSnap !== 'collapsed';
+  const hideOnMobile = isCompactLandscape
+    ? isMobileExpanded && !showSelectionBar
+    : mobileSheetSnap === 'full' || (mobileSheetSnap === 'half' && !showSelectionBar);
+
+  const mobilePositionClass = isCompactLandscape
+    ? isMobileExpanded
+      ? 'absolute inset-x-2 bottom-2'
+      : 'absolute inset-x-2 bottom-2 pr-28'
+    : mobileSheetSnap === 'collapsed'
+      ? 'fixed inset-x-2 bottom-[calc(3.25rem+env(safe-area-inset-bottom))]'
+      : 'absolute inset-x-2 bottom-2';
+
   const handleCustomSubSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (!canSubmitCustom) return;
@@ -125,7 +143,11 @@ export function ViewportEditorBars({
   };
 
   return (
-    <div className="pointer-events-none fixed inset-x-2 bottom-[calc(3.25rem+env(safe-area-inset-bottom))] z-20 flex justify-center md:absolute md:inset-x-0 md:bottom-4 md:pl-28 md:pr-4">
+    <div
+      className={`pointer-events-none z-20 justify-center ${
+        hideOnMobile ? 'hidden md:flex' : 'flex'
+      } ${mobilePositionClass} md:absolute md:inset-x-0 md:bottom-4 md:pl-28 md:pr-4`}
+    >
       <div
         role="toolbar"
         aria-label={showSelectionBar ? t('toolbar.selectionAria') : t('toolbar.toolsAria')}
