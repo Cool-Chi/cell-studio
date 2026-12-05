@@ -1,4 +1,5 @@
 export * from './AddAtomModal';
+export * from './AnalysisPanel';
 export * from './AppHeader';
 export * from './AtomEditSection';
 export * from './BatchSelectModal';

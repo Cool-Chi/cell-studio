@@ -47,6 +47,7 @@ import {
   createDefaultWorkspaceTab,
   useEditorSession,
   useKeyboardShortcuts,
+  useStructureAnalysis,
   useSymmetryState,
   useViewportSettings,
   useWorkspaceTabs,
@@ -103,6 +104,7 @@ export function App() {
   const [parseError, setParseError] = useState<ParseErrorState | null>(null);
   const [operationError, setOperationError] = useState<string | null>(null);
   const [infoNotice, setInfoNotice] = useState<string | null>(null);
+  const [isAnalysisTabActive, setIsAnalysisTabActive] = useState<boolean>(false);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
@@ -393,7 +395,9 @@ export function App() {
   );
 
   const {
+    activeTabId,
     tabItems,
+    analysisTabs,
     canAddTab,
     pendingCloseTab,
     handleSwitchTab,
@@ -429,6 +433,50 @@ export function App() {
     onInfoNotice: setInfoNotice,
     getTabLimitNotice,
   });
+
+  const {
+    report: analysisReport,
+    referenceTabId,
+    isSelfReference,
+    sharedSettings: sharedAnalysisSettings,
+    activeTabSettings: activeTabAnalysisSettings,
+    setReferenceTabId,
+    setFormulaUnitsZ,
+    setCutoffMode,
+    setPairCutoffOverride,
+    clearPairCutoffOverrides,
+    setCovalentScale,
+    setSiteAssignment,
+    clearSiteAssignments,
+    setShannonPresetOverride,
+    setShannonRadiusOverride,
+    clearShannonOverrides,
+  } = useStructureAnalysis({
+    activeTabId,
+    analysisTabs,
+    structure,
+    sourceLabel,
+    formula,
+    isAnalysisTabActive,
+  });
+
+  const handleSelectAnalysisAtoms = useCallback(
+    (atomIds: readonly string[]) => {
+      const uniqueIds = Array.from(new Set(atomIds));
+      if (uniqueIds.length === 0) return;
+      const currentSelected = editorRef.current.selectedAtomIds;
+      const isSameSelection =
+        currentSelected.size === uniqueIds.length &&
+        uniqueIds.every((id) => currentSelected.has(id));
+      if (isSameSelection) {
+        setEditor((prev) => clearSelection(prev));
+      } else {
+        setEditor((prev) => setSelectedAtomIds(prev, uniqueIds));
+      }
+      setLastPickedAtom(null);
+    },
+    [editorRef, setEditor, setLastPickedAtom],
+  );
 
   windowDropHandlerRef.current = handleWindowDropFile;
 
@@ -834,6 +882,25 @@ export function App() {
           onSelectWyckoffOrbit={handleSelectWyckoffOrbit}
           onStandardizeCell={(mode) => void handleStandardizeCell(mode)}
           onSymmetryTabActiveChange={setSymmetryTabActive}
+          analysisReport={analysisReport}
+          analysisTabs={analysisTabs}
+          referenceTabId={referenceTabId}
+          isSelfReference={isSelfReference}
+          sharedAnalysisSettings={sharedAnalysisSettings}
+          activeTabAnalysisSettings={activeTabAnalysisSettings}
+          onSetReferenceTabId={setReferenceTabId}
+          onSetFormulaUnitsZ={setFormulaUnitsZ}
+          onSetCutoffMode={setCutoffMode}
+          onSetPairCutoffOverride={setPairCutoffOverride}
+          onClearPairCutoffOverrides={clearPairCutoffOverrides}
+          onSetCovalentScale={setCovalentScale}
+          onSetSiteAssignment={setSiteAssignment}
+          onClearSiteAssignments={clearSiteAssignments}
+          onSetShannonPresetOverride={setShannonPresetOverride}
+          onSetShannonRadiusOverride={setShannonRadiusOverride}
+          onClearShannonOverrides={clearShannonOverrides}
+          onSelectAnalysisAtoms={handleSelectAnalysisAtoms}
+          onAnalysisTabActiveChange={setIsAnalysisTabActive}
         />
       </main>
 
