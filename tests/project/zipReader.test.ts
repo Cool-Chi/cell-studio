@@ -1,0 +1,357 @@
+import { describe, expect, it } from 'vitest';
+import {
+  ZipReaderError,
+  extractZipEntryText,
+  isZipSignature,
+  normalizeArchivePath,
+  readZipIndex,
+  type ZipBlobLike,
+} from '../../src/project';
+
+// Standard IEEE 802.3 CRC-32 table for constructing valid test ZIP archives
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) {
+      c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(bytes: Uint8Array): number {
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) {
+    c = CRC_TABLE[(c ^ bytes[i]!) & 0xff]! ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+async function deflateRaw(input: Uint8Array): Promise<Uint8Array> {
+  const stream = new CompressionStream('deflate-raw');
+  const writer = stream.writable.getWriter();
+  const reader = stream.readable.getReader();
+
+  const copy = new Uint8Array(input.byteLength);
+  copy.set(input);
+
+  const writePromise = (async () => {
+    await writer.write(copy);
+    await writer.close();
+  })();
+
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    if (value) {
+      chunks.push(value);
+      total += value.byteLength;
+    }
+  }
+  await writePromise;
+
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
+interface SyntheticZipEntrySpec {
+  readonly name: string;
+  readonly content: string | Uint8Array;
+  readonly method?: number;
+  readonly encrypted?: boolean;
+  readonly utf8Flag?: boolean;
+  readonly localExtraLength?: number;
+  readonly cdExtraLength?: number;
+}
+
+interface BuiltTestZip {
+  readonly bytes: Uint8Array;
+  readonly payloadRanges: ReadonlyMap<string, { readonly start: number; readonly end: number }>;
+}
+
+async function buildTestZip(
+  specs: readonly SyntheticZipEntrySpec[],
+  options?: {
+    readonly archiveComment?: string;
+    readonly simulateZip64Eocd?: boolean;
+  },
+): Promise<BuiltTestZip> {
+  const encoder = new TextEncoder();
+  const localParts: Uint8Array[] = [];
+  const cdParts: Uint8Array[] = [];
+  const payloadRanges = new Map<string, { readonly start: number; readonly end: number }>();
+
+  let offset = 0;
+
+  for (const spec of specs) {
+    const rawBytes =
+      typeof spec.content === 'string' ? encoder.encode(spec.content) : spec.content;
+    const method = spec.method ?? 0;
+    const compressed =
+      method === 8 ? await deflateRaw(rawBytes) : rawBytes;
+    const nameBytes = encoder.encode(spec.name);
+    const flags =
+      (spec.encrypted ? 0x0001 : 0) | ((spec.utf8Flag ?? true) ? 0x0800 : 0);
+    const localExtraLen = spec.localExtraLength ?? 0;
+    const cdExtraLen = spec.cdExtraLength ?? 0;
+    const checksum = crc32(rawBytes);
+
+    // Local File Header (30 + name + localExtra + payload)
+    const localHeader = new Uint8Array(30 + nameBytes.length + localExtraLen);
+    const lv = new DataView(localHeader.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, flags, true);
+    lv.setUint16(8, method, true);
+    lv.setUint32(14, checksum, true);
+    lv.setUint32(18, compressed.byteLength, true);
+    lv.setUint32(22, rawBytes.byteLength, true);
+    lv.setUint16(26, nameBytes.length, true);
+    lv.setUint16(28, localExtraLen, true);
+    localHeader.set(nameBytes, 30);
+
+    const payloadStart = offset + localHeader.byteLength;
+    const payloadEnd = payloadStart + compressed.byteLength;
+    payloadRanges.set(spec.name, { start: payloadStart, end: payloadEnd });
+
+    localParts.push(localHeader, compressed);
+
+    // Central Directory Header (46 + name + cdExtra)
+    const cdHeader = new Uint8Array(46 + nameBytes.length + cdExtraLen);
+    const cv = new DataView(cdHeader.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, flags, true);
+    cv.setUint16(10, method, true);
+    cv.setUint32(16, checksum, true);
+    cv.setUint32(20, compressed.byteLength, true);
+    cv.setUint32(24, rawBytes.byteLength, true);
+    cv.setUint16(28, nameBytes.length, true);
+    cv.setUint16(30, cdExtraLen, true);
+    cv.setUint16(32, 0, true);
+    cv.setUint32(42, offset, true);
+    cdHeader.set(nameBytes, 46);
+    cdParts.push(cdHeader);
+
+    offset = payloadEnd;
+  }
+
+  const cdOffset = offset;
+  let cdSize = 0;
+  for (const part of cdParts) cdSize += part.byteLength;
+
+  const commentBytes = encoder.encode(options?.archiveComment ?? '');
+  const eocd = new Uint8Array(22 + commentBytes.length);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(4, 0, true);
+  ev.setUint16(6, 0, true);
+  ev.setUint16(8, options?.simulateZip64Eocd ? 0xffff : specs.length, true);
+  ev.setUint16(10, options?.simulateZip64Eocd ? 0xffff : specs.length, true);
+  ev.setUint32(12, options?.simulateZip64Eocd ? 0xffffffff : cdSize, true);
+  ev.setUint32(16, options?.simulateZip64Eocd ? 0xffffffff : cdOffset, true);
+  ev.setUint16(20, commentBytes.length, true);
+  eocd.set(commentBytes, 22);
+
+  const totalBytes = cdOffset + cdSize + eocd.byteLength;
+  const archive = new Uint8Array(totalBytes);
+  let cursor = 0;
+  for (const part of localParts) {
+    archive.set(part, cursor);
+    cursor += part.byteLength;
+  }
+  for (const part of cdParts) {
+    archive.set(part, cursor);
+    cursor += part.byteLength;
+  }
+  archive.set(eocd, cursor);
+
+  return { bytes: archive, payloadRanges };
+}
+
+class TrackingZipBlob implements ZipBlobLike {
+  readonly slices: Array<{ readonly start: number; readonly end: number }> = [];
+  private readonly bytes: Uint8Array;
+
+  constructor(bytes: Uint8Array) {
+    this.bytes = bytes;
+  }
+
+  get size(): number {
+    return this.bytes.byteLength;
+  }
+
+  slice(start = 0, end = this.bytes.byteLength): { arrayBuffer(): Promise<ArrayBuffer> } {
+    const clampedStart = Math.max(0, Math.min(this.bytes.byteLength, start));
+    const clampedEnd = Math.max(clampedStart, Math.min(this.bytes.byteLength, end));
+    this.slices.push({ start: clampedStart, end: clampedEnd });
+    const sliceBytes = this.bytes.slice(clampedStart, clampedEnd);
+    return {
+      async arrayBuffer(): Promise<ArrayBuffer> {
+        return sliceBytes.buffer;
+      },
+    };
+  }
+}
+
+describe('zipReader (zero-dependency lazy ZIP reader)', () => {
+  it('normalizes archive paths and rejects traversal or control chars', () => {
+    expect(normalizeArchivePath('./Vanilla\\relax//CONTCAR')).toBe('Vanilla/relax/CONTCAR');
+    expect(normalizeArchivePath('/Doped_Sn/./POSCAR')).toBe('Doped_Sn/POSCAR');
+    expect(normalizeArchivePath('../etc/passwd')).toBeNull();
+    expect(normalizeArchivePath('safe/../../escape.txt')).toBeNull();
+    expect(normalizeArchivePath('bad\u0000name')).toBeNull();
+    expect(normalizeArchivePath('/')).toBeNull();
+  });
+
+  it('lazily indexes and extracts STORE and DEFLATE entries with differing local extra fields and UTF-8 BOM', async () => {
+    const storeText = '\uFEFFCsPbBr3 STORE\n1.0\n';
+    const deflateText = 'CsPbBr3 DEFLATE\n1.0\n5.87 0 0\n0 5.87 0\n0 0 5.87\n';
+
+    const { bytes } = await buildTestZip(
+      [
+        {
+          name: 'CsPbBr3/relax/POSCAR',
+          content: storeText,
+          method: 0,
+          localExtraLength: 16,
+          cdExtraLength: 4,
+        },
+        {
+          name: 'CsPbBr3/relax/CONTCAR',
+          content: deflateText,
+          method: 8,
+          localExtraLength: 12,
+          cdExtraLength: 0,
+        },
+        {
+          name: 'CsPbBr3/empty/CONTCAR',
+          content: '',
+          method: 0,
+        },
+      ],
+      { archiveComment: 'CellStudio test archive comment' },
+    );
+
+    const blob = new Blob([bytes.buffer as ArrayBuffer]);
+    expect(await isZipSignature(blob)).toBe(true);
+
+    const index = await readZipIndex(blob);
+    expect(index.totalEntryCount).toBe(3);
+    expect(index.unreadableEntryCount).toBe(0);
+    expect(index.skippedUnsafePathCount).toBe(0);
+
+    const poscar = index.entries.find((e) => e.path === 'CsPbBr3/relax/POSCAR')!;
+    const contcar = index.entries.find((e) => e.path === 'CsPbBr3/relax/CONTCAR')!;
+    const emptyContcar = index.entries.find((e) => e.path === 'CsPbBr3/empty/CONTCAR')!;
+
+    expect(await extractZipEntryText(blob, poscar)).toBe('CsPbBr3 STORE\n1.0\n');
+    expect(await extractZipEntryText(blob, contcar)).toBe(deflateText);
+    expect(await extractZipEntryText(blob, emptyContcar)).toBe('');
+  });
+
+  it('decodes UTF-8 Chinese/Unicode nested paths and drops traversal or explicit directory records', async () => {
+    const { bytes } = await buildTestZip([
+      { name: '鈣鈦礦_實驗/', content: '', method: 0 },
+      { name: '鈣鈦礦_實驗\\Sn摻雜/relax/CONTCAR', content: 'Sn-doped structure\n', method: 8 },
+      { name: '../malicious/POSCAR', content: 'evil', method: 0 },
+    ]);
+
+    const blob = new TrackingZipBlob(bytes);
+    const index = await readZipIndex(blob);
+
+    expect(index.skippedUnsafePathCount).toBe(1);
+    expect(index.entries.map((e) => e.path)).toEqual(['鈣鈦礦_實驗/Sn摻雜/relax/CONTCAR']);
+    expect(await extractZipEntryText(blob, index.entries[0]!)).toBe('Sn-doped structure\n');
+  });
+
+  it('never slices large untouched WAVECAR payload when indexing or extracting CONTCAR', async () => {
+    // Place a 512 KB WAVECAR near the start so EOCD tail (65,557 B) does not overlap it
+    const fakeWavecar = new Uint8Array(512 * 1024);
+    fakeWavecar.fill(0x5a);
+    const contcarText = 'Converged CsPbBr3\n1.0\n';
+
+    const { bytes, payloadRanges } = await buildTestZip([
+      { name: 'proj/relax/WAVECAR', content: fakeWavecar, method: 0 },
+      { name: 'proj/relax/CONTCAR', content: contcarText, method: 8 },
+    ]);
+
+    const wavecarRange = payloadRanges.get('proj/relax/WAVECAR')!;
+    const trackingBlob = new TrackingZipBlob(bytes);
+
+    const index = await readZipIndex(trackingBlob);
+    const contcarEntry = index.entries.find((e) => e.path === 'proj/relax/CONTCAR')!;
+    const extracted = await extractZipEntryText(trackingBlob, contcarEntry);
+    expect(extracted).toBe(contcarText);
+
+    // Ensure no slice overlapped the interior of the 512 KB WAVECAR payload
+    for (const s of trackingBlob.slices) {
+      const overlapsWavecar = s.start < wavecarRange.end && s.end > wavecarRange.start;
+      expect(overlapsWavecar).toBe(false);
+    }
+  });
+
+  it('marks encrypted and unsupported-compression entries unreadable without breaking healthy entries', async () => {
+    const { bytes } = await buildTestZip([
+      { name: 'proj/secret.txt', content: 'encrypted', method: 0, encrypted: true },
+      { name: 'proj/bzip2.dat', content: 'bzip2-data', method: 12 },
+      { name: 'proj/relax/POSCAR', content: 'Valid POSCAR\n', method: 8 },
+    ]);
+
+    const blob = new TrackingZipBlob(bytes);
+    const index = await readZipIndex(blob);
+
+    expect(index.totalEntryCount).toBe(3);
+    expect(index.unreadableEntryCount).toBe(2);
+
+    const secret = index.entries.find((e) => e.path === 'proj/secret.txt')!;
+    const bzip2 = index.entries.find((e) => e.path === 'proj/bzip2.dat')!;
+    const poscar = index.entries.find((e) => e.path === 'proj/relax/POSCAR')!;
+
+    expect(secret.readable).toBe(false);
+    expect(secret.unreadableReason).toBe('encrypted');
+    expect(bzip2.readable).toBe(false);
+    expect(bzip2.unreadableReason).toBe('unsupported-compression');
+    expect(poscar.readable).toBe(true);
+    expect(await extractZipEntryText(blob, poscar)).toBe('Valid POSCAR\n');
+
+    await expect(extractZipEntryText(blob, secret)).rejects.toMatchObject({
+      name: 'ZipReaderError',
+      code: 'ENCRYPTED_ENTRY',
+    });
+    await expect(extractZipEntryText(blob, bzip2)).rejects.toMatchObject({
+      name: 'ZipReaderError',
+      code: 'UNSUPPORTED_COMPRESSION',
+    });
+  });
+
+  it('rejects invalid signatures, archive-level ZIP64, and accepts empty 22-byte ZIP archives', async () => {
+    const plainTextBlob = new TrackingZipBlob(new TextEncoder().encode('Not a zip archive at all!'));
+    expect(await isZipSignature(plainTextBlob)).toBe(false);
+    await expect(readZipIndex(plainTextBlob)).rejects.toBeInstanceOf(ZipReaderError);
+    await expect(readZipIndex(plainTextBlob)).rejects.toMatchObject({ code: 'INVALID_SIGNATURE' });
+
+    const { bytes: zip64Bytes } = await buildTestZip(
+      [{ name: 'proj/POSCAR', content: 'data', method: 0 }],
+      { simulateZip64Eocd: true },
+    );
+    await expect(readZipIndex(new TrackingZipBlob(zip64Bytes))).rejects.toMatchObject({
+      code: 'ZIP64_UNSUPPORTED',
+    });
+
+    const { bytes: emptyZipBytes } = await buildTestZip([]);
+    const emptyIndex = await readZipIndex(new TrackingZipBlob(emptyZipBytes));
+    expect(emptyIndex.entries).toEqual([]);
+    expect(emptyIndex.totalEntryCount).toBe(0);
+  });
+});
