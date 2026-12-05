@@ -19,11 +19,11 @@ EditorState (src/editor) ─▶ StructureState (src/core) ─▶ RenderSceneData
 | `src/core/` | M1 物理、數學、POSCAR I/O 與基本編輯 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | **唯讀穩定**（禁止改公開簽章與物理演算） |
 | `src/editor/` | Undo/Redo、`cleanState`、批次選取、Slab 建模 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 僅純 TS 不可變邏輯 |
 | `src/io/` | 格式自動偵測、CIF/XYZ 讀寫、`.cellstudio.json` | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 純 TS 無頭序列化／解析 |
-| `src/viewer/` | 3D Cell List 成鍵、CPK、凸包、多面體、`(hkl)`、向量場 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 純 TS 視覺投影資料建構 |
+| `src/viewer/` | 3D Cell List 成鍵、三套色盤與三層配色、多面體優先篩選、凸包、多面體、`(hkl)`、向量場 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 純 TS 視覺投影資料建構 |
 | `src/analysis/structure/` | M9 定量結構分析（Periodic Image Shell Search、$t/\mu$、鍵長、$D/\sigma^2/\phi$、MD/CSV） | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 純 TS 無頭分析，僅唯讀引用 `src/core/{types,math,elements}`，嚴禁引用 `i18n` |
 | `src/symmetry/` | `@spglib/moyo-wasm` v0.22.3 適配與標準化晶胞 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | **唯一允許** | 嚴禁在其他層直接匯入 `moyo-wasm` |
-| `src/renderer/` | `CrystalViewport`、`AxisGizmo` 與圖層協調 | 嚴禁 | 允許 | 允許 | 嚴禁 | 嚴禁 | 僅負責 WebGL 渲染、拾取與截圖合成 |
-| `src/hooks/` | 狀態機、多晶體分頁、三層 `useMemo`、結構分析、對稱快取、快捷鍵 | 允許 | 嚴禁 | `window`/theme | 嚴禁 | 嚴禁 | 不含 JSX |
+| `src/renderer/` | `CrystalViewport`、`AxisGizmo`、四種統一著色與方案 A 純輪廓圖層協調 | 嚴禁 | 允許 | 允許 | 嚴禁 | 嚴禁 | 僅負責 WebGL 渲染、拾取與截圖合成 |
+| `src/hooks/` | 狀態機、多晶體分頁、全域與分頁元素色、三層 `useMemo`、結構分析、對稱快取、快捷鍵 | 允許 | 嚴禁 | `window`/theme | 嚴禁 | 嚴禁 | 不含 JSX |
 | `src/motion/` | 二階阻尼彈簧、觸控滑出、液態切換、主題擴散、IME／磁吸抽屜 | 允許 | 嚴禁 | `RAF`/View Transitions | 嚴禁 | 嚴禁 | 純 DOM `ref` 直寫，動畫期零 `setState` |
 | `src/components/` | UI 原語（`ui/`）、工作區面板與 Modals | 允許 | 嚴禁 | 允許 | 嚴禁 | 嚴禁 | 視覺投影外殼，遵循 `DESIGN_SYSTEM.md` |
 | `src/i18n/` | 零依賴強型別雙語系統（`en` / `zh-TW`） | `Context` | 嚴禁 | `localStorage`/`html` | 嚴禁 | 嚴禁 | 鍵值與 `{param}` 佔位符須 100% 對齊 |
@@ -39,25 +39,25 @@ EditorState (src/editor) ─▶ StructureState (src/core) ─▶ RenderSceneData
    - **`instanceKey`**：週期性擴展後（含邊界影像原子）每顆視覺實例的唯一鍵，專供 3D 射線拾取消歧（`HitDisambiguationMenu`）、跨邊界配位多面體與量測點（`measurementKeys`）使用。
 
 ## 4. Three.js 渲染圖層與 `renderOrder` 契約
-`CrystalViewport.ts` 負責相機、光源、拾取與截圖協調，並組合三個獨立圖層：
-- `PolyhedraLayer.ts`：Two-Pass Convex Transparency（`BackSide` + `FrontSide`）與稜線。
+`CrystalViewport.ts` 負責相機、光源、四種材質著色（`standard` / `glossy` / `matte` / `toon`，含程式動態 4 階 `DataTexture`）、`BackSide` 輪廓描邊、`depthCueing` 動態線性霧效、方案 A 螢幕空間等像素選取／量測純輪廓、拾取與截圖協調，並組合三個獨立圖層：
+- `PolyhedraLayer.ts`：Two-Pass Convex Transparency（`BackSide` + `FrontSide`）與稜線，並同步套用與原子／化學鍵一致之四種著色風格。
 - `LatticePlaneLayer.ts`：`(hkl)` 凸多邊形面（`polygonOffset`）與閉合 `LineLoop` 邊框，支援 `setStyle` 零重建更新。
 - `VectorFieldLayer.ts`：雙 `InstancedMesh`（箭桿＋箭頭）渲染原子向量場，含極短向量防倒插。
-- **WebGL 上下文與出圖**：`new THREE.WebGLRenderer({ alpha: true })`，平時**不**開啟 `preserveDrawingBuffer`；`captureSnapshot` 於離屏目標合成 3D 場景與透明 `AxisGizmo`。
+- **WebGL 上下文與出圖**：`new THREE.WebGLRenderer({ alpha: true })`，平時**不**開啟 `preserveDrawingBuffer`；`captureSnapshot` 於離屏目標合成 3D 場景與透明 `AxisGizmo`，並依輸出解析度按比例重算方案 A 輪廓厚度、於透明背景強制隔離霧效、於純白背景自動切換白底霧色與深墨輪廓。
 
 | `renderOrder` | 渲染物件 | 備註 |
 |---|---|---|
-| `0`（預設） | 原子球體、化學鍵（`InstancedMesh`）、向量場箭頭（`VectorFieldLayer`） | 實心不透明主體 |
+| `0`（預設） | 原子球體、化學鍵（`InstancedMesh`）、`BackSide` 輪廓描邊、向量場箭頭（`VectorFieldLayer`） | 實心不透明主體與全域細輪廓 |
 | `1` | `PolyhedraLayer` 背面（`backMesh`） | 雙通道半透明第一通道 |
 | `2` | `PolyhedraLayer` 正面（`frontMesh`）、晶胞座標軸線（`axisLines`） | 雙通道半透明第二通道 |
 | `3` | `PolyhedraLayer` 多面體稜線（`edgeLines`）、`Selective dynamics` 標記線 | 結構輔助線條 |
-| `4` | 選取外環（`selectedHighlightMesh`）、`LatticePlaneLayer` 晶面（`faceMesh`） | 晶面啟用 `polygonOffset` 避免 Z-fighting |
-| `5` | `LatticePlaneLayer` 晶面邊框（`borderLine`） | 置於晶面之上 |
+| `4` | 選取純輪廓（`selectedHighlightMesh`）、`LatticePlaneLayer` 晶面（`faceMesh`） | 方案 A `BackSide` 螢幕空間補償外殼；晶面啟用 `polygonOffset` 避免 Z-fighting |
+| `5` | 量測純輪廓（`measurementHighlightMesh`）、`LatticePlaneLayer` 晶面邊框（`borderLine`） | 量測態覆蓋選取態優先顯示，不遮蔽原始球面色 |
 | `10` | 量測虛線（`measurementLine`） | `depthTest: false`，確保穿透晶體可見 |
 
 ## 5. 效能隔離與競態防護契約
 1. **三層 `useMemo` 隔離（`src/hooks/useViewportSettings.ts`）**：
-   - **Tier 1（`sceneSettings` → `sceneData`）**：刻意剔除純樣式欄位（`polyhedronOpacity`、`showPolyhedronEdges`、`showSelectiveDynamics`、`showUnitCell`、`theme`、`projection`、`latticePlanes`、`vectorOverlay`），調整透明度或切換晶面／向量開關**絕不重跑** `buildRenderScene`（不重算成鍵與 3D 凸包）。
+   - **Tier 1（`sceneSettings` → `sceneData`）**：刻意剔除純樣式與純渲染器欄位（`polyhedronOpacity`、`showPolyhedronEdges`、`showSelectiveDynamics`、`showUnitCell`、`theme`、`projection`、`shadingStyle`、`silhouetteOutline`、`depthCueing`、`latticePlanes`、`vectorOverlay`），切換著色風格、描邊、景深霧效或透明度**絕不重跑** `buildRenderScene`（不重算成鍵與 3D 凸包）；僅 `colorPalette`、`globalElementColors` 與 `elementColorOverrides` 異動時投影新元素色。
    - **Tier 2（`latticePlaneGeoKey` → `latticePlanesData`）**：僅鍵合 `id:h,k,l:offset:enabled` 與 `structure.lattice`；調整晶面顏色或透明度不重切 12 稜多邊形。
    - **Tier 3（`vectorFieldRenderData`）**：獨立執行 `buildVectorField(sceneData.atoms, vectorField, vectorOverlaySettings)`；`structure` 異動時依 `AtomSite.id` 自動修剪過期向量。
 2. **非同步與視角防護**：

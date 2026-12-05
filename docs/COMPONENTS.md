@@ -11,7 +11,7 @@
 | Workspace Tab Bar / 多晶體分頁列 | `WorkspaceTabBar` — `src/components/WorkspaceTabBar.tsx`（常駐於 `AppHeader` 下方） | 管理最多 12 個獨立晶體分頁之切換、複製與關閉，內建選中擴張、FLIP 彈簧補位、平滑捲入視野與雙向 `32px` 溢位漸層遮罩。 |
 | Camera Control Bar / 相機控制條 | `CameraControlBar` — `src/components/CameraControlBar.tsx`（常駐於 `App.tsx` 視口左上角） | 提供 `Ortho / Persp` 投影切換、晶軸方向對齊（`a, b, c, a*, b*, c*`）與視角重設；`< md` 行動端預設收合晶軸為 `Axes` 展開鈕，全按鈕支援觸控微沉與滑出取消。 |
 | Floating Editor Dock & Selection Bar / 浮動編輯工具塢與選取動作列 | `EditorToolbar` — `src/components/EditorToolbar.tsx`（常駐於 `App.tsx` 視口底部置中；選取原子時原地切換） | 在預設模式提供歷史／選取／建模工具，並在 `inspect` 模式選取原子時自動切換為批次置換與編輯動作列；行動端面板展開時自動減負隱藏。 |
-| 3D Crystal Viewport / 3D 晶體視口 | `ViewportCanvas` — `src/components/ViewportCanvas.tsx`（常駐於 `App.tsx` 中央主畫布） | 掛載單一 Three.js `CrystalViewport` 與動態定位之 2D `AxisGizmo`，並投影顯示 3D 量測點標籤、距離與鍵角覆蓋層。 |
+| 3D Crystal Viewport / 3D 晶體視口 | `ViewportCanvas` — `src/components/ViewportCanvas.tsx`（常駐於 `App.tsx` 中央主畫布） | 掛載單一 Three.js `CrystalViewport` 與動態定位之 2D `AxisGizmo`，同步四種著色風格、輪廓描邊、景深霧效與 3D 量測覆蓋層。 |
 | Warning & Status Banner / 狀態與警示橫幅 | `WarningBanner` — `src/components/WarningBanner.tsx`（當有解析錯誤、操作錯誤、I/O 警示或通知時於視口上方顯示） | 以語意色票統一呈現檔案解析錯誤、結構警示、操作失敗與一般操作提示訊息。 |
 | Overlapping Hit Menu / 重疊原子選取選單 | `HitDisambiguationMenu` — `src/components/HitDisambiguationMenu.tsx`（點擊重疊原子候選時由 `App.tsx` 於點擊座標開啟） | 在多顆原子射線重疊時以非對稱進退場選單列出候選原子與索引，讓使用者精確選取目標原子。 |
 
@@ -19,12 +19,13 @@
 
 | 正式 UI 名稱（英文 / 繁體中文） | 元件名稱與檔案路徑（含入口觸發點） | 一句話職責 |
 |---|---|---|
-| Inspector Sidebar / 檢視側欄 | `InspectorPanel` — `src/components/InspectorPanel.tsx`（桌面右側欄，或行動端三段式抽屜／橫屏右側欄） | 提供液態底線之純文字 `Inspect`、`Display`、`Symmetry`、`Analysis` 四分頁切換，並於行動端支援三段（`collapsed / half / full`）跟手磁吸與 3D 視口動態重框。 |
+| Inspector Sidebar / 檢視側欄 | `InspectorPanel` — `src/components/InspectorPanel.tsx`（桌面右側欄，或行動端三段式抽屜／橫屏右側欄） | 提供液態底線之純文字 `Inspect`、`Display`、`Analysis`、`Symmetry` 四分頁切換、全站元素色點轉發，並於行動端支援三段跟手磁吸與極簡底部列即時狀態（選取數／即時鍵長鍵角）。 |
 | Atom Editor / 原子編輯器 | `AtomEditSection` — `src/components/AtomEditSection.tsx`（內嵌於 `InspectorPanel` 的 `Inspect` 分頁） | 提供單顆與多顆選取原子的元素置換、分數／笛卡兒座標編輯、相對位移與 `Selective dynamics` 旗標設定。 |
-| Display Controls / 顯示控制面板 | `ControlPanel` — `src/components/ControlPanel.tsx`（內嵌於 `InspectorPanel` 的 `Display` 分頁） | 控制顯示樣式、圓形擴散主題切換、晶胞外框、`Selective dynamics` 標記、原子／鍵結縮放與元素對自訂鍵長截斷。 |
-| Coordination Polyhedra / 配位多面體設定 | `PolyhedraSection` — `src/components/PolyhedraSection.tsx`（內嵌於 `ControlPanel` 內部） | 控制配位多面體顯示開關、透明度、稜線可視性與中心－配體元素對規則增刪。 |
-| Lattice Planes / (hkl) 晶面設定 | `LatticePlaneSection` — `src/components/LatticePlaneSection.tsx`（內嵌於 `ControlPanel` 內部） | 新增、編輯與切換密勒指數 `(hkl)` 晶面的偏移、顏色、透明度與外框線顯示。 |
-| Vector Overlay / 3D 向量場設定 | `VectorOverlaySection` — `src/components/VectorOverlaySection.tsx`（內嵌於 `ControlPanel` 內部） | 支援匯入 `MAGMOM`、三欄向量表或計算弛豫前後位移差，並調整 3D 箭頭縮放、著色模式與圖例。 |
+| Display Controls / 顯示控制面板 | `ControlPanel` — `src/components/ControlPanel.tsx`（內嵌於 `InspectorPanel` 的 `Display` 分頁） | 以 6 個平滑折疊區塊組織著色與特效（`Standard/Glossy/Matte/Toon`、輪廓描邊、景深霧效）、元素配色、4 模式顯示與球棍比例（含多面體優先空規則提示）及三個進階圖層。 |
+| Element Color Controls / 元素配色控制 | `ElementColorSection` — `src/components/ElementColorSection.tsx`（內嵌於 `ControlPanel` 第 2 折疊區） | 提供 `CPK / VESTA / Muted` 三套基礎色盤、全域預設開關、當前結構元素原生色票選取器（`>= 36px` 熱區）、純文字覆寫來源標記與單元素／作用域重設。 |
+| Coordination Polyhedra / 配位多面體設定 | `PolyhedraSection` — `src/components/PolyhedraSection.tsx`（內嵌於 `ControlPanel` 第 4 折疊區） | 控制配位多面體顯示開關、透明度、稜線可視性與中心－配體元素對規則增刪，並同步三層元素配色預覽。 |
+| Lattice Planes / (hkl) 晶面設定 | `LatticePlaneSection` — `src/components/LatticePlaneSection.tsx`（內嵌於 `ControlPanel` 第 5 折疊區） | 新增、編輯與切換密勒指數 `(hkl)` 晶面的偏移、顏色、透明度與外框線顯示。 |
+| Vector Overlay / 3D 向量場設定 | `VectorOverlaySection` — `src/components/VectorOverlaySection.tsx`（內嵌於 `ControlPanel` 第 6 折疊區） | 支援匯入 `MAGMOM`、三欄向量表或計算弛豫前後位移差，並調整 3D 箭頭縮放、著色模式與圖例。 |
 | Symmetry & Wyckoff / 對稱性與 Wyckoff 分析 | `SymmetryPanel` — `src/components/SymmetryPanel.tsx`（內嵌於 `InspectorPanel` 的 `Symmetry` 分頁） | 調整 `symprec` 容差執行空間群分析、點擊選取 `Wyckoff` 等效軌道，並轉換慣用胞或原胞。 |
 | Structure Analysis / 定量結構分析 | `AnalysisPanel` (`src/components/AnalysisPanel.tsx`，內嵌於 `InspectorPanel` 的 `Analysis` 分頁) | 顯示跨分頁基準對照、偽立方常數與手動 $Z$ 值、鈣鈦礦 $t/\mu$ 與香農半徑覆寫、三模式成對鍵長與陽離子間距、八面體畸變／傾斜角 3D 高亮聯動與 Markdown／CSV 匯出。 |
 
@@ -50,5 +51,5 @@
 | Segmented Control / 連接式分段切換器 | `SegmentedControl` — `src/components/ui/SegmentedControl.tsx`（全站模式、分頁與容差切換呼叫） | 以 `radiogroup` 語意實作單選分段切換，整合 `useLiquidIndicator` 雙邊緣液態膠囊與雙層文字 `clip-path` 反色裁切。 |
 | Switch / 切換開關 | `Switch` — `src/components/ui/Switch.tsx`（側欄與對話框布林選項呼叫） | 取代原生核取方塊，提供帶標籤、說明與無障礙 `switch` 角色的開關控制項。 |
 | Modal Shell / 對話框統一骨架 | `ModalShell` — `src/components/ui/ModalShell.tsx`（所有對話框外層容器） | 統一桌面置中（`sm / md / lg / xl` 四種寬度）與行動底部抽屜版面、非對稱進退場動效、行動端 `isTextInput` 軟鍵盤首幀定錨、焦點陷阱還原與單一主 CTA Footer。 |
-| Section Header / 區段標題列 | `SectionHeader` — `src/components/ui/SectionHeader.tsx`（側欄與對話框各區段頂部呼叫） | 以 `1px` 髮絲頂部分隔線、Sentence case 標題與選填右側動作取代巢狀邊框卡片。 |
+| Section Header & Collapsible Section / 區段標題與折疊區塊 | `SectionHeader` / `CollapsibleSection` — `src/components/ui/SectionHeader.tsx`（側欄與對話框各區段呼叫） | 以 `1px` 髮絲分隔線與 Sentence case 標題取代巢狀邊框卡片；`CollapsibleSection` 採純 CSS Grid 列高插值實現平滑無跳動折疊與 ReducedMotion 降級。 |
 | Slider Field / 數值滑桿欄 | `SliderField` — `src/components/ui/SliderField.tsx`（顯示控制與圖層設定呼叫） | 組合欄位標籤、`tabular-nums` 即時數值讀數與高對比 `.instrument-slider` 滑桿。 |
