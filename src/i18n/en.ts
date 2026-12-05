@@ -80,6 +80,8 @@ export const en = {
   // Floating Editor Toolbar
   'toolbar.toolsAria': 'Structure editing tools',
   'toolbar.selectionAria': 'Selection quick actions',
+  'toolbar.scrollLeftAria': 'Scroll toolbar left',
+  'toolbar.scrollRightAria': 'Scroll toolbar right',
   'toolbar.undo': 'Undo',
   'toolbar.undoAria': 'Undo last edit',
   'toolbar.undoTitleWithLabel': 'Undo: {label} (Ctrl+Z)',

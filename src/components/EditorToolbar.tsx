@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   CheckSquare,
+  ChevronLeft,
+  ChevronRight,
   Crosshair,
   Filter,
   Grid3x3,
@@ -18,12 +20,18 @@ import {
 import { normalizeElementSymbol, type StructureState } from '../core';
 import type { InteractionMode } from '../editor';
 import { useI18n } from '../i18n';
-import { buildScrollMaskImage, computeScrollMaskState } from '../motion';
+import {
+  buildScrollMaskImage,
+  computeScrollMaskState,
+  getPrefersReducedMotion,
+  type ScrollMaskState,
+} from '../motion';
 import { getElementColor } from '../viewer';
 import type { MobileSheetSnap } from './InspectorPanel';
 import { Button } from './ui';
 
-const TOOLBAR_MASK_FADE_PX = 24;
+const TOOLBAR_MASK_FADE_PX = 28;
+const FINE_POINTER_MEDIA_QUERY = '(hover: hover) and (pointer: fine)';
 
 /**
  * Converts a WheelEvent delta value to pixels across DOM_DELTA_PIXEL (0),
@@ -41,6 +49,15 @@ export function normalizeWheelDeltaToPx(
     return delta * safePage;
   }
   return delta;
+}
+
+/**
+ * Computes comfortable single-click horizontal scroll distance for desktop
+ * fine-pointer chevron controls.
+ */
+export function computeToolbarScrollStep(clientWidth: number): number {
+  const safeWidth = Number.isFinite(clientWidth) && clientWidth > 0 ? clientWidth : 240;
+  return Math.max(140, Math.round(safeWidth * 0.6));
 }
 
 export interface EditorToolbarProps {
@@ -125,6 +142,29 @@ export function ViewportEditorBars({
   const { t } = useI18n();
   const [customElement, setCustomElement] = useState('');
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const [scrollMask, setScrollMask] = useState<ScrollMaskState>({
+    fadeLeft: false,
+    fadeRight: false,
+  });
+  const [isFinePointer, setIsFinePointer] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return false;
+    }
+    return window.matchMedia(FINE_POINTER_MEDIA_QUERY).matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mql = window.matchMedia(FINE_POINTER_MEDIA_QUERY);
+    const update = () => setIsFinePointer(mql.matches);
+    update();
+    if (typeof mql.addEventListener === 'function') {
+      mql.addEventListener('change', update);
+      return () => mql.removeEventListener('change', update);
+    }
+    mql.addListener(update);
+    return () => mql.removeListener(update);
+  }, []);
 
   const uniqueElements = useMemo(() => {
     const seen = new Set<string>();
@@ -152,7 +192,7 @@ export function ViewportEditorBars({
     isPortraitMobileSheet &&
     (mobileSheetSnap === 'full' || (mobileSheetSnap === 'half' && !showSelectionBar));
 
-  // Map vertical mouse wheel to horizontal scroll when overflowing & update edge fade masks (0 React re-renders)
+  // Map vertical mouse wheel to horizontal scroll when overflowing & sync dynamic 28px edge fade masks
   useEffect(() => {
     const el = scrollContainerRef.current;
     if (!el) return;
@@ -162,6 +202,9 @@ export function ViewportEditorBars({
       const mask = buildScrollMaskImage(state.fadeLeft, state.fadeRight, TOOLBAR_MASK_FADE_PX);
       el.style.maskImage = mask;
       el.style.webkitMaskImage = mask;
+      setScrollMask((prev) =>
+        prev.fadeLeft === state.fadeLeft && prev.fadeRight === state.fadeRight ? prev : state,
+      );
     };
 
     const handleWheel = (event: WheelEvent) => {
@@ -203,6 +246,20 @@ export function ViewportEditorBars({
     };
   }, [showSelectionBar, uniqueElements.length, hideCompactLandscape]);
 
+  const handleStepScroll = useCallback((direction: -1 | 1) => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const delta = direction * computeToolbarScrollStep(el.clientWidth);
+    if (typeof el.scrollBy === 'function') {
+      el.scrollBy({
+        left: delta,
+        behavior: getPrefersReducedMotion() ? 'auto' : 'smooth',
+      });
+    } else {
+      el.scrollLeft += delta;
+    }
+  }, []);
+
   const mobilePositionClass = isCompactLandscape
     ? isMobileExpanded
       ? 'absolute inset-x-2 bottom-2'
@@ -215,6 +272,9 @@ export function ViewportEditorBars({
     onQuickSubstitute(trimmedCustom);
     setCustomElement('');
   };
+
+  const showLeftChevron = isFinePointer && scrollMask.fadeLeft;
+  const showRightChevron = isFinePointer && scrollMask.fadeRight;
 
   return (
     <div
@@ -230,11 +290,22 @@ export function ViewportEditorBars({
           isCompactLandscape
             ? 'pointer-events-auto'
             : '[pointer-events:var(--mobile-toolbar-pointer-events,auto)] md:pointer-events-auto'
-        } flex max-w-full items-center rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)]/95 p-1 shadow-lg backdrop-blur-sm`}
+        } flex max-w-full items-center gap-0.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)]/95 p-1 shadow-lg backdrop-blur-sm`}
       >
+        {showLeftChevron && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => handleStepScroll(-1)}
+            aria-label={t('toolbar.scrollLeftAria')}
+            className="min-h-7! w-6! shrink-0 px-0! text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+          >
+            <ChevronLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+          </Button>
+        )}
         <div
           ref={scrollContainerRef}
-          className="toolbar-hover-scrollbar flex min-w-0 w-max max-w-full touch-pan-x items-center overflow-x-auto"
+          className="flex min-w-0 w-max max-w-full touch-pan-x items-center overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
         {showSelectionBar ? (
           <div className="flex items-center gap-0.5">
@@ -506,6 +577,17 @@ export function ViewportEditorBars({
           </div>
         )}
         </div>
+        {showRightChevron && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => handleStepScroll(1)}
+            aria-label={t('toolbar.scrollRightAria')}
+            className="min-h-7! w-6! shrink-0 px-0! text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+          >
+            <ChevronRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+          </Button>
+        )}
       </div>
     </div>
   );
