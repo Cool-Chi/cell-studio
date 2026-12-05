@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ChevronDown, ChevronUp, RotateCcw } from 'lucide-react';
+import { ChevronDown, RotateCcw } from 'lucide-react';
 import type { BaseAxis } from '../hooks';
 import { useI18n } from '../i18n';
 import { useTactilePress } from '../motion';
@@ -24,6 +24,7 @@ interface TactileAxisButtonProps {
   readonly label: string;
   readonly ariaLabel: string;
   readonly title: string;
+  readonly tabIndex?: number;
   readonly onClick: () => void;
 }
 
@@ -32,6 +33,7 @@ function TactileAxisButton({
   label,
   ariaLabel,
   title,
+  tabIndex,
   onClick,
 }: TactileAxisButtonProps) {
   const tactile = useTactilePress<HTMLButtonElement>({ onClick });
@@ -40,6 +42,7 @@ function TactileAxisButton({
     <button
       ref={tactile.ref}
       type="button"
+      tabIndex={tabIndex}
       aria-pressed={isActive}
       onPointerDown={tactile.onPointerDown}
       onPointerMove={tactile.onPointerMove}
@@ -87,7 +90,7 @@ export function CameraControlBar({
     { value: 'perspective', label: t('camera.persp'), ariaLabel: t('camera.perspAria') },
   ];
 
-  const renderAxisButtons = () =>
+  const renderAxisButtons = (tabIndex?: number) =>
     AXIS_BUTTONS.map((axis) => {
       const isPos = activeAxisPreset === `+${axis}`;
       const isNeg = activeAxisPreset === `-${axis}`;
@@ -102,6 +105,7 @@ export function CameraControlBar({
           label={label}
           ariaLabel={t('camera.alignAxisAria', { axis })}
           title={t('camera.alignAxisTitle', { axis })}
+          tabIndex={tabIndex}
           onClick={() => onAxisClick(axis)}
         />
       );
@@ -110,7 +114,7 @@ export function CameraControlBar({
   return (
     <div
       aria-label={t('camera.barAria')}
-      className="pointer-events-auto absolute left-3 top-3 z-10 flex max-w-[calc(100%-1.5rem)] flex-col gap-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)]/92 p-1 shadow-sm backdrop-blur-sm md:left-4 md:top-4 md:flex-row md:items-center md:overflow-x-auto"
+      className="pointer-events-auto absolute left-3 top-3 z-10 flex max-w-[calc(100%-1.5rem)] flex-col rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)]/92 p-1 shadow-sm backdrop-blur-sm md:left-4 md:top-4 md:flex-row md:items-center md:gap-1 md:overflow-x-auto"
     >
       <div className="flex touch-pan-x items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:overflow-visible">
         <SegmentedControl
@@ -124,7 +128,7 @@ export function CameraControlBar({
 
         <span aria-hidden="true" className="mx-0.5 h-5 w-px shrink-0 bg-[var(--color-border)]" />
 
-        {/* Mobile (< md): Compact collapsible Axes toggle */}
+        {/* Mobile (< md): Compact collapsible Axes toggle with 180deg chevron rotation */}
         <button
           ref={axesToggleTactile.ref}
           type="button"
@@ -146,11 +150,12 @@ export function CameraControlBar({
           {activeAxisPreset && (
             <span className="tabular-nums text-[var(--color-accent)]">{activeAxisPreset}</span>
           )}
-          {mobileAxesOpen ? (
-            <ChevronUp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          ) : (
-            <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          )}
+          <ChevronDown
+            className={`h-3.5 w-3.5 shrink-0 transition-transform [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] ${
+              mobileAxesOpen ? 'rotate-180' : 'rotate-0'
+            }`}
+            aria-hidden="true"
+          />
         </button>
 
         {/* Desktop (>= md): Always-expanded crystallographic axis views */}
@@ -177,16 +182,27 @@ export function CameraControlBar({
         </Button>
       </div>
 
-      {/* Mobile (< md): Collapsible second row for axis presets */}
-      {mobileAxesOpen && (
-        <div
-          role="group"
-          aria-label={t('camera.axisViewsAria')}
-          className="flex touch-pan-x items-center gap-0.5 overflow-x-auto border-t border-[var(--color-border)] pt-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:hidden"
-        >
-          {renderAxisButtons()}
+      {/* Mobile (< md): Smoothly animated collapsible second row for axis presets */}
+      <div
+        aria-hidden={!mobileAxesOpen || undefined}
+        className={`grid transition-[grid-template-rows,opacity] [transition-duration:200ms] [transition-timing-function:var(--ease-instrument)] md:hidden ${
+          mobileAxesOpen
+            ? 'grid-rows-[1fr] opacity-100'
+            : 'pointer-events-none grid-rows-[0fr] opacity-0'
+        }`}
+      >
+        <div className="min-h-0 overflow-hidden">
+          <div
+            role="group"
+            aria-label={t('camera.axisViewsAria')}
+            className={`mt-1 flex touch-pan-x items-center gap-0.5 overflow-x-auto border-t border-[var(--color-border)] pt-1 transition-transform [transition-duration:200ms] [transition-timing-function:var(--ease-instrument)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${
+              mobileAxesOpen ? 'translate-y-0' : '-translate-y-1.5'
+            }`}
+          >
+            {renderAxisButtons(mobileAxesOpen ? undefined : -1)}
+          </div>
         </div>
-      )}
+      </div>
     </div>
   );
 }

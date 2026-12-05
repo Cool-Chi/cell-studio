@@ -489,7 +489,7 @@ export function App() {
           ? computeMobileToolbarProgress(visualHeightPx, anchors, hasSelectionBar)
           : 1;
       const toolbarShiftPx = (1 - toolbarProgress) * 8;
-      const gizmoToolbarGapPx = toolbarProgress * 44;
+      const gizmoToolbarGapPx = toolbarProgress * 48;
 
       mainEl.style.setProperty('--mobile-toolbar-opacity', toolbarProgress.toFixed(3));
       mainEl.style.setProperty('--mobile-toolbar-shift', `${toolbarShiftPx.toFixed(2)}px`);

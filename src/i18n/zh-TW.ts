@@ -82,6 +82,8 @@ export const zhTW = {
   // Floating Editor Toolbar
   'toolbar.toolsAria': '結構編輯工具',
   'toolbar.selectionAria': '選取快速動作',
+  'toolbar.scrollLeftAria': '向左捲動工具列',
+  'toolbar.scrollRightAria': '向右捲動工具列',
   'toolbar.undo': '復原',
   'toolbar.undoAria': '復原上一步編輯',
   'toolbar.undoTitleWithLabel': '復原：{label} (Ctrl+Z)',
