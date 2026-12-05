@@ -1,0 +1,506 @@
+/**
+ * Zero-dependency lazy ZIP archive reader built on `Blob.slice()` and native
+ * `DecompressionStream('deflate-raw')`.
+ *
+ * Reads only the EOCD tail (<= 65,557 bytes) and Central Directory to index
+ * arbitrarily large archives without decompressing untouched entries (such as
+ * multi-hundred-MB VASP WAVECAR/CHGCAR files), then extracts individual files
+ * on demand via exact Local File Header offsets.
+ *
+ * Architecture invariant: zero React, Three.js, DOM, Node.js, or WASM dependencies.
+ */
+import type {
+  ZipBlobLike,
+  ZipEntryRecord,
+  ZipErrorCode,
+  ZipIndexResult,
+  ZipUnreadableReason,
+} from './types';
+
+const SIG_LOCAL_FILE_HEADER = 0x04034b50;
+const SIG_CENTRAL_DIR_HEADER = 0x02014b50;
+const SIG_EOCD = 0x06054b50;
+const SIG_ZIP64_EOCD_LOCATOR = 0x07064b50;
+
+const EOCD_MIN_LENGTH = 22;
+const EOCD_MAX_COMMENT = 0xffff;
+const EOCD_MAX_TAIL = EOCD_MIN_LENGTH + EOCD_MAX_COMMENT; // 65,557 bytes
+const LOCAL_HEADER_FIXED_SIZE = 30;
+const CENTRAL_DIR_FIXED_SIZE = 46;
+
+const METHOD_STORE = 0;
+const METHOD_DEFLATE = 8;
+
+const FLAG_ENCRYPTED = 0x0001;
+const FLAG_UTF8_FILENAME = 0x0800;
+
+const UINT16_MAX = 0xffff;
+const UINT32_MAX = 0xffffffff;
+
+export class ZipReaderError extends Error {
+  readonly code: ZipErrorCode;
+
+  constructor(code: ZipErrorCode, message: string) {
+    super(message);
+    this.name = 'ZipReaderError';
+    this.code = code;
+  }
+}
+
+/**
+ * Normalize an archive path to forward slashes, strip leading `/` and `./`,
+ * collapse duplicate slashes, and reject path traversal (`..`) or control chars.
+ * Returns `null` if the path is unsafe or empty.
+ */
+export function normalizeArchivePath(rawPath: string): string | null {
+  if (rawPath.length === 0) return null;
+  // Reject NUL bytes and ASCII control characters
+  for (let i = 0; i < rawPath.length; i++) {
+    const code = rawPath.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) {
+      return null;
+    }
+  }
+
+  const unified = rawPath.replace(/\\/g, '/');
+  const rawSegments = unified.split('/');
+  const cleanSegments: string[] = [];
+
+  for (const segment of rawSegments) {
+    if (segment === '' || segment === '.') {
+      continue;
+    }
+    if (segment === '..') {
+      return null;
+    }
+    cleanSegments.push(segment);
+  }
+
+  if (cleanSegments.length === 0) {
+    return null;
+  }
+  return cleanSegments.join('/');
+}
+
+/**
+ * Quick magic-bytes signature check for a ZIP archive (`PK\x03\x04` or empty `PK\x05\x06`).
+ */
+export async function isZipSignature(blob: ZipBlobLike): Promise<boolean> {
+  if (blob.size < EOCD_MIN_LENGTH) return false;
+  const headBuf = await blob.slice(0, 4).arrayBuffer();
+  if (headBuf.byteLength < 4) return false;
+  const sig = new DataView(headBuf).getUint32(0, true);
+  return sig === SIG_LOCAL_FILE_HEADER || sig === SIG_EOCD;
+}
+
+function decodeEntryName(bytes: Uint8Array, flags: number): string {
+  const utf8Decoder = new TextDecoder('utf-8', { fatal: false });
+  if ((flags & FLAG_UTF8_FILENAME) !== 0) {
+    return utf8Decoder.decode(bytes);
+  }
+  // Many archive tools emit valid UTF-8 without setting bit 11; try strict UTF-8 first
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    // Fall back to byte-preserving Latin-1 decoding
+    let out = '';
+    for (let i = 0; i < bytes.length; i++) {
+      out += String.fromCharCode(bytes[i]!);
+    }
+    return out;
+  }
+}
+
+function findEocdOffset(view: DataView, byteLength: number): number {
+  const maxStart = byteLength - EOCD_MIN_LENGTH;
+  for (let pos = maxStart; pos >= 0; pos--) {
+    if (view.getUint32(pos, true) !== SIG_EOCD) continue;
+    const commentLen = view.getUint16(pos + 20, true);
+    if (pos + EOCD_MIN_LENGTH + commentLen === byteLength) {
+      return pos;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Lazily index all file entries in a ZIP archive by reading only the EOCD tail
+ * and Central Directory slice. Never decompresses any file payloads.
+ *
+ * - Rejects invalid signatures, truncated/corrupt archives, and archive-level ZIP64.
+ * - Marks individual encrypted, unsupported-compression, or ZIP64-overflow entries as
+ *   `readable: false` so healthy entries in the same archive remain accessible.
+ */
+export async function readZipIndex(blob: ZipBlobLike): Promise<ZipIndexResult> {
+  if (blob.size < EOCD_MIN_LENGTH) {
+    throw new ZipReaderError(
+      'INVALID_SIGNATURE',
+      'File is too small to be a valid ZIP archive.',
+    );
+  }
+
+  const headValid = await isZipSignature(blob);
+  if (!headValid) {
+    throw new ZipReaderError(
+      'INVALID_SIGNATURE',
+      'File does not start with a valid ZIP header signature.',
+    );
+  }
+
+  // Fast path: probe only the final 42 bytes (20-byte ZIP64 locator + 22-byte
+  // comment-free EOCD) so standard archives never slice into preceding payloads.
+  const fastTailLen = Math.min(blob.size, EOCD_MIN_LENGTH + 20);
+  const fastTailBuffer = await blob
+    .slice(blob.size - fastTailLen, blob.size)
+    .arrayBuffer();
+  let tailView = new DataView(fastTailBuffer);
+  const fastCandidatePos = fastTailBuffer.byteLength - EOCD_MIN_LENGTH;
+  let eocdPos = -1;
+
+  if (
+    fastCandidatePos >= 0 &&
+    tailView.getUint32(fastCandidatePos, true) === SIG_EOCD &&
+    tailView.getUint16(fastCandidatePos + 20, true) === 0
+  ) {
+    eocdPos = fastCandidatePos;
+  } else {
+    const tailStart = Math.max(0, blob.size - EOCD_MAX_TAIL);
+    const tailBuffer = await blob.slice(tailStart, blob.size).arrayBuffer();
+    tailView = new DataView(tailBuffer);
+    eocdPos = findEocdOffset(tailView, tailBuffer.byteLength);
+  }
+
+  if (eocdPos < 0) {
+    throw new ZipReaderError(
+      'INVALID_SIGNATURE',
+      'ZIP End of Central Directory (EOCD) record was not found.',
+    );
+  }
+
+  // Detect ZIP64 EOCD Locator immediately preceding EOCD
+  if (
+    eocdPos >= 20 &&
+    tailView.getUint32(eocdPos - 20, true) === SIG_ZIP64_EOCD_LOCATOR
+  ) {
+    throw new ZipReaderError(
+      'ZIP64_UNSUPPORTED',
+      'ZIP64 archives are not supported. Please split or re-pack into a standard ZIP archive.',
+    );
+  }
+
+  const diskNumber = tailView.getUint16(eocdPos + 4, true);
+  const cdStartDisk = tailView.getUint16(eocdPos + 6, true);
+  const entriesOnDisk = tailView.getUint16(eocdPos + 8, true);
+  const totalEntries = tailView.getUint16(eocdPos + 10, true);
+  const cdSize = tailView.getUint32(eocdPos + 12, true);
+  const cdOffset = tailView.getUint32(eocdPos + 16, true);
+
+  if (
+    diskNumber === UINT16_MAX ||
+    cdStartDisk === UINT16_MAX ||
+    entriesOnDisk === UINT16_MAX ||
+    totalEntries === UINT16_MAX ||
+    cdSize === UINT32_MAX ||
+    cdOffset === UINT32_MAX
+  ) {
+    throw new ZipReaderError(
+      'ZIP64_UNSUPPORTED',
+      'ZIP64 archive fields detected. Standard 32-bit ZIP archives are required.',
+    );
+  }
+
+  if (diskNumber !== 0 || cdStartDisk !== 0) {
+    throw new ZipReaderError(
+      'CORRUPT_ARCHIVE',
+      'Multi-disk spanned ZIP archives are not supported.',
+    );
+  }
+
+  if (totalEntries === 0) {
+    return {
+      entries: [],
+      totalEntryCount: 0,
+      unreadableEntryCount: 0,
+      skippedUnsafePathCount: 0,
+    };
+  }
+
+  const cdEnd = cdOffset + cdSize;
+  if (cdOffset > blob.size || cdEnd > blob.size || cdSize < CENTRAL_DIR_FIXED_SIZE) {
+    throw new ZipReaderError(
+      'CORRUPT_ARCHIVE',
+      'ZIP Central Directory range exceeds archive bounds.',
+    );
+  }
+
+  const cdBuffer = await blob.slice(cdOffset, cdEnd).arrayBuffer();
+  if (cdBuffer.byteLength < cdSize) {
+    throw new ZipReaderError(
+      'CORRUPT_ARCHIVE',
+      'ZIP Central Directory slice was truncated.',
+    );
+  }
+
+  const cdView = new DataView(cdBuffer);
+  const cdBytes = new Uint8Array(cdBuffer);
+  const entries: ZipEntryRecord[] = [];
+  let cursor = 0;
+  let unreadableEntryCount = 0;
+  let skippedUnsafePathCount = 0;
+
+  for (let i = 0; i < totalEntries; i++) {
+    if (cursor + CENTRAL_DIR_FIXED_SIZE > cdBytes.byteLength) {
+      throw new ZipReaderError(
+        'CORRUPT_ARCHIVE',
+        'Unexpected end of ZIP Central Directory.',
+      );
+    }
+
+    const sig = cdView.getUint32(cursor, true);
+    if (sig !== SIG_CENTRAL_DIR_HEADER) {
+      throw new ZipReaderError(
+        'CORRUPT_ARCHIVE',
+        `Invalid Central Directory signature at entry ${i}.`,
+      );
+    }
+
+    const generalPurposeFlags = cdView.getUint16(cursor + 8, true);
+    const compressionMethod = cdView.getUint16(cursor + 10, true);
+    const crc32 = cdView.getUint32(cursor + 16, true);
+    const compressedSize = cdView.getUint32(cursor + 20, true);
+    const uncompressedSize = cdView.getUint32(cursor + 24, true);
+    const fileNameLength = cdView.getUint16(cursor + 28, true);
+    const extraFieldLength = cdView.getUint16(cursor + 30, true);
+    const commentLength = cdView.getUint16(cursor + 32, true);
+    const localHeaderOffset = cdView.getUint32(cursor + 42, true);
+
+    const recordEnd =
+      cursor + CENTRAL_DIR_FIXED_SIZE + fileNameLength + extraFieldLength + commentLength;
+    if (recordEnd > cdBytes.byteLength) {
+      throw new ZipReaderError(
+        'CORRUPT_ARCHIVE',
+        `Truncated Central Directory record at entry ${i}.`,
+      );
+    }
+
+    const nameBytes = cdBytes.subarray(
+      cursor + CENTRAL_DIR_FIXED_SIZE,
+      cursor + CENTRAL_DIR_FIXED_SIZE + fileNameLength,
+    );
+    const rawName = decodeEntryName(nameBytes, generalPurposeFlags);
+    cursor = recordEnd;
+
+    // Skip explicit directory entries (trailing slash)
+    if (rawName.endsWith('/') || rawName.endsWith('\\')) {
+      continue;
+    }
+
+    const normalizedPath = normalizeArchivePath(rawName);
+    if (normalizedPath === null) {
+      skippedUnsafePathCount++;
+      continue;
+    }
+
+    let readable = true;
+    let unreadableReason: ZipUnreadableReason | null = null;
+
+    if (
+      compressedSize === UINT32_MAX ||
+      uncompressedSize === UINT32_MAX ||
+      localHeaderOffset === UINT32_MAX
+    ) {
+      readable = false;
+      unreadableReason = 'zip64-entry';
+    } else if ((generalPurposeFlags & FLAG_ENCRYPTED) !== 0) {
+      readable = false;
+      unreadableReason = 'encrypted';
+    } else if (
+      compressionMethod !== METHOD_STORE &&
+      compressionMethod !== METHOD_DEFLATE
+    ) {
+      readable = false;
+      unreadableReason = 'unsupported-compression';
+    }
+
+    if (!readable) {
+      unreadableEntryCount++;
+    }
+
+    entries.push({
+      path: normalizedPath,
+      compressionMethod,
+      compressedSize,
+      uncompressedSize,
+      localHeaderOffset,
+      generalPurposeFlags,
+      crc32,
+      readable,
+      unreadableReason,
+    });
+  }
+
+  return {
+    entries,
+    totalEntryCount: entries.length,
+    unreadableEntryCount,
+    skippedUnsafePathCount,
+  };
+}
+
+async function inflateRawBytes(compressed: Uint8Array): Promise<Uint8Array> {
+  if (typeof DecompressionStream !== 'function') {
+    throw new ZipReaderError(
+      'UNSUPPORTED_RUNTIME',
+      'Native DecompressionStream is not available in this environment.',
+    );
+  }
+
+  const stream = new DecompressionStream('deflate-raw');
+  const writer = stream.writable.getWriter();
+  const reader = stream.readable.getReader();
+
+  // Copy into a dedicated ArrayBuffer-backed Uint8Array for strict BufferSource typing
+  const payload = new Uint8Array(compressed.byteLength);
+  payload.set(compressed);
+
+  const writePromise = (async () => {
+    try {
+      await writer.write(payload);
+      await writer.close();
+    } catch (err) {
+      try {
+        await writer.abort(err);
+      } catch {
+        // Ignore secondary abort failure; reader will surface the decompression error
+      }
+    }
+  })();
+
+  const chunks: Uint8Array[] = [];
+  let totalLength = 0;
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (value) {
+        chunks.push(value);
+        totalLength += value.byteLength;
+      }
+    }
+    await writePromise;
+  } catch (err) {
+    throw new ZipReaderError(
+      'CORRUPT_ARCHIVE',
+      `Failed to decompress DEFLATE entry: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+
+  const output = new Uint8Array(totalLength);
+  let offset = 0;
+  for (const chunk of chunks) {
+    output.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return output;
+}
+
+/**
+ * Extract raw decompressed bytes for a single indexed entry using only its Local File
+ * Header and compressed byte range (`Blob.slice()`).
+ */
+export async function extractZipEntryBytes(
+  blob: ZipBlobLike,
+  entry: ZipEntryRecord,
+): Promise<Uint8Array> {
+  if (!entry.readable) {
+    if (entry.unreadableReason === 'encrypted') {
+      throw new ZipReaderError(
+        'ENCRYPTED_ENTRY',
+        `Entry "${entry.path}" is encrypted and cannot be extracted.`,
+      );
+    }
+    if (entry.unreadableReason === 'zip64-entry') {
+      throw new ZipReaderError(
+        'ZIP64_UNSUPPORTED',
+        `Entry "${entry.path}" requires ZIP64 offsets or sizes which are not supported.`,
+      );
+    }
+    throw new ZipReaderError(
+      'UNSUPPORTED_COMPRESSION',
+      `Entry "${entry.path}" uses unsupported compression method ${entry.compressionMethod}.`,
+    );
+  }
+
+  if (entry.localHeaderOffset + LOCAL_HEADER_FIXED_SIZE > blob.size) {
+    throw new ZipReaderError(
+      'CORRUPT_ARCHIVE',
+      `Local File Header for "${entry.path}" lies outside archive bounds.`,
+    );
+  }
+
+  const localBuf = await blob
+    .slice(entry.localHeaderOffset, entry.localHeaderOffset + LOCAL_HEADER_FIXED_SIZE)
+    .arrayBuffer();
+  if (localBuf.byteLength < LOCAL_HEADER_FIXED_SIZE) {
+    throw new ZipReaderError(
+      'CORRUPT_ARCHIVE',
+      `Truncated Local File Header for "${entry.path}".`,
+    );
+  }
+
+  const localView = new DataView(localBuf);
+  const localSig = localView.getUint32(0, true);
+  if (localSig !== SIG_LOCAL_FILE_HEADER) {
+    throw new ZipReaderError(
+      'INVALID_SIGNATURE',
+      `Invalid Local File Header signature for "${entry.path}".`,
+    );
+  }
+
+  const localNameLen = localView.getUint16(26, true);
+  const localExtraLen = localView.getUint16(28, true);
+  const dataStart =
+    entry.localHeaderOffset + LOCAL_HEADER_FIXED_SIZE + localNameLen + localExtraLen;
+  const dataEnd = dataStart + entry.compressedSize;
+
+  if (dataStart > blob.size || dataEnd > blob.size) {
+    throw new ZipReaderError(
+      'CORRUPT_ARCHIVE',
+      `Compressed payload for "${entry.path}" exceeds archive bounds.`,
+    );
+  }
+
+  if (entry.compressedSize === 0 && entry.uncompressedSize === 0) {
+    return new Uint8Array(0);
+  }
+
+  const compressedBuf = await blob.slice(dataStart, dataEnd).arrayBuffer();
+  const compressedBytes = new Uint8Array(compressedBuf);
+
+  if (entry.compressionMethod === METHOD_STORE) {
+    return compressedBytes;
+  }
+
+  if (entry.compressionMethod === METHOD_DEFLATE) {
+    return inflateRawBytes(compressedBytes);
+  }
+
+  throw new ZipReaderError(
+    'UNSUPPORTED_COMPRESSION',
+    `Entry "${entry.path}" uses unsupported compression method ${entry.compressionMethod}.`,
+  );
+}
+
+/**
+ * Extract a single ZIP entry on demand and decode it as UTF-8 text (stripping
+ * any leading UTF-8 BOM).
+ */
+export async function extractZipEntryText(
+  blob: ZipBlobLike,
+  entry: ZipEntryRecord,
+): Promise<string> {
+  const bytes = await extractZipEntryBytes(blob, entry);
+  const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+  return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+}
