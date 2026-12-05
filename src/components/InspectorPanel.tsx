@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type MutableRefObject } from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -17,6 +17,7 @@ import {
   useLiquidIndicator,
   useMagneticSheet,
   useTactilePress,
+  type SheetAnchorMetrics,
   type ThemeTransitionOrigin,
 } from '../motion';
 import type { SymmetryAnalysisResult, WyckoffOrbit } from '../symmetry';
@@ -51,7 +52,13 @@ export interface InspectorPanelProps {
   readonly desktopOpen: boolean;
   readonly mobileSheetSnap: MobileSheetSnap;
   readonly isCompactLandscape: boolean;
+  readonly isPortraitMobileSheet?: boolean;
   readonly onChangeMobileSheetSnap: (next: MobileSheetSnap) => void;
+  readonly onMobileSheetVisualHeightChange?: (
+    visualHeightPx: number,
+    anchors: SheetAnchorMetrics,
+  ) => void;
+  readonly sheetAnimateToRef?: MutableRefObject<((next: MobileSheetSnap) => void) | null>;
   readonly symprec: number;
   readonly symmetryAnalysis: SymmetryAnalysisResult | null;
   readonly isSymmetryAnalyzing: boolean;
@@ -166,7 +173,10 @@ export function InspectorPanel({
   desktopOpen,
   mobileSheetSnap,
   isCompactLandscape,
+  isPortraitMobileSheet = false,
   onChangeMobileSheetSnap,
+  onMobileSheetVisualHeightChange,
+  sheetAnimateToRef,
   symprec,
   symmetryAnalysis,
   isSymmetryAnalyzing,
@@ -203,9 +213,18 @@ export function InspectorPanel({
 
   const magneticSheet = useMagneticSheet({
     snap: mobileSheetSnap,
-    enabled: !isCompactLandscape,
+    enabled: isPortraitMobileSheet,
     onCommitSnap: onChangeMobileSheetSnap,
+    onVisualHeightChange: onMobileSheetVisualHeightChange,
   });
+
+  useEffect(() => {
+    if (!sheetAnimateToRef) return;
+    sheetAnimateToRef.current = magneticSheet.animateToSnap;
+    return () => {
+      sheetAnimateToRef.current = null;
+    };
+  }, [sheetAnimateToRef, magneticSheet.animateToSnap]);
 
   const landscapeOpenTactile = useTactilePress<HTMLButtonElement>({
     onClick: () => onChangeMobileSheetSnap('half'),
@@ -215,7 +234,7 @@ export function InspectorPanel({
     if (magneticSheet.consumeSuppressedCollapsedClick()) {
       return;
     }
-    onChangeMobileSheetSnap('half');
+    magneticSheet.animateToSnap('half');
   };
 
   const selectedIndices = useMemo(
@@ -568,74 +587,9 @@ export function InspectorPanel({
     </div>
   );
 
-  const renderMobileHandleBar = (snap: 'half' | 'full') => (
-    <div
-      role="group"
-      aria-label={t('inspector.dragHandleAria')}
-      onPointerDown={(e) => magneticSheet.handleDragPointerDown(e)}
-      onPointerMove={magneticSheet.handleDragPointerMove}
-      onPointerUp={magneticSheet.handleDragPointerEnd}
-      onPointerCancel={magneticSheet.handleDragPointerEnd}
-      className="shrink-0 touch-none select-none border-b border-[var(--color-border)] bg-[var(--color-surface)] px-3 pb-1.5 pt-1.5"
-    >
-      <div
-        aria-hidden="true"
-        className="mx-auto mb-1.5 h-1 w-9 rounded-full bg-[var(--color-border-strong)]"
-      />
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <span className="whitespace-nowrap text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)] tabular-nums">
-            {formula}
-          </span>
-          <span aria-hidden="true" className="text-[var(--color-text-muted)]">
-            ·
-          </span>
-          <span className="truncate text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
-            {mobileSummary}
-          </span>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1">
-          {snap === 'half' ? (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => onChangeMobileSheetSnap('full')}
-              className="min-h-7! px-2!"
-            >
-              <ChevronUp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>{t('inspector.expandMore')}</span>
-            </Button>
-          ) : (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => onChangeMobileSheetSnap('half')}
-              className="min-h-7! px-2!"
-            >
-              <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>{t('inspector.halfHeight')}</span>
-            </Button>
-          )}
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => onChangeMobileSheetSnap('collapsed')}
-            className="min-h-7! px-2!"
-          >
-            {snap === 'half' ? (
-              <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            ) : (
-              <X className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            )}
-            <span>{t('inspector.collapseSheet')}</span>
-          </Button>
-        </div>
-      </div>
-    </div>
-  );
-
   const isMobileExpanded = mobileSheetSnap !== 'collapsed';
+  const isPortraitBodyVisible = isMobileExpanded || magneticSheet.isTransitioning;
+  const isCollapsedAtRest = mobileSheetSnap === 'collapsed' && !magneticSheet.isTransitioning;
 
   return (
     <>
@@ -698,73 +652,120 @@ export function InspectorPanel({
           </div>
         )
       ) : (
-        <>
-          {/* Keep the 3D WebGL stage height constant while dragging so ResizeObserver fires once on settle */}
-          {(mobileSheetSnap === 'half' || mobileSheetSnap === 'full') && (
-            <div
-              aria-hidden="true"
-              className="h-[min(40dvh,340px)] w-full shrink-0 md:hidden"
-            />
-          )}
-
-          <aside
-            ref={magneticSheet.sheetRef}
-            aria-label={t('inspector.mobileAsideAria')}
-            data-mobile-sheet-snap={mobileSheetSnap}
-            className={`fixed inset-x-0 bottom-0 z-30 flex flex-col border-t border-[var(--color-border)] bg-[var(--color-surface)] pb-[env(safe-area-inset-bottom)] text-[var(--color-text)] md:hidden ${
-              mobileSheetSnap === 'full'
-                ? 'h-[78dvh] rounded-t-xl shadow-2xl'
-                : mobileSheetSnap === 'half'
-                  ? 'h-[min(40dvh,340px)] shadow-lg'
-                  : magneticSheet.isDraggingFromCollapsed
-                    ? 'rounded-t-xl shadow-2xl'
-                    : 'shadow-lg'
+        <aside
+          ref={magneticSheet.sheetRef}
+          aria-label={t('inspector.mobileAsideAria')}
+          data-mobile-sheet-snap={mobileSheetSnap}
+          className={`fixed inset-x-0 bottom-0 z-30 flex flex-col overflow-hidden border-t border-[var(--color-border)] bg-[var(--color-surface)] pb-[env(safe-area-inset-bottom)] text-[var(--color-text)] md:hidden ${
+            mobileSheetSnap === 'full'
+              ? 'h-[78dvh] rounded-t-xl shadow-2xl'
+              : mobileSheetSnap === 'half'
+                ? 'h-[min(40dvh,340px)] shadow-lg'
+                : magneticSheet.isTransitioning
+                  ? 'rounded-t-xl shadow-2xl'
+                  : 'h-[calc(48px+env(safe-area-inset-bottom))] shadow-lg'
+          }`}
+        >
+          {/* Persistent fixed-height (48px) drag header bar: preserves pointer capture & prevents settle height jump */}
+          <div
+            role="group"
+            aria-label={t('inspector.dragHandleAria')}
+            onClick={isCollapsedAtRest ? handleCollapsedBarClick : undefined}
+            onPointerDown={(e) =>
+              magneticSheet.handleDragPointerDown(e, {
+                allowInteractiveChild: isCollapsedAtRest,
+              })
+            }
+            onPointerMove={magneticSheet.handleDragPointerMove}
+            onPointerUp={magneticSheet.handleDragPointerEnd}
+            onPointerCancel={magneticSheet.handleDragPointerEnd}
+            className={`flex h-12 shrink-0 touch-none select-none flex-col justify-center bg-[var(--color-surface)] px-3 ${
+              isPortraitBodyVisible ? 'border-b border-[var(--color-border)]' : ''
+            } ${
+              isCollapsedAtRest
+                ? 'cursor-pointer transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)]'
+                : ''
             }`}
           >
-            {mobileSheetSnap === 'collapsed' ? (
-              <>
+            <div
+              aria-hidden="true"
+              className="mx-auto mb-1 h-1 w-9 rounded-full bg-[var(--color-border-strong)]"
+            />
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <span className="whitespace-nowrap text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)] tabular-nums">
+                  {formula}
+                </span>
+                <span aria-hidden="true" className="text-[var(--color-text-muted)]">
+                  ·
+                </span>
+                <span className="truncate text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
+                  {mobileSummary}
+                </span>
+              </div>
+
+              {isMobileExpanded ? (
+                <div className="flex shrink-0 items-center gap-1">
+                  {mobileSheetSnap === 'half' ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => magneticSheet.animateToSnap('full')}
+                      className="min-h-7! px-2!"
+                    >
+                      <ChevronUp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>{t('inspector.expandMore')}</span>
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => magneticSheet.animateToSnap('half')}
+                      className="min-h-7! px-2!"
+                    >
+                      <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>{t('inspector.halfHeight')}</span>
+                    </Button>
+                  )}
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => magneticSheet.animateToSnap('collapsed')}
+                    className="min-h-7! px-2!"
+                  >
+                    {mobileSheetSnap === 'half' ? (
+                      <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <X className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    )}
+                    <span>{t('inspector.collapseSheet')}</span>
+                  </Button>
+                </div>
+              ) : (
                 <button
                   type="button"
-                  onClick={handleCollapsedBarClick}
-                  onPointerDown={(e) =>
-                    magneticSheet.handleDragPointerDown(e, { allowInteractiveChild: true })
-                  }
-                  onPointerMove={magneticSheet.handleDragPointerMove}
-                  onPointerUp={magneticSheet.handleDragPointerEnd}
-                  onPointerCancel={magneticSheet.handleDragPointerEnd}
                   aria-expanded={false}
-                  className="flex h-12 w-full shrink-0 touch-none items-center justify-between px-4 text-left transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]"
+                  aria-label={t('header.expandInspectorAria')}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleCollapsedBarClick();
+                  }}
+                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--color-text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
                 >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span className="whitespace-nowrap text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)] tabular-nums">
-                      {formula}
-                    </span>
-                    <span aria-hidden="true" className="text-[var(--color-text-muted)]">
-                      ·
-                    </span>
-                    <span className="truncate text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
-                      {mobileSummary}
-                    </span>
-                  </div>
-                  <ChevronUp
-                    className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]"
-                    aria-hidden="true"
-                  />
+                  <ChevronUp className="h-4 w-4 shrink-0" aria-hidden="true" />
                 </button>
-                {magneticSheet.isDraggingFromCollapsed && (
-                  <div className="min-h-0 flex-1 border-t border-[var(--color-border)]">
-                    {panelBody}
-                  </div>
-                )}
-              </>
-            ) : (
-              <>
-                {renderMobileHandleBar(mobileSheetSnap)}
-                <div className="min-h-0 flex-1">{panelBody}</div>
-              </>
-            )}
-          </aside>
-        </>
+              )}
+            </div>
+          </div>
+
+          {/* Persistent slot: panelBody & InspectorTabBar never unmount/remount across drag or snap transitions */}
+          <div
+            aria-hidden={!isPortraitBodyVisible || undefined}
+            className={isPortraitBodyVisible ? 'min-h-0 flex-1' : 'hidden'}
+          >
+            {panelBody}
+          </div>
+        </aside>
       )}
     </>
   );

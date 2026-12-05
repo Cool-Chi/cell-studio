@@ -120,6 +120,7 @@ export class CrystalViewport {
   private activeCamera: THREE.PerspectiveCamera | THREE.OrthographicCamera;
   private projection: ProjectionMode = 'orthographic';
   private orthoHalfHeight = 8;
+  private viewportBottomInset = 0;
 
   private readonly controls: OrbitControls;
   private readonly keyLight: THREE.DirectionalLight;
@@ -340,12 +341,67 @@ export class CrystalViewport {
     this.resizeObserver.observe(this.container);
   }
 
-  public setTheme(theme: ThemeMode): void {
-    if (this.theme === theme) return;
+  public setTheme(theme: ThemeMode, immediate = false): void {
+    const changed = this.theme !== theme;
+    if (!changed && !immediate) return;
     this.theme = theme;
     this.scene.background = new THREE.Color(theme === 'dark' ? DARK_BG : LIGHT_BG);
     this.unitCellEdgeMaterial.color.setHex(theme === 'dark' ? DARK_CELL_EDGE : LIGHT_CELL_EDGE);
+    if (immediate && !this.disposed && !this.contextLost) {
+      this.syncKeyLightWithCamera();
+      this.renderer.render(this.scene, this.activeCamera);
+      this.callbacks.onCameraQuaternionChange?.(this.activeCamera.quaternion);
+    } else {
+      this.requestRender();
+    }
+  }
+
+  /**
+   * Smoothly offsets and scales both cameras to frame the visible region above a bottom
+   * mobile sheet without resizing the WebGL drawing buffer (zero buffer reallocation/flash).
+   */
+  public setViewportBottomInset(insetPx: number): void {
+    if (this.disposed) return;
+    const nextInset = Number.isFinite(insetPx) ? Math.max(0, insetPx) : 0;
+    if (nextInset === 0 && this.viewportBottomInset === 0) return;
+    if (nextInset > 0 && Math.abs(nextInset - this.viewportBottomInset) < 0.25) return;
+    this.viewportBottomInset = nextInset;
+    const width = Math.max(this.container.clientWidth, 1);
+    const height = Math.max(this.container.clientHeight, 1);
+    this.applyCameraProjection(width, height);
     this.requestRender();
+  }
+
+  private getEffectiveVisibleHeight(totalHeight: number): number {
+    const safeHeight = Math.max(totalHeight, 1);
+    const maxInset = Math.max(0, safeHeight - 120);
+    const clampedInset = Math.max(0, Math.min(this.viewportBottomInset, maxInset));
+    return Math.max(1, safeHeight - clampedInset);
+  }
+
+  private applyCameraProjection(width: number, height: number): void {
+    const safeWidth = Math.max(width, 1);
+    const safeHeight = Math.max(height, 1);
+    const visibleHeight = this.getEffectiveVisibleHeight(safeHeight);
+    const clampedInset = safeHeight - visibleHeight;
+    const visibleAspect = safeWidth / visibleHeight;
+
+    this.perspCamera.aspect = visibleAspect;
+    this.orthoCamera.left = -this.orthoHalfHeight * visibleAspect;
+    this.orthoCamera.right = this.orthoHalfHeight * visibleAspect;
+    this.orthoCamera.top = this.orthoHalfHeight;
+    this.orthoCamera.bottom = -this.orthoHalfHeight;
+
+    if (clampedInset > 0.5) {
+      this.perspCamera.setViewOffset(safeWidth, visibleHeight, 0, 0, safeWidth, safeHeight);
+      this.orthoCamera.setViewOffset(safeWidth, visibleHeight, 0, 0, safeWidth, safeHeight);
+    } else {
+      this.perspCamera.clearViewOffset();
+      this.orthoCamera.clearViewOffset();
+    }
+
+    this.perspCamera.updateProjectionMatrix();
+    this.orthoCamera.updateProjectionMatrix();
   }
 
   public setShowUnitCell(show: boolean): void {
@@ -435,7 +491,6 @@ export class CrystalViewport {
   public setCameraState(state: CameraSnapshotState): void {
     const width = Math.max(this.container.clientWidth, 1);
     const height = Math.max(this.container.clientHeight, 1);
-    const aspect = width / height;
 
     const position = new THREE.Vector3(state.position[0], state.position[1], state.position[2]);
     const target = new THREE.Vector3(state.target[0], state.target[1], state.target[2]);
@@ -453,22 +508,17 @@ export class CrystalViewport {
     this.controls.target.copy(target);
 
     this.perspCamera.fov = clampedFov;
-    this.perspCamera.aspect = aspect;
     this.perspCamera.position.copy(position);
     this.perspCamera.up.copy(up);
     this.perspCamera.lookAt(target);
-    this.perspCamera.updateProjectionMatrix();
 
     this.orthoHalfHeight = clampedOrthoHalfHeight;
-    this.orthoCamera.left = -this.orthoHalfHeight * aspect;
-    this.orthoCamera.right = this.orthoHalfHeight * aspect;
-    this.orthoCamera.top = this.orthoHalfHeight;
-    this.orthoCamera.bottom = -this.orthoHalfHeight;
     this.orthoCamera.zoom = 1;
     this.orthoCamera.position.copy(position);
     this.orthoCamera.up.copy(up);
     this.orthoCamera.lookAt(target);
-    this.orthoCamera.updateProjectionMatrix();
+
+    this.applyCameraProjection(width, height);
 
     this.projection = state.projection;
     this.activeCamera =
@@ -483,7 +533,6 @@ export class CrystalViewport {
 
     const width = Math.max(this.container.clientWidth, 1);
     const height = Math.max(this.container.clientHeight, 1);
-    const aspect = width / height;
 
     const target = this.controls.target.clone();
     const offset = this.activeCamera.position.clone().sub(target);
@@ -494,15 +543,10 @@ export class CrystalViewport {
     if (mode === 'orthographic') {
       const halfH = orthoHalfHeightFromPerspective(dist, this.perspCamera.fov);
       this.orthoHalfHeight = Math.max(halfH, 0.25);
-      this.orthoCamera.left = -this.orthoHalfHeight * aspect;
-      this.orthoCamera.right = this.orthoHalfHeight * aspect;
-      this.orthoCamera.top = this.orthoHalfHeight;
-      this.orthoCamera.bottom = -this.orthoHalfHeight;
       this.orthoCamera.zoom = 1;
       this.orthoCamera.position.copy(this.perspCamera.position);
       this.orthoCamera.up.copy(up);
       this.orthoCamera.lookAt(target);
-      this.orthoCamera.updateProjectionMatrix();
       this.activeCamera = this.orthoCamera;
     } else {
       const effectiveHalfH = this.orthoHalfHeight / Math.max(this.orthoCamera.zoom, 1e-4);
@@ -510,13 +554,13 @@ export class CrystalViewport {
         perspectiveDistanceFromOrtho(effectiveHalfH, this.perspCamera.fov),
         1.0,
       );
-      this.perspCamera.aspect = aspect;
       this.perspCamera.position.copy(target).addScaledVector(dir, newDist);
       this.perspCamera.up.copy(up);
       this.perspCamera.lookAt(target);
-      this.perspCamera.updateProjectionMatrix();
       this.activeCamera = this.perspCamera;
     }
+
+    this.applyCameraProjection(width, height);
 
     this.projection = mode;
     this.transition = null;
@@ -555,11 +599,12 @@ export class CrystalViewport {
     const radius = Math.max(boundingRadius, 2.0);
     const width = Math.max(this.container.clientWidth, 1);
     const height = Math.max(this.container.clientHeight, 1);
-    const aspect = width / height;
+    const visibleHeight = this.getEffectiveVisibleHeight(height);
+    const visibleAspect = width / visibleHeight;
 
     // Classic angled crystallographic orientation so a, b, c axes read clearly
     const viewDir = new THREE.Vector3(0.58, 0.42, 0.7).normalize();
-    const fitHalfHeight = aspect < 1 ? (radius * 1.32) / aspect : radius * 1.32;
+    const fitHalfHeight = visibleAspect < 1 ? (radius * 1.32) / visibleAspect : radius * 1.32;
     const perspDist = Math.max(
       perspectiveDistanceFromOrtho(fitHalfHeight, this.perspCamera.fov),
       radius * 2.2,
@@ -572,22 +617,17 @@ export class CrystalViewport {
     this.controls.target.copy(target);
 
     // Sync both cameras cleanly
-    this.perspCamera.aspect = aspect;
     this.perspCamera.position.copy(position);
     this.perspCamera.up.set(0, 1, 0);
     this.perspCamera.lookAt(target);
-    this.perspCamera.updateProjectionMatrix();
 
     this.orthoHalfHeight = fitHalfHeight;
-    this.orthoCamera.left = -this.orthoHalfHeight * aspect;
-    this.orthoCamera.right = this.orthoHalfHeight * aspect;
-    this.orthoCamera.top = this.orthoHalfHeight;
-    this.orthoCamera.bottom = -this.orthoHalfHeight;
     this.orthoCamera.zoom = 1;
     this.orthoCamera.position.copy(position);
     this.orthoCamera.up.set(0, 1, 0);
     this.orthoCamera.lookAt(target);
-    this.orthoCamera.updateProjectionMatrix();
+
+    this.applyCameraProjection(width, height);
 
     this.controls.update();
     this.requestRender();
@@ -1157,11 +1197,13 @@ export class CrystalViewport {
       this.renderer.setPixelRatio(1);
       this.renderer.setSize(targetW, targetH, false);
 
-      // Sync both cameras to target output aspect ratio to prevent stretching
+      // Sync both cameras to target output aspect ratio (full-frame without live mobile sheet offset)
       const targetAspect = targetW / targetH;
+      this.perspCamera.clearViewOffset();
       this.perspCamera.aspect = targetAspect;
       this.perspCamera.updateProjectionMatrix();
 
+      this.orthoCamera.clearViewOffset();
       this.orthoCamera.left = -this.orthoHalfHeight * targetAspect;
       this.orthoCamera.right = this.orthoHalfHeight * targetAspect;
       this.orthoCamera.top = this.orthoHalfHeight;
@@ -1211,19 +1253,18 @@ export class CrystalViewport {
         this.drawMeasurementOverlaysToContext(ctx, targetW, targetH, transparentBg);
       }
     } finally {
-      // Unconditionally restore live viewport state
+      // Unconditionally restore live viewport state (including any active mobile sheet view offset)
       this.renderer.setPixelRatio(origPixelRatio);
       this.renderer.setSize(Math.max(1, origSize.x), Math.max(1, origSize.y), false);
       this.renderer.setClearColor(origClearColor, origClearAlpha);
       this.scene.background = origBackground;
 
       this.perspCamera.aspect = origPerspAspect;
-      this.perspCamera.updateProjectionMatrix();
       this.orthoCamera.left = origOrthoLeft;
       this.orthoCamera.right = origOrthoRight;
       this.orthoCamera.top = origOrthoTop;
       this.orthoCamera.bottom = origOrthoBottom;
-      this.orthoCamera.updateProjectionMatrix();
+      this.applyCameraProjection(Math.max(1, origSize.x), Math.max(1, origSize.y));
 
       if (this.selectedHighlightMesh) {
         this.selectedHighlightMesh.visible = origSelectedVis;
@@ -1264,17 +1305,8 @@ export class CrystalViewport {
     if (this.disposed) return;
     const width = Math.max(this.container.clientWidth, 1);
     const height = Math.max(this.container.clientHeight, 1);
-    const aspect = width / height;
 
-    this.perspCamera.aspect = aspect;
-    this.perspCamera.updateProjectionMatrix();
-
-    this.orthoCamera.left = -this.orthoHalfHeight * aspect;
-    this.orthoCamera.right = this.orthoHalfHeight * aspect;
-    this.orthoCamera.top = this.orthoHalfHeight;
-    this.orthoCamera.bottom = -this.orthoHalfHeight;
-    this.orthoCamera.updateProjectionMatrix();
-
+    this.applyCameraProjection(width, height);
     this.renderer.setSize(width, height, false);
     this.requestRender();
   };
@@ -1327,8 +1359,9 @@ export class CrystalViewport {
     if (atoms.length === 0) return null;
 
     const isOrtho = this.activeCamera === this.orthoCamera;
+    const effectiveHeight = this.getEffectiveVisibleHeight(rectHeight);
     const orthoPxPerUnit = isOrtho
-      ? (rectHeight * this.orthoCamera.zoom) /
+      ? (effectiveHeight * this.orthoCamera.zoom) /
         Math.max(this.orthoCamera.top - this.orthoCamera.bottom, 1e-6)
       : 0;
     const perspTanHalfFov = !isOrtho
@@ -1352,7 +1385,7 @@ export class CrystalViewport {
         if (viewDepth <= this.perspCamera.near) continue;
         const visibleWorldHeight = (2 * viewDepth * perspTanHalfFov) / this.perspCamera.zoom;
         if (visibleWorldHeight <= 1e-6) continue;
-        screenRadiusPx = (atom.radius * rectHeight) / visibleWorldHeight;
+        screenRadiusPx = (atom.radius * effectiveHeight) / visibleWorldHeight;
       }
 
       const cameraDist = this.scratchVecA.distanceTo(this.activeCamera.position);

@@ -36,6 +36,8 @@ export interface ViewportCanvasHandle {
   resetView: () => void;
   getCameraState: () => CameraSnapshotState | null;
   setCameraState: (state: CameraSnapshotState) => void;
+  syncThemeImmediate: (theme: ThemeMode) => void;
+  setViewportBottomInset: (insetPx: number) => void;
   captureSnapshot: (options: SnapshotOptions) => Promise<Blob>;
   getViewportSize: () => { readonly width: number; readonly height: number };
   getMaxSnapshotSize: () => number;
@@ -64,6 +66,7 @@ export interface ViewportCanvasProps {
   readonly hasMobileBottomBar?: boolean;
   readonly onPick: (candidates: readonly HitCandidate[], point: PickScreenPoint) => void;
   readonly consumePendingCameraState?: () => CameraSnapshotState | null;
+  readonly getInitialBottomInset?: () => number;
 }
 
 export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasProps>(
@@ -91,6 +94,7 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
       hasMobileBottomBar = false,
       onPick,
       consumePendingCameraState,
+      getInitialBottomInset,
     },
     ref,
   ) {
@@ -102,6 +106,7 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
     const latticeRef = useRef<Mat3>(lattice);
     const onPickRef = useRef(onPick);
     const consumePendingCameraStateRef = useRef(consumePendingCameraState);
+    const getInitialBottomInsetRef = useRef(getInitialBottomInset);
 
     const { t } = useI18n();
     const [overlays, setOverlays] = useState<readonly MeasurementOverlayItem[]>([]);
@@ -110,6 +115,7 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
     latticeRef.current = lattice;
     onPickRef.current = onPick;
     consumePendingCameraStateRef.current = consumePendingCameraState;
+    getInitialBottomInsetRef.current = getInitialBottomInset;
 
     useImperativeHandle(
       ref,
@@ -125,6 +131,13 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
         },
         setCameraState(state: CameraSnapshotState) {
           viewportRef.current?.setCameraState(state);
+        },
+        syncThemeImmediate(nextTheme: ThemeMode) {
+          viewportRef.current?.setTheme(nextTheme, true);
+          gizmoRef.current?.setTheme(nextTheme);
+        },
+        setViewportBottomInset(insetPx: number) {
+          viewportRef.current?.setViewportBottomInset(insetPx);
         },
         captureSnapshot(options: SnapshotOptions) {
           const vp = viewportRef.current;
@@ -167,6 +180,11 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
         },
       });
       viewportRef.current = viewport;
+
+      const initialInset = getInitialBottomInsetRef.current?.() ?? 0;
+      if (initialInset > 0) {
+        viewport.setViewportBottomInset(initialInset);
+      }
 
       return () => {
         viewport.dispose();
@@ -316,22 +334,22 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
           })}
         </div>
 
-        {/* Bottom-left AxisGizmo (dynamically positioned for mobile drawer & floating dock states) */}
+        {/* Bottom-left AxisGizmo (tracks mobile sheet top edge smoothly via --mobile-sheet-inset) */}
         <canvas
           ref={gizmoCanvasRef}
           aria-label={t('viewport.gizmoAria')}
-          className={`pointer-events-none absolute z-10 ${
+          className={`pointer-events-none absolute z-10 transition-[bottom] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] ${
             isCompactLandscape
               ? mobileSheetSnap === 'collapsed'
                 ? 'bottom-14 left-3'
                 : hasMobileBottomBar
                   ? 'bottom-14 left-3'
                   : 'bottom-3 left-3'
-              : mobileSheetSnap === 'collapsed'
-                ? 'bottom-[calc(6.75rem+env(safe-area-inset-bottom))] left-3'
-                : hasMobileBottomBar
-                  ? 'bottom-14 left-3'
-                  : 'bottom-3 left-3'
+              : `${
+                  mobileSheetSnap === 'collapsed' || hasMobileBottomBar
+                    ? 'bottom-14 left-3'
+                    : 'bottom-3 left-3'
+                } [transform:translate3d(0,calc(-1*var(--mobile-sheet-inset,0px)),0)] md:[transform:none]`
           } md:bottom-4 md:left-4`}
         />
 

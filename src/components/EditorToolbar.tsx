@@ -131,9 +131,7 @@ export function ViewportEditorBars({
     ? isMobileExpanded
       ? 'absolute inset-x-2 bottom-2'
       : 'absolute inset-x-2 bottom-2 pr-28'
-    : mobileSheetSnap === 'collapsed'
-      ? 'fixed inset-x-2 bottom-[calc(3.25rem+env(safe-area-inset-bottom))]'
-      : 'absolute inset-x-2 bottom-2';
+    : 'absolute inset-x-2 bottom-2 [transform:translate3d(0,calc(-1*var(--mobile-sheet-inset,0px)),0)] md:[transform:none]';
 
   const handleCustomSubSubmit = (e: FormEvent) => {
     e.preventDefault();

@@ -1,11 +1,13 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from 'react';
+import { flushSync } from 'react-dom';
 import { getPrefersReducedMotion } from './reducedMotion';
 import {
   resolveMagneticSnap1D,
@@ -17,6 +19,12 @@ import {
 } from './spring';
 
 export type SheetSnapId = 'collapsed' | 'half' | 'full';
+
+export interface SheetAnchorMetrics {
+  readonly collapsed: number;
+  readonly half: number;
+  readonly full: number;
+}
 
 export const SHEET_COLLAPSED_HEIGHT_PX = 48;
 export const SHEET_HALF_MAX_HEIGHT_PX = 340;
@@ -37,11 +45,13 @@ export const SHEET_FOLLOW_SPRING: SpringConfig = {
 
 export function computeSheetAnchors(
   viewportHeight: number,
+  safeBottomPx = 0,
 ): readonly MagneticAnchor1D<SheetSnapId>[] {
   const safeHeight = Number.isFinite(viewportHeight)
     ? Math.max(240, viewportHeight)
     : 800;
-  const collapsed = SHEET_COLLAPSED_HEIGHT_PX;
+  const safeInset = Number.isFinite(safeBottomPx) ? Math.max(0, Math.round(safeBottomPx)) : 0;
+  const collapsed = SHEET_COLLAPSED_HEIGHT_PX + safeInset;
   const half = Math.max(
     collapsed + 48,
     Math.min(Math.round(safeHeight * SHEET_HALF_VIEWPORT_RATIO), SHEET_HALF_MAX_HEIGHT_PX),
@@ -66,6 +76,50 @@ export function getAnchorPosition(
     if (anchors[i]!.id === id) return anchors[i]!.position;
   }
   return SHEET_COLLAPSED_HEIGHT_PX;
+}
+
+export function extractAnchorMetrics(
+  anchors: readonly MagneticAnchor1D<SheetSnapId>[],
+): SheetAnchorMetrics {
+  return {
+    collapsed: getAnchorPosition(anchors, 'collapsed'),
+    half: getAnchorPosition(anchors, 'half'),
+    full: getAnchorPosition(anchors, 'full'),
+  };
+}
+
+/**
+ * Maps current portrait sheet visual height to the 3D viewport bottom inset.
+ * Smoothly tracks sheet height between `collapsed` and `half`, and stays locked at `half`
+ * when expanding further to `full` (covered by the translucent backdrop).
+ */
+export function computeViewportInsetFromSheetHeight(
+  visualHeightPx: number,
+  collapsedHeightPx: number,
+  halfHeightPx: number,
+): number {
+  const minInset = Number.isFinite(collapsedHeightPx) ? Math.max(0, collapsedHeightPx) : 0;
+  const maxInset = Number.isFinite(halfHeightPx)
+    ? Math.max(minInset, halfHeightPx)
+    : minInset;
+  if (!Number.isFinite(visualHeightPx)) return minInset;
+  return Math.max(minInset, Math.min(maxInset, visualHeightPx));
+}
+
+/**
+ * Computes normalized [0, 1] opacity progress for the full-sheet backdrop
+ * as the sheet travels between `half` and `full`.
+ */
+export function computeBackdropProgress(
+  visualHeightPx: number,
+  halfHeightPx: number,
+  fullHeightPx: number,
+): number {
+  if (!Number.isFinite(visualHeightPx)) return 0;
+  const span = fullHeightPx - halfHeightPx;
+  if (span <= 1) return visualHeightPx > halfHeightPx ? 1 : 0;
+  const raw = (visualHeightPx - halfHeightPx) / span;
+  return Math.max(0, Math.min(1, raw));
 }
 
 export function computeBlendedMagneticHeight(
@@ -159,11 +213,17 @@ export interface UseMagneticSheetOptions {
   readonly snap: SheetSnapId;
   readonly enabled: boolean;
   readonly onCommitSnap: (next: SheetSnapId) => void;
+  readonly onVisualHeightChange?: (
+    visualHeightPx: number,
+    anchors: SheetAnchorMetrics,
+  ) => void;
 }
 
 export interface UseMagneticSheetReturn {
   readonly sheetRef: RefObject<HTMLElement | null>;
+  readonly isTransitioning: boolean;
   readonly isDraggingFromCollapsed: boolean;
+  readonly animateToSnap: (targetSnap: SheetSnapId) => void;
   readonly handleDragPointerDown: (
     event: ReactPointerEvent<HTMLElement>,
     options?: { readonly allowInteractiveChild?: boolean },
@@ -192,31 +252,66 @@ interface DragSession {
 
 /**
  * 1D magnetic three-snap mobile sheet hook (`magnetic-attraction`).
- * Drives a fixed sheet via GPU `translate3d` in RAF during drag (0 React state updates,
- * 0 mid-drag 3D ResizeObserver jitter) and commits `sheetSnap` once upon settling.
+ * Drives both manual drag and programmatic snap button transitions through the same
+ * GPU `translate3d` spring loop, emits zero-re-render visual height updates for 3D camera
+ * & floating chrome synchronization, and commits React state synchronously via `flushSync`
+ * before clearing inline styles so settling produces zero flicker.
  */
 export function useMagneticSheet({
   snap,
   enabled,
   onCommitSnap,
+  onVisualHeightChange,
 }: UseMagneticSheetOptions): UseMagneticSheetReturn {
   const sheetRef = useRef<HTMLElement | null>(null);
+  const [isTransitioning, setIsTransitioning] = useState(false);
   const [isDraggingFromCollapsed, setIsDraggingFromCollapsed] = useState(false);
 
   const snapRef = useRef<SheetSnapId>(snap);
   snapRef.current = snap;
+  const enabledRef = useRef<boolean>(enabled);
+  enabledRef.current = enabled;
   const onCommitSnapRef = useRef(onCommitSnap);
   onCommitSnapRef.current = onCommitSnap;
+  const onVisualHeightChangeRef = useRef(onVisualHeightChange);
+  onVisualHeightChangeRef.current = onVisualHeightChange;
 
   const dragRef = useRef<DragSession | null>(null);
   const suppressCollapsedClickRef = useRef<boolean>(false);
 
-  const springStateRef = useRef<SpringState>({ value: 0, velocity: 0 });
-  const targetHeightRef = useRef<number>(0);
+  const springStateRef = useRef<SpringState>({ value: SHEET_COLLAPSED_HEIGHT_PX, velocity: 0 });
+  const currentVisualHeightRef = useRef<number>(SHEET_COLLAPSED_HEIGHT_PX);
+  const targetHeightRef = useRef<number>(SHEET_COLLAPSED_HEIGHT_PX);
   const fullHeightRef = useRef<number>(0);
+  const anchorsRef = useRef<readonly MagneticAnchor1D<SheetSnapId>[]>(computeSheetAnchors(800));
+  const isAnimatingRef = useRef<boolean>(false);
   const settlingSnapRef = useRef<SheetSnapId | null>(null);
+  const committedByHookSnapRef = useRef<SheetSnapId | null>(null);
   const rafIdRef = useRef<number | null>(null);
   const lastTimeRef = useRef<number>(0);
+
+  const getLiveAnchors = useCallback((): readonly MagneticAnchor1D<SheetSnapId>[] => {
+    const viewportH = typeof window !== 'undefined' ? window.innerHeight : 800;
+    let safeBottomPx = 0;
+    const el = sheetRef.current;
+    if (el && typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+      const parsed = parseFloat(window.getComputedStyle(el).paddingBottom);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        safeBottomPx = parsed;
+      }
+    }
+    const next = computeSheetAnchors(viewportH, safeBottomPx);
+    anchorsRef.current = next;
+    return next;
+  }, []);
+
+  const emitVisualHeight = useCallback(
+    (visualHeightPx: number, anchors: readonly MagneticAnchor1D<SheetSnapId>[]) => {
+      currentVisualHeightRef.current = visualHeightPx;
+      onVisualHeightChangeRef.current?.(visualHeightPx, extractAnchorMetrics(anchors));
+    },
+    [],
+  );
 
   const stopRaf = useCallback(() => {
     if (rafIdRef.current !== null) {
@@ -234,28 +329,57 @@ export function useMagneticSheet({
     el.style.willChange = '';
   }, []);
 
-  const applySheetHeightTransform = useCallback((visualHeight: number, fullHeight: number) => {
-    const el = sheetRef.current;
-    if (!el) return;
-    const clampedVisual = Math.max(
-      SHEET_COLLAPSED_HEIGHT_PX,
-      Math.min(fullHeight + 24, visualHeight),
-    );
-    const offsetY = fullHeight - clampedVisual;
-    el.style.height = `${fullHeight}px`;
-    el.style.willChange = 'transform';
-    el.style.transform = `translate3d(0, ${offsetY.toFixed(2)}px, 0)`;
-  }, []);
+  const applySheetHeightTransform = useCallback(
+    (
+      visualHeight: number,
+      fullHeight: number,
+      anchors: readonly MagneticAnchor1D<SheetSnapId>[],
+    ) => {
+      const collapsedH = getAnchorPosition(anchors, 'collapsed');
+      const clampedVisual = Math.max(collapsedH, Math.min(fullHeight + 24, visualHeight));
+      const el = sheetRef.current;
+      if (el) {
+        const offsetY = fullHeight - clampedVisual;
+        el.style.height = `${fullHeight}px`;
+        el.style.willChange = 'transform';
+        el.style.transform = `translate3d(0, ${offsetY.toFixed(2)}px, 0)`;
+      }
+      emitVisualHeight(clampedVisual, anchors);
+    },
+    [emitVisualHeight],
+  );
 
   const finishSettle = useCallback(
-    (targetSnap: SheetSnapId) => {
+    (targetSnap: SheetSnapId, useSyncFlush: boolean) => {
       stopRaf();
       settlingSnapRef.current = null;
-      clearSheetInlineStyles();
-      setIsDraggingFromCollapsed(false);
-      onCommitSnapRef.current(targetSnap);
+      isAnimatingRef.current = false;
+
+      const anchors = getLiveAnchors();
+      const finalHeight = getAnchorPosition(anchors, targetSnap);
+      springStateRef.current = { value: finalHeight, velocity: 0 };
+      targetHeightRef.current = finalHeight;
+      emitVisualHeight(finalHeight, anchors);
+
+      committedByHookSnapRef.current = targetSnap;
+
+      const commitState = () => {
+        setIsTransitioning(false);
+        setIsDraggingFromCollapsed(false);
+        onCommitSnapRef.current(targetSnap);
+      };
+
+      if (useSyncFlush) {
+        // Synchronously commit final React snap classes FIRST, then clear inline styles
+        // in the exact same browser frame so there is 0px jump and 0 blank-frame flash.
+        flushSync(commitState);
+        clearSheetInlineStyles();
+      } else {
+        commitState();
+        clearSheetInlineStyles();
+      }
     },
-    [clearSheetInlineStyles, stopRaf],
+    [clearSheetInlineStyles, emitVisualHeight, getLiveAnchors, stopRaf],
   );
 
   const startSpringLoop = useCallback(() => {
@@ -274,14 +398,14 @@ export function useMagneticSheet({
         dt,
       );
       springStateRef.current = { value: next.value, velocity: next.velocity };
-      applySheetHeightTransform(next.value, fullHeightRef.current);
+      applySheetHeightTransform(next.value, fullHeightRef.current, anchorsRef.current);
 
       if (next.settled) {
         rafIdRef.current = null;
         lastTimeRef.current = 0;
 
         if (settlingSnapRef.current !== null) {
-          finishSettle(settlingSnapRef.current);
+          finishSettle(settlingSnapRef.current, true);
         }
         return;
       }
@@ -292,16 +416,117 @@ export function useMagneticSheet({
     rafIdRef.current = window.requestAnimationFrame(tick);
   }, [applySheetHeightTransform, finishSettle]);
 
-  // Reset cleanly if disabled (e.g., entering compact landscape or desktop breakpoint)
-  useEffect(() => {
+  const animateToSnap = useCallback(
+    (targetSnap: SheetSnapId) => {
+      if (!enabledRef.current) {
+        onCommitSnapRef.current(targetSnap);
+        return;
+      }
+
+      // Interrupt any active drag cleanly
+      dragRef.current = null;
+      const anchors = getLiveAnchors();
+      const fullHeight = getAnchorPosition(anchors, 'full');
+      const targetHeight = getAnchorPosition(anchors, targetSnap);
+
+      if (getPrefersReducedMotion()) {
+        finishSettle(targetSnap, true);
+        return;
+      }
+
+      const startHeight = isAnimatingRef.current
+        ? currentVisualHeightRef.current
+        : getAnchorPosition(anchors, snapRef.current);
+
+      // Already settled at target snap
+      if (
+        snapRef.current === targetSnap &&
+        !isAnimatingRef.current &&
+        Math.abs(startHeight - targetHeight) <= 1
+      ) {
+        return;
+      }
+
+      fullHeightRef.current = fullHeight;
+      settlingSnapRef.current = targetSnap;
+      targetHeightRef.current = targetHeight;
+
+      if (!isAnimatingRef.current) {
+        springStateRef.current = { value: startHeight, velocity: 0 };
+        isAnimatingRef.current = true;
+        // Apply fixed fullHeight + translate3d BEFORE revealing body so the top edge never jumps
+        applySheetHeightTransform(startHeight, fullHeight, anchors);
+        flushSync(() => {
+          setIsTransitioning(true);
+        });
+      } else {
+        // Mid-flight redirect preserves existing visual position and momentum seamlessly
+        springStateRef.current = {
+          value: currentVisualHeightRef.current,
+          velocity: springStateRef.current.velocity,
+        };
+      }
+
+      startSpringLoop();
+    },
+    [applySheetHeightTransform, finishSettle, getLiveAnchors, startSpringLoop],
+  );
+
+  // Sync settled visual height on mount, breakpoint enable/disable, and window resizes
+  useLayoutEffect(() => {
     if (!enabled) {
       stopRaf();
       dragRef.current = null;
       settlingSnapRef.current = null;
+      isAnimatingRef.current = false;
       clearSheetInlineStyles();
+      setIsTransitioning(false);
       setIsDraggingFromCollapsed(false);
+      const anchors = getLiveAnchors();
+      currentVisualHeightRef.current = 0;
+      onVisualHeightChangeRef.current?.(0, extractAnchorMetrics(anchors));
+      return;
     }
-  }, [enabled, clearSheetInlineStyles, stopRaf]);
+
+    const anchors = getLiveAnchors();
+    if (!isAnimatingRef.current && !dragRef.current) {
+      const settledHeight = getAnchorPosition(anchors, snapRef.current);
+      springStateRef.current = { value: settledHeight, velocity: 0 };
+      targetHeightRef.current = settledHeight;
+      emitVisualHeight(settledHeight, anchors);
+    }
+
+    const handleResize = () => {
+      if (!enabledRef.current || isAnimatingRef.current || dragRef.current) return;
+      const nextAnchors = getLiveAnchors();
+      const nextHeight = getAnchorPosition(nextAnchors, snapRef.current);
+      springStateRef.current = { value: nextHeight, velocity: 0 };
+      targetHeightRef.current = nextHeight;
+      emitVisualHeight(nextHeight, nextAnchors);
+    };
+
+    window.addEventListener('resize', handleResize);
+    return () => {
+      window.removeEventListener('resize', handleResize);
+    };
+  }, [enabled, clearSheetInlineStyles, emitVisualHeight, getLiveAnchors, stopRaf]);
+
+  // Keep external `snap` prop updates (if any bypass `animateToSnap`) synced cleanly
+  useEffect(() => {
+    if (!enabled) return;
+    if (committedByHookSnapRef.current === snap) {
+      committedByHookSnapRef.current = null;
+      return;
+    }
+    committedByHookSnapRef.current = null;
+    if (isAnimatingRef.current || dragRef.current) return;
+
+    const anchors = getLiveAnchors();
+    const targetHeight = getAnchorPosition(anchors, snap);
+    springStateRef.current = { value: targetHeight, velocity: 0 };
+    targetHeightRef.current = targetHeight;
+    emitVisualHeight(targetHeight, anchors);
+  }, [snap, enabled, emitVisualHeight, getLiveAnchors]);
 
   useEffect(() => {
     return () => {
@@ -314,29 +539,30 @@ export function useMagneticSheet({
       event: ReactPointerEvent<HTMLElement>,
       options?: { readonly allowInteractiveChild?: boolean },
     ) => {
-      if (!enabled) return;
+      if (!enabledRef.current) return;
       if (event.pointerType === 'mouse' && event.button !== 0) return;
 
       if (!options?.allowInteractiveChild) {
         if ((event.target as HTMLElement).closest('button')) return;
       }
 
-      // Cancel any ongoing settle animation and start fresh from current visual position
+      const wasAnimating = isAnimatingRef.current;
       stopRaf();
       settlingSnapRef.current = null;
       suppressCollapsedClickRef.current = false;
 
-      const viewportH = typeof window !== 'undefined' ? window.innerHeight : 800;
-      const anchors = computeSheetAnchors(viewportH);
+      const anchors = getLiveAnchors();
       const startSnap = snapRef.current;
-      const startHeight = getAnchorPosition(anchors, startSnap);
+      const startHeight = wasAnimating
+        ? currentVisualHeightRef.current
+        : getAnchorPosition(anchors, startSnap);
       const fullHeight = getAnchorPosition(anchors, 'full');
       const collapsedHeight = getAnchorPosition(anchors, 'collapsed');
 
       const initialMagnet = resolveMagneticSnap1D(
         startHeight,
         anchors,
-        startSnap,
+        wasAnimating ? null : startSnap,
         SHEET_ENTER_RADIUS_PX,
         SHEET_EXIT_RADIUS_PX,
       );
@@ -349,7 +575,7 @@ export function useMagneticSheet({
         anchors,
         fullHeight,
         collapsedHeight,
-        engaged: false,
+        engaged: wasAnimating,
         lastClientY: event.clientY,
         lastTimestamp: performance.now(),
         velocityUp: 0,
@@ -362,11 +588,11 @@ export function useMagneticSheet({
       springStateRef.current = { value: startHeight, velocity: 0 };
       targetHeightRef.current = startHeight;
 
-      if (startSnap !== 'collapsed') {
+      if (startSnap !== 'collapsed' || wasAnimating) {
         setPointerCaptureSafe(event.currentTarget, event.pointerId);
       }
     },
-    [enabled, stopRaf],
+    [getLiveAnchors, stopRaf],
   );
 
   const handleDragPointerMove = useCallback(
@@ -382,10 +608,20 @@ export function useMagneticSheet({
         if (session.startSnap === 'collapsed' && deltaY > 0) return;
 
         session.engaged = true;
+        isAnimatingRef.current = true;
+        applySheetHeightTransform(session.startHeight, session.fullHeight, session.anchors);
+
         if (session.startSnap === 'collapsed') {
           suppressCollapsedClickRef.current = true;
           setPointerCaptureSafe(event.currentTarget, event.pointerId);
-          setIsDraggingFromCollapsed(true);
+          flushSync(() => {
+            setIsTransitioning(true);
+            setIsDraggingFromCollapsed(true);
+          });
+        } else {
+          flushSync(() => {
+            setIsTransitioning(true);
+          });
         }
       }
 
@@ -415,7 +651,7 @@ export function useMagneticSheet({
         stopRaf();
         springStateRef.current = { value: pointerHeight, velocity: 0 };
         targetHeightRef.current = pointerHeight;
-        applySheetHeightTransform(pointerHeight, session.fullHeight);
+        applySheetHeightTransform(pointerHeight, session.fullHeight, session.anchors);
         return;
       }
 
@@ -446,7 +682,7 @@ export function useMagneticSheet({
       );
 
       if (getPrefersReducedMotion()) {
-        finishSettle(targetSnap);
+        finishSettle(targetSnap, true);
         return;
       }
 
@@ -460,7 +696,7 @@ export function useMagneticSheet({
         Math.abs(currentVal - targetHeight) <= (SHEET_FOLLOW_SPRING.threshold ?? 0.5) &&
         Math.abs(springStateRef.current.velocity) <= 10
       ) {
-        finishSettle(targetSnap);
+        finishSettle(targetSnap, true);
         return;
       }
 
@@ -477,7 +713,9 @@ export function useMagneticSheet({
 
   return {
     sheetRef,
+    isTransitioning,
     isDraggingFromCollapsed,
+    animateToSnap,
     handleDragPointerDown,
     handleDragPointerMove,
     handleDragPointerEnd,

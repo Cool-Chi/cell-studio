@@ -84,15 +84,10 @@ export function getMouseEventOrigin(
   return { x: event.clientX, y: event.clientY };
 }
 
-function nextAnimationFrame(): Promise<void> {
-  return new Promise((resolve) => {
-    window.requestAnimationFrame(() => resolve());
-  });
-}
-
 /**
  * Triggers a radial clip-path theme switch using the native View Transitions API.
- * Uses `flushSync` + two animation frames so Three.js canvas repaints before snapshot capture.
+ * Commits DOM, CSS theme class, and synchronous WebGL/Gizmo repaints inside `flushSync`
+ * without awaiting `requestAnimationFrame` (which deadlocks during view-transition rendering suppression).
  * Falls back to instantaneous commit when unsupported or under `prefers-reduced-motion: reduce`.
  */
 export function triggerRadialThemeTransition(
@@ -144,14 +139,10 @@ export function triggerRadialThemeTransition(
 
   let transition: ViewTransitionLike;
   try {
-    transition = startViewTransition(async () => {
+    transition = startViewTransition(() => {
       flushSync(() => {
         commitTheme();
       });
-      // Frame 1 allows passive React effects (`CrystalViewport.setTheme`) to run;
-      // Frame 2 ensures WebGL canvas paints the updated background prior to snapshot.
-      await nextAnimationFrame();
-      await nextAnimationFrame();
     });
   } catch {
     if (transitionSequence === currentSeq) {
@@ -178,6 +169,7 @@ export function triggerRadialThemeTransition(
         {
           duration: durationMs,
           easing: RADIAL_THEME_EASING,
+          fill: 'both',
           pseudoElement: '::view-transition-new(root)',
         },
       );
