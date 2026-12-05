@@ -6,9 +6,10 @@
 
 | 正式 UI 名稱（英文 / 繁體中文） | 元件名稱與檔案路徑（含入口觸發點） | 一句話職責 |
 |---|---|---|
-| CellStudio Workspace / CellStudio 工作區 | `App` — `src/App.tsx`（由 `src/main.tsx` 掛載） | 組合自訂 Hooks（多晶體分頁、視口、編輯工作階段、對稱性、定量結構分析、快捷鍵）並協調工作區、圓形主題轉場與對話框生命週期。 |
-| Top Navigation Header / 頂部導覽列 | `AppHeader` — `src/components/AppHeader.tsx`（常駐於 `App.tsx` 頂部） | 顯示品牌字標、結構公式與來源、`Modified` 狀態、`Inspect / Measure` 切換與匯入／快照／匯出／主題／側欄動作；`< 640px` 行動端收斂低頻工具至無障礙 `More` 選單。 |
-| Workspace Tab Bar / 多晶體分頁列 | `WorkspaceTabBar` — `src/components/WorkspaceTabBar.tsx`（常駐於 `AppHeader` 下方） | 管理最多 12 個獨立晶體分頁之切換、複製與關閉，內建選中擴張、FLIP 彈簧補位、平滑捲入視野與雙向 `32px` 溢位漸層遮罩。 |
+| CellStudio Workspace / CellStudio 工作區 | `App` — `src/App.tsx`（由 `src/main.tsx` 掛載） | 組合自訂 Hooks（專案檔案樹、多晶體預覽分頁、視口、編輯工作階段、對稱性、定量結構分析、快捷鍵）並協調左右側欄／行動抽屜、畫布專案拖放、圓形主題轉場與對話框生命週期。 |
+| Top Navigation Header / 頂部導覽列 | `AppHeader` — `src/components/AppHeader.tsx`（常駐於 `App.tsx` 頂部） | 顯示左側專案檔案樹開關鈕（載入專案時顯示細微狀態點）、品牌字標、結構公式與來源、`Modified` 狀態、`Inspect / Measure` 切換與匯入／快照／匯出／主題／側欄動作；`< 640px` 行動端收斂低頻工具至無障礙 `More` 選單。 |
+| Workspace Tab Bar / 多晶體分頁列 | `WorkspaceTabBar` — `src/components/WorkspaceTabBar.tsx`（常駐於 `AppHeader` 下方） | 管理最多 12 個獨立晶體分頁之切換、複製、關閉與 VS Code 風格斜體預覽分頁雙擊轉正釘選，內建選中擴張、FLIP 彈簧補位、平滑捲入視野與雙向 `32px` 溢位漸層遮罩。 |
+| Project File Tree Sidebar / 專案檔案樹面板 | `ProjectTreeSidebar` — `src/components/ProjectTreeSidebar.tsx`（桌面 `268px` 左側可摺疊邊欄；行動端 `min(84vw, 312px)` GPU `translate3d` 左側滑出抽屜） | 提供 `.zip` 與資料夾專案匯入、遞迴巢狀計算目錄樹、鍵盤方向鍵導覽、搜尋與 3 段過濾、極簡純文字角色標記（`C/P/S/D/B/E`）、同目錄 `CONTCAR` ⇄ `POSCAR` 切換、專案基準釘選與批次勾選（含同名子資料夾一鍵快選與 `批次分析 (N)` 入口）。 |
 | Camera Control Bar / 相機控制條 | `CameraControlBar` — `src/components/CameraControlBar.tsx`（常駐於 `App.tsx` 視口左上角） | 提供 `Ortho / Persp` 投影切換、晶軸方向對齊（`a, b, c, a*, b*, c*`）與視角重設；`< md` 行動端預設收合晶軸為 `Axes` 展開鈕，全按鈕支援觸控微沉與滑出取消。 |
 | Floating Editor Dock & Selection Bar / 浮動編輯工具塢與選取動作列 | `EditorToolbar` — `src/components/EditorToolbar.tsx`（常駐於 `App.tsx` 視口底部置中；選取原子時原地切換） | 在預設模式提供歷史／選取／建模工具，並在 `inspect` 模式選取原子時自動切換為批次置換與編輯動作列；行動端面板展開時自動減負隱藏。 |
 | 3D Crystal Viewport / 3D 晶體視口 | `ViewportCanvas` — `src/components/ViewportCanvas.tsx`（常駐於 `App.tsx` 中央主畫布） | 掛載單一 Three.js `CrystalViewport` 與動態定位之 2D `AxisGizmo`，同步四種著色風格、輪廓描邊、景深霧效與 3D 量測覆蓋層。 |
@@ -27,20 +28,20 @@
 | Lattice Planes / (hkl) 晶面設定 | `LatticePlaneSection` — `src/components/LatticePlaneSection.tsx`（內嵌於 `ControlPanel` 第 5 折疊區） | 新增、編輯與切換密勒指數 `(hkl)` 晶面的偏移、顏色、透明度與外框線顯示。 |
 | Vector Overlay / 3D 向量場設定 | `VectorOverlaySection` — `src/components/VectorOverlaySection.tsx`（內嵌於 `ControlPanel` 第 6 折疊區） | 支援匯入 `MAGMOM`、三欄向量表或計算弛豫前後位移差，並調整 3D 箭頭縮放、著色模式與圖例。 |
 | Symmetry & Wyckoff / 對稱性與 Wyckoff 分析 | `SymmetryPanel` — `src/components/SymmetryPanel.tsx`（內嵌於 `InspectorPanel` 的 `Symmetry` 分頁） | 調整 `symprec` 容差執行空間群分析、點擊選取 `Wyckoff` 等效軌道，並轉換慣用胞或原胞。 |
-| Structure Analysis / 定量結構分析 | `AnalysisPanel` (`src/components/AnalysisPanel.tsx`，內嵌於 `InspectorPanel` 的 `Analysis` 分頁) | 顯示跨分頁基準對照、偽立方常數與手動 $Z$ 值、鈣鈦礦 $t/\mu$ 與香農半徑覆寫、三模式成對鍵長與陽離子間距、八面體畸變／傾斜角 3D 高亮聯動與 Markdown／CSV 匯出。 |
+| Structure Analysis / 定量結構分析 | `AnalysisPanel` (`src/components/AnalysisPanel.tsx`，內嵌於 `InspectorPanel` 的 `Analysis` 分頁) | 顯示分組基準對照（自動對齊專案基準、同資料夾 `POSCAR` 弛豫前對照與已開啟分頁）、偽立方常數與手動 $Z$ 值、鈣鈦礦 $t/\mu$ 與香農半徑覆寫、三模式成對鍵長與陽離子間距、八面體畸變／傾斜角 3D 高亮聯動與 Markdown／CSV 匯出。 |
 
 ## 3. 互動對話框（Modals）
 
 | 正式 UI 名稱（英文 / 繁體中文） | 元件名稱與檔案路徑（含入口觸發點） | 一句話職責 |
 |---|---|---|
-| Load Crystal Structure or Project / 匯入晶體結構或專案 | `ImportModal` — `src/components/ImportModal.tsx`（由 `AppHeader` `Import` 或 `WorkspaceTabBar` `+` 觸發） | 支援 `New tab / Replace current` 載入切換、無副檔名限制選檔、拖放、文字貼上、`XYZ` 真空緩衝與示範結構載入（`isTextInput` IME 定錨）。 |
+| Load Crystal Structure or Project / 匯入晶體結構或專案 | `ImportModal` — `src/components/ImportModal.tsx`（由 `AppHeader` `Import` 或 `WorkspaceTabBar` `+` 觸發） | 內建 `Single structure / Project (Folder / ZIP)` 切換，支援單檔上傳／拖放／文字貼上／示範結構與專案 `.zip`／資料夾匯入，全站檔案輸入維持零副檔名限制（`isTextInput` IME 定錨）。 |
 | Export Structure and Project / 匯出結構與專案 | `ExportModal` — `src/components/ExportModal.tsx`（由 `AppHeader` `Export` 主按鈕觸發） | 提供 `POSCAR`、`CIF (P1)`、`XYZ`、`Project (.cellstudio.json)` 四格式即時預覽、`POTCAR` 順序檢查與 Unix `LF` 下載。 |
 | Export Publication Snapshot / 匯出高解析 PNG 出圖 | `SnapshotModal` — `src/components/SnapshotModal.tsx`（由 `AppHeader` `Snapshot` 按鈕觸發） | 設定解析度預設、透明／純白／畫布背景與覆蓋層開關，產生輕量預覽並匯出高解析 PNG。 |
 | Build Supercell / 建構超胞 | `SupercellModal` — `src/components/SupercellModal.tsx`（由 `EditorToolbar` `Supercell` 按鈕觸發） | 支援倍數或 $3\times 3$ 整數矩陣擴胞、即時預估晶格／原子數與 `> 2000` 原子自動關閉鍵結防護（`isTextInput` IME 定錨）。 |
 | Surface Slab Builder / 表面切層建模器 | `SlabBuilderModal` — `src/components/SlabBuilderModal.tsx`（由 `EditorToolbar` `Slab` 按鈕觸發） | 依 `(hkl)` 方向、層數、真空層、正交化與終止面候選建構表面模型，支援固定底層原子（`isTextInput` IME 定錨）。 |
 | Add Atom / 新增原子 | `AddAtomModal` — `src/components/AddAtomModal.tsx`（由 `EditorToolbar` `Add atom` 或 `Insert midpoint` 觸發） | 驗證元素符號、填寫選取質心座標、換算分數／笛卡兒座標，並提示 `< 0.8 Å` 重疊警示（`isTextInput` IME 定錨）。 |
 | Batch Select Atoms / 批次選取原子 | `BatchSelectModal` — `src/components/BatchSelectModal.tsx`（由 `EditorToolbar` `Batch select` 按鈕觸發） | 依元素、分數座標切層或 MIC 球半徑篩選原子，支援取代／聯集／差集模式與快速全選／反選（`isTextInput` IME 定錨）。 |
-| Batch Structure Benchmark / 跨分頁批次基準總表 | `BatchAnalysisModal` (`src/components/BatchAnalysisModal.tsx`，由 `AnalysisPanel` 頂部 `Batch` 按鈕開啟) | 以 `ModalShell` `xl` 寬版對話框彙整全部已開啟分頁之 12 欄基準總表（首欄固定橫向捲動），支援全域同步基準分頁、局部統一截斷模式、點擊列切換分頁並關閉及複製 Markdown／下載 `cellstudio-batch-analysis.csv`。 |
+| Batch Structure Benchmark / 批次基準總表 | `BatchAnalysisModal` (`src/components/BatchAnalysisModal.tsx`，由 `AnalysisPanel` `Batch` 或 `ProjectTreeSidebar` `批次分析 (N)` 開啟) | 以 `ModalShell` `xl` 寬版對話框支援雙資料來源（`已開啟分頁` / `已勾選專案節點`，突破 12 分頁上限），自動置頂納入專案基準、分批背景解析並略過異常節點提示、支援局部切換基準與統一截斷、點擊列切分頁或載入預覽並匯出 Markdown／CSV。 |
 | Unsaved Modifications Confirmation / 未存檔變更確認 | `ModalShell`（inline）— `src/App.tsx`（由 `pendingLoad` 覆蓋載入或關閉未存檔分頁時開啟） | 在覆蓋當前結構或關閉未存檔分頁前，提示使用者確認放棄變更或取消操作。 |
 
 ## 4. 基礎 UI 原語（`src/components/ui/`）

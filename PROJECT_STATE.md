@@ -1,15 +1,15 @@
 # PROJECT_STATE.md — CellStudio
 
 - **專案名稱**：CellStudio（Repo：`cell-studio`）
-- **目前版本**：`v0.10.5-rc`（`main` 先前已標記至 `v0.9.7`；M9 與 M9.5 Phase 1 至 Phase 3 已於 AI Studio 完成並通過全部檢查）
-- **當前階段**：M9.5（視覺美學渲染升級、元素配色系統、多面體優先模式與設置面板折疊重整）已正式結案
+- **目前版本**：`v0.10.7-rc`（`main` 先前已標記至 `v0.9.7`；M9、M9.5 與 M9.7 Phase 1 至 Phase 4 已於 AI Studio 完成並通過全部檢查）
+- **當前階段**：M9.7（專案檔案樹系統、零依賴惰性壓縮檔匯入、VS Code 預覽分頁與 M9 批次分析深度聯動）已正式結案
 - **最後更新**：2026-12-05
 
 ---
 
 ## 1. 已定案之技術與架構決策
 - **跨平台架構**：純前端 Web App + PWA（TypeScript + Vite + React 19 + Three.js + Tailwind CSS v4 + `vite-plugin-pwa`），預留未來以 Tauri 封裝 Windows 桌面版之彈性。
-- **分層隔離**：`src/core/`、`src/viewer/`、`src/editor/`、`src/io/`、`src/analysis/` 零 React/Three.js/DOM/Node/WASM 依賴；所有 `@spglib/moyo-wasm` 呼叫隔離於 `src/symmetry/`；`src/motion/` 僅透過 DOM `ref` 操作合成層屬性且零 React re-render。
+- **分層隔離**：`src/core/`、`src/viewer/`、`src/editor/`、`src/io/`、`src/analysis/`、`src/project/`（不含瀏覽器 `projectStorage.ts` 持久化模組）零 React/Three.js/DOM/Node/WASM 依賴；所有 `@spglib/moyo-wasm` 呼叫隔離於 `src/symmetry/`；`src/motion/` 僅透過 DOM `ref` 操作合成層屬性且零 React re-render。
 - **數學慣例**：全面採用 VASP 列向量慣例（$\mathbf{r} = \mathbf{f}\mathbf{A}$），非正交晶胞一律以自適應 MIC（$\ge 27$ 影像）搜尋，定量分析層獨立採用動態格層 Periodic Image Shell Search。
 - **對稱性引擎**：整合 `@spglib/moyo-wasm` v0.22.3（`moyo_wasm_bg.wasm` 由 PWA Workbox 預快取以支援完全離線運作）。
 
@@ -98,6 +98,14 @@
 - [x] Phase 3（`ElementColorSection.tsx` + `CollapsibleSection` + `ControlPanel.tsx` + `InspectorPanel.tsx` + `App.tsx` + `src/i18n/` + 4 份基準文檔同步）：新增元素配色器（3 段液態色盤、全域開關、`>= 36px` 原生色票、純文字來源狀態與作用域重設）、將 `Display` 分頁重整為 6 個純 CSS Grid 平滑折疊區塊（2×2 著色與顯示模式控制、多面體空規則導覽提示）、全站 10 個元件同步三層元素色點、極簡化行動底部列即時狀態（選取數／即時鍵長鍵角，閒置留白）、補齊雙語文案並同步 `ARCHITECTURE.md`、`COMPONENTS.md`、`DECISIONS.md` 與 `PROJECT_STATE.md`
 - [x] `npm run check`（`tsc --noEmit && vitest run && vite build`）100% 通過（**34 個測試檔、277 項測試**全數通過，設計系統 6 項靜態掃描 0 命中）
 
+### M9.7：專案檔案樹系統、惰性壓縮檔匯入與批次分析聯動（Project File Tree, Lazy ZIP & Batch Linkage）`[已完成]`
+- 規格書：`docs/M9_7_SPEC.md`
+- [x] Phase 1（`src/project/` + `tests/project/`）：零依賴惰性 ZIP 讀取器（`zipReader.ts`，僅讀 EOCD＋Central Directory、`STORED`/`DEFLATE` 按需解壓、支援 `ZIP64` 與 `Uint8Array` / `Blob`）與無頭專案掃描器（`projectScanner.ts`，忽略黑名單 `WAVECAR`/`CHGCAR`/`vasprun.xml` 等大檔、計算目錄啟發式識別、非空 `CONTCAR` 優先、`POSCAR`/`CONTCAR` 合併計算節點）
+- [x] Phase 2（`src/project/projectStorage.ts` + `src/hooks/useProjectWorkspace.ts` + `src/hooks/workspaceTabs.ts` + `src/hooks/useWorkspaceTabs.ts` + `WorkspaceTabBar.tsx` + `tests/`）：IndexedDB `cellstudio-project-cache` 雙 Object Store 輕量快取（單檔 `<= 2 MB`、主結構優先、總上限 `50 MB` 超限降級）、單一可覆寫斜體 VS Code 預覽分頁狀態機與自動釘選升級（雙擊、結構編輯、`Pin` 鈕），支援還原時自動替換未改動預設範例分頁
+- [x] Phase 3（`ProjectTreeSidebar.tsx` + `AppHeader.tsx` + `ImportModal.tsx` + `App.tsx` + `src/i18n/`）：可收合左側桌面檔案樹側欄與行動端左側全高抽屜（搜尋／過濾／多選／專案基準星號釘選／展開切換 `CONTCAR` 與 `POSCAR`）、`ImportModal` 單檔／專案分段切換與全畫布 `.zip` 拖放自動路由、跨平台檔案輸入零 `accept` 限制
+- [x] Phase 4（`useStructureAnalysis.ts` + `AnalysisPanel.tsx` + `InspectorPanel.tsx` + `ProjectTreeSidebar.tsx` + `BatchAnalysisModal.tsx` + `App.tsx` + 4 份基準文檔同步）：結構分析頁分組 Reference（專案基準自動對齊、同資料夾 `POSCAR`、已開啟分頁）、`BatchAnalysisModal` 雙來源（已開啟分頁／專案選取節點，突破 12 分頁上限並以每 8 節點分段解析防主執行緒卡頓）、自動前置未選中之專案基準、批次內局部覆寫基準與跳過提示，並同步更新 `ARCHITECTURE.md`、`COMPONENTS.md`、`DECISIONS.md` 與 `PROJECT_STATE.md`
+- [x] `npm run check`（`tsc --noEmit && vitest run && vite build`）100% 通過（**37 個測試檔、304 項測試**全數通過，設計系統 6 項靜態掃描 0 命中）
+
 ---
 
 ## 3. 目前檔案結構
@@ -124,6 +132,7 @@ cell-studio/
 │   ├── DESIGN_SYSTEM.md
 │   ├── M9_SPEC.md
 │   ├── M9_5_SPEC.md
+│   ├── M9_7_SPEC.md
 │   ├── PLAYBOOKS.md
 │   ├── archive/    (M1_SPEC.md – M8_5_SPEC.md 歷史規格封存)
 │   ├── screenshots/ (M7 Phase 6 Desktop & Mobile visual verification)
@@ -138,22 +147,24 @@ cell-studio/
 │   ├── analysis/   (M9 純 TS 無頭定量結構分析引擎與 MD/CSV 報表格式化)
 │   ├── core/       (M1 無頭核心引擎，唯讀穩定)
 │   ├── editor/     (M3/M6 純 TS 編輯狀態、Undo/Redo、批次選取、輔助與 Slab Builder)
-│   ├── hooks/      (M7–M9.5 自 App.tsx 拆解之狀態、12 分頁工作區、三層配色、視口、對稱性、結構分析與快捷鍵 Hooks)
+│   ├── hooks/      (M7–M9.7 自 App.tsx 拆解之狀態、12 分頁與預覽分頁工作區、專案工作區、三層配色、視口、對稱性、結構分析與快捷鍵 Hooks)
 │   ├── i18n/       (零依賴 en / zh-TW 雙語字典與 I18nProvider)
 │   ├── io/         (M5/M6/M9.5 純 TS 多格式 CIF/XYZ/.cellstudio.json 互通與專案存檔)
 │   ├── motion/     (M8.5 無頭物理彈簧引擎、滑出取消、液態切換、圓形主題擴散、IME 定錨與磁吸抽屜)
+│   ├── project/    (M9.7 零依賴惰性 ZIP 讀取器、無頭 VASP 專案目錄掃描器與 IndexedDB 輕量快取層)
 │   ├── symmetry/   (M4 @spglib/moyo-wasm 隔離適配與對稱操作)
 │   ├── viewer/     (M2–M9.5 純 TS 視覺投影、三套色盤、多面體優先篩選、3D 凸包、配位多面體、(hkl) 晶面與向量場)
 │   ├── renderer/   (M2–M9.5 Three.js 協調器、四種著色風格、方案 A 純輪廓、圖層、觸控拾取、Snapshot 與 AxisGizmo)
-│   └── components/ (M2–M9.5 跨平台響應式 React UI、ElementColorSection、折疊顯示面板、AnalysisPanel、BatchAnalysisModal 與 ui/ 原語)
+│   └── components/ (M2–M9.7 跨平台響應式 React UI、ProjectTreeSidebar、ElementColorSection、折疊顯示面板、AnalysisPanel、雙來源 BatchAnalysisModal 與 ui/ 原語)
 └── tests/
     ├── analysis/   (3 test files, 14 tests: neighborSearch, perovskiteAnalysis, exportReport)
     ├── core/       (4 test files, 75 tests, 11 fixtures)
     ├── editor/     (4 test files, 28 tests)
-    ├── hooks/      (3 test files, 17 tests: workspaceTabs, useStructureAnalysis, useViewportSettings)
+    ├── hooks/      (3 test files, 26 tests: workspaceTabs, useStructureAnalysis, useViewportSettings)
     ├── i18n/       (1 test file, 7 tests)
     ├── io/         (4 test files, 24 tests, 8 fixtures)
     ├── motion/     (3 test files, 36 tests: spring, phase2, phase3)
+    ├── project/    (3 test files, 18 tests: zipReader, projectScanner, projectStorage)
     ├── renderer/   (2 test files, 16 tests: AxisGizmo, renderingMath)
     ├── symmetry/   (2 test files, 6 tests)
     └── viewer/     (8 test files, 54 tests)
@@ -162,5 +173,5 @@ cell-studio/
 ---
 
 ## 4. 下一步行動（Next Actions）
-1. 完成本地白名單回流（`src/`、`tests/` 與已同步基準文檔）並於 `origin` 標記 M9.5 發行版本。
+1. 完成本地白名單回流（`src/`、`tests/` 與已同步基準文檔）並於 `origin` 標記 M9.7 發行版本。
 2. 視需要將 `src/hooks/` 動態通知與復原標籤納入 `src/i18n/`（i18n Phase 3 選做）。
