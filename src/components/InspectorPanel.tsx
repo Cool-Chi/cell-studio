@@ -19,7 +19,9 @@ import type { SelectiveDynamicsFlags, StructureState, Vec3 } from '../core';
 import { idsToIndices, type InteractionMode } from '../editor';
 import type {
   PerTabAnalysisSettings,
+  ProjectReferenceCandidate,
   SharedAnalysisSettings,
+  SiblingPoscarCandidate,
   WorkspaceTabAnalysisSource,
 } from '../hooks/useStructureAnalysis';
 import { useI18n } from '../i18n';
@@ -100,11 +102,16 @@ export interface InspectorPanelProps {
   readonly onSymmetryTabActiveChange?: (active: boolean) => void;
   readonly analysisReport: StructureAnalysisReport | null;
   readonly analysisTabs: readonly WorkspaceTabAnalysisSource[];
-  readonly referenceTabId: string | null;
+  readonly referenceSelectValue: string;
   readonly isSelfReference: boolean;
+  readonly selfReferenceKind: 'project' | 'tab' | null;
+  readonly projectReferenceOption: ProjectReferenceCandidate | null;
+  readonly siblingPoscarOption: SiblingPoscarCandidate | null;
+  readonly isLoadingReference: boolean;
+  readonly referenceLoadError: string | null;
   readonly sharedAnalysisSettings: SharedAnalysisSettings;
   readonly activeTabAnalysisSettings: PerTabAnalysisSettings;
-  readonly onSetReferenceTabId: (tabId: string | null) => void;
+  readonly onSelectReferenceValue: (value: string) => void;
   readonly onSetFormulaUnitsZ: (z: number | undefined) => void;
   readonly onSetCutoffMode: (mode: CutoffMode | undefined) => void;
   readonly onSetPairCutoffOverride: (pairKey: string, value: number | undefined) => void;
@@ -263,11 +270,16 @@ export function InspectorPanel({
   onSymmetryTabActiveChange,
   analysisReport,
   analysisTabs,
-  referenceTabId,
+  referenceSelectValue,
   isSelfReference,
+  selfReferenceKind,
+  projectReferenceOption,
+  siblingPoscarOption,
+  isLoadingReference,
+  referenceLoadError,
   sharedAnalysisSettings,
   activeTabAnalysisSettings,
-  onSetReferenceTabId,
+  onSelectReferenceValue,
   onSetFormulaUnitsZ,
   onSetCutoffMode,
   onSetPairCutoffOverride,
@@ -415,13 +427,18 @@ export function InspectorPanel({
             report={analysisReport}
             sourceLabel={sourceLabel}
             analysisTabs={analysisTabs}
-            referenceTabId={referenceTabId}
+            referenceSelectValue={referenceSelectValue}
             isSelfReference={isSelfReference}
+            selfReferenceKind={selfReferenceKind}
+            projectReferenceOption={projectReferenceOption}
+            siblingPoscarOption={siblingPoscarOption}
+            isLoadingReference={isLoadingReference}
+            referenceLoadError={referenceLoadError}
             sharedSettings={sharedAnalysisSettings}
             activeTabSettings={activeTabAnalysisSettings}
             selectedAtomIds={selectedAtomIds}
             resolveElementColor={resolveElementColor}
-            onSetReferenceTabId={onSetReferenceTabId}
+            onSelectReferenceValue={onSelectReferenceValue}
             onSetFormulaUnitsZ={onSetFormulaUnitsZ}
             onSetCutoffMode={onSetCutoffMode}
             onSetPairCutoffOverride={onSetPairCutoffOverride}

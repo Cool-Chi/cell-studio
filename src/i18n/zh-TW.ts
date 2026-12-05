@@ -866,7 +866,7 @@ export const zhTW = {
   'projectTree.clearSelection': '清除',
   'projectTree.batchSelectedCount': '已選 {count} 項',
   'projectTree.batchAnalysisButton': '批次分析 ({count})',
-  'projectTree.batchAnalysisPhase4Hint': '多目錄批次對照總表將於 Phase 4 接線啟用。',
+  'projectTree.batchAnalysisHint': '於批次基準總表並排對照已勾選計算',
   'projectTree.batchRefHint': '提示：可釘選一個基準節點對照 ΔV / V₀。',
   'projectTree.noMatches': '沒有符合目前篩選條件的計算資料夾。',
   'projectTree.expandFolderAria': '展開 {name}',
@@ -890,4 +890,29 @@ export const zhTW = {
   'projectTree.loadErrorNotice': '無法開啟 {name}：{reason}',
   'projectTree.importedNotice': '已載入專案「{name}」，共 {count} 組計算資料夾。',
   'projectTree.importFailedNotice': '專案匯入失敗：{reason}',
+
+  // M9.7 Phase 4: Analysis Project Reference & Dual-Source Batch Benchmark
+  'analysis.referenceGroupProject': '專案基準',
+  'analysis.referenceGroupSibling': '同資料夾初始結構',
+  'analysis.referenceGroupTabs': '已開啟工作區分頁',
+  'analysis.referenceProjectOption': '專案基準 · {label}',
+  'analysis.referenceSiblingPoscar': '同資料夾 {file}',
+  'analysis.referenceLoading': '正在從快取載入基準結構...',
+  'analysis.referenceLoadFailed': '無法載入基準結構：{reason}',
+  'analysis.referenceSelfProjectHint':
+    '目前結構即為釘選的專案基準；開啟其他計算節點即可檢視相對應變。',
+  'batchAnalysis.sourceAria': '批次對照資料來源',
+  'batchAnalysis.sourceOpenTabs': '已開啟分頁 ({count})',
+  'batchAnalysis.sourceProjectNodes': '已勾選節點 ({count})',
+  'batchAnalysis.subtitleProjectNodes':
+    '將 {count} 組已勾選專案計算與統一基準並排對照。',
+  'batchAnalysis.referenceNodeLabel': '基準計算節點',
+  'batchAnalysis.referenceNodeSelectAria': '選擇專案批次對照的基準節點',
+  'batchAnalysis.loadingNodes': '正在解析已勾選專案結構 ({done}/{total})...',
+  'batchAnalysis.skippedNotice': '已略過 {count} 組無法讀取或未快取節點：{names}',
+  'batchAnalysis.noReadableNodes': '所勾選的專案節點皆無可讀取的快取結構檔。',
+  'batchAnalysis.rowClickProjectHint':
+    '點擊任一資料列可立即於預覽分頁載入該結構並檢視 3D 畫面。',
+  'batchAnalysis.openNodePreviewAria': '於預覽分頁開啟 {name}',
+  'batchAnalysis.includedRefNote': '已自動將釘選的專案基準置頂納入對照。',
 } satisfies Record<TranslationKey, string>;

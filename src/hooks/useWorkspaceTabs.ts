@@ -114,6 +114,8 @@ export interface UseWorkspaceTabsReturn {
     readonly sourceLabel: string;
     readonly isActive: boolean;
     readonly structure: StructureState;
+    readonly projectNodeId?: string;
+    readonly projectFilePath?: string;
   }[];
   readonly activeTabId: string;
   readonly tabCount: number;
@@ -675,6 +677,12 @@ export function useWorkspaceTabs({
           sourceLabel: isActive ? sourceLabel : tab.sourceLabel,
           isActive,
           structure: isActive ? editor.current : tab.editor.current,
+          ...(tab.projectNodeId !== undefined
+            ? { projectNodeId: tab.projectNodeId }
+            : {}),
+          ...(tab.projectFilePath !== undefined
+            ? { projectFilePath: tab.projectFilePath }
+            : {}),
         };
       }),
     [tabsState.tabs, tabsState.activeTabId, formula, sourceLabel, editor.current],
