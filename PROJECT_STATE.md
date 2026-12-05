@@ -1,16 +1,16 @@
 # PROJECT_STATE.md — CellStudio
 
 - **專案名稱**：CellStudio（Repo：`cell-studio`）
-- **目前版本**：`v0.9.7`（`main` 已合併並標記 `v0.9.0`、`v0.9.5`、`v0.9.6`、`v0.9.7` 推送至 `origin`，本地保留 `feat/m8.5-motion` 分支）
-- **當前階段**：M8.5（物理交互、微動效與實機渲染收尾）已正式結案，準備進入 M9（設置面板新增功能與排版調整）
+- **目前版本**：`v0.10.0-rc`（`main` 先前已標記至 `v0.9.7`；M9 Phase 1 至 Phase 3 已於 AI Studio 完成並通過全部檢查）
+- **當前階段**：M9（定量晶體結構分析與跨分頁批次基準總表）已正式結案
 - **最後更新**：2026-12-05
 
 ---
 
 ## 1. 已定案之技術與架構決策
 - **跨平台架構**：純前端 Web App + PWA（TypeScript + Vite + React 19 + Three.js + Tailwind CSS v4 + `vite-plugin-pwa`），預留未來以 Tauri 封裝 Windows 桌面版之彈性。
-- **分層隔離**：`src/core/`、`src/viewer/`、`src/editor/`、`src/io/` 零 React/Three.js/DOM/Node/WASM 依賴；所有 `@spglib/moyo-wasm` 呼叫隔離於 `src/symmetry/`；`src/motion/` 僅透過 DOM `ref` 操作合成層屬性且零 React re-render。
-- **數學慣例**：全面採用 VASP 列向量慣例（$\mathbf{r} = \mathbf{f}\mathbf{A}$），非正交晶胞一律以自適應 MIC（$\ge 27$ 影像）搜尋。
+- **分層隔離**：`src/core/`、`src/viewer/`、`src/editor/`、`src/io/`、`src/analysis/` 零 React/Three.js/DOM/Node/WASM 依賴；所有 `@spglib/moyo-wasm` 呼叫隔離於 `src/symmetry/`；`src/motion/` 僅透過 DOM `ref` 操作合成層屬性且零 React re-render。
+- **數學慣例**：全面採用 VASP 列向量慣例（$\mathbf{r} = \mathbf{f}\mathbf{A}$），非正交晶胞一律以自適應 MIC（$\ge 27$ 影像）搜尋，定量分析層獨立採用動態格層 Periodic Image Shell Search。
 - **對稱性引擎**：整合 `@spglib/moyo-wasm` v0.22.3（`moyo_wasm_bg.wasm` 由 PWA Workbox 預快取以支援完全離線運作）。
 
 ---
@@ -84,6 +84,13 @@
 - [x] Phase 3（`useExpandingTabs.ts` + `useMagneticSheet.ts` + 工具列收尾）：分頁 1.05× 擴張與 FLIP 彈簧補位、雙向 32px 溢位遮罩、行動端抽屜三段跟手磁吸與 `tests/motion/phase3.test.ts`
 - [x] 實機測試與渲染收尾優化（`v0.9.6–v0.9.7`）：主題轉場移除 `rAF` 死鎖、抽屜單一持久結構與 `setViewOffset` 3D 視口平滑重框（含均衡下滑收合）、`EditorToolbar` 無捲軸滾輪橫滑／桌面微箭頭／漸層遮罩、`CrystalViewport` `PMREM` 環境光照復原與補光降級、`AxisGizmo` 防溢位安全半徑與線性深度透明度（AI Studio 端 `npm run check` 27 個測試檔、235 項測試全數通過）
 
+### M9：定量晶體結構分析與跨分頁批次基準總表（Structure Analysis & Batch Benchmark）`[已完成]`
+- 規格書：`docs/M9_SPEC.md`
+- [x] Phase 1（`src/analysis/structure/` + `tests/analysis/`）：純 TS 無頭定量分析引擎（動態格層 Periodic Image Shell Search、Shannon 1976 離子半徑與 Sn/Mn 口徑預設、$ABX_3$ 偵測與 $t/\mu$ 計算、偽立方 $a_{\text{pc}}$ 與 $Z = N_B$ 推算、兩層截斷成對鍵長與陽離子間距、八面體 $D/\sigma^2/\phi$ 與 3D `atomIds`、單結構與批次 Markdown／ASCII CSV 報表格式化）與 3 份黃金基準測試（14 項測試）
+- [x] Phase 2（`useStructureAnalysis.ts` + `InspectorPanel.tsx` 4 分頁 + `AnalysisPanel.tsx` + `i18n`）：跨分頁共用基準與香農半徑設定、分頁獨立 $Z$/截斷覆寫、純文字四分頁液態切換、六大分區科學儀表介面、點擊八面體／橋接明細 3D 高亮選取與完整中英雙語字典
+- [x] Phase 3（`BatchAnalysisModal.tsx` + `ModalShell` `xl` + `MAX_WORKSPACE_TABS = 12` + 4 份基準文檔同步）：擴充工作區分頁上限至 12、新增寬版 12 欄首欄固定批次基準總表（全域同步 Reference Tab、局部切換批次截斷模式、點擊列切換分頁並自動關閉、複製 Markdown 與下載 `cellstudio-batch-analysis.csv`），並同步更新 `ARCHITECTURE.md`、`COMPONENTS.md`、`DECISIONS.md` 與 `PROJECT_STATE.md`
+- [x] `npm run check`（`tsc --noEmit && vitest run && vite build`）100% 通過（**31 個測試檔、255 項測試**全數通過，設計系統 6 項靜態掃描 0 命中）
+
 ---
 
 ## 3. 目前檔案結構
@@ -108,6 +115,7 @@ cell-studio/
 │   ├── COMPONENTS.md
 │   ├── DECISIONS.md
 │   ├── DESIGN_SYSTEM.md
+│   ├── M9_SPEC.md
 │   ├── PLAYBOOKS.md
 │   ├── archive/    (M1_SPEC.md – M8_5_SPEC.md 歷史規格封存)
 │   ├── screenshots/ (M7 Phase 6 Desktop & Mobile visual verification)
@@ -119,23 +127,25 @@ cell-studio/
 │   ├── App.tsx
 │   ├── index.css
 │   ├── main.tsx
+│   ├── analysis/   (M9 純 TS 無頭定量結構分析引擎與 MD/CSV 報表格式化)
 │   ├── core/       (M1 無頭核心引擎，唯讀穩定)
 │   ├── editor/     (M3/M6 純 TS 編輯狀態、Undo/Redo、批次選取、輔助與 Slab Builder)
-│   ├── hooks/      (M7/M8 自 App.tsx 拆解之狀態、多晶體分頁、視口、對稱性與快捷鍵 Hooks)
+│   ├── hooks/      (M7–M9 自 App.tsx 拆解之狀態、12 分頁工作區、視口、對稱性、結構分析與快捷鍵 Hooks)
 │   ├── i18n/       (零依賴 en / zh-TW 雙語字典與 I18nProvider)
 │   ├── io/         (M5/M6 純 TS 多格式 CIF/XYZ/.cellstudio.json 互通與專案存檔)
 │   ├── motion/     (M8.5 無頭物理彈簧引擎、滑出取消、液態切換、圓形主題擴散、IME 定錨與磁吸抽屜)
 │   ├── symmetry/   (M4 @spglib/moyo-wasm 隔離適配與對稱操作)
 │   ├── viewer/     (M2–M6 純 TS 視覺投影、3D 凸包、配位多面體、(hkl) 晶面與向量場)
 │   ├── renderer/   (M2–M8 Three.js 協調器、圖層、觸控拾取、Snapshot 與 AxisGizmo)
-│   └── components/ (M2–M8.5 跨平台響應式 React UI 與 ui/ 設計系統原語)
+│   └── components/ (M2–M9 跨平台響應式 React UI、AnalysisPanel、BatchAnalysisModal 與 ui/ 設計系統原語)
 └── tests/
+    ├── analysis/   (3 test files, 14 tests: neighborSearch, perovskiteAnalysis, exportReport)
     ├── core/       (4 test files, 75 tests, 11 fixtures)
     ├── editor/     (4 test files, 28 tests)
-    ├── hooks/      (1 test file, workspaceTabs)
+    ├── hooks/      (2 test files, 12 tests: workspaceTabs, useStructureAnalysis)
     ├── i18n/       (1 test file, 7 tests)
     ├── io/         (4 test files, 23 tests, 8 fixtures)
-    ├── motion/     (3 test files: spring, phase2, phase3)
+    ├── motion/     (3 test files, 36 tests: spring, phase2, phase3)
     ├── renderer/   (1 test file, 7 tests: AxisGizmo)
     ├── symmetry/   (2 test files, 6 tests)
     └── viewer/     (7 test files, 47 tests)
@@ -144,5 +154,5 @@ cell-studio/
 ---
 
 ## 4. 下一步行動（Next Actions）
-1. 進入 **M9：設置面板新增功能與排版調整**（規劃與實作前依 `AGENTS.md` 路由表按需載入設計系統與元件文檔）。
+1. 完成本地白名單回流（`src/`、`tests/` 與已同步基準文檔）並於 `origin` 標記 M9 發行版本。
 2. 視需要將 `src/hooks/` 動態通知與復原標籤納入 `src/i18n/`（i18n Phase 3 選做）。

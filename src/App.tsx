@@ -24,6 +24,7 @@ import type { SnapshotOptions } from './renderer';
 import {
   AddAtomModal,
   AppHeader,
+  BatchAnalysisModal,
   BatchSelectModal,
   CameraControlBar,
   ExportModal,
@@ -143,6 +144,7 @@ export function App() {
   const [slabOpen, setSlabOpen] = useState<boolean>(false);
   const [exportOpen, setExportOpen] = useState<boolean>(false);
   const [snapshotOpen, setSnapshotOpen] = useState<boolean>(false);
+  const [batchAnalysisOpen, setBatchAnalysisOpen] = useState<boolean>(false);
 
   const viewportRef = useRef<ViewportCanvasHandle | null>(null);
   const mainRef = useRef<HTMLElement | null>(null);
@@ -440,6 +442,7 @@ export function App() {
     isSelfReference,
     sharedSettings: sharedAnalysisSettings,
     activeTabSettings: activeTabAnalysisSettings,
+    perTabSettingsByTabId,
     setReferenceTabId,
     setFormulaUnitsZ,
     setCutoffMode,
@@ -595,6 +598,7 @@ export function App() {
   const slabPresent = useExitPresence(slabOpen);
   const exportPresent = useExitPresence(exportOpen);
   const snapshotPresent = useExitPresence(snapshotOpen);
+  const batchAnalysisPresent = useExitPresence(batchAnalysisOpen);
   const disambiguationPresent = useExitPresence(disambiguation !== null);
 
   const lastDisambiguationRef = useRef<DisambiguationState | null>(disambiguation);
@@ -633,6 +637,7 @@ export function App() {
     slabOpen ||
     exportOpen ||
     snapshotOpen ||
+    batchAnalysisOpen ||
     pendingLoad !== null ||
     pendingCloseTab !== null;
 
@@ -901,6 +906,7 @@ export function App() {
           onClearShannonOverrides={clearShannonOverrides}
           onSelectAnalysisAtoms={handleSelectAnalysisAtoms}
           onAnalysisTabActiveChange={setIsAnalysisTabActive}
+          onOpenBatchAnalysis={() => setBatchAnalysisOpen(true)}
         />
       </main>
 
@@ -1010,6 +1016,27 @@ export function App() {
           hasMeasurements={measurementAtoms.length > 0}
           onCapture={handleCaptureSnapshot}
           onClose={() => setSnapshotOpen(false)}
+        />
+      )}
+
+      {/* Cross-Tab Batch Structure Benchmark Modal (unmounts after 150ms exit for clean local cutoff reset) */}
+      {batchAnalysisPresent && (
+        <BatchAnalysisModal
+          open={batchAnalysisOpen}
+          analysisTabs={analysisTabs}
+          activeTabId={activeTabId}
+          maxTabs={MAX_WORKSPACE_TABS}
+          referenceTabId={referenceTabId}
+          initialCutoffMode={
+            activeTabAnalysisSettings.cutoffMode ??
+            analysisReport?.bonds.effectiveCutoffMode ??
+            'halide-fixed'
+          }
+          sharedSettings={sharedAnalysisSettings}
+          perTabSettingsByTabId={perTabSettingsByTabId}
+          onSetReferenceTabId={setReferenceTabId}
+          onSelectTab={handleSwitchTab}
+          onClose={() => setBatchAnalysisOpen(false)}
         />
       )}
 

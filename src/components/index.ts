@@ -2,6 +2,7 @@ export * from './AddAtomModal';
 export * from './AnalysisPanel';
 export * from './AppHeader';
 export * from './AtomEditSection';
+export * from './BatchAnalysisModal';
 export * from './BatchSelectModal';
 export * from './CameraControlBar';
 export * from './ControlPanel';

@@ -747,4 +747,37 @@ export const en = {
   'analysis.dopantBridgeTag': 'Dopant adj.',
   'analysis.hostBridgeTag': 'Remote host',
   'analysis.formulaDefinitions': 'Formula definitions (D, σ², φ)',
+
+  // Batch Analysis Modal
+  'batchAnalysis.title': 'Batch structure benchmark',
+  'batchAnalysis.subtitle': 'Comparing {count} open workspace tabs against a unified reference.',
+  'batchAnalysis.closeLabel': 'Close batch benchmark dialog',
+  'batchAnalysis.referenceLabel': 'Reference tab',
+  'batchAnalysis.referenceSelectAria': 'Select unified reference tab for batch comparison',
+  'batchAnalysis.cutoffModeLabel': 'Batch cutoff',
+  'batchAnalysis.cutoffModeAria': 'Uniform cutoff mode for all structures in batch table',
+  'batchAnalysis.inheritedRadiiNote':
+    'Using {count} custom Shannon radius setting(s) from Analysis.',
+  'batchAnalysis.copyMarkdown': 'Copy Markdown',
+  'batchAnalysis.downloadCsv': 'Download CSV',
+  'batchAnalysis.copyFailed': 'Clipboard access failed.',
+  'batchAnalysis.rowClickHint':
+    'Click any row to switch to that tab and inspect its 3D structure.',
+  'batchAnalysis.singleTabHint':
+    'Open additional workspace tabs (up to {max}) to compare doping or strain series side by side.',
+  'batchAnalysis.activeMarker': 'Active',
+  'batchAnalysis.referenceMarker': 'Ref',
+  'batchAnalysis.switchTabAria': 'Switch to tab {name}',
+  'batchAnalysis.colStructure': 'Structure / Source',
+  'batchAnalysis.colAbc': 'a / b / c (Å)',
+  'batchAnalysis.colVolume': 'V (Å³)',
+  'batchAnalysis.colDeltaV': 'ΔV / V₀ (%)',
+  'batchAnalysis.colApc': 'a_pc (Å)',
+  'batchAnalysis.colT': 't',
+  'batchAnalysis.colMu': 'μ',
+  'batchAnalysis.colMeanBX': 'Mean B-X (Å)',
+  'batchAnalysis.colMeanAX': 'Mean A-X (Å)',
+  'batchAnalysis.colMeanPhi': 'Mean φ (°)',
+  'batchAnalysis.colMeanD': 'Mean D',
+  'batchAnalysis.colMeanSigma2': 'Mean σ² (°²)',
 } as const;
