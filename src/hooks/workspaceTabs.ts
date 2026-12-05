@@ -166,6 +166,12 @@ export function cloneViewerSettings(
     vectorOverlay: {
       ...(settings.vectorOverlay ?? DEFAULT_VECTOR_OVERLAY_SETTINGS),
     },
+    colorPalette: settings.colorPalette ?? DEFAULT_VIEWER_SETTINGS.colorPalette,
+    elementColorOverrides: { ...(settings.elementColorOverrides ?? {}) },
+    shadingStyle: settings.shadingStyle ?? DEFAULT_VIEWER_SETTINGS.shadingStyle,
+    silhouetteOutline:
+      settings.silhouetteOutline ?? DEFAULT_VIEWER_SETTINGS.silhouetteOutline,
+    depthCueing: settings.depthCueing ?? DEFAULT_VIEWER_SETTINGS.depthCueing,
   };
 }
 

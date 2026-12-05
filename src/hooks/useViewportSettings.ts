@@ -22,6 +22,8 @@ import {
   buildLatticePlanes,
   buildRenderScene,
   buildVectorField,
+  normalizeElementOverrides,
+  resolveElementColor,
   type AxisPreset,
   type HitCandidate,
   type LatticePlaneRule,
@@ -34,7 +36,192 @@ import {
   type ViewerSettings,
 } from '../viewer';
 import type { ViewportCanvasHandle } from '../components';
-import type { StructureState, Vec3 } from '../core';
+import { normalizeElementSymbol, type StructureState, type Vec3 } from '../core';
+
+export const GLOBAL_ELEMENT_COLORS_STORAGE_KEY = 'cellstudio.globalElementColors.v1';
+export const APPLY_ELEMENT_COLOR_GLOBALLY_STORAGE_KEY =
+  'cellstudio.applyElementColorGlobally.v1';
+
+export interface StorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem?(key: string): void;
+}
+
+function getBrowserLocalStorage(): StorageLike | null {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function loadGlobalElementColors(
+  storage: StorageLike | null = getBrowserLocalStorage(),
+): Record<string, string> {
+  if (!storage) return {};
+  try {
+    const raw = storage.getItem(GLOBAL_ELEMENT_COLORS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    return normalizeElementOverrides(parsed);
+  } catch {
+    return {};
+  }
+}
+
+export function saveGlobalElementColors(
+  overrides: Readonly<Record<string, string>>,
+  storage: StorageLike | null = getBrowserLocalStorage(),
+): void {
+  if (!storage) return;
+  try {
+    const normalized = normalizeElementOverrides(overrides);
+    storage.setItem(GLOBAL_ELEMENT_COLORS_STORAGE_KEY, JSON.stringify(normalized));
+  } catch {
+    // Ignore storage quota or private-browsing write errors
+  }
+}
+
+export function loadApplyElementColorGlobally(
+  storage: StorageLike | null = getBrowserLocalStorage(),
+): boolean {
+  if (!storage) return true;
+  try {
+    const raw = storage.getItem(APPLY_ELEMENT_COLOR_GLOBALLY_STORAGE_KEY);
+    if (raw === 'false') return false;
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+export function saveApplyElementColorGlobally(
+  enabled: boolean,
+  storage: StorageLike | null = getBrowserLocalStorage(),
+): void {
+  if (!storage) return;
+  try {
+    storage.setItem(APPLY_ELEMENT_COLOR_GLOBALLY_STORAGE_KEY, enabled ? 'true' : 'false');
+  } catch {
+    // Ignore storage quota or private-browsing write errors
+  }
+}
+
+function canonicalOverrideSymbol(symbol: string): string {
+  const trimmed = symbol.trim();
+  if (trimmed.length === 0) return '';
+  const norm = normalizeElementSymbol(trimmed);
+  return norm.isKnown ? norm.element : trimmed;
+}
+
+export interface ElementColorMutationResult {
+  readonly globalElementColors: Record<string, string>;
+  readonly tabElementColors: Record<string, string>;
+  readonly changed: boolean;
+}
+
+export function applyElementColorOverride(params: {
+  readonly symbol: string;
+  readonly hex: string;
+  readonly applyGlobally: boolean;
+  readonly globalElementColors: Readonly<Record<string, string>>;
+  readonly tabElementColors: Readonly<Record<string, string>>;
+}): ElementColorMutationResult {
+  const sanitized = normalizeElementOverrides({ [params.symbol]: params.hex });
+  const entries = Object.entries(sanitized);
+  if (entries.length === 0) {
+    return {
+      globalElementColors: { ...params.globalElementColors },
+      tabElementColors: { ...params.tabElementColors },
+      changed: false,
+    };
+  }
+
+  const [canonicalKey, validHex] = entries[0]!;
+  const trimmedRaw = params.symbol.trim();
+  const nextGlobal: Record<string, string> = { ...params.globalElementColors };
+  const nextTab: Record<string, string> = { ...params.tabElementColors };
+
+  if (params.applyGlobally) {
+    nextGlobal[canonicalKey] = validHex;
+    delete nextTab[canonicalKey];
+    if (trimmedRaw !== canonicalKey) {
+      delete nextTab[trimmedRaw];
+    }
+  } else {
+    nextTab[canonicalKey] = validHex;
+  }
+
+  return {
+    globalElementColors: nextGlobal,
+    tabElementColors: nextTab,
+    changed: true,
+  };
+}
+
+export function applyResetElementColor(params: {
+  readonly symbol: string;
+  readonly applyGlobally: boolean;
+  readonly globalElementColors: Readonly<Record<string, string>>;
+  readonly tabElementColors: Readonly<Record<string, string>>;
+}): ElementColorMutationResult {
+  const canonicalKey = canonicalOverrideSymbol(params.symbol);
+  const trimmedRaw = params.symbol.trim();
+  const nextGlobal: Record<string, string> = { ...params.globalElementColors };
+  const nextTab: Record<string, string> = { ...params.tabElementColors };
+
+  if (canonicalKey.length === 0) {
+    return { globalElementColors: nextGlobal, tabElementColors: nextTab, changed: false };
+  }
+
+  let changed = false;
+  if (Object.prototype.hasOwnProperty.call(nextTab, canonicalKey)) {
+    delete nextTab[canonicalKey];
+    changed = true;
+  }
+  if (trimmedRaw !== canonicalKey && Object.prototype.hasOwnProperty.call(nextTab, trimmedRaw)) {
+    delete nextTab[trimmedRaw];
+    changed = true;
+  }
+
+  if (params.applyGlobally) {
+    if (Object.prototype.hasOwnProperty.call(nextGlobal, canonicalKey)) {
+      delete nextGlobal[canonicalKey];
+      changed = true;
+    }
+    if (trimmedRaw !== canonicalKey && Object.prototype.hasOwnProperty.call(nextGlobal, trimmedRaw)) {
+      delete nextGlobal[trimmedRaw];
+      changed = true;
+    }
+  }
+
+  return { globalElementColors: nextGlobal, tabElementColors: nextTab, changed };
+}
+
+export function applyResetAllElementColors(params: {
+  readonly applyGlobally: boolean;
+  readonly globalElementColors: Readonly<Record<string, string>>;
+  readonly tabElementColors: Readonly<Record<string, string>>;
+}): ElementColorMutationResult {
+  const hadGlobal = Object.keys(params.globalElementColors).length > 0;
+  const hadTab = Object.keys(params.tabElementColors).length > 0;
+  if (params.applyGlobally) {
+    return {
+      globalElementColors: {},
+      tabElementColors: {},
+      changed: hadGlobal || hadTab,
+    };
+  }
+  return {
+    globalElementColors: { ...params.globalElementColors },
+    tabElementColors: {},
+    changed: hadTab,
+  };
+}
 
 export type BaseAxis = 'a' | 'b' | 'c' | 'a*' | 'b*' | 'c*';
 
@@ -46,6 +233,7 @@ export interface DisambiguationState {
 }
 
 const EMPTY_LATTICE_PLANES: readonly LatticePlaneRule[] = [];
+const EMPTY_ELEMENT_COLORS: Readonly<Record<string, string>> = Object.freeze({});
 
 export interface UseViewportSettingsParams {
   readonly editor: EditorState;
@@ -66,6 +254,13 @@ export interface HydrateViewportSessionInput {
 export interface UseViewportSettingsReturn {
   readonly settings: ViewerSettings;
   readonly setSettings: Dispatch<SetStateAction<ViewerSettings>>;
+  readonly globalElementColors: Readonly<Record<string, string>>;
+  readonly applyElementColorGlobally: boolean;
+  readonly resolveEffectiveElementColor: (symbol: string) => string;
+  readonly handleSetApplyElementColorGlobally: (enabled: boolean) => void;
+  readonly handleSetElementColor: (symbol: string, hex: string, applyGlobally?: boolean) => void;
+  readonly handleResetElementColor: (symbol: string, applyGlobally?: boolean) => void;
+  readonly handleResetAllElementColors: (applyGlobally?: boolean) => void;
   readonly vectorField: VectorFieldData | null;
   readonly setVectorField: Dispatch<SetStateAction<VectorFieldData | null>>;
   readonly interactionMode: InteractionMode;
@@ -105,6 +300,17 @@ export function useViewportSettings({
   onInfoNotice,
 }: UseViewportSettingsParams): UseViewportSettingsReturn {
   const [settings, setSettings] = useState<ViewerSettings>(DEFAULT_VIEWER_SETTINGS);
+  const [globalElementColors, setGlobalElementColors] = useState<Readonly<Record<string, string>>>(
+    () => loadGlobalElementColors(),
+  );
+  const [applyElementColorGlobally, setApplyElementColorGloballyState] = useState<boolean>(() =>
+    loadApplyElementColorGlobally(),
+  );
+  const globalElementColorsRef = useRef(globalElementColors);
+  globalElementColorsRef.current = globalElementColors;
+  const applyElementColorGloballyRef = useRef(applyElementColorGlobally);
+  applyElementColorGloballyRef.current = applyElementColorGlobally;
+
   const [vectorField, setVectorField] = useState<VectorFieldData | null>(null);
   const [interactionMode, setInteractionMode] = useState<InteractionMode>('inspect');
   const [lastPickedAtom, setLastPickedAtom] = useState<RenderAtomInstance | null>(null);
@@ -125,8 +331,9 @@ export function useViewportSettings({
     }
   }, [settings.theme]);
 
-  // Tier 1: Isolate geometry/topology-affecting settings so changing pure style fields,
-  // latticePlanes, or vectorOverlay NEVER reruns buildRenderScene or recomputes bonds/polyhedra.
+  // Tier 1: Isolate geometry/topology/color-affecting settings so changing pure shader fields
+  // (shadingStyle, silhouetteOutline, depthCueing), latticePlanes, or vectorOverlay
+  // NEVER reruns buildRenderScene or recomputes bonds/polyhedra.
   const sceneSettings = useMemo<ViewerSettings>(
     () => ({
       style: settings.style,
@@ -148,6 +355,11 @@ export function useViewportSettings({
       polyhedronRules: settings.polyhedronRules ?? [],
       latticePlanes: EMPTY_LATTICE_PLANES,
       vectorOverlay: DEFAULT_VECTOR_OVERLAY_SETTINGS,
+      colorPalette: settings.colorPalette ?? 'cpk',
+      elementColorOverrides: settings.elementColorOverrides ?? EMPTY_ELEMENT_COLORS,
+      shadingStyle: 'standard',
+      silhouetteOutline: false,
+      depthCueing: false,
     }),
     [
       settings.style,
@@ -161,13 +373,15 @@ export function useViewportSettings({
       settings.showPolyhedra,
       settings.completeBoundaryPolyhedra,
       settings.polyhedronRules,
+      settings.colorPalette,
+      settings.elementColorOverrides,
     ],
   );
 
-  // Pure deterministic visual projection (includes selectedAtomIds -> isSelected on all PBC images)
+  // Pure deterministic visual projection (includes selectedAtomIds and 3-tier element colors)
   const sceneData = useMemo(
-    () => buildRenderScene(structure, sceneSettings, editor.selectedAtomIds),
-    [structure, sceneSettings, editor.selectedAtomIds],
+    () => buildRenderScene(structure, sceneSettings, editor.selectedAtomIds, undefined, globalElementColors),
+    [structure, sceneSettings, editor.selectedAtomIds, globalElementColors],
   );
 
   // Tier 2: Dedicated Miller-index lattice planes memo keyed on geometry signature only so
@@ -366,6 +580,114 @@ export function useViewportSettings({
     setDisambiguation(null);
   }, []);
 
+  const handleSetApplyElementColorGlobally = useCallback((enabled: boolean) => {
+    applyElementColorGloballyRef.current = enabled;
+    setApplyElementColorGloballyState(enabled);
+    saveApplyElementColorGlobally(enabled);
+  }, []);
+
+  const handleSetElementColor = useCallback(
+    (symbol: string, hex: string, applyGloballyOverride?: boolean) => {
+      const effectiveGlobal = applyGloballyOverride ?? applyElementColorGloballyRef.current;
+      let nextGlobalToPersist: Record<string, string> | null = null;
+      setSettings((prev) => {
+        const result = applyElementColorOverride({
+          symbol,
+          hex,
+          applyGlobally: effectiveGlobal,
+          globalElementColors: globalElementColorsRef.current,
+          tabElementColors: prev.elementColorOverrides ?? EMPTY_ELEMENT_COLORS,
+        });
+        if (!result.changed) return prev;
+        if (effectiveGlobal) {
+          nextGlobalToPersist = result.globalElementColors;
+        }
+        return {
+          ...prev,
+          elementColorOverrides: result.tabElementColors,
+        };
+      });
+      if (effectiveGlobal) {
+        const nextGlobal =
+          nextGlobalToPersist ??
+          applyElementColorOverride({
+            symbol,
+            hex,
+            applyGlobally: true,
+            globalElementColors: globalElementColorsRef.current,
+            tabElementColors: EMPTY_ELEMENT_COLORS,
+          }).globalElementColors;
+        globalElementColorsRef.current = nextGlobal;
+        setGlobalElementColors(nextGlobal);
+        saveGlobalElementColors(nextGlobal);
+      }
+    },
+    [],
+  );
+
+  const handleResetElementColor = useCallback(
+    (symbol: string, applyGloballyOverride?: boolean) => {
+      const effectiveGlobal = applyGloballyOverride ?? applyElementColorGloballyRef.current;
+      setSettings((prev) => {
+        const result = applyResetElementColor({
+          symbol,
+          applyGlobally: effectiveGlobal,
+          globalElementColors: globalElementColorsRef.current,
+          tabElementColors: prev.elementColorOverrides ?? EMPTY_ELEMENT_COLORS,
+        });
+        if (!result.changed) return prev;
+        return {
+          ...prev,
+          elementColorOverrides: result.tabElementColors,
+        };
+      });
+      if (effectiveGlobal) {
+        const result = applyResetElementColor({
+          symbol,
+          applyGlobally: true,
+          globalElementColors: globalElementColorsRef.current,
+          tabElementColors: EMPTY_ELEMENT_COLORS,
+        });
+        globalElementColorsRef.current = result.globalElementColors;
+        setGlobalElementColors(result.globalElementColors);
+        saveGlobalElementColors(result.globalElementColors);
+      }
+    },
+    [],
+  );
+
+  const handleResetAllElementColors = useCallback((applyGloballyOverride?: boolean) => {
+    const effectiveGlobal = applyGloballyOverride ?? applyElementColorGloballyRef.current;
+    setSettings((prev) => {
+      const result = applyResetAllElementColors({
+        applyGlobally: effectiveGlobal,
+        globalElementColors: globalElementColorsRef.current,
+        tabElementColors: prev.elementColorOverrides ?? EMPTY_ELEMENT_COLORS,
+      });
+      if (!result.changed) return prev;
+      return {
+        ...prev,
+        elementColorOverrides: result.tabElementColors,
+      };
+    });
+    if (effectiveGlobal) {
+      globalElementColorsRef.current = {};
+      setGlobalElementColors({});
+      saveGlobalElementColors({});
+    }
+  }, []);
+
+  const resolveEffectiveElementColor = useCallback(
+    (symbol: string) =>
+      resolveElementColor(
+        symbol,
+        settings.colorPalette ?? 'cpk',
+        globalElementColors,
+        settings.elementColorOverrides,
+      ),
+    [settings.colorPalette, globalElementColors, settings.elementColorOverrides],
+  );
+
   const handleToggleMode = useCallback((mode: InteractionMode) => {
     setInteractionMode(mode);
     setDisambiguation(null);
@@ -374,6 +696,13 @@ export function useViewportSettings({
   return {
     settings,
     setSettings,
+    globalElementColors,
+    applyElementColorGlobally,
+    resolveEffectiveElementColor,
+    handleSetApplyElementColorGlobally,
+    handleSetElementColor,
+    handleResetElementColor,
+    handleResetAllElementColors,
     vectorField,
     setVectorField,
     interactionMode,
