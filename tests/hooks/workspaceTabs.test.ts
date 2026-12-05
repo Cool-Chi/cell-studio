@@ -241,4 +241,70 @@ describe('workspaceTabs pure state machine', () => {
     expect(lightState.tabs.every((t) => t.settings.theme === 'light')).toBe(true);
     expect(syncWorkspaceTheme(lightState, 'light')).toBe(lightState);
   });
+
+  it('preserves and deep-clones M9.5 colorPalette, elementColorOverrides, shadingStyle, outline, depthCueing, and polyhedral style across tabs', () => {
+    const tabA = createDefaultWorkspaceTab({ id: 'tab-a' });
+    let state = createInitialWorkspaceTabsState(tabA);
+
+    state = updateTabSnapshot(state, 'tab-a', {
+      settings: {
+        ...DEFAULT_VIEWER_SETTINGS,
+        style: 'polyhedral',
+        colorPalette: 'muted',
+        elementColorOverrides: { Br: '#AA2233', Cs: '#118877' },
+        shadingStyle: 'glossy',
+        silhouetteOutline: true,
+        depthCueing: true,
+      },
+    });
+
+    const added = addWorkspaceTab(
+      state,
+      createWorkspaceTab({
+        id: 'tab-b',
+        sourceLabel: 'Mg HCP',
+        editor: createEditorState(loadSampleStructure('mg-hcp')),
+        settings: {
+          ...DEFAULT_VIEWER_SETTINGS,
+          colorPalette: 'vesta',
+          elementColorOverrides: { Mg: '#FF9900' },
+          shadingStyle: 'matte',
+          silhouetteOutline: false,
+          depthCueing: false,
+        },
+      }),
+    );
+    expect(added.ok).toBe(true);
+    if (!added.ok) return;
+
+    const switchedToA = switchWorkspaceTab(added.state, 'tab-a');
+    const activeA = getActiveWorkspaceTab(switchedToA);
+    expect(activeA.settings.style).toBe('polyhedral');
+    expect(activeA.settings.colorPalette).toBe('muted');
+    expect(activeA.settings.elementColorOverrides).toEqual({ Br: '#AA2233', Cs: '#118877' });
+    expect(activeA.settings.shadingStyle).toBe('glossy');
+    expect(activeA.settings.silhouetteOutline).toBe(true);
+    expect(activeA.settings.depthCueing).toBe(true);
+
+    // Duplicating tab-a deep-clones elementColorOverrides independently
+    const dup = duplicateWorkspaceTab(switchedToA, 'tab-a');
+    expect(dup.ok).toBe(true);
+    if (!dup.ok) return;
+    expect(dup.tab.settings.style).toBe('polyhedral');
+    expect(dup.tab.settings.colorPalette).toBe('muted');
+    expect(dup.tab.settings.elementColorOverrides).toEqual({ Br: '#AA2233', Cs: '#118877' });
+    expect(dup.tab.settings.elementColorOverrides).not.toBe(
+      activeA.settings.elementColorOverrides,
+    );
+    expect(dup.tab.settings.shadingStyle).toBe('glossy');
+    expect(dup.tab.settings.silhouetteOutline).toBe(true);
+    expect(dup.tab.settings.depthCueing).toBe(true);
+
+    // Tab B retains its own isolated palette and overrides
+    const tabB = dup.state.tabs.find((t) => t.id === 'tab-b')!;
+    expect(tabB.settings.colorPalette).toBe('vesta');
+    expect(tabB.settings.elementColorOverrides).toEqual({ Mg: '#FF9900' });
+    expect(tabB.settings.shadingStyle).toBe('matte');
+  });
 });
+

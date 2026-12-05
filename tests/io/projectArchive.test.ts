@@ -235,4 +235,75 @@ describe('ProjectArchiveV1 (.cellstudio.json)', () => {
     expect(sanitized.viewerSettings.vectorOverlay!.originMode).toBe('centered');
     expect(sanitized.vectorField!.vectorsByAtomId).toEqual({ a1: [1, 2, 3] });
   });
+
+  it('round-trips M9.5 polyhedral mode and 5 visual settings, and loads pre-M9.5 archives with defaults', () => {
+    const baseArchive = makeSampleArchive();
+    const archiveM95: ProjectArchiveV1 = {
+      ...baseArchive,
+      viewerSettings: {
+        ...baseArchive.viewerSettings,
+        style: 'polyhedral',
+        colorPalette: 'vesta',
+        elementColorOverrides: { Br: '#80331A', Pb: '#445566' },
+        shadingStyle: 'toon',
+        silhouetteOutline: true,
+        depthCueing: true,
+      },
+    };
+
+    const json = serializeProjectArchive(archiveM95);
+    const { archive: restored, warnings } = deserializeProjectArchive(json);
+    expect(warnings).toHaveLength(0);
+    expect(restored.viewerSettings.style).toBe('polyhedral');
+    expect(restored.viewerSettings.colorPalette).toBe('vesta');
+    expect(restored.viewerSettings.elementColorOverrides).toEqual({
+      Br: '#80331A',
+      Pb: '#445566',
+    });
+    expect(restored.viewerSettings.shadingStyle).toBe('toon');
+    expect(restored.viewerSettings.silhouetteOutline).toBe(true);
+    expect(restored.viewerSettings.depthCueing).toBe(true);
+
+    // Strip M9.5 fields to simulate a pre-M9.5 archive
+    const parsedLegacy = JSON.parse(serializeProjectArchive(baseArchive)) as Record<
+      string,
+      unknown
+    >;
+    const legacySettings = parsedLegacy.viewerSettings as Record<string, unknown>;
+    delete legacySettings.colorPalette;
+    delete legacySettings.elementColorOverrides;
+    delete legacySettings.shadingStyle;
+    delete legacySettings.silhouetteOutline;
+    delete legacySettings.depthCueing;
+
+    const { archive: legacyRestored, warnings: legacyWarnings } = deserializeProjectArchive(
+      JSON.stringify(parsedLegacy),
+    );
+    expect(legacyWarnings).toHaveLength(0);
+    expect(legacyRestored.viewerSettings.colorPalette).toBe('cpk');
+    expect(legacyRestored.viewerSettings.elementColorOverrides).toEqual({});
+    expect(legacyRestored.viewerSettings.shadingStyle).toBe('standard');
+    expect(legacyRestored.viewerSettings.silhouetteOutline).toBe(false);
+    expect(legacyRestored.viewerSettings.depthCueing).toBe(false);
+
+    // Sanitize invalid M9.5 values cleanly without throwing
+    const corrupt = {
+      ...parsedLegacy,
+      viewerSettings: {
+        ...legacySettings,
+        colorPalette: 'unknown-palette',
+        elementColorOverrides: { Pb_d: ' #0a1b2c ', Br: 'bad-hex', '': '#ffffff' },
+        shadingStyle: 'raytraced',
+        silhouetteOutline: 'yes',
+        depthCueing: 1,
+      },
+    };
+    const { archive: sanitized } = deserializeProjectArchive(JSON.stringify(corrupt));
+    expect(sanitized.viewerSettings.colorPalette).toBe('cpk');
+    expect(sanitized.viewerSettings.elementColorOverrides).toEqual({ Pb: '#0A1B2C' });
+    expect(sanitized.viewerSettings.shadingStyle).toBe('standard');
+    expect(sanitized.viewerSettings.silhouetteOutline).toBe(false);
+    expect(sanitized.viewerSettings.depthCueing).toBe(false);
+  });
 });
+

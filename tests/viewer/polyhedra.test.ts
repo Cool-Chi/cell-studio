@@ -19,6 +19,7 @@ describe('autoDetectPolyhedronRules', () => {
     expect(pbRules[0]!.ligandElement).toBe('Br');
     expect(pbRules[0]!.enabled).toBe(true);
     expect(pbRules[0]!.minCoordination).toBe(4);
+    expect(pbRules[0]!.colorHex).toBeUndefined();
 
     const catio3 = loadSampleStructure('catio3-triclinic');
     const tiRules = autoDetectPolyhedronRules(catio3, DEFAULT_VIEWER_SETTINGS);
