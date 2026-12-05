@@ -9,9 +9,11 @@ import {
   buildScrollMaskImage,
   clampFlipDelta,
   computeAutoScrollTarget,
+  computeBackdropProgress,
   computeBlendedMagneticHeight,
   computeScrollMaskState,
   computeSheetAnchors,
+  computeViewportInsetFromSheetHeight,
   getAnchorPosition,
   resolveMagneticSnap1D,
   resolveSheetReleaseSnap,
@@ -164,5 +166,33 @@ describe('motion/useMagneticSheet pure helpers', () => {
     expect(resolveSheetReleaseSnap(120, -20, anchors, noMagnet, 'half')).toBe(
       'collapsed',
     );
+  });
+
+  it('clamps 3D viewport inset continuously within [collapsed, half] and locks at half in full mode (Q1)', () => {
+    const anchors = computeSheetAnchors(844, 34);
+    const collapsed = getAnchorPosition(anchors, 'collapsed'); // 48 + 34 = 82
+    const half = getAnchorPosition(anchors, 'half'); // 338
+    const full = getAnchorPosition(anchors, 'full'); // 658
+
+    expect(collapsed).toBe(82);
+    expect(computeViewportInsetFromSheetHeight(collapsed, collapsed, half)).toBe(collapsed);
+    expect(computeViewportInsetFromSheetHeight(210, collapsed, half)).toBe(210);
+    expect(computeViewportInsetFromSheetHeight(half, collapsed, half)).toBe(half);
+    // Above half (expanding toward full): stays locked at half
+    expect(computeViewportInsetFromSheetHeight(500, collapsed, half)).toBe(half);
+    expect(computeViewportInsetFromSheetHeight(full, collapsed, half)).toBe(half);
+    expect(computeViewportInsetFromSheetHeight(Number.NaN, collapsed, half)).toBe(collapsed);
+  });
+
+  it('maps full-sheet backdrop progress linearly in [0, 1] strictly between half and full', () => {
+    const anchors = computeSheetAnchors(844);
+    const half = getAnchorPosition(anchors, 'half'); // 338
+    const full = getAnchorPosition(anchors, 'full'); // 658
+
+    expect(computeBackdropProgress(48, half, full)).toBe(0);
+    expect(computeBackdropProgress(half, half, full)).toBe(0);
+    expect(computeBackdropProgress((half + full) / 2, half, full)).toBeCloseTo(0.5, 6);
+    expect(computeBackdropProgress(full, half, full)).toBe(1);
+    expect(computeBackdropProgress(full + 50, half, full)).toBe(1);
   });
 });
