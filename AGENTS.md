@@ -33,7 +33,8 @@
 - **技術棧與依賴紅線**：TypeScript（`strict: true`，禁無故 `any`）、React 19、Three.js、Tailwind CSS v4、`lucide-react`、`@spglib/moyo-wasm`、Vite 6、`vite-plugin-pwa`、Vitest 3；**未經使用者明確核准，嚴禁新增任何 npm 依賴**。
 - **Git 提交**：採用 Conventional Commits；**同一對話視窗首次**執行 commit、merge 或 tag 前必須讀取一次 `git-workflow-and-versioning` skill，落實原子化提交、說明「為什麼」並執行敏感關鍵字掃描。
 - **雙遠端協作（AI Studio 橋接與白名單回流）**：主儲存庫為 `origin`，AI Studio 同步庫為 `aistudio`（`https://github.com/Cool-Chi/cell-studio-aistudio.git`）。
-  - 預設透過 `/aistudio-plan-relay`（開啟 `<Plan Mode>`、模型 `<4 Neon>`）派工實作。
+  - 預設透過 `/aistudio-plan-relay`（開啟 `<Plan Mode>`、模型 `<4 Neon>`）派工實作；計畫書產出後須透過 `grill-me`（`ask_question`）等待使用者明確核准，才可交由 AI Studio 依計畫實作。
+  - 依 `aistudio-plan-relay` Skill 規範，每次向使用者回報 AI Studio 狀態（Plan 回覆、問答或實作完成摘要）時，皆須附帶回報 AI Studio 該次任務執行時間（`Ran for ...`）。
   - **嚴禁對 `aistudio` 遠端執行任何 `git push` 或寫入操作**（`aistudio` 僅作唯讀同步來源，需新增給 AI Studio 的檔案由使用者手動處理；遠端推送一律只推 `origin`）。
   - **禁止**直接 `git merge aistudio/main`；回流時一律先審核 Diff 並僅提取白名單範圍（`src/`、`tests/`），核對本地修正未被覆寫。
 - **驗收與狀態同步**：經由 `/aistudio-plan-relay` 交付的變更，由 **AI Studio 端完成 `npm run check` 與靜態掃描**，本地僅負責白名單回流與版控（不重複執行本地測試／建置以節省 Token）；僅於純本地修改程式碼或使用者明確指示時，才於本地執行 `npm.cmd run check`（`tsc --noEmit && vitest run && vite build`）。完成子模組或里程碑後同步更新 `PROJECT_STATE.md`。
