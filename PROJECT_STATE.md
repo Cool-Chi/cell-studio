@@ -1,8 +1,8 @@
 # PROJECT_STATE.md — CellStudio
 
 - **專案名稱**：CellStudio（Repo：`cell-studio`）
-- **目前版本**：`v0.10.0-rc`（`main` 先前已標記至 `v0.9.7`；M9 Phase 1 至 Phase 3 已於 AI Studio 完成並通過全部檢查）
-- **當前階段**：M9（定量晶體結構分析與跨分頁批次基準總表）已正式結案
+- **目前版本**：`v0.10.5-rc`（`main` 先前已標記至 `v0.9.7`；M9 與 M9.5 Phase 1 至 Phase 3 已於 AI Studio 完成並通過全部檢查）
+- **當前階段**：M9.5（視覺美學渲染升級、元素配色系統、多面體優先模式與設置面板折疊重整）已正式結案
 - **最後更新**：2026-12-05
 
 ---
@@ -91,6 +91,13 @@
 - [x] Phase 3（`BatchAnalysisModal.tsx` + `ModalShell` `xl` + `MAX_WORKSPACE_TABS = 12` + 4 份基準文檔同步）：擴充工作區分頁上限至 12、新增寬版 12 欄首欄固定批次基準總表（全域同步 Reference Tab、局部切換批次截斷模式、點擊列切換分頁並自動關閉、複製 Markdown 與下載 `cellstudio-batch-analysis.csv`），並同步更新 `ARCHITECTURE.md`、`COMPONENTS.md`、`DECISIONS.md` 與 `PROJECT_STATE.md`
 - [x] `npm run check`（`tsc --noEmit && vitest run && vite build`）100% 通過（**31 個測試檔、255 項測試**全數通過，設計系統 6 項靜態掃描 0 命中）
 
+### M9.5：視覺美學渲染升級、元素配色系統、多面體優先模式與介面重整（Visual Rendering & Display UX）`[已完成]`
+- 規格書：`docs/M9_5_SPEC.md`
+- [x] Phase 1（`src/viewer/` + `src/io/projectArchive.ts` + `src/hooks/` + `tests/`）：三套內建色盤（`cpk` / `vesta` / `muted`）與 `Palette < Global < Per-Tab` 三層元素配色解析、擴充 `ViewerSettings` 與 `'polyhedral'` 多面體優先篩選、自動偵測多面體留空 `colorHex` 跟隨中心色、`localStorage` 全域配色持久化、多晶體分頁快照與 `.cellstudio.json` 向後相容序列化
+- [x] Phase 2（`src/renderer/` + `src/components/ViewportCanvas.tsx` + `tests/renderer/renderingMath.test.ts`）：原子／化學鍵／多面體統一四種著色風格（`standard` / `glossy` / `matte` / `toon`＋程式動態 4 階 `DataTexture`）、原子＋化學鍵 `BackSide` 輪廓描邊、動態 `depthCueing` 霧效、方案 A 螢幕空間等像素選取／量測純輪廓（量測優先覆蓋）與高解析 PNG 同步（按解析度縮放輪廓、透明背景隔離霧效、白底自動切換白霧與深墨描邊）
+- [x] Phase 3（`ElementColorSection.tsx` + `CollapsibleSection` + `ControlPanel.tsx` + `InspectorPanel.tsx` + `App.tsx` + `src/i18n/` + 4 份基準文檔同步）：新增元素配色器（3 段液態色盤、全域開關、`>= 36px` 原生色票、純文字來源狀態與作用域重設）、將 `Display` 分頁重整為 6 個純 CSS Grid 平滑折疊區塊（2×2 著色與顯示模式控制、多面體空規則導覽提示）、全站 10 個元件同步三層元素色點、極簡化行動底部列即時狀態（選取數／即時鍵長鍵角，閒置留白）、補齊雙語文案並同步 `ARCHITECTURE.md`、`COMPONENTS.md`、`DECISIONS.md` 與 `PROJECT_STATE.md`
+- [x] `npm run check`（`tsc --noEmit && vitest run && vite build`）100% 通過（**34 個測試檔、277 項測試**全數通過，設計系統 6 項靜態掃描 0 命中）
+
 ---
 
 ## 3. 目前檔案結構
@@ -116,6 +123,7 @@ cell-studio/
 │   ├── DECISIONS.md
 │   ├── DESIGN_SYSTEM.md
 │   ├── M9_SPEC.md
+│   ├── M9_5_SPEC.md
 │   ├── PLAYBOOKS.md
 │   ├── archive/    (M1_SPEC.md – M8_5_SPEC.md 歷史規格封存)
 │   ├── screenshots/ (M7 Phase 6 Desktop & Mobile visual verification)
@@ -130,29 +138,29 @@ cell-studio/
 │   ├── analysis/   (M9 純 TS 無頭定量結構分析引擎與 MD/CSV 報表格式化)
 │   ├── core/       (M1 無頭核心引擎，唯讀穩定)
 │   ├── editor/     (M3/M6 純 TS 編輯狀態、Undo/Redo、批次選取、輔助與 Slab Builder)
-│   ├── hooks/      (M7–M9 自 App.tsx 拆解之狀態、12 分頁工作區、視口、對稱性、結構分析與快捷鍵 Hooks)
+│   ├── hooks/      (M7–M9.5 自 App.tsx 拆解之狀態、12 分頁工作區、三層配色、視口、對稱性、結構分析與快捷鍵 Hooks)
 │   ├── i18n/       (零依賴 en / zh-TW 雙語字典與 I18nProvider)
-│   ├── io/         (M5/M6 純 TS 多格式 CIF/XYZ/.cellstudio.json 互通與專案存檔)
+│   ├── io/         (M5/M6/M9.5 純 TS 多格式 CIF/XYZ/.cellstudio.json 互通與專案存檔)
 │   ├── motion/     (M8.5 無頭物理彈簧引擎、滑出取消、液態切換、圓形主題擴散、IME 定錨與磁吸抽屜)
 │   ├── symmetry/   (M4 @spglib/moyo-wasm 隔離適配與對稱操作)
-│   ├── viewer/     (M2–M6 純 TS 視覺投影、3D 凸包、配位多面體、(hkl) 晶面與向量場)
-│   ├── renderer/   (M2–M8 Three.js 協調器、圖層、觸控拾取、Snapshot 與 AxisGizmo)
-│   └── components/ (M2–M9 跨平台響應式 React UI、AnalysisPanel、BatchAnalysisModal 與 ui/ 設計系統原語)
+│   ├── viewer/     (M2–M9.5 純 TS 視覺投影、三套色盤、多面體優先篩選、3D 凸包、配位多面體、(hkl) 晶面與向量場)
+│   ├── renderer/   (M2–M9.5 Three.js 協調器、四種著色風格、方案 A 純輪廓、圖層、觸控拾取、Snapshot 與 AxisGizmo)
+│   └── components/ (M2–M9.5 跨平台響應式 React UI、ElementColorSection、折疊顯示面板、AnalysisPanel、BatchAnalysisModal 與 ui/ 原語)
 └── tests/
     ├── analysis/   (3 test files, 14 tests: neighborSearch, perovskiteAnalysis, exportReport)
     ├── core/       (4 test files, 75 tests, 11 fixtures)
     ├── editor/     (4 test files, 28 tests)
-    ├── hooks/      (2 test files, 12 tests: workspaceTabs, useStructureAnalysis)
+    ├── hooks/      (3 test files, 17 tests: workspaceTabs, useStructureAnalysis, useViewportSettings)
     ├── i18n/       (1 test file, 7 tests)
-    ├── io/         (4 test files, 23 tests, 8 fixtures)
+    ├── io/         (4 test files, 24 tests, 8 fixtures)
     ├── motion/     (3 test files, 36 tests: spring, phase2, phase3)
-    ├── renderer/   (1 test file, 7 tests: AxisGizmo)
+    ├── renderer/   (2 test files, 16 tests: AxisGizmo, renderingMath)
     ├── symmetry/   (2 test files, 6 tests)
-    └── viewer/     (7 test files, 47 tests)
+    └── viewer/     (8 test files, 54 tests)
 ```
 
 ---
 
 ## 4. 下一步行動（Next Actions）
-1. 完成本地白名單回流（`src/`、`tests/` 與已同步基準文檔）並於 `origin` 標記 M9 發行版本。
+1. 完成本地白名單回流（`src/`、`tests/` 與已同步基準文檔）並於 `origin` 標記 M9.5 發行版本。
 2. 視需要將 `src/hooks/` 動態通知與復原標籤納入 `src/i18n/`（i18n Phase 3 選做）。
