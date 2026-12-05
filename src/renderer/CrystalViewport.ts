@@ -41,6 +41,8 @@ import {
   computeWorldOutlineDelta,
   DARK_VIEWPORT_BG,
   getOutlineThemeColors,
+  getShadingOpticalProfile,
+  getUnitCellEdgeStyle,
   LIGHT_VIEWPORT_BG,
   OUTLINE_MAX_RATIO,
   OUTLINE_MIN_DELTA,
@@ -48,6 +50,7 @@ import {
   partitionHighlightAtoms,
   resolveSnapshotFogColor,
   TOON_GRADIENT_LEVELS,
+  VESTA_KEY_LIGHT_LOCAL_DIR,
 } from './renderingMath';
 import { VectorFieldLayer, type VectorLayerStyle } from './VectorFieldLayer';
 
@@ -91,8 +94,6 @@ export interface CrystalViewportCallbacks {
 
 const DARK_BG = DARK_VIEWPORT_BG;
 const LIGHT_BG = LIGHT_VIEWPORT_BG;
-const DARK_CELL_EDGE = 0x64748b;
-const LIGHT_CELL_EDGE = 0x4a5668;
 const PERSPECTIVE_FOV = 40;
 const MOUSE_TAP_THRESHOLD_PX = 6;
 const TOUCH_TAP_THRESHOLD_PX = 12;
@@ -102,6 +103,7 @@ const UP_Y = new THREE.Vector3(0, 1, 0);
 const X_AXIS = new THREE.Vector3(1, 0, 0);
 
 type SurfaceMaterial =
+  | THREE.MeshPhongMaterial
   | THREE.MeshStandardMaterial
   | THREE.MeshPhysicalMaterial
   | THREE.MeshToonMaterial;
@@ -129,24 +131,26 @@ function createAtomMaterialSet(
   toonGradientMap: THREE.DataTexture,
 ): Record<ShadingStyle, SurfaceMaterial> {
   return {
-    standard: new THREE.MeshStandardMaterial({
+    standard: new THREE.MeshPhongMaterial({
       color: 0xffffff,
-      roughness: 0.35,
-      metalness: 0.15,
+      specular: 0xd6d6d6,
+      shininess: 32,
+      envMap: null,
+      reflectivity: 0,
     }),
     glossy: new THREE.MeshPhysicalMaterial({
       color: 0xffffff,
-      roughness: 0.14,
+      roughness: 0.1,
       metalness: 0.08,
-      clearcoat: 0.9,
-      clearcoatRoughness: 0.08,
-      envMapIntensity: 1.1,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.05,
+      envMapIntensity: 1.25,
     }),
     matte: new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      roughness: 0.85,
+      roughness: 0.94,
       metalness: 0.0,
-      envMapIntensity: 0.35,
+      envMapIntensity: 0.25,
     }),
     toon: new THREE.MeshToonMaterial({
       color: 0xffffff,
@@ -159,24 +163,26 @@ function createBondMaterialSet(
   toonGradientMap: THREE.DataTexture,
 ): Record<ShadingStyle, SurfaceMaterial> {
   return {
-    standard: new THREE.MeshStandardMaterial({
+    standard: new THREE.MeshPhongMaterial({
       color: 0xffffff,
-      roughness: 0.42,
-      metalness: 0.12,
+      specular: 0xd0d0d0,
+      shininess: 28,
+      envMap: null,
+      reflectivity: 0,
     }),
     glossy: new THREE.MeshPhysicalMaterial({
       color: 0xffffff,
-      roughness: 0.16,
+      roughness: 0.12,
       metalness: 0.06,
-      clearcoat: 0.85,
-      clearcoatRoughness: 0.1,
-      envMapIntensity: 1.05,
+      clearcoat: 0.95,
+      clearcoatRoughness: 0.07,
+      envMapIntensity: 1.18,
     }),
     matte: new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      roughness: 0.87,
+      roughness: 0.95,
       metalness: 0.0,
-      envMapIntensity: 0.32,
+      envMapIntensity: 0.22,
     }),
     toon: new THREE.MeshToonMaterial({
       color: 0xffffff,
@@ -343,6 +349,7 @@ export class CrystalViewport {
   private showUnitCell = true;
   private showSelectiveDynamics = true;
   private shadingStyle: ShadingStyle = 'standard';
+  private keyLightLocalDir: readonly [number, number, number] = VESTA_KEY_LIGHT_LOCAL_DIR;
   private silhouetteOutline = false;
   private depthCueing = false;
   private theme: ThemeMode = 'dark';
@@ -404,8 +411,8 @@ export class CrystalViewport {
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMapping = THREE.NoToneMapping;
+    this.renderer.toneMappingExposure = 1.0;
     this.renderer.setPixelRatio(
       this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2),
     );
@@ -450,12 +457,13 @@ export class CrystalViewport {
 
     // Shared geometries & materials
     this.toonGradientTexture = createToonGradientTexture();
-    this.atomGeometry = new THREE.SphereGeometry(1, 24, 16);
+    this.atomGeometry = new THREE.SphereGeometry(1, 32, 24);
     this.atomMaterials = createAtomMaterialSet(this.toonGradientTexture);
     this.bondGeometry = new THREE.CylinderGeometry(1, 1, 1, 16, 1, false);
     this.bondMaterials = createBondMaterialSet(this.toonGradientTexture);
 
     const initialColors = getOutlineThemeColors(this.theme);
+    const initialEdgeStyle = getUnitCellEdgeStyle(this.theme);
     this.depthFog = new THREE.Fog(initialColors.fog, 12, 60);
 
     // Procedural RoomEnvironment reflections with HalfFloat FBO guard & analytical fallback
@@ -474,7 +482,7 @@ export class CrystalViewport {
       depthWrite: true,
       fog: true,
     });
-    this.highlightGeometry = new THREE.SphereGeometry(1, 24, 16);
+    this.highlightGeometry = new THREE.SphereGeometry(1, 32, 24);
     this.selectedHighlightMaterial = new THREE.MeshBasicMaterial({
       color: initialColors.selection,
       side: THREE.BackSide,
@@ -502,9 +510,9 @@ export class CrystalViewport {
 
     this.unitCellGroup = new THREE.Group();
     this.unitCellEdgeMaterial = new THREE.LineBasicMaterial({
-      color: DARK_CELL_EDGE,
+      color: initialEdgeStyle.color,
       transparent: true,
-      opacity: 0.85,
+      opacity: initialEdgeStyle.opacity,
     });
     this.highlightGroup = new THREE.Group();
     this.scene.add(
@@ -550,23 +558,33 @@ export class CrystalViewport {
     const modeChanged = this.hasValidEnvironment !== hasEnvironment;
     this.hasValidEnvironment = hasEnvironment;
 
-    if (hasEnvironment) {
-      // Studio IBL-assisted intensities (calibrated for RoomEnvironment)
-      this.hemiLight.intensity = 0.55;
-      this.ambientLight.intensity = 0.3;
-      this.keyLight.intensity = 1.15;
-      this.fillLight.intensity = 0.45;
-      this.rimLight.intensity = 0.35;
-    } else {
-      // Analytical multi-light fallback matching IBL brightness when PMREM is unavailable
-      this.hemiLight.intensity = 1.15;
-      this.ambientLight.intensity = 0.55;
-      this.keyLight.intensity = 1.45;
-      this.fillLight.intensity = 0.85;
-      this.rimLight.intensity = 0.7;
-    }
+    const profile = getShadingOpticalProfile(this.shadingStyle, hasEnvironment);
+    const nextToneMapping =
+      profile.toneMapping === 'none' ? THREE.NoToneMapping : THREE.NeutralToneMapping;
+    const toneMappingChanged = this.renderer.toneMapping !== nextToneMapping;
+    this.renderer.toneMapping = nextToneMapping;
+    this.renderer.toneMappingExposure = profile.exposure;
 
-    if (modeChanged) {
+    const nextSceneEnv =
+      profile.usesEnvironmentIbl && hasEnvironment && this.envRenderTarget
+        ? this.envRenderTarget.texture
+        : null;
+    const envChanged = this.scene.environment !== nextSceneEnv;
+    this.scene.environment = nextSceneEnv;
+
+    this.keyLightLocalDir = profile.keyLightLocalDir;
+    this.keyLight.color.setHex(profile.keyColor);
+    this.keyLight.intensity = profile.keyIntensity;
+    this.ambientLight.intensity = profile.ambientIntensity;
+    this.hemiLight.color.setHex(profile.hemiSkyColor);
+    this.hemiLight.groundColor.setHex(profile.hemiGroundColor);
+    this.hemiLight.intensity = profile.hemiIntensity;
+    this.fillLight.color.setHex(profile.fillColor);
+    this.fillLight.intensity = profile.fillIntensity;
+    this.rimLight.color.setHex(profile.rimColor);
+    this.rimLight.intensity = profile.rimIntensity;
+
+    if (modeChanged || envChanged || toneMappingChanged) {
       for (const style of SHADING_STYLES) {
         this.atomMaterials[style].needsUpdate = true;
         this.bondMaterials[style].needsUpdate = true;
@@ -659,8 +677,10 @@ export class CrystalViewport {
     if (!changed && !immediate) return;
     this.theme = theme;
     const colors = getOutlineThemeColors(theme);
+    const edgeStyle = getUnitCellEdgeStyle(theme);
     this.scene.background = new THREE.Color(colors.fog);
-    this.unitCellEdgeMaterial.color.setHex(theme === 'dark' ? DARK_CELL_EDGE : LIGHT_CELL_EDGE);
+    this.unitCellEdgeMaterial.color.setHex(edgeStyle.color);
+    this.unitCellEdgeMaterial.opacity = edgeStyle.opacity;
     this.silhouetteMaterial.color.setHex(colors.silhouette);
     this.selectedHighlightMaterial.color.setHex(colors.selection);
     this.measureHighlightMaterial.color.setHex(colors.measurement);
@@ -685,6 +705,7 @@ export class CrystalViewport {
       this.bondMesh.material = this.bondMaterials[style];
     }
     this.polyhedraLayer.setShadingStyle(style, this.toonGradientTexture);
+    this.applyLightingRig(this.hasValidEnvironment);
     this.requestRender();
   }
 
@@ -1776,6 +1797,8 @@ export class CrystalViewport {
     const origSilhouetteColorHex = this.silhouetteMaterial.color.getHex();
     const origSelectedColorHex = this.selectedHighlightMaterial.color.getHex();
     const origMeasureColorHex = this.measureHighlightMaterial.color.getHex();
+    const origUnitCellEdgeColorHex = this.unitCellEdgeMaterial.color.getHex();
+    const origUnitCellEdgeOpacity = this.unitCellEdgeMaterial.opacity;
 
     const origPerspAspect = this.perspCamera.aspect;
     const origOrthoLeft = this.orthoCamera.left;
@@ -1821,9 +1844,12 @@ export class CrystalViewport {
         this.scene.background = new THREE.Color(0xffffff);
         this.renderer.setClearColor(0xffffff, 1);
         const lightOutlineColors = getOutlineThemeColors('light');
+        const lightEdgeStyle = getUnitCellEdgeStyle('light');
         this.silhouetteMaterial.color.setHex(lightOutlineColors.silhouette);
         this.selectedHighlightMaterial.color.setHex(lightOutlineColors.selection);
         this.measureHighlightMaterial.color.setHex(lightOutlineColors.measurement);
+        this.unitCellEdgeMaterial.color.setHex(lightEdgeStyle.color);
+        this.unitCellEdgeMaterial.opacity = lightEdgeStyle.opacity;
       } else {
         this.scene.background = origBackground;
         this.renderer.setClearColor(this.theme === 'dark' ? DARK_BG : LIGHT_BG, 1);
@@ -1888,6 +1914,8 @@ export class CrystalViewport {
       this.silhouetteMaterial.color.setHex(origSilhouetteColorHex);
       this.selectedHighlightMaterial.color.setHex(origSelectedColorHex);
       this.measureHighlightMaterial.color.setHex(origMeasureColorHex);
+      this.unitCellEdgeMaterial.color.setHex(origUnitCellEdgeColorHex);
+      this.unitCellEdgeMaterial.opacity = origUnitCellEdgeOpacity;
 
       this.perspCamera.aspect = origPerspAspect;
       this.orthoCamera.left = origOrthoLeft;
@@ -2194,8 +2222,15 @@ export class CrystalViewport {
   };
 
   private syncKeyLightWithCamera(): void {
-    // Place key light slightly above & right of the active camera so crystal facets read clearly
-    this.scratchVecA.set(0.35, 0.55, 1.0).normalize().applyQuaternion(this.activeCamera.quaternion);
+    // Style-aware headlamp: near-coaxial (~6.9 deg) for VESTA standard, ~22.4 deg oblique for other styles
+    this.scratchVecA
+      .set(
+        this.keyLightLocalDir[0],
+        this.keyLightLocalDir[1],
+        this.keyLightLocalDir[2],
+      )
+      .normalize()
+      .applyQuaternion(this.activeCamera.quaternion);
     this.keyLight.position.copy(this.controls.target).addScaledVector(this.scratchVecA, 30);
     this.keyLight.target.position.copy(this.controls.target);
     this.keyLight.target.updateMatrixWorld();

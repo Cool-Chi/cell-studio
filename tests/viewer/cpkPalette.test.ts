@@ -126,4 +126,12 @@ describe('M9.5 element palettes and 3-tier resolution', () => {
     });
     expect(polyRadius).toBe(ballRadius);
   });
+
+  it('calibrates VESTA Cs, Br, Pb tones and slender default ball-and-stick bond ratio', () => {
+    expect(getPaletteBaseColor('Cs', 'vesta')).toBe('#14E4B4');
+    expect(getPaletteBaseColor('Br', 'vesta')).toBe('#9B4E1B');
+    expect(getPaletteBaseColor('Pb', 'vesta')).toBe('#6A6E77');
+    expect(DEFAULT_VIEWER_SETTINGS.bondRadius).toBe(0.09);
+    expect(DEFAULT_VIEWER_SETTINGS.atomRadiusScale).toBe(0.45);
+  });
 });

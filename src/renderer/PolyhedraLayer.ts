@@ -14,6 +14,7 @@ export interface PolyhedraStyleUpdate {
 }
 
 type PolyhedronSurfaceMaterial =
+  | THREE.MeshPhongMaterial
   | THREE.MeshStandardMaterial
   | THREE.MeshPhysicalMaterial
   | THREE.MeshToonMaterial;
@@ -55,19 +56,19 @@ function createSurfacePair(
     return {
       back: new THREE.MeshPhysicalMaterial({
         ...baseBack,
-        roughness: 0.16,
-        metalness: 0.05,
-        clearcoat: 0.85,
-        clearcoatRoughness: 0.12,
-        envMapIntensity: 1.05,
+        roughness: 0.12,
+        metalness: 0.06,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.07,
+        envMapIntensity: 1.2,
       }),
       front: new THREE.MeshPhysicalMaterial({
         ...baseFront,
-        roughness: 0.14,
-        metalness: 0.05,
-        clearcoat: 0.85,
-        clearcoatRoughness: 0.1,
-        envMapIntensity: 1.05,
+        roughness: 0.1,
+        metalness: 0.06,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.06,
+        envMapIntensity: 1.2,
       }),
     };
   }
@@ -76,15 +77,15 @@ function createSurfacePair(
     return {
       back: new THREE.MeshStandardMaterial({
         ...baseBack,
-        roughness: 0.86,
+        roughness: 0.94,
         metalness: 0.0,
-        envMapIntensity: 0.35,
+        envMapIntensity: 0.25,
       }),
       front: new THREE.MeshStandardMaterial({
         ...baseFront,
-        roughness: 0.85,
+        roughness: 0.94,
         metalness: 0.0,
-        envMapIntensity: 0.35,
+        envMapIntensity: 0.25,
       }),
     };
   }
@@ -102,16 +103,21 @@ function createSurfacePair(
     };
   }
 
+  // standard: VESTA-style Blinn-Phong translucent crystallographic facets (zero IBL haze)
   return {
-    back: new THREE.MeshStandardMaterial({
+    back: new THREE.MeshPhongMaterial({
       ...baseBack,
-      roughness: 0.48,
-      metalness: 0.08,
+      specular: 0x666666,
+      shininess: 22,
+      envMap: null,
+      reflectivity: 0,
     }),
-    front: new THREE.MeshStandardMaterial({
+    front: new THREE.MeshPhongMaterial({
       ...baseFront,
-      roughness: 0.45,
-      metalness: 0.08,
+      specular: 0x767676,
+      shininess: 26,
+      envMap: null,
+      reflectivity: 0,
     }),
   };
 }

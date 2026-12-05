@@ -8,11 +8,29 @@
  * - Procedural 4-step toon gradient ramp data
  * - Selection vs measurement outline deduplication (measurement takes priority)
  */
-import type { RenderAtomInstance, ThemeMode } from '../viewer';
+import type { RenderAtomInstance, ShadingStyle, ThemeMode } from '../viewer';
 
 export const DARK_VIEWPORT_BG = 0x0b0d10;
 export const LIGHT_VIEWPORT_BG = 0xf5f7fa;
 export const WHITE_SNAPSHOT_BG = 0xffffff;
+
+/** Dual-theme unit cell wireframe colors and opacities calibrated for VESTA-grade clarity. */
+export const DARK_CELL_EDGE_COLOR = 0x94a3b8;
+export const DARK_CELL_EDGE_OPACITY = 0.9;
+export const LIGHT_CELL_EDGE_COLOR = 0x111318;
+export const LIGHT_CELL_EDGE_OPACITY = 1.0;
+
+/**
+ * Near-coaxial camera-local headlamp vector (~6.9 deg upper-left of camera view axis)
+ * matching desktop VESTA's centered radial highlight and symmetrical rim vignetting.
+ */
+export const VESTA_KEY_LIGHT_LOCAL_DIR: readonly [number, number, number] = [-0.08, 0.09, 1.0];
+
+/**
+ * Oblique studio key light vector (~22.4 deg upper-left) retained for PBR and toon styles
+ * so glossy, matte, and cel-shaded surfaces keep strong directional relief.
+ */
+export const STUDIO_KEY_LIGHT_LOCAL_DIR: readonly [number, number, number] = [-0.26, 0.32, 1.0];
 
 export const OUTLINE_TARGET_PX = {
   silhouetteAtom: 1.75,
@@ -68,6 +86,170 @@ export interface HighlightAtomPartition {
 }
 
 export type SnapshotFogBackground = 'transparent' | 'white' | 'current';
+
+export interface UnitCellEdgeStyle {
+  readonly color: number;
+  readonly opacity: number;
+}
+
+export type ShadingToneMappingMode = 'none' | 'neutral';
+
+export interface ShadingOpticalProfile {
+  readonly toneMapping: ShadingToneMappingMode;
+  readonly exposure: number;
+  readonly usesEnvironmentIbl: boolean;
+  readonly keyLightLocalDir: readonly [number, number, number];
+  readonly keyColor: number;
+  readonly keyIntensity: number;
+  readonly ambientIntensity: number;
+  readonly hemiSkyColor: number;
+  readonly hemiGroundColor: number;
+  readonly hemiIntensity: number;
+  readonly fillColor: number;
+  readonly fillIntensity: number;
+  readonly rimColor: number;
+  readonly rimIntensity: number;
+}
+
+/**
+ * Returns crisp dual-theme unit cell wireframe color and opacity tokens.
+ */
+export function getUnitCellEdgeStyle(theme: ThemeMode): UnitCellEdgeStyle {
+  if (theme === 'light') {
+    return {
+      color: LIGHT_CELL_EDGE_COLOR,
+      opacity: LIGHT_CELL_EDGE_OPACITY,
+    };
+  }
+  return {
+    color: DARK_CELL_EDGE_COLOR,
+    opacity: DARK_CELL_EDGE_OPACITY,
+  };
+}
+
+/**
+ * Returns style-calibrated tone mapping, headlamp direction, and analytical lighting intensities.
+ * - `standard` (VESTA Blinn-Phong) uses a near-coaxial headlamp (~6.9 deg) with NoToneMapping
+ *   and zero IBL washout so spheres show centered broad highlights, luminous midtones, and
+ *   symmetrical radial rim darkening.
+ * - `toon` uses NoToneMapping with an oblique studio key for sharp 4-step cel bands.
+ * - `glossy` and `matte` use NeutralToneMapping with RoomEnvironment IBL plus analytical fallback.
+ */
+export function getShadingOpticalProfile(
+  style: ShadingStyle,
+  hasEnvironment: boolean,
+): ShadingOpticalProfile {
+  if (style === 'standard') {
+    return {
+      toneMapping: 'none',
+      exposure: 1.0,
+      usesEnvironmentIbl: false,
+      keyLightLocalDir: VESTA_KEY_LIGHT_LOCAL_DIR,
+      keyColor: 0xffffff,
+      keyIntensity: 2.75,
+      ambientIntensity: 0.46,
+      hemiSkyColor: 0xf8fafc,
+      hemiGroundColor: 0x0f172a,
+      hemiIntensity: 0.18,
+      fillColor: 0xe2e8f0,
+      fillIntensity: 0.08,
+      rimColor: 0xffffff,
+      rimIntensity: 0.0,
+    };
+  }
+
+  if (style === 'toon') {
+    return {
+      toneMapping: 'none',
+      exposure: 1.0,
+      usesEnvironmentIbl: false,
+      keyLightLocalDir: STUDIO_KEY_LIGHT_LOCAL_DIR,
+      keyColor: 0xffffff,
+      keyIntensity: 2.45,
+      ambientIntensity: 0.3,
+      hemiSkyColor: 0xf8fafc,
+      hemiGroundColor: 0x1e293b,
+      hemiIntensity: 0.12,
+      fillColor: 0xe2e8f0,
+      fillIntensity: 0.06,
+      rimColor: 0xffffff,
+      rimIntensity: 0.0,
+    };
+  }
+
+  if (style === 'matte') {
+    if (hasEnvironment) {
+      return {
+        toneMapping: 'neutral',
+        exposure: 1.02,
+        usesEnvironmentIbl: true,
+        keyLightLocalDir: STUDIO_KEY_LIGHT_LOCAL_DIR,
+        keyColor: 0xfffdf9,
+        keyIntensity: 1.35,
+        ambientIntensity: 0.38,
+        hemiSkyColor: 0xf4f7fb,
+        hemiGroundColor: 0x263244,
+        hemiIntensity: 0.62,
+        fillColor: 0xe2ecfb,
+        fillIntensity: 0.42,
+        rimColor: 0xe2e8f0,
+        rimIntensity: 0.18,
+      };
+    }
+    return {
+      toneMapping: 'neutral',
+      exposure: 1.02,
+      usesEnvironmentIbl: true,
+      keyLightLocalDir: STUDIO_KEY_LIGHT_LOCAL_DIR,
+      keyColor: 0xfffdf9,
+      keyIntensity: 1.65,
+      ambientIntensity: 0.56,
+      hemiSkyColor: 0xf4f7fb,
+      hemiGroundColor: 0x263244,
+      hemiIntensity: 0.95,
+      fillColor: 0xe2ecfb,
+      fillIntensity: 0.68,
+      rimColor: 0xe2e8f0,
+      rimIntensity: 0.32,
+    };
+  }
+
+  // glossy: high-clearcoat PBR ceramic with RoomEnvironment reflections & analytical fallback
+  if (hasEnvironment) {
+    return {
+      toneMapping: 'neutral',
+      exposure: 1.06,
+      usesEnvironmentIbl: true,
+      keyLightLocalDir: STUDIO_KEY_LIGHT_LOCAL_DIR,
+      keyColor: 0xffffff,
+      keyIntensity: 1.45,
+      ambientIntensity: 0.22,
+      hemiSkyColor: 0xf0f6ff,
+      hemiGroundColor: 0x1e293b,
+      hemiIntensity: 0.42,
+      fillColor: 0xdbeafe,
+      fillIntensity: 0.38,
+      rimColor: 0xe2e8f0,
+      rimIntensity: 0.42,
+    };
+  }
+  return {
+    toneMapping: 'neutral',
+    exposure: 1.06,
+    usesEnvironmentIbl: true,
+    keyLightLocalDir: STUDIO_KEY_LIGHT_LOCAL_DIR,
+    keyColor: 0xffffff,
+    keyIntensity: 1.95,
+    ambientIntensity: 0.42,
+    hemiSkyColor: 0xf0f6ff,
+    hemiGroundColor: 0x1e293b,
+    hemiIntensity: 0.95,
+    fillColor: 0xdbeafe,
+    fillIntensity: 0.78,
+    rimColor: 0xe2e8f0,
+    rimIntensity: 0.72,
+  };
+}
 
 /**
  * Returns dual-theme high-contrast colors for silhouette outlines, Plan A selection/measurement

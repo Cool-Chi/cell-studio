@@ -5,15 +5,23 @@ import {
   computeDepthCueingFogRange,
   computeSnapshotResolutionScale,
   computeWorldOutlineDelta,
+  DARK_CELL_EDGE_COLOR,
+  DARK_CELL_EDGE_OPACITY,
   DARK_VIEWPORT_BG,
   getOutlineThemeColors,
+  getShadingOpticalProfile,
+  getUnitCellEdgeStyle,
+  LIGHT_CELL_EDGE_COLOR,
+  LIGHT_CELL_EDGE_OPACITY,
   LIGHT_VIEWPORT_BG,
   OUTLINE_MAX_RATIO,
   OUTLINE_MIN_DELTA,
   OUTLINE_TARGET_PX,
   partitionHighlightAtoms,
   resolveSnapshotFogColor,
+  STUDIO_KEY_LIGHT_LOCAL_DIR,
   TOON_GRADIENT_LEVELS,
+  VESTA_KEY_LIGHT_LOCAL_DIR,
   WHITE_SNAPSHOT_BG,
 } from '../../src/renderer/renderingMath';
 
@@ -236,5 +244,69 @@ describe('renderingMath', () => {
     expect(selectedOnly.map((a) => a.instanceKey)).toEqual(['a1']);
     expect(measured.map((a) => a.instanceKey)).toEqual(['a2', 'a3']);
     expect(measured[0]!.cart).toEqual([2, 0, 0]);
+  });
+
+  it('provides crisp dual-theme unit cell edge styles and near-coaxial VESTA vs oblique studio headlamps', () => {
+    const lightEdge = getUnitCellEdgeStyle('light');
+    const darkEdge = getUnitCellEdgeStyle('dark');
+    expect(lightEdge).toEqual({
+      color: LIGHT_CELL_EDGE_COLOR,
+      opacity: LIGHT_CELL_EDGE_OPACITY,
+    });
+    expect(lightEdge.color).toBe(0x111318);
+    expect(lightEdge.opacity).toBe(1.0);
+    expect(darkEdge).toEqual({
+      color: DARK_CELL_EDGE_COLOR,
+      opacity: DARK_CELL_EDGE_OPACITY,
+    });
+    expect(lightEdge.color).not.toBe(darkEdge.color);
+
+    // Standard VESTA headlamp is near-coaxial (~5-8 deg upper-left of camera view axis)
+    const [vx, vy, vz] = VESTA_KEY_LIGHT_LOCAL_DIR;
+    const vestaAngleDeg = (Math.atan2(Math.hypot(vx, vy), vz) * 180) / Math.PI;
+    expect(vx).toBeLessThan(0);
+    expect(vy).toBeGreaterThan(0);
+    expect(vz).toBeGreaterThan(0);
+    expect(vestaAngleDeg).toBeGreaterThanOrEqual(5);
+    expect(vestaAngleDeg).toBeLessThanOrEqual(8.5);
+
+    // Studio headlamp for glossy/matte/toon stays oblique (~20-25 deg)
+    const [sx, sy, sz] = STUDIO_KEY_LIGHT_LOCAL_DIR;
+    const studioAngleDeg = (Math.atan2(Math.hypot(sx, sy), sz) * 180) / Math.PI;
+    expect(studioAngleDeg).toBeGreaterThan(20);
+  });
+
+  it('calibrates style-aware optical profiles with NoToneMapping for standard/toon and Neutral + IBL fallback for PBR', () => {
+    const stdWithEnv = getShadingOpticalProfile('standard', true);
+    const stdNoEnv = getShadingOpticalProfile('standard', false);
+    expect(stdWithEnv.toneMapping).toBe('none');
+    expect(stdWithEnv.usesEnvironmentIbl).toBe(false);
+    expect(stdWithEnv.keyLightLocalDir).toEqual(VESTA_KEY_LIGHT_LOCAL_DIR);
+    expect(stdWithEnv.keyColor).toBe(0xffffff);
+    expect(stdWithEnv.rimIntensity).toBe(0);
+    // Standard Blinn-Phong is identical regardless of PMREM HalfFloat support
+    expect(stdWithEnv).toEqual(stdNoEnv);
+
+    const toon = getShadingOpticalProfile('toon', true);
+    expect(toon.toneMapping).toBe('none');
+    expect(toon.usesEnvironmentIbl).toBe(false);
+    expect(toon.keyLightLocalDir).toEqual(STUDIO_KEY_LIGHT_LOCAL_DIR);
+
+    const glossyEnv = getShadingOpticalProfile('glossy', true);
+    const glossyFallback = getShadingOpticalProfile('glossy', false);
+    expect(glossyEnv.toneMapping).toBe('neutral');
+    expect(glossyEnv.usesEnvironmentIbl).toBe(true);
+    expect(glossyEnv.keyLightLocalDir).toEqual(STUDIO_KEY_LIGHT_LOCAL_DIR);
+    expect(glossyFallback.keyIntensity).toBeGreaterThan(glossyEnv.keyIntensity);
+    expect(glossyFallback.hemiIntensity).toBeGreaterThan(glossyEnv.hemiIntensity);
+
+    const matteEnv = getShadingOpticalProfile('matte', true);
+    const matteFallback = getShadingOpticalProfile('matte', false);
+    expect(matteEnv.toneMapping).toBe('neutral');
+    expect(matteEnv.usesEnvironmentIbl).toBe(true);
+    expect(matteEnv.keyLightLocalDir).toEqual(STUDIO_KEY_LIGHT_LOCAL_DIR);
+    expect(matteFallback.hemiIntensity).toBeGreaterThan(matteEnv.hemiIntensity);
+    // Matte has significantly stronger hemisphere fill than high-contrast standard
+    expect(matteEnv.hemiIntensity).toBeGreaterThan(stdWithEnv.hemiIntensity * 2);
   });
 });
