@@ -20,7 +20,11 @@ import {
   type StructureState,
   type Vec3,
 } from '../core';
-import { getCovalentRadiusOrDefault, getDisplayRadius, getElementColor } from './cpkPalette';
+import {
+  getCovalentRadiusOrDefault,
+  getDisplayRadius,
+  resolveElementColor,
+} from './cpkPalette';
 import { buildLatticePlanes } from './latticePlane';
 import { buildPolyhedra } from './polyhedra';
 import { buildVectorField } from './vectorField';
@@ -101,9 +105,12 @@ function expandAtomInstances(
   state: StructureState,
   settings: ViewerSettings,
   selectedAtomIds?: ReadonlySet<string>,
+  globalElementColors?: Readonly<Record<string, string>>,
 ): RenderAtomInstance[] {
   const { atoms, lattice } = state;
   const tol = Math.max(0, settings.boundaryTolerance);
+  const paletteId = settings.colorPalette ?? 'cpk';
+  const tabColorOverrides = settings.elementColorOverrides;
   const instances: RenderAtomInstance[] = [];
   const seenKeys = new Set<string>();
 
@@ -126,7 +133,12 @@ function expandAtomInstances(
     }
 
     const radius = getDisplayRadius(atom.element, settings);
-    const colorHex = getElementColor(atom.element);
+    const colorHex = resolveElementColor(
+      atom.element,
+      paletteId,
+      globalElementColors,
+      tabColorOverrides,
+    );
     const isSelected = selectedAtomIds ? selectedAtomIds.has(atom.id) : false;
     const isFixed =
       atom.selectiveDynamics !== undefined &&
@@ -396,12 +408,13 @@ export function buildRenderScene(
   settings: ViewerSettings,
   selectedAtomIds?: ReadonlySet<string>,
   vectorFieldData?: VectorFieldData | null,
+  globalElementColors?: Readonly<Record<string, string>>,
 ): RenderSceneData {
-  const atoms = expandAtomInstances(state, settings, selectedAtomIds);
-  const bondHalves = buildBondHalves(atoms, settings);
-  const polyhedra = buildPolyhedra(state, atoms, settings);
+  const fullAtoms = expandAtomInstances(state, settings, selectedAtomIds, globalElementColors);
+  const fullBondHalves = buildBondHalves(fullAtoms, settings);
+  const polyhedra = buildPolyhedra(state, fullAtoms, settings);
   const latticePlanes = buildLatticePlanes(state.lattice, settings.latticePlanes);
-  const vectorField = buildVectorField(atoms, vectorFieldData, settings.vectorOverlay);
+  const vectorField = buildVectorField(fullAtoms, vectorFieldData, settings.vectorOverlay);
   const { vertices, edges, axes } = buildUnitCellGeometry(state.lattice);
   const lp = latticeParameters(state.lattice);
   const latticeParams: LatticeSummary = {
@@ -413,7 +426,24 @@ export function buildRenderScene(
     gamma: lp.gamma,
     volume: Math.abs(cellVolume(state.lattice)),
   };
-  const { center, boundingRadius } = computeBoundingSphere(vertices, atoms);
+  const { center, boundingRadius } = computeBoundingSphere(vertices, fullAtoms);
+
+  // Polyhedral display mode: hide center atoms encapsulated inside rendered polyhedra
+  // and their internal coordination bonds while keeping ligand spheres and unencapsulated atoms.
+  // Safeguard: when 0 polyhedra are produced, fall back to full atoms and bonds.
+  let atoms: readonly RenderAtomInstance[] = fullAtoms;
+  let bondHalves: readonly RenderBondHalf[] = fullBondHalves;
+  if (settings.style === 'polyhedral' && polyhedra.polyhedra.length > 0) {
+    const encapsulatedCenterKeys = new Set(
+      polyhedra.polyhedra.map((poly) => poly.centerInstanceKey),
+    );
+    atoms = fullAtoms.filter((atom) => !encapsulatedCenterKeys.has(atom.instanceKey));
+    bondHalves = fullBondHalves.filter(
+      (half) =>
+        !encapsulatedCenterKeys.has(half.fromInstanceKey) &&
+        !encapsulatedCenterKeys.has(half.toInstanceKey),
+    );
+  }
 
   return {
     atoms,
