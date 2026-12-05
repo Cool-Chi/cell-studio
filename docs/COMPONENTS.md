@@ -6,9 +6,9 @@
 
 | 正式 UI 名稱（英文 / 繁體中文） | 元件名稱與檔案路徑（含入口觸發點） | 一句話職責 |
 |---|---|---|
-| CellStudio Workspace / CellStudio 工作區 | `App` — `src/App.tsx`（由 `src/main.tsx` 掛載） | 組合自訂 Hooks（多晶體分頁、視口、編輯工作階段、對稱性、快捷鍵）並協調工作區、圓形主題轉場與對話框生命週期。 |
+| CellStudio Workspace / CellStudio 工作區 | `App` — `src/App.tsx`（由 `src/main.tsx` 掛載） | 組合自訂 Hooks（多晶體分頁、視口、編輯工作階段、對稱性、定量結構分析、快捷鍵）並協調工作區、圓形主題轉場與對話框生命週期。 |
 | Top Navigation Header / 頂部導覽列 | `AppHeader` — `src/components/AppHeader.tsx`（常駐於 `App.tsx` 頂部） | 顯示品牌字標、結構公式與來源、`Modified` 狀態、`Inspect / Measure` 切換與匯入／快照／匯出／主題／側欄動作；`< 640px` 行動端收斂低頻工具至無障礙 `More` 選單。 |
-| Workspace Tab Bar / 多晶體分頁列 | `WorkspaceTabBar` — `src/components/WorkspaceTabBar.tsx`（常駐於 `AppHeader` 下方） | 管理最多 8 個獨立晶體分頁之切換、複製與關閉，內建選中擴張、FLIP 彈簧補位、平滑捲入視野與雙向 `32px` 溢位漸層遮罩。 |
+| Workspace Tab Bar / 多晶體分頁列 | `WorkspaceTabBar` — `src/components/WorkspaceTabBar.tsx`（常駐於 `AppHeader` 下方） | 管理最多 12 個獨立晶體分頁之切換、複製與關閉，內建選中擴張、FLIP 彈簧補位、平滑捲入視野與雙向 `32px` 溢位漸層遮罩。 |
 | Camera Control Bar / 相機控制條 | `CameraControlBar` — `src/components/CameraControlBar.tsx`（常駐於 `App.tsx` 視口左上角） | 提供 `Ortho / Persp` 投影切換、晶軸方向對齊（`a, b, c, a*, b*, c*`）與視角重設；`< md` 行動端預設收合晶軸為 `Axes` 展開鈕，全按鈕支援觸控微沉與滑出取消。 |
 | Floating Editor Dock & Selection Bar / 浮動編輯工具塢與選取動作列 | `EditorToolbar` — `src/components/EditorToolbar.tsx`（常駐於 `App.tsx` 視口底部置中；選取原子時原地切換） | 在預設模式提供歷史／選取／建模工具，並在 `inspect` 模式選取原子時自動切換為批次置換與編輯動作列；行動端面板展開時自動減負隱藏。 |
 | 3D Crystal Viewport / 3D 晶體視口 | `ViewportCanvas` — `src/components/ViewportCanvas.tsx`（常駐於 `App.tsx` 中央主畫布） | 掛載單一 Three.js `CrystalViewport` 與動態定位之 2D `AxisGizmo`，並投影顯示 3D 量測點標籤、距離與鍵角覆蓋層。 |
@@ -19,13 +19,14 @@
 
 | 正式 UI 名稱（英文 / 繁體中文） | 元件名稱與檔案路徑（含入口觸發點） | 一句話職責 |
 |---|---|---|
-| Inspector Sidebar / 檢視側欄 | `InspectorPanel` — `src/components/InspectorPanel.tsx`（桌面右側欄，或行動端三段式抽屜／橫屏右側欄） | 提供液態底線之 `Inspect`、`Display`、`Symmetry` 三分頁切換，並於行動端支援三段（`collapsed / half / full`）跟手磁吸與 3D 視口動態重框。 |
+| Inspector Sidebar / 檢視側欄 | `InspectorPanel` — `src/components/InspectorPanel.tsx`（桌面右側欄，或行動端三段式抽屜／橫屏右側欄） | 提供液態底線之純文字 `Inspect`、`Display`、`Symmetry`、`Analysis` 四分頁切換，並於行動端支援三段（`collapsed / half / full`）跟手磁吸與 3D 視口動態重框。 |
 | Atom Editor / 原子編輯器 | `AtomEditSection` — `src/components/AtomEditSection.tsx`（內嵌於 `InspectorPanel` 的 `Inspect` 分頁） | 提供單顆與多顆選取原子的元素置換、分數／笛卡兒座標編輯、相對位移與 `Selective dynamics` 旗標設定。 |
 | Display Controls / 顯示控制面板 | `ControlPanel` — `src/components/ControlPanel.tsx`（內嵌於 `InspectorPanel` 的 `Display` 分頁） | 控制顯示樣式、圓形擴散主題切換、晶胞外框、`Selective dynamics` 標記、原子／鍵結縮放與元素對自訂鍵長截斷。 |
 | Coordination Polyhedra / 配位多面體設定 | `PolyhedraSection` — `src/components/PolyhedraSection.tsx`（內嵌於 `ControlPanel` 內部） | 控制配位多面體顯示開關、透明度、稜線可視性與中心－配體元素對規則增刪。 |
 | Lattice Planes / (hkl) 晶面設定 | `LatticePlaneSection` — `src/components/LatticePlaneSection.tsx`（內嵌於 `ControlPanel` 內部） | 新增、編輯與切換密勒指數 `(hkl)` 晶面的偏移、顏色、透明度與外框線顯示。 |
 | Vector Overlay / 3D 向量場設定 | `VectorOverlaySection` — `src/components/VectorOverlaySection.tsx`（內嵌於 `ControlPanel` 內部） | 支援匯入 `MAGMOM`、三欄向量表或計算弛豫前後位移差，並調整 3D 箭頭縮放、著色模式與圖例。 |
 | Symmetry & Wyckoff / 對稱性與 Wyckoff 分析 | `SymmetryPanel` — `src/components/SymmetryPanel.tsx`（內嵌於 `InspectorPanel` 的 `Symmetry` 分頁） | 調整 `symprec` 容差執行空間群分析、點擊選取 `Wyckoff` 等效軌道，並轉換慣用胞或原胞。 |
+| Structure Analysis / 定量結構分析 | `AnalysisPanel` (`src/components/AnalysisPanel.tsx`，內嵌於 `InspectorPanel` 的 `Analysis` 分頁) | 顯示跨分頁基準對照、偽立方常數與手動 $Z$ 值、鈣鈦礦 $t/\mu$ 與香農半徑覆寫、三模式成對鍵長與陽離子間距、八面體畸變／傾斜角 3D 高亮聯動與 Markdown／CSV 匯出。 |
 
 ## 3. 互動對話框（Modals）
 
@@ -38,6 +39,7 @@
 | Surface Slab Builder / 表面切層建模器 | `SlabBuilderModal` — `src/components/SlabBuilderModal.tsx`（由 `EditorToolbar` `Slab` 按鈕觸發） | 依 `(hkl)` 方向、層數、真空層、正交化與終止面候選建構表面模型，支援固定底層原子（`isTextInput` IME 定錨）。 |
 | Add Atom / 新增原子 | `AddAtomModal` — `src/components/AddAtomModal.tsx`（由 `EditorToolbar` `Add atom` 或 `Insert midpoint` 觸發） | 驗證元素符號、填寫選取質心座標、換算分數／笛卡兒座標，並提示 `< 0.8 Å` 重疊警示（`isTextInput` IME 定錨）。 |
 | Batch Select Atoms / 批次選取原子 | `BatchSelectModal` — `src/components/BatchSelectModal.tsx`（由 `EditorToolbar` `Batch select` 按鈕觸發） | 依元素、分數座標切層或 MIC 球半徑篩選原子，支援取代／聯集／差集模式與快速全選／反選（`isTextInput` IME 定錨）。 |
+| Batch Structure Benchmark / 跨分頁批次基準總表 | `BatchAnalysisModal` (`src/components/BatchAnalysisModal.tsx`，由 `AnalysisPanel` 頂部 `Batch` 按鈕開啟) | 以 `ModalShell` `xl` 寬版對話框彙整全部已開啟分頁之 12 欄基準總表（首欄固定橫向捲動），支援全域同步基準分頁、局部統一截斷模式、點擊列切換分頁並關閉及複製 Markdown／下載 `cellstudio-batch-analysis.csv`。 |
 | Unsaved Modifications Confirmation / 未存檔變更確認 | `ModalShell`（inline）— `src/App.tsx`（由 `pendingLoad` 覆蓋載入或關閉未存檔分頁時開啟） | 在覆蓋當前結構或關閉未存檔分頁前，提示使用者確認放棄變更或取消操作。 |
 
 ## 4. 基礎 UI 原語（`src/components/ui/`）
@@ -47,6 +49,6 @@
 | Button / 標準按鈕 | `Button` — `src/components/ui/Button.tsx`（全站各元件與對話框呼叫） | 提供 `primary`、`secondary`、`ghost`、`danger` 四種語意變體，整合 `useTactilePress` 按壓下沉、`44px` 滑出取消與一致焦點外環。 |
 | Segmented Control / 連接式分段切換器 | `SegmentedControl` — `src/components/ui/SegmentedControl.tsx`（全站模式、分頁與容差切換呼叫） | 以 `radiogroup` 語意實作單選分段切換，整合 `useLiquidIndicator` 雙邊緣液態膠囊與雙層文字 `clip-path` 反色裁切。 |
 | Switch / 切換開關 | `Switch` — `src/components/ui/Switch.tsx`（側欄與對話框布林選項呼叫） | 取代原生核取方塊，提供帶標籤、說明與無障礙 `switch` 角色的開關控制項。 |
-| Modal Shell / 對話框統一骨架 | `ModalShell` — `src/components/ui/ModalShell.tsx`（所有對話框外層容器） | 統一桌面置中與行動底部抽屜版面、非對稱進退場動效、行動端 `isTextInput` 軟鍵盤首幀定錨、焦點陷阱還原與單一主 CTA Footer。 |
+| Modal Shell / 對話框統一骨架 | `ModalShell` — `src/components/ui/ModalShell.tsx`（所有對話框外層容器） | 統一桌面置中（`sm / md / lg / xl` 四種寬度）與行動底部抽屜版面、非對稱進退場動效、行動端 `isTextInput` 軟鍵盤首幀定錨、焦點陷阱還原與單一主 CTA Footer。 |
 | Section Header / 區段標題列 | `SectionHeader` — `src/components/ui/SectionHeader.tsx`（側欄與對話框各區段頂部呼叫） | 以 `1px` 髮絲頂部分隔線、Sentence case 標題與選填右側動作取代巢狀邊框卡片。 |
 | Slider Field / 數值滑桿欄 | `SliderField` — `src/components/ui/SliderField.tsx`（顯示控制與圖層設定呼叫） | 組合欄位標籤、`tabular-nums` 即時數值讀數與高對比 `.instrument-slider` 滑桿。 |

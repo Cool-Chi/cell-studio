@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   analyzeStructure,
+  toBatchAnalysisRow,
+  type BatchAnalysisRow,
   type CutoffMode,
   type PerovskiteSiteRole,
   type StructureAnalysisOptions,
@@ -162,6 +164,87 @@ export function buildStructureAnalysisOptions(params: {
   };
 }
 
+export interface BatchBenchmarkComputation {
+  readonly referenceTabId: string | null;
+  readonly referenceLabel: string | null;
+  readonly rows: readonly BatchAnalysisRow[];
+}
+
+/**
+ * Pure batch benchmark aggregator across all open workspace tabs.
+ * Inherits shared Shannon radius overrides plus each tab's formulaUnitsZ and siteAssignments,
+ * while applying a uniform cutoffMode across every compared structure.
+ */
+export function computeBatchBenchmarkRows(params: {
+  readonly analysisTabs: readonly WorkspaceTabAnalysisSource[];
+  readonly referenceTabId: string | null;
+  readonly cutoffMode: CutoffMode;
+  readonly sharedSettings: SharedAnalysisSettings;
+  readonly perTabSettingsByTabId: Readonly<Record<string, PerTabAnalysisSettings>>;
+}): BatchBenchmarkComputation {
+  const {
+    analysisTabs,
+    referenceTabId,
+    cutoffMode,
+    sharedSettings,
+    perTabSettingsByTabId,
+  } = params;
+
+  if (analysisTabs.length === 0) {
+    return {
+      referenceTabId: null,
+      referenceLabel: null,
+      rows: [],
+    };
+  }
+
+  const effectiveRefTab =
+    (referenceTabId !== null
+      ? analysisTabs.find((tab) => tab.id === referenceTabId)
+      : undefined) ?? analysisTabs[0]!;
+
+  const referenceLabel = effectiveRefTab.sourceLabel.trim() || effectiveRefTab.formula;
+
+  const rows: BatchAnalysisRow[] = analysisTabs.map((tab) => {
+    const isReference = tab.id === effectiveRefTab.id;
+    const rawPerTab = perTabSettingsByTabId[tab.id] ?? EMPTY_PER_TAB_ANALYSIS_SETTINGS;
+    // Uniform batch cutoff mode across all rows; preserve per-tab Z and manual site assignments
+    const batchPerTab: PerTabAnalysisSettings = {
+      formulaUnitsZ: rawPerTab.formulaUnitsZ,
+      cutoffMode,
+      pairCutoffOverrides: {},
+      covalentScale: rawPerTab.covalentScale,
+      siteAssignments: rawPerTab.siteAssignments,
+    };
+
+    const trimmedSource = tab.sourceLabel.trim();
+    const structureName = trimmedSource || tab.formula;
+    const sourceTag =
+      trimmedSource && trimmedSource !== tab.formula ? trimmedSource : undefined;
+
+    const options = buildStructureAnalysisOptions({
+      structureName,
+      referenceName: isReference ? undefined : referenceLabel,
+      shared: sharedSettings,
+      perTab: batchPerTab,
+    });
+
+    const report = analyzeStructure(
+      tab.structure,
+      isReference ? null : effectiveRefTab.structure,
+      options,
+    );
+
+    return toBatchAnalysisRow(report, tab.id, tab.formula, isReference, sourceTag);
+  });
+
+  return {
+    referenceTabId: effectiveRefTab.id,
+    referenceLabel,
+    rows,
+  };
+}
+
 export interface UseStructureAnalysisParams {
   readonly activeTabId: string;
   readonly analysisTabs: readonly WorkspaceTabAnalysisSource[];
@@ -177,6 +260,7 @@ export interface UseStructureAnalysisReturn {
   readonly isSelfReference: boolean;
   readonly sharedSettings: SharedAnalysisSettings;
   readonly activeTabSettings: PerTabAnalysisSettings;
+  readonly perTabSettingsByTabId: Readonly<Record<string, PerTabAnalysisSettings>>;
   readonly setReferenceTabId: (tabId: string | null) => void;
   readonly setFormulaUnitsZ: (z: number | undefined) => void;
   readonly setCutoffMode: (mode: CutoffMode | undefined) => void;
@@ -437,6 +521,7 @@ export function useStructureAnalysis({
     isSelfReference,
     sharedSettings: store.shared,
     activeTabSettings,
+    perTabSettingsByTabId: store.byTabId,
     setReferenceTabId,
     setFormulaUnitsZ,
     setCutoffMode,

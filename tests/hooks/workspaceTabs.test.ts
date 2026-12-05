@@ -49,6 +49,7 @@ describe('workspaceTabs pure state machine', () => {
   });
 
   it('adds tabs up to MAX_WORKSPACE_TABS and blocks beyond the limit', () => {
+    expect(MAX_WORKSPACE_TABS).toBe(12);
     let state = createInitialWorkspaceTabsState();
     for (let i = 2; i <= MAX_WORKSPACE_TABS; i += 1) {
       const result = addWorkspaceTab(state, {

@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { analyzeStructure } from '../../src/analysis';
+import {
+  analyzeStructure,
+  formatBatchBenchmarkCsv,
+  formatBatchBenchmarkMarkdown,
+} from '../../src/analysis';
 import type { StructureState } from '../../src/core';
 import {
   EMPTY_PER_TAB_ANALYSIS_SETTINGS,
   buildStructureAnalysisOptions,
+  computeBatchBenchmarkRows,
   createInitialAnalysisStoreState,
   reconcileAnalysisStoreWithTabs,
   resolveReferenceTabSource,
@@ -175,5 +180,71 @@ describe('useStructureAnalysis pure state helpers', () => {
     expect(overriddenReport.perovskite.toleranceFactor!).toBeLessThan(
       baseReport.perovskite.toleranceFactor!,
     );
+  });
+
+  it('aggregates batch benchmark rows across tabs with fallback reference, uniform cutoff, and inherited Shannon overrides', () => {
+    const tabs: WorkspaceTabAnalysisSource[] = [
+      makeTabSource('tab-ref', 5.8, false, 'CONTCAR_pristine'),
+      makeTabSource('tab-exp', 5.9, true, 'CONTCAR_doped'),
+    ];
+
+    // Fallback to first tab when referenceTabId is null
+    const batchDefault = computeBatchBenchmarkRows({
+      analysisTabs: tabs,
+      referenceTabId: null,
+      cutoffMode: 'halide-fixed',
+      sharedSettings: {
+        referenceTabId: null,
+        shannonPresetOverrides: {},
+        shannonRadiusOverrides: {},
+      },
+      perTabSettingsByTabId: {},
+    });
+
+    expect(batchDefault.referenceTabId).toBe('tab-ref');
+    expect(batchDefault.referenceLabel).toBe('CONTCAR_pristine');
+    expect(batchDefault.rows).toHaveLength(2);
+    expect(batchDefault.rows[0]?.isReference).toBe(true);
+    expect(batchDefault.rows[0]?.relativeVolumeChangePct).toBe(0);
+    expect(batchDefault.rows[0]?.sourceTag).toBe('CONTCAR_pristine');
+    expect(batchDefault.rows[1]?.isReference).toBe(false);
+    expect(batchDefault.rows[1]?.relativeVolumeChangePct).toBeCloseTo(
+      ((Math.pow(5.9, 3) - Math.pow(5.8, 3)) / Math.pow(5.8, 3)) * 100,
+      2,
+    );
+
+    // Explicit reference tab + inherited Shannon override + per-tab Z preservation
+    const batchCustom = computeBatchBenchmarkRows({
+      analysisTabs: tabs,
+      referenceTabId: 'tab-exp',
+      cutoffMode: 'adaptive',
+      sharedSettings: {
+        referenceTabId: 'tab-exp',
+        shannonPresetOverrides: { Sn: 'Sn2+_travis' },
+        shannonRadiusOverrides: {},
+      },
+      perTabSettingsByTabId: {
+        'tab-ref': { ...EMPTY_PER_TAB_ANALYSIS_SETTINGS, formulaUnitsZ: 2 },
+      },
+    });
+
+    expect(batchCustom.referenceTabId).toBe('tab-exp');
+    expect(batchCustom.rows[1]?.isReference).toBe(true);
+    expect(batchCustom.rows[0]?.relativeVolumeChangePct).toBeLessThan(0);
+    // Per-tab manual Z=2 reduces pseudocubic a_pc on tab-ref while preserving batch cutoff
+    expect(batchCustom.rows[0]!.pseudocubicA).toBeLessThan(batchDefault.rows[0]!.pseudocubicA);
+    // Inherited Sn2+_travis (1.15 A) lowers tolerance factor on both tabs
+    expect(batchCustom.rows[1]!.toleranceFactor!).toBeLessThan(
+      batchDefault.rows[1]!.toleranceFactor!,
+    );
+
+    const md = formatBatchBenchmarkMarkdown(batchDefault.rows, batchDefault.referenceLabel, 'en');
+    expect(md).toContain('Ref (0.00%)');
+    expect(md).toContain('CONTCAR_pristine');
+    expect(md).toContain('CONTCAR_doped');
+
+    const csv = formatBatchBenchmarkCsv(batchDefault.rows, batchDefault.referenceLabel);
+    expect(csv.startsWith('structure,source_tag,is_reference,reference_name,')).toBe(true);
+    expect(csv).toContain('CONTCAR_pristine,true,CONTCAR_pristine');
   });
 });

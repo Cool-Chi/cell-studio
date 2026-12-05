@@ -5,11 +5,12 @@
 ## 1. 單向資料流與架構總覽
 ```text
 EditorState (src/editor) ─▶ StructureState (src/core) ─▶ RenderSceneData (src/viewer) ─▶ CrystalViewport (src/renderer)
-        ▲                                                                                        │
-        └──────── React Hooks (src/hooks: useEditorSession / useViewportSettings / useSymmetryState / useKeyboardShortcuts)
+        ▲                              │                                                          │
+        │                              └─▶ StructureAnalysisReport (src/analysis/structure)       │
+        └──────── React Hooks (src/hooks: useWorkspaceTabs / useEditorSession / useViewportSettings / useSymmetryState / useStructureAnalysis / useKeyboardShortcuts)
 ```
-- `src/App.tsx` 為純組合殼層：掛載 `I18nProvider`（`src/main.tsx`）、四個自訂 Hooks、`AppHeader`、`CameraControlBar`、`EditorToolbar`、`ViewportCanvas`、`InspectorPanel` 與 7 個對話框。
-- 禁止以 Three.js Mesh 狀態取代底層 `StructureState`；所有結構編輯函式（`src/core/operations.ts`）與歷史狀態機（`src/editor/history.ts`）皆為純函式，嚴禁就地突變（Mutate）參數。
+- `src/App.tsx` 為純組合殼層：掛載 `I18nProvider`（`src/main.tsx`）、六個自訂 Hooks、`AppHeader`、`WorkspaceTabBar`、`CameraControlBar`、`EditorToolbar`、`ViewportCanvas`、`InspectorPanel` 與 8 個對話框。
+- 禁止以 Three.js Mesh 狀態取代底層 `StructureState`；所有結構編輯函式（`src/core/operations.ts`）、歷史狀態機（`src/editor/history.ts`）與定量結構分析函式（`src/analysis/structure/`）皆為純函式，嚴禁就地突變（Mutate）參數。
 
 ## 2. 分層依賴隔離矩陣
 
@@ -19,9 +20,10 @@ EditorState (src/editor) ─▶ StructureState (src/core) ─▶ RenderSceneData
 | `src/editor/` | Undo/Redo、`cleanState`、批次選取、Slab 建模 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 僅純 TS 不可變邏輯 |
 | `src/io/` | 格式自動偵測、CIF/XYZ 讀寫、`.cellstudio.json` | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 純 TS 無頭序列化／解析 |
 | `src/viewer/` | 3D Cell List 成鍵、CPK、凸包、多面體、`(hkl)`、向量場 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 純 TS 視覺投影資料建構 |
+| `src/analysis/structure/` | M9 定量結構分析（Periodic Image Shell Search、$t/\mu$、鍵長、$D/\sigma^2/\phi$、MD/CSV） | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 純 TS 無頭分析，僅唯讀引用 `src/core/{types,math,elements}`，嚴禁引用 `i18n` |
 | `src/symmetry/` | `@spglib/moyo-wasm` v0.22.3 適配與標準化晶胞 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | **唯一允許** | 嚴禁在其他層直接匯入 `moyo-wasm` |
 | `src/renderer/` | `CrystalViewport`、`AxisGizmo` 與圖層協調 | 嚴禁 | 允許 | 允許 | 嚴禁 | 嚴禁 | 僅負責 WebGL 渲染、拾取與截圖合成 |
-| `src/hooks/` | 狀態機、三層 `useMemo`、對稱快取、快捷鍵 | 允許 | 嚴禁 | `window`/theme | 嚴禁 | 嚴禁 | 不含 JSX |
+| `src/hooks/` | 狀態機、多晶體分頁、三層 `useMemo`、結構分析、對稱快取、快捷鍵 | 允許 | 嚴禁 | `window`/theme | 嚴禁 | 嚴禁 | 不含 JSX |
 | `src/motion/` | 二階阻尼彈簧、觸控滑出、液態切換、主題擴散、IME／磁吸抽屜 | 允許 | 嚴禁 | `RAF`/View Transitions | 嚴禁 | 嚴禁 | 純 DOM `ref` 直寫，動畫期零 `setState` |
 | `src/components/` | UI 原語（`ui/`）、工作區面板與 Modals | 允許 | 嚴禁 | 允許 | 嚴禁 | 嚴禁 | 視覺投影外殼，遵循 `DESIGN_SYSTEM.md` |
 | `src/i18n/` | 零依賴強型別雙語系統（`en` / `zh-TW`） | `Context` | 嚴禁 | `localStorage`/`html` | 嚴禁 | 嚴禁 | 鍵值與 `{param}` 佔位符須 100% 對齊 |

@@ -3,7 +3,7 @@ import { X } from 'lucide-react';
 import { useModalMotion } from '../../motion';
 import { Button } from './Button';
 
-export type ModalShellSize = 'sm' | 'md' | 'lg';
+export type ModalShellSize = 'sm' | 'md' | 'lg' | 'xl';
 
 export interface ModalShellProps {
   readonly open?: boolean;
@@ -28,6 +28,7 @@ const SIZE_CLASSES: Record<ModalShellSize, string> = {
   sm: 'sm:max-w-md',
   md: 'sm:max-w-lg',
   lg: 'sm:max-w-2xl',
+  xl: 'sm:max-w-6xl',
 };
 
 export function ModalShell({
