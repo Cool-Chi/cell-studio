@@ -94,6 +94,13 @@ export interface UseWorkspaceTabsParams {
 
 export interface UseWorkspaceTabsReturn {
   readonly tabItems: readonly WorkspaceTabDisplayItem[];
+  readonly analysisTabs: readonly {
+    readonly id: string;
+    readonly formula: string;
+    readonly sourceLabel: string;
+    readonly isActive: boolean;
+    readonly structure: StructureState;
+  }[];
   readonly activeTabId: string;
   readonly tabCount: number;
   readonly canAddTab: boolean;
@@ -521,8 +528,24 @@ export function useWorkspaceTabs({
     [tabsState.tabs, tabsState.activeTabId, formula, sourceLabel, editor.isDirty],
   );
 
+  const analysisTabs = useMemo(
+    () =>
+      tabsState.tabs.map((tab) => {
+        const isActive = tab.id === tabsState.activeTabId;
+        return {
+          id: tab.id,
+          formula: isActive ? formula : formatChemicalFormula(tab.editor.current),
+          sourceLabel: isActive ? sourceLabel : tab.sourceLabel,
+          isActive,
+          structure: isActive ? editor.current : tab.editor.current,
+        };
+      }),
+    [tabsState.tabs, tabsState.activeTabId, formula, sourceLabel, editor.current],
+  );
+
   return {
     tabItems,
+    analysisTabs,
     activeTabId: tabsState.activeTabId,
     tabCount: tabsState.tabs.length,
     canAddTab: tabsState.tabs.length < MAX_WORKSPACE_TABS,
