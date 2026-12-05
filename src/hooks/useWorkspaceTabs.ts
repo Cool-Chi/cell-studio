@@ -40,6 +40,9 @@ import {
   duplicateWorkspaceTab,
   getActiveWorkspaceTab,
   hasAnyDirtyTab,
+  openPinnedTab,
+  openPreviewTab,
+  pinWorkspaceTab,
   switchWorkspaceTab,
   syncWorkspaceTheme,
   type WorkspaceTab,
@@ -49,12 +52,23 @@ import {
 
 export type ImportTarget = 'new-tab' | 'replace';
 
+export interface OpenProjectTabPayload {
+  readonly structure: StructureState;
+  readonly sourceLabel: string;
+  readonly projectNodeId: string;
+  readonly projectFilePath: string;
+  readonly ioWarnings?: readonly IoWarning[];
+}
+
 export interface WorkspaceTabDisplayItem {
   readonly id: string;
   readonly formula: string;
   readonly sourceLabel: string;
   readonly isDirty: boolean;
   readonly isActive: boolean;
+  readonly isPreview: boolean;
+  readonly projectNodeId?: string;
+  readonly projectFilePath?: string;
 }
 
 export interface PendingCloseTabInfo {
@@ -119,6 +133,9 @@ export interface UseWorkspaceTabsReturn {
   readonly handleImportSelectSample: (sampleId: string, target: ImportTarget) => boolean;
   readonly handleWindowDropFile: (content: string, filename: string) => void;
   readonly handleSyncTheme: (theme: ThemeMode) => void;
+  readonly handlePinTab: (tabId: string) => void;
+  readonly handleOpenProjectPreviewTab: (payload: OpenProjectTabPayload) => boolean;
+  readonly handleOpenProjectPinnedTab: (payload: OpenProjectTabPayload) => boolean;
 }
 
 interface LiveSessionSnapshot {
@@ -217,6 +234,19 @@ export function useWorkspaceTabs({
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [anyTabDirty]);
+
+  // Auto-pin preview tab immediately upon structural edits (dirty or history entry)
+  useEffect(() => {
+    if (!editor.isDirty && editor.past.length === 0) return;
+    const current = tabsStateRef.current;
+    const activeTab = current.tabs.find((t) => t.id === current.activeTabId);
+    if (!activeTab?.isPreview) return;
+    const pinnedState = pinWorkspaceTab(current, activeTab.id);
+    if (pinnedState !== current) {
+      tabsStateRef.current = pinnedState;
+      setTabsState(pinnedState);
+    }
+  }, [editor.isDirty, editor.past.length]);
 
   const captureLiveSnapshot = useCallback((): WorkspaceTabSnapshotPatch => {
     const live = liveRef.current;
@@ -514,6 +544,105 @@ export function useWorkspaceTabs({
     }
   }, []);
 
+  const handlePinTab = useCallback((tabId: string) => {
+    const next = pinWorkspaceTab(tabsStateRef.current, tabId);
+    if (next !== tabsStateRef.current) {
+      tabsStateRef.current = next;
+      setTabsState(next);
+    }
+  }, []);
+
+  const handleOpenProjectPreviewTab = useCallback(
+    (payload: OpenProjectTabPayload): boolean => {
+      const prevActiveId = tabsStateRef.current.activeTabId;
+      const leavingSnapshot = captureLiveSnapshot();
+      const globalTheme = liveRef.current.settings.theme;
+      const isLarge = payload.structure.atoms.length > LARGE_STRUCTURE_ATOM_THRESHOLD;
+
+      const result = openPreviewTab(
+        tabsStateRef.current,
+        {
+          sourceLabel: payload.sourceLabel,
+          editor: createEditorState(payload.structure),
+          projectNodeId: payload.projectNodeId,
+          projectFilePath: payload.projectFilePath,
+          theme: globalTheme,
+          ioWarnings: payload.ioWarnings ?? [],
+        },
+        { leavingSnapshot },
+      );
+
+      if (!result.ok) {
+        onInfoNotice(getTabLimitNoticeRef.current(MAX_WORKSPACE_TABS));
+        return false;
+      }
+
+      tabsStateRef.current = result.state;
+      setTabsState(result.state);
+
+      if (result.outcome === 'switched-existing') {
+        if (result.tab.id !== prevActiveId) {
+          hydrateFromTab(result.tab);
+        }
+        return true;
+      }
+
+      const notice = isLarge
+        ? `Large structure (${payload.structure.atoms.length} atoms): bonds and polyhedra disabled automatically for smooth rendering. You can re-enable them in the Display tab.`
+        : null;
+      hydrateFromTab(result.tab, { infoNotice: notice });
+      return true;
+    },
+    [captureLiveSnapshot, hydrateFromTab, onInfoNotice],
+  );
+
+  const handleOpenProjectPinnedTab = useCallback(
+    (payload: OpenProjectTabPayload): boolean => {
+      const prevActiveId = tabsStateRef.current.activeTabId;
+      const leavingSnapshot = captureLiveSnapshot();
+      const globalTheme = liveRef.current.settings.theme;
+      const isLarge = payload.structure.atoms.length > LARGE_STRUCTURE_ATOM_THRESHOLD;
+
+      const result = openPinnedTab(
+        tabsStateRef.current,
+        {
+          sourceLabel: payload.sourceLabel,
+          editor: createEditorState(payload.structure),
+          projectNodeId: payload.projectNodeId,
+          projectFilePath: payload.projectFilePath,
+          theme: globalTheme,
+          ioWarnings: payload.ioWarnings ?? [],
+        },
+        { leavingSnapshot },
+      );
+
+      if (!result.ok) {
+        onInfoNotice(getTabLimitNoticeRef.current(MAX_WORKSPACE_TABS));
+        return false;
+      }
+
+      tabsStateRef.current = result.state;
+      setTabsState(result.state);
+
+      if (
+        result.outcome === 'promoted-preview' ||
+        result.outcome === 'switched-existing'
+      ) {
+        if (result.tab.id !== prevActiveId) {
+          hydrateFromTab(result.tab);
+        }
+        return true;
+      }
+
+      const notice = isLarge
+        ? `Large structure (${payload.structure.atoms.length} atoms): bonds and polyhedra disabled automatically for smooth rendering. You can re-enable them in the Display tab.`
+        : null;
+      hydrateFromTab(result.tab, { infoNotice: notice });
+      return true;
+    },
+    [captureLiveSnapshot, hydrateFromTab, onInfoNotice],
+  );
+
   const tabItems = useMemo<readonly WorkspaceTabDisplayItem[]>(
     () =>
       tabsState.tabs.map((tab) => {
@@ -524,6 +653,13 @@ export function useWorkspaceTabs({
           sourceLabel: isActive ? sourceLabel : tab.sourceLabel,
           isDirty: isActive ? editor.isDirty : tab.editor.isDirty,
           isActive,
+          isPreview: Boolean(tab.isPreview),
+          ...(tab.projectNodeId !== undefined
+            ? { projectNodeId: tab.projectNodeId }
+            : {}),
+          ...(tab.projectFilePath !== undefined
+            ? { projectFilePath: tab.projectFilePath }
+            : {}),
         };
       }),
     [tabsState.tabs, tabsState.activeTabId, formula, sourceLabel, editor.isDirty],
@@ -561,5 +697,8 @@ export function useWorkspaceTabs({
     handleImportSelectSample,
     handleWindowDropFile,
     handleSyncTheme,
+    handlePinTab,
+    handleOpenProjectPreviewTab,
+    handleOpenProjectPinnedTab,
   };
 }

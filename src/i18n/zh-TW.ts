@@ -62,6 +62,7 @@ export const zhTW = {
   'tabs.limitReachedShort': '已達上限 {max} 個分頁',
   'tabs.limitReachedNotice':
     '工作區已開啟上限 {max} 個分頁，請先關閉閒置分頁再新增或複製結構。',
+  'tabs.previewTabHint': '預覽分頁（雙擊轉正釘選）',
 
   // Camera Control Bar
   'camera.barAria': '相機與晶軸視角控制',
