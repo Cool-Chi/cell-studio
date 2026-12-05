@@ -331,6 +331,7 @@ export function useWorkspaceTabs({
             latticePlanes: [],
             vectorOverlay: DEFAULT_VECTOR_OVERLAY_SETTINGS,
             customCutoffs: {},
+            elementColorOverrides: {},
           },
           theme: globalTheme,
           vectorField: null,

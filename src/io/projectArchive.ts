@@ -3,12 +3,18 @@
  */
 import { det3, norm3 } from '../core';
 import type { AtomSite, Mat3, ParseWarning, SelectiveDynamicsFlags, StructureState, Vec3 } from '../core';
-import { DEFAULT_VECTOR_OVERLAY_SETTINGS, DEFAULT_VIEWER_SETTINGS } from '../viewer';
+import {
+  DEFAULT_VECTOR_OVERLAY_SETTINGS,
+  DEFAULT_VIEWER_SETTINGS,
+  normalizeElementOverrides,
+} from '../viewer';
 import type {
+  ColorPaletteId,
   DisplayStyle,
   LatticePlaneRule,
   PolyhedronRule,
   ProjectionMode,
+  ShadingStyle,
   ThemeMode,
   VectorColorMode,
   VectorFieldData,
@@ -36,7 +42,14 @@ const KNOWN_TOP_LEVEL_KEYS = new Set<string>([
   'vectorField',
 ]);
 
-const VALID_STYLES = new Set<DisplayStyle>(['ball-and-stick', 'space-filling', 'stick']);
+const VALID_STYLES = new Set<DisplayStyle>([
+  'ball-and-stick',
+  'space-filling',
+  'stick',
+  'polyhedral',
+]);
+const VALID_COLOR_PALETTES = new Set<ColorPaletteId>(['cpk', 'vesta', 'muted']);
+const VALID_SHADING_STYLES = new Set<ShadingStyle>(['standard', 'glossy', 'matte', 'toon']);
 const VALID_PROJECTIONS = new Set<ProjectionMode>(['orthographic', 'perspective']);
 const VALID_THEMES = new Set<ThemeMode>(['dark', 'light']);
 const VALID_VECTOR_ORIGINS = new Set<VectorOriginMode>(['atom', 'centered']);
@@ -363,6 +376,7 @@ function mergeViewerSettings(raw: unknown): ViewerSettings {
       polyhedronRules: [],
       latticePlanes: [],
       vectorOverlay: { ...DEFAULT_VECTOR_OVERLAY_SETTINGS },
+      elementColorOverrides: {},
     };
   }
 
@@ -414,6 +428,22 @@ function mergeViewerSettings(raw: unknown): ViewerSettings {
     polyhedronRules: parsePolyhedronRules(raw.polyhedronRules),
     latticePlanes: parseLatticePlanes(raw.latticePlanes),
     vectorOverlay: parseVectorOverlaySettings(raw.vectorOverlay),
+    colorPalette:
+      typeof raw.colorPalette === 'string' &&
+      VALID_COLOR_PALETTES.has(raw.colorPalette as ColorPaletteId)
+        ? (raw.colorPalette as ColorPaletteId)
+        : defaults.colorPalette,
+    elementColorOverrides: normalizeElementOverrides(raw.elementColorOverrides),
+    shadingStyle:
+      typeof raw.shadingStyle === 'string' &&
+      VALID_SHADING_STYLES.has(raw.shadingStyle as ShadingStyle)
+        ? (raw.shadingStyle as ShadingStyle)
+        : defaults.shadingStyle,
+    silhouetteOutline:
+      typeof raw.silhouetteOutline === 'boolean'
+        ? raw.silhouetteOutline
+        : defaults.silhouetteOutline,
+    depthCueing: typeof raw.depthCueing === 'boolean' ? raw.depthCueing : defaults.depthCueing,
   };
 }
 
