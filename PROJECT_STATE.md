@@ -1,8 +1,8 @@
 # PROJECT_STATE.md — CellStudio
 
 - **專案名稱**：CellStudio（Repo：`cell-studio`）
-- **目前版本**：`v0.9.5`（`main` 已合併並標記 `v0.9.0`、`v0.9.5` 推送至 `origin`，本地保留 `feat/m8.5-motion` 分支待實機測試微調）
-- **當前階段**：M8（行動端體驗與多晶體分頁）與 M8.5（物理交互與微動效）已實作並推送至 GitHub Pages，等待手機與桌面實機測試回饋
+- **目前版本**：`v0.9.7`（`main` 已合併並標記 `v0.9.0`、`v0.9.5`、`v0.9.6`、`v0.9.7` 推送至 `origin`，本地保留 `feat/m8.5-motion` 分支）
+- **當前階段**：M8.5（物理交互、微動效與實機渲染收尾）已正式結案，準備進入 M9（設置面板新增功能與排版調整）
 - **最後更新**：2026-12-05
 
 ---
@@ -77,11 +77,12 @@
 - [x] Phase 2（`InspectorPanel.tsx`、`EditorToolbar.tsx`、`ViewportCanvas.tsx`、`CameraControlBar.tsx`）：行動端三段式抽屜（`collapsed / half / full`）與 `ResizeObserver` 真實視口重框、橫屏短螢幕右側停靠守衛、行動端相機 `Axes` 收合
 - [x] Phase 3（`CrystalViewport.ts`、`AppHeader.tsx`、`ModalShell.tsx`）：6/12px 觸控拾取門檻、多指守衛與 `10px` 觸控補救、`< 640px` `>= 36px` 熱區與無障礙 `More` 選單、`ModalShell` 虛擬鍵盤頭尾鎖定與 `decimal`/`numeric` `inputMode`
 
-### M8.5：物理交互與微動效（Tactile Motion & Fluid Transitions）— `[已完成 · v0.9.5]`
+### M8.5：物理交互與微動效（Tactile Motion & Fluid Transitions）— `[已完成 · v0.9.7]`
 - 規格書：`docs/archive/M8_5_SPEC.md`
 - [x] Phase 1（`src/motion/` + `Button` + `SegmentedControl` + `InspectorPanel` Tabs）：無頭二階阻尼彈簧核心、`useTactilePress`（44px 滑出取消與 70ms 橫滑讓步）、`useLiquidIndicator`（雙邊緣拉伸與像素級 `clip-path` 反色裁切）及 `tests/motion/spring.test.ts`
-- [x] Phase 2（`radialThemeTransition.ts` + `useImeAnchor.ts` + `useModalMotion.ts`）：原生 View Transitions 圓形擴散主題切換（雙幀同步 WebGL）、全站彈窗與彈出選單非對稱進退場、行動端 IME 首幀定錨與焦點陷阱及 `tests/motion/phase2.test.ts`
-- [x] Phase 3（`useExpandingTabs.ts` + `useMagneticSheet.ts` + 工具列收尾）：分頁 1.05× 擴張與 FLIP 彈簧補位、雙向 32px 溢位遮罩、行動端抽屜三段跟手磁吸（定錨後一次重框）與 `tests/motion/phase3.test.ts`（AI Studio 端 `npm run check` 26 個測試檔、218 項測試全數通過）
+- [x] Phase 2（`radialThemeTransition.ts` + `useImeAnchor.ts` + `useModalMotion.ts`）：原生 View Transitions 圓形擴散主題切換（同步重繪 WebGL）、全站彈窗與彈出選單非對稱進退場、行動端 IME 首幀定錨與焦點陷阱及 `tests/motion/phase2.test.ts`
+- [x] Phase 3（`useExpandingTabs.ts` + `useMagneticSheet.ts` + 工具列收尾）：分頁 1.05× 擴張與 FLIP 彈簧補位、雙向 32px 溢位遮罩、行動端抽屜三段跟手磁吸與 `tests/motion/phase3.test.ts`
+- [x] 實機測試與渲染收尾優化（`v0.9.6–v0.9.7`）：主題轉場移除 `rAF` 死鎖、抽屜單一持久結構與 `setViewOffset` 3D 視口平滑重框（含均衡下滑收合）、`EditorToolbar` 無捲軸滾輪橫滑／桌面微箭頭／漸層遮罩、`CrystalViewport` `PMREM` 環境光照復原與補光降級、`AxisGizmo` 防溢位安全半徑與線性深度透明度（AI Studio 端 `npm run check` 27 個測試檔、235 項測試全數通過）
 
 ---
 
@@ -135,6 +136,7 @@ cell-studio/
     ├── i18n/       (1 test file, 7 tests)
     ├── io/         (4 test files, 23 tests, 8 fixtures)
     ├── motion/     (3 test files: spring, phase2, phase3)
+    ├── renderer/   (1 test file, 7 tests: AxisGizmo)
     ├── symmetry/   (2 test files, 6 tests)
     └── viewer/     (7 test files, 47 tests)
 ```
@@ -142,5 +144,5 @@ cell-studio/
 ---
 
 ## 4. 下一步行動（Next Actions）
-1. 於手機與桌面瀏覽器實測 `v0.9.5`（GitHub Pages PWA），若需微調動效參數或手感可於保留中的 `feat/m8.5-motion` 分支持續調整。
+1. 進入 **M9：設置面板新增功能與排版調整**（規劃與實作前依 `AGENTS.md` 路由表按需載入設計系統與元件文檔）。
 2. 視需要將 `src/hooks/` 動態通知與復原標籤納入 `src/i18n/`（i18n Phase 3 選做）。
