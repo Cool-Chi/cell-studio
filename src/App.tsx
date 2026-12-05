@@ -57,6 +57,7 @@ import {
 import { useI18n } from './i18n';
 import {
   computeBackdropProgress,
+  computeMobileToolbarProgress,
   computeViewportInsetFromSheetHeight,
   triggerRadialThemeTransition,
   useExitPresence,
@@ -146,6 +147,11 @@ export function App() {
   const mobileBackdropRef = useRef<HTMLButtonElement | null>(null);
   const mobileSheetAnimateToRef = useRef<((next: MobileSheetSnap) => void) | null>(null);
   const latestViewportInsetRef = useRef<number>(0);
+  const latestSheetVisualRef = useRef<{
+    visualHeightPx: number;
+    anchors: SheetAnchorMetrics;
+  } | null>(null);
+  const hasMobileSelectionBarRef = useRef<boolean>(false);
   const windowDropHandlerRef = useRef<(content: string, filename: string) => void>(NOOP);
 
   const sessionBridgeRef = useRef<SessionBridgeHandlers>({
@@ -473,8 +479,33 @@ export function App() {
     [settings.theme, handleUpdateSettingsWithThemeSync],
   );
 
+  const applyMobileSheetChromeVars = useCallback(
+    (visualHeightPx: number, anchors: SheetAnchorMetrics, hasSelectionBar: boolean) => {
+      const mainEl = mainRef.current;
+      if (!mainEl) return;
+
+      const toolbarProgress =
+        visualHeightPx > 0
+          ? computeMobileToolbarProgress(visualHeightPx, anchors, hasSelectionBar)
+          : 1;
+      const toolbarShiftPx = (1 - toolbarProgress) * 8;
+      const gizmoToolbarGapPx = toolbarProgress * 44;
+
+      mainEl.style.setProperty('--mobile-toolbar-opacity', toolbarProgress.toFixed(3));
+      mainEl.style.setProperty('--mobile-toolbar-shift', `${toolbarShiftPx.toFixed(2)}px`);
+      mainEl.style.setProperty(
+        '--mobile-toolbar-pointer-events',
+        toolbarProgress > 0.08 ? 'auto' : 'none',
+      );
+      mainEl.style.setProperty('--mobile-gizmo-toolbar-gap', `${gizmoToolbarGapPx.toFixed(2)}px`);
+    },
+    [],
+  );
+
   const handleMobileSheetVisualHeightChange = useCallback(
     (visualHeightPx: number, anchors: SheetAnchorMetrics) => {
+      latestSheetVisualRef.current = { visualHeightPx, anchors };
+
       const viewportInsetPx =
         visualHeightPx > 0
           ? computeViewportInsetFromSheetHeight(
@@ -492,6 +523,7 @@ export function App() {
           `${viewportInsetPx.toFixed(1)}px`,
         );
       }
+      applyMobileSheetChromeVars(visualHeightPx, anchors, hasMobileSelectionBarRef.current);
 
       const backdropEl = mobileBackdropRef.current;
       if (backdropEl) {
@@ -503,7 +535,7 @@ export function App() {
         backdropEl.style.pointerEvents = progress > 0.05 ? 'auto' : 'none';
       }
     },
-    [],
+    [applyMobileSheetChromeVars],
   );
 
   const getInitialViewportBottomInset = useCallback(() => latestViewportInsetRef.current, []);
@@ -612,6 +644,13 @@ export function App() {
 
   const hasMobileSelectionBar =
     interactionMode === 'inspect' && editor.selectedAtomIds.size > 0;
+  hasMobileSelectionBarRef.current = hasMobileSelectionBar;
+
+  useEffect(() => {
+    const latest = latestSheetVisualRef.current;
+    if (!latest) return;
+    applyMobileSheetChromeVars(latest.visualHeightPx, latest.anchors, hasMobileSelectionBar);
+  }, [hasMobileSelectionBar, isPortraitMobileSheet, applyMobileSheetChromeVars]);
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-[var(--color-canvas)] text-[var(--color-text)]">
@@ -716,6 +755,7 @@ export function App() {
             selectedAtomIds={editor.selectedAtomIds}
             mobileSheetSnap={mobileSheetSnap}
             isCompactLandscape={isCompactLandscape}
+            isPortraitMobileSheet={isPortraitMobileSheet}
             isSelectingEquivalent={isSelectingEquivalent}
             onSelectEquivalent={() => void handleSelectEquivalent()}
             onQuickSubstitute={handleQuickSubstitute}
