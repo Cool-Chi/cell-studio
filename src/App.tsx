@@ -31,6 +31,7 @@ import {
   HitDisambiguationMenu,
   ImportModal,
   InspectorPanel,
+  ProjectTreeSidebar,
   SlabBuilderModal,
   SnapshotModal,
   SupercellModal,
@@ -48,14 +49,18 @@ import {
   createDefaultWorkspaceTab,
   useEditorSession,
   useKeyboardShortcuts,
+  useProjectWorkspace,
   useStructureAnalysis,
   useSymmetryState,
   useViewportSettings,
   useWorkspaceTabs,
   type DisambiguationState,
+  type FileSystemEntryLike,
+  type FolderImportInput,
   type ImportTarget,
   type WorkspaceTab,
 } from './hooks';
+import type { ProjectTreeNode } from './project';
 import { useI18n } from './i18n';
 import {
   computeBackdropProgress,
@@ -89,6 +94,8 @@ export function App() {
   const { t } = useI18n();
   const [initialTab] = useState<WorkspaceTab>(() => createDefaultWorkspaceTab());
   const [desktopInspectorOpen, setDesktopInspectorOpen] = useState<boolean>(true);
+  const [desktopProjectTreeOpen, setDesktopProjectTreeOpen] = useState<boolean>(false);
+  const [mobileProjectDrawerOpen, setMobileProjectDrawerOpen] = useState<boolean>(false);
   const [mobileSheetSnap, setMobileSheetSnap] = useState<MobileSheetSnap>('collapsed');
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
@@ -157,6 +164,11 @@ export function App() {
   } | null>(null);
   const hasMobileSelectionBarRef = useRef<boolean>(false);
   const windowDropHandlerRef = useRef<(content: string, filename: string) => void>(NOOP);
+  const windowDropProjectZipRef = useRef<(file: File) => void>(NOOP);
+  const windowDropProjectEntriesRef = useRef<
+    (entries: readonly FileSystemEntryLike[]) => void
+  >(NOOP);
+  const didAutoExpandRestoredProjectRef = useRef<boolean>(false);
 
   const sessionBridgeRef = useRef<SessionBridgeHandlers>({
     setSettings: NOOP,
@@ -255,6 +267,17 @@ export function App() {
     windowDropHandlerRef.current(content, filename);
   }, []);
 
+  const handleWindowDropProjectZipBridge = useCallback((file: File) => {
+    windowDropProjectZipRef.current(file);
+  }, []);
+
+  const handleWindowDropProjectEntriesBridge = useCallback(
+    (entries: readonly FileSystemEntryLike[]) => {
+      windowDropProjectEntriesRef.current(entries);
+    },
+    [],
+  );
+
   const {
     editor,
     setEditor,
@@ -300,6 +323,8 @@ export function App() {
     initialEditor: initialTab.editor,
     disableBeforeUnload: true,
     onWindowDropFile: handleWindowDropBridge,
+    onWindowDropProjectZip: handleWindowDropProjectZipBridge,
+    onWindowDropProjectEntries: handleWindowDropProjectEntriesBridge,
     onClearTransientViewport: handleClearTransientViewport,
     onNewStructureViewportReset: handleNewStructureViewportReset,
     onProjectArchiveViewportRestore: handleProjectArchiveViewportRestore,
@@ -416,6 +441,9 @@ export function App() {
     handleImportSelectSample,
     handleWindowDropFile,
     handleSyncTheme,
+    handlePinTab,
+    handleOpenProjectPreviewTab,
+    handleOpenProjectPinnedTab,
   } = useWorkspaceTabs({
     initialTab,
     viewportRef,
@@ -440,6 +468,128 @@ export function App() {
     onInfoNotice: setInfoNotice,
     getTabLimitNotice,
   });
+
+  const projectWorkspace = useProjectWorkspace({
+    xyzVacuumPadding,
+  });
+
+  // Auto-open desktop project sidebar once when a cached project restores from IndexedDB
+  useEffect(() => {
+    if (projectWorkspace.isHydrating || didAutoExpandRestoredProjectRef.current) return;
+    didAutoExpandRestoredProjectRef.current = true;
+    if (projectWorkspace.projectIndex && !isMobileViewport) {
+      setDesktopProjectTreeOpen(true);
+    }
+  }, [projectWorkspace.isHydrating, projectWorkspace.projectIndex, isMobileViewport]);
+
+  const revealProjectTreePanel = useCallback(() => {
+    if (isMobileViewport) {
+      if (isPortraitMobileSheet && mobileSheetSnap !== 'collapsed') {
+        mobileSheetAnimateToRef.current?.('collapsed');
+      }
+      setMobileProjectDrawerOpen(true);
+    } else {
+      setDesktopProjectTreeOpen(true);
+    }
+  }, [isMobileViewport, isPortraitMobileSheet, mobileSheetSnap]);
+
+  const handleToggleProjectTree = useCallback(() => {
+    if (isMobileViewport) {
+      setMobileProjectDrawerOpen((prev) => {
+        const next = !prev;
+        if (next && isPortraitMobileSheet && mobileSheetSnap !== 'collapsed') {
+          mobileSheetAnimateToRef.current?.('collapsed');
+        }
+        return next;
+      });
+    } else {
+      setDesktopProjectTreeOpen((prev) => !prev);
+    }
+  }, [isMobileViewport, isPortraitMobileSheet, mobileSheetSnap]);
+
+  const handleImportProjectZip = useCallback(
+    async (file: File): Promise<boolean> => {
+      setOperationError(null);
+      const index = await projectWorkspace.importProjectFromZip(file);
+      if (!index) return false;
+      setImportOpen(false);
+      revealProjectTreePanel();
+      setInfoNotice(
+        index.calculationCount > 0
+          ? t('projectTree.importedNotice', {
+              name: index.name,
+              count: index.calculationCount,
+            })
+          : t('importModal.projectNoCalculations'),
+      );
+      return true;
+    },
+    [projectWorkspace, revealProjectTreePanel, t],
+  );
+
+  const handleImportProjectFolder = useCallback(
+    async (input: FolderImportInput): Promise<boolean> => {
+      setOperationError(null);
+      const index = await projectWorkspace.importProjectFromFolder(input);
+      if (!index) return false;
+      setImportOpen(false);
+      revealProjectTreePanel();
+      setInfoNotice(
+        index.calculationCount > 0
+          ? t('projectTree.importedNotice', {
+              name: index.name,
+              count: index.calculationCount,
+            })
+          : t('importModal.projectNoCalculations'),
+      );
+      return true;
+    },
+    [projectWorkspace, revealProjectTreePanel, t],
+  );
+
+  const handleClearProject = useCallback(() => {
+    void projectWorkspace.clearProject();
+    setDesktopProjectTreeOpen(false);
+    setMobileProjectDrawerOpen(false);
+  }, [projectWorkspace]);
+
+  const handleOpenProjectNode = useCallback(
+    async (
+      node: ProjectTreeNode,
+      mode: 'preview' | 'pinned',
+      overrideFilePath?: string,
+    ) => {
+      setOperationError(null);
+      const loaded = await projectWorkspace.loadNodeStructure(node.id, overrideFilePath);
+      if (!loaded.ok) {
+        setOperationError(
+          t('projectTree.loadErrorNotice', { name: node.name, reason: loaded.message }),
+        );
+        return;
+      }
+
+      const payload = {
+        structure: loaded.structure,
+        sourceLabel: loaded.fileEntry.relativePath,
+        projectNodeId: node.id,
+        projectFilePath: loaded.fileEntry.relativePath,
+        ioWarnings: loaded.ioWarnings,
+      };
+      const opened =
+        mode === 'pinned'
+          ? handleOpenProjectPinnedTab(payload)
+          : handleOpenProjectPreviewTab(payload);
+      if (opened) {
+        projectWorkspace.setActiveNodeId(node.id);
+      }
+    },
+    [
+      projectWorkspace,
+      handleOpenProjectPinnedTab,
+      handleOpenProjectPreviewTab,
+      t,
+    ],
+  );
 
   const {
     report: analysisReport,
@@ -487,6 +637,12 @@ export function App() {
   );
 
   windowDropHandlerRef.current = handleWindowDropFile;
+  windowDropProjectZipRef.current = (file: File) => {
+    void handleImportProjectZip(file);
+  };
+  windowDropProjectEntriesRef.current = (entries: readonly FileSystemEntryLike[]) => {
+    void handleImportProjectFolder(entries);
+  };
 
   sessionBridgeRef.current = {
     setSettings,
@@ -643,6 +799,7 @@ export function App() {
     exportOpen ||
     snapshotOpen ||
     batchAnalysisOpen ||
+    mobileProjectDrawerOpen ||
     pendingLoad !== null ||
     pendingCloseTab !== null;
 
@@ -710,6 +867,14 @@ export function App() {
     applyMobileSheetChromeVars(latest.visualHeightPx, latest.anchors, hasMobileSelectionBar);
   }, [hasMobileSelectionBar, isPortraitMobileSheet, applyMobileSheetChromeVars]);
 
+  const activeWorkspaceTabItem = tabItems.find((tab) => tab.isActive) ?? null;
+  const activeTreeNodeId =
+    activeWorkspaceTabItem?.projectNodeId ?? projectWorkspace.activeNodeId;
+  const activeTreeFilePath = activeWorkspaceTabItem?.projectFilePath ?? null;
+  const projectTreeOpen = isMobileViewport
+    ? mobileProjectDrawerOpen
+    : desktopProjectTreeOpen;
+
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-[var(--color-canvas)] text-[var(--color-text)]">
       {/* Single-Row Top Header */}
@@ -720,7 +885,10 @@ export function App() {
         interactionMode={interactionMode}
         theme={settings.theme}
         desktopInspectorOpen={desktopInspectorOpen}
+        projectTreeOpen={projectTreeOpen}
+        hasActiveProject={projectWorkspace.projectIndex !== null}
         onToggleMode={handleToggleMode}
+        onToggleProjectTree={handleToggleProjectTree}
         onOpenImport={handleOpenImportReplace}
         onOpenSnapshot={() => setSnapshotOpen(true)}
         onOpenExport={() => setExportOpen(true)}
@@ -743,6 +911,7 @@ export function App() {
         onCloseTab={handleRequestCloseTab}
         onNewTab={handleOpenImportNewTab}
         onDuplicateTab={handleDuplicateActiveTab}
+        onPinTab={handlePinTab}
       />
 
       {/* Main Split Workspace */}
@@ -752,6 +921,51 @@ export function App() {
           isCompactLandscape ? 'flex-row' : 'flex-col md:flex-row'
         }`}
       >
+        {/* Left Project File Tree (Desktop 268px collapsible sidebar / Mobile slide-over drawer) */}
+        <ProjectTreeSidebar
+          projectIndex={projectWorkspace.projectIndex}
+          filteredRootNodes={projectWorkspace.filteredRootNodes}
+          importProgress={projectWorkspace.importProgress}
+          storageWarnings={projectWorkspace.storageWarnings}
+          searchQuery={projectWorkspace.searchQuery}
+          filterMode={projectWorkspace.filterMode}
+          expandedNodeIds={projectWorkspace.expandedNodeIds}
+          activeNodeId={activeTreeNodeId}
+          activeFilePath={activeTreeFilePath}
+          selectedNodeIds={projectWorkspace.selectedNodeIds}
+          projectReferenceNodeId={projectWorkspace.projectReferenceNodeId}
+          desktopOpen={desktopProjectTreeOpen}
+          mobileOpen={mobileProjectDrawerOpen}
+          isMobileViewport={isMobileViewport}
+          onCloseMobileDrawer={() => setMobileProjectDrawerOpen(false)}
+          onChangeSearchQuery={projectWorkspace.setSearchQuery}
+          onChangeFilterMode={projectWorkspace.setFilterMode}
+          onToggleNodeExpanded={projectWorkspace.toggleNodeExpanded}
+          onSetNodeExpanded={projectWorkspace.setNodeExpanded}
+          onToggleNodeSelected={projectWorkspace.toggleNodeSelected}
+          onSelectNodesByFolderName={(name) => {
+            projectWorkspace.selectNodesByFolderName(name);
+          }}
+          onClearNodeSelection={projectWorkspace.clearNodeSelection}
+          onSetReferenceNodeId={projectWorkspace.setProjectReferenceNodeId}
+          onOpenNodePreview={(node) => {
+            void handleOpenProjectNode(node, 'preview');
+          }}
+          onOpenNodePinned={(node) => {
+            void handleOpenProjectNode(node, 'pinned');
+          }}
+          onOpenNodeStructureFile={(node, filePath) => {
+            void handleOpenProjectNode(node, 'preview', filePath);
+          }}
+          onImportZipFile={(file) => {
+            void handleImportProjectZip(file);
+          }}
+          onImportFolderFiles={(files) => {
+            void handleImportProjectFolder(files);
+          }}
+          onClearProject={handleClearProject}
+        />
+
         {/* 3D Viewport Stage */}
         <div className="relative min-h-0 min-w-0 flex-1">
           <Suspense fallback={<div className="h-full w-full" />}>
@@ -943,11 +1157,14 @@ export function App() {
         importTarget={importTarget}
         canAddTab={canAddTab}
         maxTabs={MAX_WORKSPACE_TABS}
+        projectImportProgress={projectWorkspace.importProgress}
         onChangeImportTarget={setImportTarget}
         onChangeXyzVacuumPadding={setXyzVacuumPadding}
         onClose={() => setImportOpen(false)}
         onLoadText={handleImportLoadText}
         onSelectSample={handleImportSelectSample}
+        onImportProjectZip={handleImportProjectZip}
+        onImportProjectFolder={handleImportProjectFolder}
       />
 
       {/* Batch Select Modal (unmounts after 150ms exit for clean state reset) */}

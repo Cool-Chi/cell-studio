@@ -3,6 +3,7 @@ import {
   Camera,
   Download,
   FolderOpen,
+  FolderTree,
   Languages,
   Moon,
   MoreHorizontal,
@@ -30,7 +31,10 @@ export interface AppHeaderProps {
   readonly interactionMode: InteractionMode;
   readonly theme: ThemeMode;
   readonly desktopInspectorOpen: boolean;
+  readonly projectTreeOpen: boolean;
+  readonly hasActiveProject: boolean;
   readonly onToggleMode: (mode: InteractionMode) => void;
+  readonly onToggleProjectTree: () => void;
   readonly onOpenImport: () => void;
   readonly onOpenSnapshot: () => void;
   readonly onOpenExport: () => void;
@@ -48,7 +52,10 @@ export function AppHeader({
   interactionMode,
   theme,
   desktopInspectorOpen,
+  projectTreeOpen,
+  hasActiveProject,
   onToggleMode,
+  onToggleProjectTree,
   onOpenImport,
   onOpenSnapshot,
   onOpenExport,
@@ -123,9 +130,33 @@ export function AppHeader({
 
   return (
     <header className="relative z-40 flex h-13 shrink-0 items-center justify-between gap-1.5 border-b border-[var(--color-border)] bg-[var(--color-surface)] px-2 sm:gap-3 sm:px-4">
-      {/* Left: Brand wordmark + plain typographic structure & source + Modified state (>= sm) */}
-      <div className="flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-3">
-        <span className="shrink-0 whitespace-nowrap text-[1.0625rem] font-semibold leading-none tracking-[-0.03em] text-[var(--color-text)] sm:text-[1.125rem]">
+      {/* Left: Project Tree toggle + Brand wordmark + plain typographic structure & source (>= sm) */}
+      <div className="flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-2.5">
+        <Button
+          variant="ghost"
+          size="sm"
+          iconOnly
+          onClick={onToggleProjectTree}
+          aria-pressed={projectTreeOpen}
+          aria-label={t('header.projectTreeAria')}
+          title={t('header.projectTreeTitle')}
+          data-testid="project-tree-toggle"
+          className={`relative h-9! min-w-9! w-9! sm:h-8! sm:min-w-8! sm:w-8! ${
+            projectTreeOpen
+              ? 'bg-[var(--color-accent-subtle)] text-[var(--color-accent)]'
+              : 'text-[var(--color-text)]'
+          }`}
+        >
+          <FolderTree className="h-4 w-4" aria-hidden="true" />
+          {hasActiveProject && (
+            <span
+              aria-label={t('header.projectLoadedDotAria')}
+              className="pointer-events-none absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[var(--color-accent)]"
+            />
+          )}
+        </Button>
+
+        <span className="shrink-0 whitespace-nowrap text-[1rem] font-semibold leading-none tracking-[-0.03em] text-[var(--color-text)] sm:text-[1.125rem]">
           CellStudio
         </span>
 

@@ -1,7 +1,13 @@
-import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
-import { FileText, FolderOpen, Upload } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
+import { Archive, FileText, FolderOpen, Upload } from 'lucide-react';
 import { useI18n } from '../i18n';
-import type { ImportTarget } from '../hooks';
+import type {
+  FileSystemEntryLike,
+  FolderImportInput,
+  ImportTarget,
+  ProjectImportProgress,
+} from '../hooks';
+import { isZipSignature } from '../project';
 import { SAMPLE_STRUCTURES, type SampleStructure } from '../viewer';
 import {
   Button,
@@ -20,6 +26,7 @@ export interface ImportModalProps {
   readonly importTarget: ImportTarget;
   readonly canAddTab: boolean;
   readonly maxTabs: number;
+  readonly projectImportProgress?: ProjectImportProgress;
   readonly onChangeImportTarget: (target: ImportTarget) => void;
   readonly onChangeXyzVacuumPadding: (value: number) => void;
   readonly onClose: () => void;
@@ -29,9 +36,36 @@ export interface ImportModalProps {
     target: ImportTarget,
   ) => boolean;
   readonly onSelectSample: (sampleId: string, target: ImportTarget) => boolean;
+  readonly onImportProjectZip?: (file: File) => Promise<boolean>;
+  readonly onImportProjectFolder?: (input: FolderImportInput) => Promise<boolean>;
 }
 
-type LocalImportErrorKey = 'importModal.errReadFile' | 'importModal.errEmptyPaste';
+type ImportModalMode = 'single' | 'project';
+type LocalImportErrorKey =
+  | 'importModal.errReadFile'
+  | 'importModal.errEmptyPaste'
+  | 'importModal.projectNoCalculations';
+
+function detectWebkitDirectorySupport(): boolean {
+  if (typeof document === 'undefined') return false;
+  return 'webkitdirectory' in document.createElement('input');
+}
+
+function extractDroppedEntries(dataTransfer: DataTransfer): FileSystemEntryLike[] {
+  const entries: FileSystemEntryLike[] = [];
+  if (!dataTransfer.items) return entries;
+  for (let i = 0; i < dataTransfer.items.length; i += 1) {
+    const item = dataTransfer.items[i] as DataTransferItem & {
+      webkitGetAsEntry?: () => FileSystemEntryLike | null;
+    };
+    const entry =
+      typeof item?.webkitGetAsEntry === 'function' ? item.webkitGetAsEntry() : null;
+    if (entry) {
+      entries.push(entry);
+    }
+  }
+  return entries;
+}
 
 export function ImportModal({
   open,
@@ -41,20 +75,41 @@ export function ImportModal({
   importTarget,
   canAddTab,
   maxTabs,
+  projectImportProgress,
   onChangeImportTarget,
   onChangeXyzVacuumPadding,
   onClose,
   onLoadText,
   onSelectSample,
+  onImportProjectZip,
+  onImportProjectFolder,
 }: ImportModalProps) {
   const { t } = useI18n();
+  const [mode, setMode] = useState<ImportModalMode>('single');
   const [pastedText, setPastedText] = useState('');
   const [dragOver, setDragOver] = useState(false);
   const [localErrorKey, setLocalErrorKey] = useState<LocalImportErrorKey | null>(null);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const projectZipInputRef = useRef<HTMLInputElement | null>(null);
+  const projectFolderInputRef = useRef<HTMLInputElement | null>(null);
+  const folderSupport = useMemo(() => detectWebkitDirectorySupport(), []);
+
+  // Configure non-standard webkitdirectory imperatively (no accept attribute)
+  useEffect(() => {
+    const input = projectFolderInputRef.current;
+    if (!input || !folderSupport) return;
+    input.setAttribute('webkitdirectory', '');
+    input.setAttribute('directory', '');
+  }, [folderSupport, mode, open]);
 
   const effectiveTarget: ImportTarget =
     importTarget === 'new-tab' && !canAddTab ? 'replace' : importTarget;
+
+  const modeOptions: readonly SegmentedControlOption<ImportModalMode>[] = [
+    { value: 'single', label: t('importModal.modeSingle') },
+    { value: 'project', label: t('importModal.modeProject') },
+  ];
 
   const targetOptions: readonly SegmentedControlOption<ImportTarget>[] = [
     {
@@ -80,6 +135,13 @@ export function ImportModal({
   }, [open]);
 
   const localError = localErrorKey ? t(localErrorKey) : null;
+  const isProjectImporting =
+    projectImportProgress?.status === 'scanning' ||
+    projectImportProgress?.status === 'caching';
+  const projectError =
+    mode === 'project' && projectImportProgress?.status === 'error'
+      ? projectImportProgress.errorMessage
+      : null;
 
   const getSampleCopy = (sample: SampleStructure) => {
     if (sample.id === 'cspbbr3') {
@@ -103,8 +165,37 @@ export function ImportModal({
     return { name: sample.name, description: sample.description };
   };
 
+  const triggerProjectZipImport = async (file: File) => {
+    if (!onImportProjectZip) return;
+    setLocalErrorKey(null);
+    setMode('project');
+    const ok = await onImportProjectZip(file);
+    if (ok) {
+      onClose();
+    }
+  };
+
+  const triggerProjectFolderImport = async (input: FolderImportInput) => {
+    if (!onImportProjectFolder) return;
+    setLocalErrorKey(null);
+    setMode('project');
+    const ok = await onImportProjectFolder(input);
+    if (ok) {
+      onClose();
+    }
+  };
+
   const readFileAndLoad = async (file: File) => {
     setLocalErrorKey(null);
+    // Auto-route ZIP archives by filename or Magic Bytes to project import
+    if (
+      onImportProjectZip &&
+      (file.name.toLowerCase().endsWith('.zip') || (await isZipSignature(file)))
+    ) {
+      await triggerProjectZipImport(file);
+      return;
+    }
+
     try {
       const content = await file.text();
       const ok = onLoadText(content, file.name || 'POSCAR', effectiveTarget);
@@ -125,10 +216,37 @@ export function ImportModal({
     }
   };
 
+  const handleProjectZipChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (file) {
+      void triggerProjectZipImport(file);
+    }
+  };
+
+  const handleProjectFolderChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (files && files.length > 0) {
+      void triggerProjectFolderImport(files);
+    }
+    e.target.value = '';
+  };
+
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     e.stopPropagation();
     setDragOver(false);
+
+    // Must read webkitGetAsEntry synchronously inside the drop handler
+    const droppedEntries = extractDroppedEntries(e.dataTransfer);
+    if (
+      onImportProjectFolder &&
+      droppedEntries.some((entry) => entry.isDirectory)
+    ) {
+      void triggerProjectFolderImport(droppedEntries);
+      return;
+    }
+
     const file = e.dataTransfer.files?.[0];
     if (file) {
       void readFileAndLoad(file);
@@ -156,13 +274,25 @@ export function ImportModal({
     }
   };
 
+  const projectProgressRatio =
+    projectImportProgress?.status === 'caching' && projectImportProgress.totalFiles > 0
+      ? Math.min(
+          100,
+          Math.round(
+            (projectImportProgress.processedFiles / projectImportProgress.totalFiles) * 100,
+          ),
+        )
+      : projectImportProgress?.status === 'scanning'
+        ? 25
+        : 0;
+
   return (
     <ModalShell
       open={open}
       onClose={onClose}
       title={t('importModal.title')}
       size="lg"
-      isTextInput
+      isTextInput={mode === 'single'}
       closeLabel={t('importModal.closeLabel')}
       secondaryActions={
         <Button variant="secondary" size="md" onClick={onClose}>
@@ -170,189 +300,310 @@ export function ImportModal({
         </Button>
       }
       primaryAction={
-        <Button
-          variant="primary"
-          size="md"
-          disabled={!pastedText.trim()}
-          onClick={handlePasteSubmit}
-        >
-          {t('importModal.parseAndLoad')}
-        </Button>
+        mode === 'single' ? (
+          <Button
+            variant="primary"
+            size="md"
+            disabled={!pastedText.trim()}
+            onClick={handlePasteSubmit}
+          >
+            {t('importModal.parseAndLoad')}
+          </Button>
+        ) : undefined
       }
       bodyClassName="space-y-5"
     >
-      {/* Open Target Selector: New tab vs Replace current */}
-      <div className="space-y-1.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span
-            id="import-target-label"
-            className="text-[length:var(--text-body)] font-medium leading-[1.5] text-[var(--color-text)]"
-          >
-            {t('importModal.targetLabel')}
-          </span>
-          <SegmentedControl
-            options={targetOptions}
-            value={effectiveTarget}
-            onChange={onChangeImportTarget}
-            ariaLabelledBy="import-target-label"
-            size="sm"
-          />
-        </div>
-        {!canAddTab && (
-          <p className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-warning)]">
-            {t('importModal.targetLimitHint', { max: maxTabs })}
-          </p>
-        )}
-      </div>
+      {/* Top-Level Mode Switcher: Single structure vs Project (Folder / ZIP) */}
+      {(onImportProjectZip || onImportProjectFolder) && (
+        <SegmentedControl
+          options={modeOptions}
+          value={mode}
+          onChange={(nextMode) => {
+            setMode(nextMode);
+            setLocalErrorKey(null);
+          }}
+          ariaLabel={t('importModal.modeAria')}
+          size="md"
+          fullWidth
+        />
+      )}
 
       {/* Error feedback */}
-      {(localError || parseError) && (
+      {(localError || projectError || (mode === 'single' && parseError)) && (
         <div
           role="alert"
           className="rounded-lg border border-[var(--color-danger)]/40 bg-[var(--color-danger-subtle)] px-3.5 py-2.5 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-danger)]"
         >
           <span className="font-semibold">
-            {!localError && parseError?.lineNumber !== undefined
+            {mode === 'single' && !localError && parseError?.lineNumber !== undefined
               ? t('importModal.parseErrorWithLine', { line: parseError.lineNumber })
               : t('importModal.importErrorPrefix')}
           </span>
-          <span>{localError ?? parseError?.message}</span>
+          <span>{localError ?? projectError ?? parseError?.message}</span>
         </div>
       )}
 
-      {/* File Picker (no accept restriction!) & Drag/Drop */}
-      <div
-        onDragOver={(e) => {
-          e.preventDefault();
-          setDragOver(true);
-        }}
-        onDragLeave={() => setDragOver(false)}
-        onDrop={handleDrop}
-        className={`flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed px-4 py-5 text-center transition-[border-color,background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] ${
-          dragOver
-            ? 'border-[var(--color-accent)] bg-[var(--color-accent-subtle)]'
-            : 'border-[var(--color-border-strong)] bg-[var(--color-surface-subtle)]'
-        }`}
-      >
-        <Upload className="h-5 w-5 text-[var(--color-text-muted)]" aria-hidden="true" />
-        <div className="space-y-1">
-          <p className="text-[length:var(--text-body)] font-medium leading-[1.5] text-[var(--color-text)]">
-            {t('importModal.dropTitle')}
-          </p>
-          <p className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
-            {t('importModal.dropDesc')}
-          </p>
-        </div>
-        {/* Intentionally NO `accept` attribute so extensionless POSCAR/CONTCAR files can be picked */}
-        <input
-          ref={fileInputRef}
-          type="file"
-          aria-label={t('importModal.fileInputAria')}
-          onChange={handleFileChange}
-          className="sr-only"
-        />
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={() => fileInputRef.current?.click()}
-        >
-          <FolderOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span>{t('importModal.browseFile')}</span>
-        </Button>
-      </div>
-
-      {/* Non-Periodic XYZ Bounding-Box Vacuum Option */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-[var(--color-surface-subtle)] px-3.5 py-3">
-        <div className="min-w-0 flex-1 space-y-0.5">
-          <label
-            htmlFor="xyz-vacuum-padding-input"
-            className="block text-[length:var(--text-body)] font-medium leading-[1.5] text-[var(--color-text)]"
+      {mode === 'project' ? (
+        <div className="space-y-4">
+          {/* Project Drop Zone + ZIP / Folder Buttons (no accept attribute) */}
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragOver(true);
+            }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={handleDrop}
+            className={`flex flex-col items-center justify-center gap-3.5 rounded-lg border border-dashed px-4 py-6 text-center transition-[border-color,background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] ${
+              dragOver
+                ? 'border-[var(--color-accent)] bg-[var(--color-accent-subtle)]'
+                : 'border-[var(--color-border-strong)] bg-[var(--color-surface-subtle)]'
+            }`}
           >
-            {t('importModal.xyzVacuumLabel')}
-          </label>
-          <p className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
-            {t('importModal.xyzVacuumDesc')}
+            <Archive className="h-6 w-6 text-[var(--color-text-muted)]" aria-hidden="true" />
+            <div className="max-w-md space-y-1">
+              <p className="text-[length:var(--text-body)] font-medium leading-[1.5] text-[var(--color-text)]">
+                {t('importModal.projectDropTitle')}
+              </p>
+              <p className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
+                {t('importModal.projectDropDesc')}
+              </p>
+            </div>
+
+            {/* Intentionally NO `accept` attribute across all file inputs */}
+            <input
+              ref={projectZipInputRef}
+              type="file"
+              aria-label={t('importModal.projectZipInputAria')}
+              onChange={handleProjectZipChange}
+              className="sr-only"
+            />
+            {folderSupport && (
+              <input
+                ref={projectFolderInputRef}
+                type="file"
+                multiple
+                aria-label={t('importModal.projectFolderInputAria')}
+                onChange={handleProjectFolderChange}
+                className="sr-only"
+              />
+            )}
+
+            <div className="flex flex-wrap items-center justify-center gap-2.5">
+              {onImportProjectZip && (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={isProjectImporting}
+                  onClick={() => projectZipInputRef.current?.click()}
+                >
+                  <Archive className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>{t('importModal.projectZipButton')}</span>
+                </Button>
+              )}
+              {folderSupport && onImportProjectFolder && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={isProjectImporting}
+                  onClick={() => projectFolderInputRef.current?.click()}
+                >
+                  <FolderOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>{t('importModal.projectFolderButton')}</span>
+                </Button>
+              )}
+            </div>
+          </div>
+
+          {/* Non-blocking import progress */}
+          {isProjectImporting && projectImportProgress && (
+            <div
+              aria-live="polite"
+              className="space-y-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-3.5 py-2.5"
+            >
+              <p className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)] tabular-nums">
+                {projectImportProgress.status === 'scanning'
+                  ? t('projectTree.statusScanning')
+                  : t('projectTree.statusCaching', {
+                      done: projectImportProgress.processedFiles,
+                      total: projectImportProgress.totalFiles,
+                    })}
+              </p>
+              <div className="h-1.5 w-full overflow-hidden rounded-sm bg-[var(--color-border)]">
+                <div
+                  className="h-full origin-left bg-[var(--color-accent)] transition-[transform] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)]"
+                  style={{
+                    transform: `scaleX(${Math.max(0.08, projectProgressRatio / 100)})`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
+          <p className="text-[length:var(--text-sm)] leading-[1.5] text-[var(--color-text-muted)]">
+            {t('importModal.projectHint')}
           </p>
         </div>
-        <input
-          id="xyz-vacuum-padding-input"
-          type="number"
-          inputMode="decimal"
-          min={0}
-          max={50}
-          step={0.5}
-          value={xyzVacuumPadding}
-          onChange={(e) => {
-            const parsed = Number(e.target.value);
-            if (Number.isFinite(parsed) && parsed >= 0) {
-              onChangeXyzVacuumPadding(Math.min(50, parsed));
-            }
-          }}
-          className="h-8 w-24 shrink-0 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-right text-[length:var(--text-body)] tabular-nums text-[var(--color-text)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
-        />
-      </div>
-
-      {/* Built-in Demonstration Structures */}
-      <section className="space-y-2.5">
-        <SectionHeader title={t('importModal.samplesTitle')} />
-        <div className="divide-y divide-[var(--color-border)] border-y border-[var(--color-border)]">
-          {SAMPLE_STRUCTURES.map((sample) => {
-            const isActive = activeSampleId === sample.id;
-            const copy = getSampleCopy(sample);
-            return (
-              <button
-                key={sample.id}
-                type="button"
-                onClick={() => handleSampleClick(sample)}
-                className={`flex w-full flex-col items-start gap-0.5 px-3 py-2.5 text-left transition-[background-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${
-                  isActive
-                    ? 'bg-[var(--color-accent-subtle)]'
-                    : 'bg-transparent hover:bg-[var(--color-surface-hover)]'
-                }`}
+      ) : (
+        <>
+          {/* Open Target Selector: New tab vs Replace current */}
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span
+                id="import-target-label"
+                className="text-[length:var(--text-body)] font-medium leading-[1.5] text-[var(--color-text)]"
               >
-                <div className="flex w-full items-baseline justify-between gap-3">
-                  <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                    <span className="text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)]">
-                      {copy.name}
-                    </span>
-                    <span className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-accent)]">
-                      {sample.formula}
-                    </span>
-                  </div>
-                  {isActive && (
-                    <span className="shrink-0 text-[length:var(--text-sm)] font-semibold leading-[1.4] text-[var(--color-accent)]">
-                      {t('importModal.sampleActive')}
-                    </span>
-                  )}
-                </div>
-                <span className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
-                  {copy.description}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </section>
+                {t('importModal.targetLabel')}
+              </span>
+              <SegmentedControl
+                options={targetOptions}
+                value={effectiveTarget}
+                onChange={onChangeImportTarget}
+                ariaLabelledBy="import-target-label"
+                size="sm"
+              />
+            </div>
+            {!canAddTab && (
+              <p className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-warning)]">
+                {t('importModal.targetLimitHint', { max: maxTabs })}
+              </p>
+            )}
+          </div>
 
-      {/* Raw Text Paste */}
-      <section className="space-y-2.5">
-        <SectionHeader title={t('importModal.pasteTitle')} />
-        <label
-          htmlFor="poscar-paste-input"
-          className="flex items-center gap-1.5 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]"
-        >
-          <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span>{t('importModal.pasteLabel')}</span>
-        </label>
-        <textarea
-          id="poscar-paste-input"
-          rows={6}
-          value={pastedText}
-          onChange={(e) => setPastedText(e.target.value)}
-          placeholder={t('importModal.pastePlaceholder')}
-          className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3 font-mono text-[length:var(--text-sm)] leading-[1.5] text-[var(--color-text)] placeholder:text-[var(--color-text-muted)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
-        />
-      </section>
+          {/* File Picker (no accept restriction!) & Drag/Drop */}
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragOver(true);
+            }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={handleDrop}
+            className={`flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed px-4 py-5 text-center transition-[border-color,background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] ${
+              dragOver
+                ? 'border-[var(--color-accent)] bg-[var(--color-accent-subtle)]'
+                : 'border-[var(--color-border-strong)] bg-[var(--color-surface-subtle)]'
+            }`}
+          >
+            <Upload className="h-5 w-5 text-[var(--color-text-muted)]" aria-hidden="true" />
+            <div className="space-y-1">
+              <p className="text-[length:var(--text-body)] font-medium leading-[1.5] text-[var(--color-text)]">
+                {t('importModal.dropTitle')}
+              </p>
+              <p className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
+                {t('importModal.dropDesc')}
+              </p>
+            </div>
+            {/* Intentionally NO `accept` attribute so extensionless POSCAR/CONTCAR files can be picked */}
+            <input
+              ref={fileInputRef}
+              type="file"
+              aria-label={t('importModal.fileInputAria')}
+              onChange={handleFileChange}
+              className="sr-only"
+            />
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <FolderOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{t('importModal.browseFile')}</span>
+            </Button>
+          </div>
+
+          {/* Non-Periodic XYZ Bounding-Box Vacuum Option */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-[var(--color-surface-subtle)] px-3.5 py-3">
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <label
+                htmlFor="xyz-vacuum-padding-input"
+                className="block text-[length:var(--text-body)] font-medium leading-[1.5] text-[var(--color-text)]"
+              >
+                {t('importModal.xyzVacuumLabel')}
+              </label>
+              <p className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
+                {t('importModal.xyzVacuumDesc')}
+              </p>
+            </div>
+            <input
+              id="xyz-vacuum-padding-input"
+              type="number"
+              inputMode="decimal"
+              min={0}
+              max={50}
+              step={0.5}
+              value={xyzVacuumPadding}
+              onChange={(e) => {
+                const parsed = Number(e.target.value);
+                if (Number.isFinite(parsed) && parsed >= 0) {
+                  onChangeXyzVacuumPadding(Math.min(50, parsed));
+                }
+              }}
+              className="h-8 w-24 shrink-0 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-right text-[length:var(--text-body)] tabular-nums text-[var(--color-text)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
+            />
+          </div>
+
+          {/* Built-in Demonstration Structures */}
+          <section className="space-y-2.5">
+            <SectionHeader title={t('importModal.samplesTitle')} />
+            <div className="divide-y divide-[var(--color-border)] border-y border-[var(--color-border)]">
+              {SAMPLE_STRUCTURES.map((sample) => {
+                const isActive = activeSampleId === sample.id;
+                const copy = getSampleCopy(sample);
+                return (
+                  <button
+                    key={sample.id}
+                    type="button"
+                    onClick={() => handleSampleClick(sample)}
+                    className={`flex w-full flex-col items-start gap-0.5 px-3 py-2.5 text-left transition-[background-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${
+                      isActive
+                        ? 'bg-[var(--color-accent-subtle)]'
+                        : 'bg-transparent hover:bg-[var(--color-surface-hover)]'
+                    }`}
+                  >
+                    <div className="flex w-full items-baseline justify-between gap-3">
+                      <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                        <span className="text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)]">
+                          {copy.name}
+                        </span>
+                        <span className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-accent)]">
+                          {sample.formula}
+                        </span>
+                      </div>
+                      {isActive && (
+                        <span className="shrink-0 text-[length:var(--text-sm)] font-semibold leading-[1.4] text-[var(--color-accent)]">
+                          {t('importModal.sampleActive')}
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
+                      {copy.description}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Raw Text Paste */}
+          <section className="space-y-2.5">
+            <SectionHeader title={t('importModal.pasteTitle')} />
+            <label
+              htmlFor="poscar-paste-input"
+              className="flex items-center gap-1.5 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]"
+            >
+              <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{t('importModal.pasteLabel')}</span>
+            </label>
+            <textarea
+              id="poscar-paste-input"
+              rows={6}
+              value={pastedText}
+              onChange={(e) => setPastedText(e.target.value)}
+              placeholder={t('importModal.pastePlaceholder')}
+              className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3 font-mono text-[length:var(--text-sm)] leading-[1.5] text-[var(--color-text)] placeholder:text-[var(--color-text-muted)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
+            />
+          </section>
+        </>
+      )}
     </ModalShell>
   );
 }
