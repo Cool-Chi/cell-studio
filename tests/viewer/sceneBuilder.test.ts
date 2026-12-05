@@ -434,3 +434,154 @@ describe('buildRenderScene — M3 editor projection flags (showBonds, isSelected
   });
 });
 
+describe('buildRenderScene M9.5 color inheritance and polyhedral display mode', () => {
+  it('propagates palette, global, and per-tab colors to atoms, half-bonds, and auto-detected polyhedra', () => {
+    const state = loadSampleStructure('cspbbr3');
+    const rules = [
+      {
+        id: 'Pb-Br',
+        centerElement: 'Pb',
+        ligandElement: 'Br',
+        maxDistance: 3.2,
+        minCoordination: 6,
+        enabled: true,
+      },
+    ];
+
+    const scene = buildRenderScene(
+      state,
+      {
+        ...DEFAULT_VIEWER_SETTINGS,
+        colorPalette: 'vesta',
+        elementColorOverrides: { Br: '#123456' },
+        showPolyhedra: true,
+        polyhedronRules: rules,
+      },
+      undefined,
+      undefined,
+      { Pb: '#654321', Br: '#999999' },
+    );
+
+    const pbAtom = scene.atoms.find((a) => a.element === 'Pb')!;
+    const brAtom = scene.atoms.find((a) => a.element === 'Br')!;
+    const csAtom = scene.atoms.find((a) => a.element === 'Cs')!;
+
+    // Per-tab beats global (Br); global beats palette (Pb); palette applies to Cs
+    expect(brAtom.colorHex).toBe('#123456');
+    expect(pbAtom.colorHex).toBe('#654321');
+    expect(csAtom.colorHex).toBe('#26B59C');
+
+    // Half-bonds automatically inherit owning atom colors
+    const pbHalves = scene.bondHalves.filter((h) => h.fromInstanceKey === pbAtom.instanceKey);
+    const brHalves = scene.bondHalves.filter((h) => h.toInstanceKey === pbAtom.instanceKey);
+    expect(pbHalves).toHaveLength(6);
+    expect(brHalves).toHaveLength(6);
+    expect(pbHalves.every((h) => h.colorHex === '#654321')).toBe(true);
+    expect(brHalves.every((h) => h.colorHex === '#123456')).toBe(true);
+
+    // Polyhedron without manual rule.colorHex inherits resolved center element color
+    expect(scene.polyhedra.polyhedra).toHaveLength(1);
+    expect(scene.polyhedra.polyhedra[0]!.colorHex).toBe('#654321');
+  });
+
+  it('hides encapsulated center atoms and internal bonds in polyhedral mode while keeping ligands, A-sites, and bounding sphere', () => {
+    const state = loadSampleStructure('cspbbr3');
+    const rules = [
+      {
+        id: 'Pb-Br',
+        centerElement: 'Pb',
+        ligandElement: 'Br',
+        maxDistance: 3.2,
+        minCoordination: 6,
+        enabled: true,
+      },
+    ];
+
+    const baseline = buildRenderScene(state, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      style: 'ball-and-stick',
+      showPolyhedra: true,
+      polyhedronRules: rules,
+    });
+    const polyScene = buildRenderScene(state, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      style: 'polyhedral',
+      showPolyhedra: true,
+      polyhedronRules: rules,
+    });
+
+    const pbInstanceKey = baseline.atoms.find((a) => a.element === 'Pb')!.instanceKey;
+    const internalPbHalves = baseline.bondHalves.filter(
+      (h) => h.fromInstanceKey === pbInstanceKey || h.toInstanceKey === pbInstanceKey,
+    );
+    expect(baseline.atoms).toHaveLength(15);
+    expect(internalPbHalves).toHaveLength(12);
+    expect(baseline.bondHalves.length).toBeGreaterThanOrEqual(12);
+
+    // Polyhedral mode hides the encapsulated Pb center and its 12 Pb-Br half-bonds,
+    // while keeping 8 Cs A-site atoms, 6 Br ligand spheres, external bonds, and the octahedron.
+    expect(polyScene.polyhedra.polyhedra).toHaveLength(1);
+    expect(polyScene.atoms.filter((a) => a.element === 'Pb')).toHaveLength(0);
+    expect(polyScene.atoms.filter((a) => a.element === 'Cs')).toHaveLength(8);
+    expect(polyScene.atoms.filter((a) => a.element === 'Br')).toHaveLength(6);
+    expect(polyScene.atoms).toHaveLength(14);
+    expect(polyScene.bondHalves).toHaveLength(baseline.bondHalves.length - 12);
+    expect(
+      polyScene.bondHalves.some(
+        (h) => h.fromInstanceKey === pbInstanceKey || h.toInstanceKey === pbInstanceKey,
+      ),
+    ).toBe(false);
+
+    // When only Pb-Br bonds exist (bondTolerance 1.12), all 12 internal half-bonds are hidden
+    const polyOnlyPbBr = buildRenderScene(state, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      bondTolerance: 1.12,
+      style: 'polyhedral',
+      showPolyhedra: true,
+      polyhedronRules: rules,
+    });
+    expect(polyOnlyPbBr.bondHalves).toHaveLength(0);
+
+    // Bounding sphere remains identical so camera framing does not jump
+    expectVecClose(polyScene.center, baseline.center, 1e-12);
+    expectClose(polyScene.boundingRadius, baseline.boundingRadius, 1e-12);
+  });
+
+  it('falls back to full atoms and bonds in polyhedral mode when 0 polyhedra are produced', () => {
+    const state = loadSampleStructure('cspbbr3');
+    const baseline = buildRenderScene(state, DEFAULT_VIEWER_SETTINGS);
+
+    // Case 1: showPolyhedra is false
+    const noPolyOff = buildRenderScene(state, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      style: 'polyhedral',
+      showPolyhedra: false,
+      polyhedronRules: [],
+    });
+    expect(noPolyOff.polyhedra.polyhedra).toHaveLength(0);
+    expect(noPolyOff.atoms).toHaveLength(baseline.atoms.length);
+    expect(noPolyOff.bondHalves).toHaveLength(baseline.bondHalves.length);
+
+    // Case 2: showPolyhedra is true but no rules match
+    const noPolyEmpty = buildRenderScene(state, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      style: 'polyhedral',
+      showPolyhedra: true,
+      polyhedronRules: [
+        {
+          id: 'Ti-O',
+          centerElement: 'Ti',
+          ligandElement: 'O',
+          maxDistance: 2.5,
+          minCoordination: 6,
+          enabled: true,
+        },
+      ],
+    });
+    expect(noPolyEmpty.polyhedra.polyhedra).toHaveLength(0);
+    expect(noPolyEmpty.atoms).toHaveLength(baseline.atoms.length);
+    expect(noPolyEmpty.bondHalves).toHaveLength(baseline.bondHalves.length);
+  });
+});
+
+
