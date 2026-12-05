@@ -56,8 +56,11 @@ import {
 } from './hooks';
 import { useI18n } from './i18n';
 import {
+  computeBackdropProgress,
+  computeViewportInsetFromSheetHeight,
   triggerRadialThemeTransition,
   useExitPresence,
+  type SheetAnchorMetrics,
   type ThemeTransitionOrigin,
 } from './motion';
 
@@ -76,6 +79,7 @@ interface SessionBridgeHandlers {
 }
 
 const NOOP = () => {};
+const MOBILE_VIEWPORT_MEDIA_QUERY = '(max-width: 767px)';
 const COMPACT_LANDSCAPE_MEDIA_QUERY = '(max-width: 767px) and (max-height: 520px)';
 
 export function App() {
@@ -83,6 +87,12 @@ export function App() {
   const [initialTab] = useState<WorkspaceTab>(() => createDefaultWorkspaceTab());
   const [desktopInspectorOpen, setDesktopInspectorOpen] = useState<boolean>(true);
   const [mobileSheetSnap, setMobileSheetSnap] = useState<MobileSheetSnap>('collapsed');
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return false;
+    }
+    return window.matchMedia(MOBILE_VIEWPORT_MEDIA_QUERY).matches;
+  });
   const [isCompactLandscape, setIsCompactLandscape] = useState<boolean>(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
       return false;
@@ -95,16 +105,30 @@ export function App() {
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const mql = window.matchMedia(COMPACT_LANDSCAPE_MEDIA_QUERY);
-    const update = () => setIsCompactLandscape(mql.matches);
+    const mobileMql = window.matchMedia(MOBILE_VIEWPORT_MEDIA_QUERY);
+    const landscapeMql = window.matchMedia(COMPACT_LANDSCAPE_MEDIA_QUERY);
+    const update = () => {
+      setIsMobileViewport(mobileMql.matches);
+      setIsCompactLandscape(landscapeMql.matches);
+    };
     update();
-    if (typeof mql.addEventListener === 'function') {
-      mql.addEventListener('change', update);
-      return () => mql.removeEventListener('change', update);
+    if (typeof mobileMql.addEventListener === 'function') {
+      mobileMql.addEventListener('change', update);
+      landscapeMql.addEventListener('change', update);
+      return () => {
+        mobileMql.removeEventListener('change', update);
+        landscapeMql.removeEventListener('change', update);
+      };
     }
-    mql.addListener(update);
-    return () => mql.removeListener(update);
+    mobileMql.addListener(update);
+    landscapeMql.addListener(update);
+    return () => {
+      mobileMql.removeListener(update);
+      landscapeMql.removeListener(update);
+    };
   }, []);
+
+  const isPortraitMobileSheet = isMobileViewport && !isCompactLandscape;
 
   // Modals
   const [importOpen, setImportOpen] = useState<boolean>(false);
@@ -118,6 +142,10 @@ export function App() {
   const [snapshotOpen, setSnapshotOpen] = useState<boolean>(false);
 
   const viewportRef = useRef<ViewportCanvasHandle | null>(null);
+  const mainRef = useRef<HTMLElement | null>(null);
+  const mobileBackdropRef = useRef<HTMLButtonElement | null>(null);
+  const mobileSheetAnimateToRef = useRef<((next: MobileSheetSnap) => void) | null>(null);
+  const latestViewportInsetRef = useRef<number>(0);
   const windowDropHandlerRef = useRef<(content: string, filename: string) => void>(NOOP);
 
   const sessionBridgeRef = useRef<SessionBridgeHandlers>({
@@ -437,11 +465,48 @@ export function App() {
         if (meta) {
           meta.content = isDark ? '#0B0D10' : '#F5F7FA';
         }
+        // Synchronously repaint WebGL canvas & AxisGizmo prior to View Transition snapshot capture
+        viewportRef.current?.syncThemeImmediate(nextTheme);
         handleUpdateSettingsWithThemeSync({ theme: nextTheme });
       });
     },
     [settings.theme, handleUpdateSettingsWithThemeSync],
   );
+
+  const handleMobileSheetVisualHeightChange = useCallback(
+    (visualHeightPx: number, anchors: SheetAnchorMetrics) => {
+      const viewportInsetPx =
+        visualHeightPx > 0
+          ? computeViewportInsetFromSheetHeight(
+              visualHeightPx,
+              anchors.collapsed,
+              anchors.half,
+            )
+          : 0;
+      latestViewportInsetRef.current = viewportInsetPx;
+      viewportRef.current?.setViewportBottomInset(viewportInsetPx);
+
+      if (mainRef.current) {
+        mainRef.current.style.setProperty(
+          '--mobile-sheet-inset',
+          `${viewportInsetPx.toFixed(1)}px`,
+        );
+      }
+
+      const backdropEl = mobileBackdropRef.current;
+      if (backdropEl) {
+        const progress =
+          visualHeightPx > 0
+            ? computeBackdropProgress(visualHeightPx, anchors.half, anchors.full)
+            : 0;
+        backdropEl.style.opacity = progress.toFixed(3);
+        backdropEl.style.pointerEvents = progress > 0.05 ? 'auto' : 'none';
+      }
+    },
+    [],
+  );
+
+  const getInitialViewportBottomInset = useCallback(() => latestViewportInsetRef.current, []);
 
   // Preserve conditionally mounted modals and disambiguation popover for 150ms exit transitions
   const batchSelectPresent = useExitPresence(batchSelectOpen);
@@ -585,6 +650,7 @@ export function App() {
 
       {/* Main Split Workspace */}
       <main
+        ref={mainRef}
         className={`relative flex min-h-0 flex-1 overflow-hidden ${
           isCompactLandscape ? 'flex-row' : 'flex-col md:flex-row'
         }`}
@@ -616,6 +682,7 @@ export function App() {
               hasMobileBottomBar={hasMobileSelectionBar}
               onPick={handleViewportPick}
               consumePendingCameraState={consumePendingCameraState}
+              getInitialBottomInset={getInitialViewportBottomInset}
             />
           </Suspense>
 
@@ -661,13 +728,20 @@ export function App() {
           />
         </div>
 
-        {/* Exposed 3D viewport tap zone when mobile sheet is in full (78dvh) state */}
-        {!isCompactLandscape && mobileSheetSnap === 'full' && (
+        {/* Exposed 3D viewport tap zone fading smoothly between half and full (78dvh) mobile sheet */}
+        {isPortraitMobileSheet && (
           <button
+            ref={mobileBackdropRef}
             type="button"
+            tabIndex={mobileSheetSnap === 'full' ? 0 : -1}
+            aria-hidden={mobileSheetSnap !== 'full' || undefined}
             aria-label={t('inspector.backdropReturnHalfAria')}
-            onClick={() => setMobileSheetSnap('half')}
-            className="absolute inset-0 z-[25] bg-black/25 backdrop-blur-[1px] transition-[opacity] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] md:hidden"
+            onClick={() => mobileSheetAnimateToRef.current?.('half')}
+            className={`absolute inset-0 z-[25] bg-black/25 backdrop-blur-[1px] md:hidden ${
+              mobileSheetSnap === 'full'
+                ? 'pointer-events-auto opacity-100'
+                : 'pointer-events-none opacity-0'
+            }`}
           />
         )}
 
@@ -685,7 +759,10 @@ export function App() {
           desktopOpen={desktopInspectorOpen}
           mobileSheetSnap={mobileSheetSnap}
           isCompactLandscape={isCompactLandscape}
+          isPortraitMobileSheet={isPortraitMobileSheet}
           onChangeMobileSheetSnap={setMobileSheetSnap}
+          onMobileSheetVisualHeightChange={handleMobileSheetVisualHeightChange}
+          sheetAnimateToRef={mobileSheetAnimateToRef}
           symprec={symprec}
           symmetryAnalysis={symmetryAnalysis}
           isSymmetryAnalyzing={isSymmetryAnalyzing}
