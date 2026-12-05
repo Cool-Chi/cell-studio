@@ -23,7 +23,10 @@ import {
   resolveMagneticSnap1D,
   resolveSheetReleaseSnap,
 } from '../../src/motion';
-import { normalizeWheelDeltaToPx } from '../../src/components/EditorToolbar';
+import {
+  computeToolbarScrollStep,
+  normalizeWheelDeltaToPx,
+} from '../../src/components/EditorToolbar';
 
 describe('motion/useExpandingTabs pure helpers', () => {
   it('clamps FLIP deltas strictly within ±420px', () => {
@@ -336,12 +339,19 @@ describe('motion/useMagneticSheet pure helpers', () => {
   });
 });
 
-describe('EditorToolbar wheel horizontal scroll normalization (Q3)', () => {
+describe('EditorToolbar wheel horizontal scroll normalization & chevron step', () => {
   it('normalizes pixel, line, and page wheel deltas cleanly', () => {
     expect(normalizeWheelDeltaToPx(48, 0)).toBe(48);
     expect(normalizeWheelDeltaToPx(-3, 1)).toBe(-48);
     expect(normalizeWheelDeltaToPx(1, 2, 320)).toBe(320);
     expect(normalizeWheelDeltaToPx(0, 0)).toBe(0);
     expect(normalizeWheelDeltaToPx(Number.NaN, 0)).toBe(0);
+  });
+
+  it('computes comfortable desktop chevron scroll steps with a 140px floor', () => {
+    expect(computeToolbarScrollStep(400)).toBe(240);
+    expect(computeToolbarScrollStep(180)).toBe(140);
+    expect(computeToolbarScrollStep(0)).toBe(144);
+    expect(computeToolbarScrollStep(Number.NaN)).toBe(144);
   });
 });
