@@ -60,6 +60,114 @@ describe('motion/radialThemeTransition helpers', () => {
     triggerRadialThemeTransition({ x: 100, y: 100 }, commit);
     expect(commit).toHaveBeenCalledTimes(1);
   });
+
+  it('passes a synchronous (non-Promise) update callback to startViewTransition and animates with fill: both', async () => {
+    const animateMock = vi.fn();
+    const attrs = new Map<string, string>();
+    let capturedCallbackResult: unknown = 'unset';
+    let resolveFinished!: () => void;
+    const finishedPromise = new Promise<void>((resolve) => {
+      resolveFinished = resolve;
+    });
+
+    const startViewTransitionMock = vi.fn((cb: () => unknown) => {
+      capturedCallbackResult = cb();
+      return {
+        ready: Promise.resolve(),
+        finished: finishedPromise,
+        skipTransition: vi.fn(),
+      };
+    });
+
+    const prevDoc = globalThis.document;
+    const prevWin = globalThis.window;
+
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        innerWidth: 390,
+        innerHeight: 844,
+        matchMedia: () => ({ matches: false }),
+      },
+    });
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      value: {
+        startViewTransition: startViewTransitionMock,
+        documentElement: {
+          setAttribute: (k: string, v: string) => attrs.set(k, v),
+          removeAttribute: (k: string) => attrs.delete(k),
+          animate: animateMock,
+        },
+      },
+    });
+
+    try {
+      const commit = vi.fn();
+      triggerRadialThemeTransition({ x: 350, y: 26 }, commit);
+
+      expect(startViewTransitionMock).toHaveBeenCalledTimes(1);
+      expect(commit).toHaveBeenCalledTimes(1);
+      // Critical regression check: update callback MUST be synchronous (not a Promise waiting on rAF)
+      expect(capturedCallbackResult).toBeUndefined();
+      expect(attrs.get('data-theme-transitioning')).toBe('true');
+
+      await Promise.resolve();
+      expect(animateMock).toHaveBeenCalledTimes(1);
+      const [, animOptions] = animateMock.mock.calls[0]!;
+      expect(animOptions).toMatchObject({
+        duration: RADIAL_THEME_DEFAULT_DURATION_MS,
+        fill: 'both',
+        pseudoElement: '::view-transition-new(root)',
+      });
+
+      resolveFinished();
+      await finishedPromise;
+      await Promise.resolve();
+      expect(attrs.has('data-theme-transitioning')).toBe(false);
+    } finally {
+      Object.defineProperty(globalThis, 'document', { configurable: true, value: prevDoc });
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWin });
+    }
+  });
+
+  it('bypasses startViewTransition and commits immediately under prefers-reduced-motion: reduce', () => {
+    const startViewTransitionMock = vi.fn();
+    const prevDoc = globalThis.document;
+    const prevWin = globalThis.window;
+
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        innerWidth: 1280,
+        innerHeight: 800,
+        matchMedia: (query: string) => ({
+          matches: query.includes('prefers-reduced-motion'),
+        }),
+      },
+    });
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      value: {
+        startViewTransition: startViewTransitionMock,
+        documentElement: {
+          setAttribute: vi.fn(),
+          removeAttribute: vi.fn(),
+          animate: vi.fn(),
+        },
+      },
+    });
+
+    try {
+      const commit = vi.fn();
+      triggerRadialThemeTransition({ x: 100, y: 40 }, commit);
+      expect(commit).toHaveBeenCalledTimes(1);
+      expect(startViewTransitionMock).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(globalThis, 'document', { configurable: true, value: prevDoc });
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWin });
+    }
+  });
 });
 
 describe('motion/useImeAnchor pure helpers', () => {
