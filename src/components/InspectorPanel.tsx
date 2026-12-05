@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useState, type MutableRefObject } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MutableRefObject,
+} from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -21,7 +28,6 @@ import {
   useMagneticSheet,
   useTactilePress,
   type SheetAnchorMetrics,
-  type ThemeTransitionOrigin,
 } from '../motion';
 import type { SymmetryAnalysisResult, WyckoffOrbit } from '../symmetry';
 import {
@@ -31,7 +37,6 @@ import {
   type RenderAtomInstance,
   type RenderPolyhedron,
   type RenderSceneData,
-  type ThemeMode,
   type VectorFieldData,
   type ViewerSettings,
 } from '../viewer';
@@ -74,10 +79,6 @@ export interface InspectorPanelProps {
   readonly maxVectorMagnitude: number;
   readonly xyzVacuumPadding: number;
   readonly onUpdateSettings: (patch: Partial<ViewerSettings>) => void;
-  readonly onChangeTheme?: (
-    theme: ThemeMode,
-    origin: ThemeTransitionOrigin | null,
-  ) => void;
   readonly onChangeVectorField: (next: VectorFieldData | null) => void;
   readonly onSetCustomCutoff: (pairKey: string, value: number | undefined) => void;
   readonly onClearCustomCutoffs: () => void;
@@ -114,20 +115,20 @@ export interface InspectorPanelProps {
   readonly onOpenBatchAnalysis?: () => void;
 }
 
-type PanelTab = 'inspect' | 'display' | 'symmetry' | 'analysis';
+type PanelTab = 'inspect' | 'display' | 'analysis' | 'symmetry';
 
 const TAB_CONFIG: readonly {
   readonly id: PanelTab;
   readonly labelKey:
     | 'inspector.tabInspect'
     | 'inspector.tabDisplay'
-    | 'inspector.tabSymmetry'
-    | 'inspector.tabAnalysis';
+    | 'inspector.tabAnalysis'
+    | 'inspector.tabSymmetry';
 }[] = [
   { id: 'inspect', labelKey: 'inspector.tabInspect' },
   { id: 'display', labelKey: 'inspector.tabDisplay' },
-  { id: 'symmetry', labelKey: 'inspector.tabSymmetry' },
   { id: 'analysis', labelKey: 'inspector.tabAnalysis' },
+  { id: 'symmetry', labelKey: 'inspector.tabSymmetry' },
 ];
 
 interface InspectorTabBarProps {
@@ -138,6 +139,7 @@ interface InspectorTabBarProps {
 function InspectorTabBar({ activeTab, onChangeTab }: InspectorTabBarProps) {
   const { t } = useI18n();
   const activeTabIndex = TAB_CONFIG.findIndex((tab) => tab.id === activeTab);
+  const tabButtonRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const { containerRef, indicatorRef, registerItem } = useLiquidIndicator<
     HTMLDivElement,
     HTMLDivElement
@@ -145,6 +147,26 @@ function InspectorTabBar({ activeTab, onChangeTab }: InspectorTabBarProps) {
     activeIndex: activeTabIndex >= 0 ? activeTabIndex : 0,
     itemCount: TAB_CONFIG.length,
   });
+
+  const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const count = TAB_CONFIG.length;
+    let nextIndex: number | null = null;
+    if (event.key === 'ArrowRight') {
+      nextIndex = (index + 1) % count;
+    } else if (event.key === 'ArrowLeft') {
+      nextIndex = (index - 1 + count) % count;
+    } else if (event.key === 'Home') {
+      nextIndex = 0;
+    } else if (event.key === 'End') {
+      nextIndex = count - 1;
+    }
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const target = TAB_CONFIG[nextIndex];
+    if (!target) return;
+    onChangeTab(target.id);
+    tabButtonRefs.current[nextIndex]?.focus();
+  };
 
   return (
     <div
@@ -158,11 +180,16 @@ function InspectorTabBar({ activeTab, onChangeTab }: InspectorTabBarProps) {
         return (
           <button
             key={id}
-            ref={(el) => registerItem(index, el)}
+            ref={(el) => {
+              tabButtonRefs.current[index] = el;
+              registerItem(index, el);
+            }}
             type="button"
             role="tab"
+            tabIndex={isActive ? 0 : -1}
             aria-selected={isActive}
             onClick={() => onChangeTab(id)}
+            onKeyDown={(event) => handleTabKeyDown(event, index)}
             className={`inline-flex items-center justify-center border-b-2 border-transparent px-1.5 py-2.5 text-[length:var(--text-sm)] font-medium leading-[1.4] whitespace-nowrap transition-[color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${
               isActive
                 ? 'text-[var(--color-text)]'
@@ -210,7 +237,6 @@ export function InspectorPanel({
   maxVectorMagnitude,
   xyzVacuumPadding,
   onUpdateSettings,
-  onChangeTheme,
   onChangeVectorField,
   onSetCustomCutoff,
   onClearCustomCutoffs,
@@ -318,21 +344,6 @@ export function InspectorPanel({
 
   const { latticeParams } = sceneData;
 
-  const mobileSummary = useMemo(() => {
-    if (selectedIndices.length > 1) {
-      return t('inspector.mobileSelectedMultiple', { count: selectedIndices.length });
-    }
-    if (selectedIndices.length === 1) {
-      const idx = selectedIndices[0]!;
-      const atom = structure.atoms[idx];
-      if (atom) return `${atom.element} #${idx + 1}`;
-    }
-    return t('inspector.mobileSummary', {
-      count: structure.atoms.length,
-      volume: latticeParams.volume.toFixed(1),
-    });
-  }, [selectedIndices, structure.atoms, latticeParams.volume, t]);
-
   const panelBody = (
     <div className="flex h-full min-h-0 flex-col bg-[var(--color-surface)] text-[var(--color-text)]">
       {/* Tab Switcher */}
@@ -350,7 +361,6 @@ export function InspectorPanel({
             maxVectorMagnitude={maxVectorMagnitude}
             xyzVacuumPadding={xyzVacuumPadding}
             onUpdateSettings={onUpdateSettings}
-            onChangeTheme={onChangeTheme}
             onChangeVectorField={onChangeVectorField}
             onSetCustomCutoff={onSetCustomCutoff}
             onClearCustomCutoffs={onClearCustomCutoffs}
@@ -764,15 +774,9 @@ export function InspectorPanel({
               className="mx-auto mb-1 h-1 w-9 rounded-full bg-[var(--color-border-strong)]"
             />
             <div className="flex items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <span className="whitespace-nowrap text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)] tabular-nums">
+              <div className="flex min-w-0 items-center">
+                <span className="truncate text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)] tabular-nums">
                   {formula}
-                </span>
-                <span aria-hidden="true" className="text-[var(--color-text-muted)]">
-                  ·
-                </span>
-                <span className="truncate text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
-                  {mobileSummary}
                 </span>
               </div>
 

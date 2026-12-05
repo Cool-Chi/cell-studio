@@ -1,13 +1,11 @@
 import { RotateCcw } from 'lucide-react';
 import type { StructureState } from '../core';
 import { useI18n } from '../i18n';
-import { getMouseEventOrigin, type ThemeTransitionOrigin } from '../motion';
 import {
   getCovalentRadiusOrDefault,
   getElementColor,
   listElementPairs,
   type DisplayStyle,
-  type ThemeMode,
   type VectorFieldData,
   type ViewerSettings,
 } from '../viewer';
@@ -32,10 +30,6 @@ export interface ControlPanelProps {
   readonly maxVectorMagnitude: number;
   readonly xyzVacuumPadding: number;
   readonly onUpdateSettings: (patch: Partial<ViewerSettings>) => void;
-  readonly onChangeTheme?: (
-    theme: ThemeMode,
-    origin: ThemeTransitionOrigin | null,
-  ) => void;
   readonly onChangeVectorField: (next: VectorFieldData | null) => void;
   readonly onSetCustomCutoff: (pairKey: string, value: number | undefined) => void;
   readonly onClearCustomCutoffs: () => void;
@@ -50,7 +44,6 @@ export function ControlPanel({
   maxVectorMagnitude,
   xyzVacuumPadding,
   onUpdateSettings,
-  onChangeTheme,
   onChangeVectorField,
   onSetCustomCutoff,
   onClearCustomCutoffs,
@@ -63,11 +56,6 @@ export function ControlPanel({
     { value: 'ball-and-stick', label: t('display.styleBallStick') },
     { value: 'space-filling', label: t('display.styleSpaceFill') },
     { value: 'stick', label: t('display.styleStick') },
-  ];
-
-  const themeOptions: readonly SegmentedControlOption<ThemeMode>[] = [
-    { value: 'dark', label: t('display.themeDark') },
-    { value: 'light', label: t('display.themeLight') },
   ];
 
   const atomScaleDisabledReason =
@@ -90,25 +78,6 @@ export function ControlPanel({
           size="sm"
           fullWidth
           className="[&>button]:px-2!"
-        />
-      </section>
-
-      {/* Canvas Theme */}
-      <section className="space-y-2.5">
-        <SectionHeader title={t('display.themeTitle')} divider={false} />
-        <SegmentedControl
-          options={themeOptions}
-          value={settings.theme}
-          onChange={(theme, event) => {
-            if (onChangeTheme) {
-              onChangeTheme(theme, getMouseEventOrigin(event));
-            } else {
-              onUpdateSettings({ theme });
-            }
-          }}
-          ariaLabel={t('display.themeAria')}
-          size="sm"
-          fullWidth
         />
       </section>
 

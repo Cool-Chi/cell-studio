@@ -24,6 +24,7 @@ import type {
 } from '../hooks/useStructureAnalysis';
 import { useI18n } from '../i18n';
 import { getElementColor } from '../viewer';
+import { MathFormulaList } from './MathFormulaView';
 import { Button, SectionHeader, SegmentedControl } from './ui';
 
 export interface AnalysisPanelProps {
@@ -137,9 +138,10 @@ function DisclosureButton({ label, open, onToggle }: DisclosureButtonProps) {
 interface FormulaStepsDisclosureProps {
   readonly label: string;
   readonly steps: readonly FormulaStep[];
+  readonly report: StructureAnalysisReport;
 }
 
-function FormulaStepsDisclosure({ label, steps }: FormulaStepsDisclosureProps) {
+function FormulaStepsDisclosure({ label, steps, report }: FormulaStepsDisclosureProps) {
   const [open, setOpen] = useState(false);
 
   if (steps.length === 0) return null;
@@ -147,22 +149,7 @@ function FormulaStepsDisclosure({ label, steps }: FormulaStepsDisclosureProps) {
   return (
     <div className="space-y-1.5">
       <DisclosureButton label={label} open={open} onToggle={() => setOpen((prev) => !prev)} />
-      {open && (
-        <div className="divide-y divide-[var(--color-border)] border-y border-[var(--color-border)] text-[length:var(--text-sm)] leading-[1.45] tabular-nums">
-          {steps.map((step) => (
-            <div key={step.key} className="space-y-0.5 py-2">
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="font-medium text-[var(--color-text)]">{step.label}</span>
-                <span className="shrink-0 font-semibold text-[var(--color-text)]">
-                  {step.value}
-                </span>
-              </div>
-              <div className="break-words text-[var(--color-text-muted)]">{step.formula}</div>
-              <div className="break-words text-[var(--color-text-muted)]">{step.substitution}</div>
-            </div>
-          ))}
-        </div>
-      )}
+      {open && <MathFormulaList steps={steps} report={report} />}
     </div>
   );
 }
@@ -609,6 +596,7 @@ export function AnalysisPanel({
                 <FormulaStepsDisclosure
                   label={t('analysis.formulaDetails')}
                   steps={referenceComparison.formulaSteps}
+                  report={report}
                 />
               </>
             )}
@@ -730,6 +718,7 @@ export function AnalysisPanel({
         <FormulaStepsDisclosure
           label={t('analysis.formulaDetails')}
           steps={lattice.formulaSteps}
+          report={report}
         />
       </section>
 
@@ -876,6 +865,7 @@ export function AnalysisPanel({
         <FormulaStepsDisclosure
           label={t('analysis.formulaDetails')}
           steps={perovskite.formulaSteps}
+          report={report}
         />
       </section>
 
@@ -1247,6 +1237,7 @@ export function AnalysisPanel({
             <FormulaStepsDisclosure
               label={t('analysis.formulaDefinitions')}
               steps={octahedral.formulaSteps}
+              report={report}
             />
           </div>
         )}

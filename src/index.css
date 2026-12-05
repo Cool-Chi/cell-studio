@@ -224,6 +224,13 @@ input[type="range"].instrument-slider::-moz-range-thumb:hover {
   transition-duration: 0ms !important;
 }
 
+/* Zero-dependency LaTeX-style math typography for AnalysisPanel formulas */
+.math-formula {
+  font-family: "Cambria Math", "STIX Two Math", "Times New Roman", Georgia, serif;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+}
+
 @media (prefers-reduced-motion: reduce) {
   :root {
     --duration-ui: 0.01ms;

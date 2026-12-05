@@ -867,9 +867,6 @@ export function App() {
           maxVectorMagnitude={vectorFieldRenderData.maxMagnitude}
           xyzVacuumPadding={xyzVacuumPadding}
           onUpdateSettings={handleUpdateSettingsWithThemeSync}
-          onChangeTheme={(nextTheme, origin) =>
-            handleChangeThemeWithTransition(nextTheme, origin)
-          }
           onChangeVectorField={setVectorField}
           onSetCustomCutoff={handleSetCustomCutoff}
           onClearCustomCutoffs={handleClearCustomCutoffs}
