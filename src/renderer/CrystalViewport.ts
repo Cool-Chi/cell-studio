@@ -99,6 +99,71 @@ function detectSoftwareGl(): boolean {
   }
 }
 
+function canRenderHalfFloatFbo(
+  gl: WebGLRenderingContext | WebGL2RenderingContext,
+): boolean {
+  try {
+    if (gl.isContextLost()) return false;
+
+    const isWebGL2 =
+      typeof WebGL2RenderingContext !== 'undefined' &&
+      gl instanceof WebGL2RenderingContext;
+
+    let internalFormat: number;
+    let texType: number;
+
+    if (isWebGL2) {
+      const hasColorBufferFloat =
+        Boolean(gl.getExtension('EXT_color_buffer_float')) ||
+        Boolean(gl.getExtension('EXT_color_buffer_half_float'));
+      if (!hasColorBufferFloat) return false;
+      internalFormat = gl.RGBA16F;
+      texType = gl.HALF_FLOAT;
+    } else {
+      const halfFloatExt = gl.getExtension('OES_texture_half_float');
+      const colorBufferHalfFloat = gl.getExtension('EXT_color_buffer_half_float');
+      if (!halfFloatExt || !colorBufferHalfFloat) return false;
+      internalFormat = gl.RGBA;
+      texType = halfFloatExt.HALF_FLOAT_OES;
+    }
+
+    const prevFbo = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
+    const prevTex = gl.getParameter(gl.TEXTURE_BINDING_2D) as WebGLTexture | null;
+    const fbo = gl.createFramebuffer();
+    const tex = gl.createTexture();
+    if (!fbo || !tex) {
+      if (fbo) gl.deleteFramebuffer(fbo);
+      if (tex) gl.deleteTexture(tex);
+      return false;
+    }
+
+    try {
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, 2, 2, 0, gl.RGBA, texType, null);
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+      return status === gl.FRAMEBUFFER_COMPLETE;
+    } finally {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, prevFbo);
+      gl.bindTexture(gl.TEXTURE_2D, prevTex);
+      gl.deleteFramebuffer(fbo);
+      gl.deleteTexture(tex);
+      // Clear any probe-side GL errors so downstream baking starts clean
+      for (let i = 0; i < 8; i += 1) {
+        if (gl.getError() === gl.NO_ERROR) break;
+      }
+    }
+  } catch {
+    return false;
+  }
+}
+
 interface CameraTransition {
   readonly targetPosition: THREE.Vector3;
   readonly targetLookAt: THREE.Vector3;
@@ -113,7 +178,10 @@ export class CrystalViewport {
 
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
-  private readonly envTexture: THREE.Texture | null;
+  private envRenderTarget: THREE.WebGLRenderTarget | null = null;
+  private hasValidEnvironment = false;
+  private wasDocumentHidden = false;
+  private pendingEnvRebuild = false;
 
   private readonly perspCamera: THREE.PerspectiveCamera;
   private readonly orthoCamera: THREE.OrthographicCamera;
@@ -123,7 +191,11 @@ export class CrystalViewport {
   private viewportBottomInset = 0;
 
   private readonly controls: OrbitControls;
+  private readonly hemiLight: THREE.HemisphereLight;
+  private readonly ambientLight: THREE.AmbientLight;
   private readonly keyLight: THREE.DirectionalLight;
+  private readonly fillLight: THREE.DirectionalLight;
+  private readonly rimLight: THREE.DirectionalLight;
 
   // Shared immutable base geometries & materials (disposed only in dispose())
   private readonly atomGeometry: THREE.SphereGeometry;
@@ -224,20 +296,6 @@ export class CrystalViewport {
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(DARK_BG);
 
-    // Procedural RoomEnvironment reflections for realistic dielectric/metallic atoms
-    let envTexture: THREE.Texture | null = null;
-    try {
-      const pmrem = new THREE.PMREMGenerator(this.renderer);
-      const roomEnv = new RoomEnvironment();
-      envTexture = pmrem.fromScene(roomEnv, 0.04).texture;
-      this.scene.environment = envTexture;
-      roomEnv.dispose();
-      pmrem.dispose();
-    } catch {
-      envTexture = null;
-    }
-    this.envTexture = envTexture;
-
     // Dual cameras
     this.perspCamera = new THREE.PerspectiveCamera(PERSPECTIVE_FOV, aspect, 0.05, 500);
     this.orthoCamera = new THREE.OrthographicCamera(
@@ -251,14 +309,21 @@ export class CrystalViewport {
     this.activeCamera = this.orthoCamera;
 
     // Lighting rig: hemisphere + ambient + camera-following key + fill/rim
-    const hemi = new THREE.HemisphereLight(0xf0f6ff, 0x1e293b, 0.55);
-    const ambient = new THREE.AmbientLight(0xffffff, 0.3);
+    this.hemiLight = new THREE.HemisphereLight(0xf0f6ff, 0x1e293b, 0.55);
+    this.ambientLight = new THREE.AmbientLight(0xffffff, 0.3);
     this.keyLight = new THREE.DirectionalLight(0xfff7ed, 1.15);
-    const fillLight = new THREE.DirectionalLight(0xdbeafe, 0.45);
-    fillLight.position.set(-14, -8, -10);
-    const rimLight = new THREE.DirectionalLight(0xe2e8f0, 0.35);
-    rimLight.position.set(0, 16, -16);
-    this.scene.add(hemi, ambient, this.keyLight, this.keyLight.target, fillLight, rimLight);
+    this.fillLight = new THREE.DirectionalLight(0xdbeafe, 0.45);
+    this.fillLight.position.set(-14, -8, -10);
+    this.rimLight = new THREE.DirectionalLight(0xe2e8f0, 0.35);
+    this.rimLight.position.set(0, 16, -16);
+    this.scene.add(
+      this.hemiLight,
+      this.ambientLight,
+      this.keyLight,
+      this.keyLight.target,
+      this.fillLight,
+      this.rimLight,
+    );
 
     // Shared geometries & materials
     this.atomGeometry = new THREE.SphereGeometry(1, 24, 16);
@@ -273,6 +338,15 @@ export class CrystalViewport {
       roughness: 0.42,
       metalness: 0.12,
     });
+
+    // Procedural RoomEnvironment reflections with HalfFloat FBO guard & analytical fallback
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      this.wasDocumentHidden = true;
+      this.pendingEnvRebuild = true;
+      this.applyLightingRig(false);
+    } else {
+      this.rebuildEnvironment();
+    }
     this.highlightGeometry = new THREE.SphereGeometry(1, 20, 14);
     this.selectedHighlightMaterial = new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
@@ -335,10 +409,101 @@ export class CrystalViewport {
     window.addEventListener('blur', this.handleWindowBlur);
     dom.addEventListener('webglcontextlost', this.handleContextLost, false);
     dom.addEventListener('webglcontextrestored', this.handleContextRestored, false);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    }
+    window.addEventListener('pageshow', this.handlePageShow);
 
     // Responsive ResizeObserver
     this.resizeObserver = new ResizeObserver(this.handleResize);
     this.resizeObserver.observe(this.container);
+  }
+
+  private applyLightingRig(hasEnvironment: boolean): void {
+    const modeChanged = this.hasValidEnvironment !== hasEnvironment;
+    this.hasValidEnvironment = hasEnvironment;
+
+    if (hasEnvironment) {
+      // Studio IBL-assisted intensities (calibrated for RoomEnvironment)
+      this.hemiLight.intensity = 0.55;
+      this.ambientLight.intensity = 0.3;
+      this.keyLight.intensity = 1.15;
+      this.fillLight.intensity = 0.45;
+      this.rimLight.intensity = 0.35;
+    } else {
+      // Analytical multi-light fallback matching IBL brightness when PMREM is unavailable
+      this.hemiLight.intensity = 1.15;
+      this.ambientLight.intensity = 0.55;
+      this.keyLight.intensity = 1.45;
+      this.fillLight.intensity = 0.85;
+      this.rimLight.intensity = 0.7;
+    }
+
+    if (modeChanged) {
+      this.atomMaterial.needsUpdate = true;
+      this.bondMaterial.needsUpdate = true;
+    }
+  }
+
+  private rebuildEnvironment(): boolean {
+    if (this.disposed || this.contextLost) {
+      this.applyLightingRig(false);
+      return false;
+    }
+
+    const gl = this.renderer.getContext();
+    if (gl.isContextLost()) {
+      this.applyLightingRig(false);
+      return false;
+    }
+
+    this.scene.environment = null;
+    if (this.envRenderTarget) {
+      this.envRenderTarget.dispose();
+      this.envRenderTarget = null;
+    }
+
+    if (!canRenderHalfFloatFbo(gl)) {
+      this.applyLightingRig(false);
+      return false;
+    }
+
+    // Clear pre-existing GL errors before PMREM baking
+    for (let i = 0; i < 8; i += 1) {
+      if (gl.getError() === gl.NO_ERROR) break;
+    }
+
+    let pmrem: THREE.PMREMGenerator | null = null;
+    let roomEnv: RoomEnvironment | null = null;
+    let envRT: THREE.WebGLRenderTarget | null = null;
+
+    try {
+      pmrem = new THREE.PMREMGenerator(this.renderer);
+      pmrem.compileCubemapShader();
+      roomEnv = new RoomEnvironment();
+      envRT = pmrem.fromScene(roomEnv, 0.04);
+
+      const glError = gl.getError();
+      if (gl.isContextLost() || glError !== gl.NO_ERROR || !envRT.texture) {
+        envRT.dispose();
+        this.applyLightingRig(false);
+        return false;
+      }
+
+      this.envRenderTarget = envRT;
+      this.scene.environment = envRT.texture;
+      this.pendingEnvRebuild = false;
+      this.applyLightingRig(true);
+      return true;
+    } catch {
+      envRT?.dispose();
+      this.scene.environment = null;
+      this.applyLightingRig(false);
+      return false;
+    } finally {
+      roomEnv?.dispose();
+      pmrem?.dispose();
+    }
   }
 
   public setTheme(theme: ThemeMode, immediate = false): void {
@@ -1504,6 +1669,32 @@ export class CrystalViewport {
     this.callbacks.onPick(candidates, point);
   };
 
+  private readonly handleVisibilityChange = (): void => {
+    if (this.disposed) return;
+    if (document.visibilityState === 'hidden') {
+      this.wasDocumentHidden = true;
+      return;
+    }
+    if (
+      document.visibilityState === 'visible' &&
+      (this.wasDocumentHidden || this.pendingEnvRebuild || !this.envRenderTarget)
+    ) {
+      this.wasDocumentHidden = false;
+      if (!this.contextLost) {
+        this.rebuildEnvironment();
+        this.requestRender();
+      }
+    }
+  };
+
+  private readonly handlePageShow = (event: PageTransitionEvent): void => {
+    if (this.disposed || this.contextLost) return;
+    if (event.persisted || !this.envRenderTarget) {
+      this.rebuildEnvironment();
+      this.requestRender();
+    }
+  };
+
   private readonly handleContextLost = (event: Event): void => {
     event.preventDefault();
     this.contextLost = true;
@@ -1513,6 +1704,7 @@ export class CrystalViewport {
   private readonly handleContextRestored = (): void => {
     this.contextLost = false;
     this.callbacks.onContextLostChange?.(false);
+    this.rebuildEnvironment();
     if (this.sceneData) {
       this.rebuildAtomInstancedMesh(this.sceneData);
       this.rebuildBondInstancedMesh(this.sceneData);
@@ -1664,6 +1856,10 @@ export class CrystalViewport {
     window.removeEventListener('blur', this.handleWindowBlur);
     dom.removeEventListener('webglcontextlost', this.handleContextLost);
     dom.removeEventListener('webglcontextrestored', this.handleContextRestored);
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    }
+    window.removeEventListener('pageshow', this.handlePageShow);
 
     if (this.atomMesh) {
       this.scene.remove(this.atomMesh);
@@ -1705,7 +1901,9 @@ export class CrystalViewport {
     this.measureHighlightMaterial.dispose();
     this.selectiveDynamicsMaterial.dispose();
     this.unitCellEdgeMaterial.dispose();
-    this.envTexture?.dispose();
+    this.scene.environment = null;
+    this.envRenderTarget?.dispose();
+    this.envRenderTarget = null;
 
     this.renderer.dispose();
     if (dom.parentNode === this.container) {
