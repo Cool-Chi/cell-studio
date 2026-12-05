@@ -60,6 +60,7 @@ export const en = {
   'tabs.limitReachedShort': 'Maximum {max} tabs open',
   'tabs.limitReachedNotice':
     'Maximum {max} workspace tabs are open. Close an idle tab first to open or duplicate another structure.',
+  'tabs.previewTabHint': 'Preview tab (double-click to pin)',
 
   // Camera Control Bar
   'camera.barAria': 'Camera and crystallographic view controls',

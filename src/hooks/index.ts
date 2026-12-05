@@ -1,5 +1,6 @@
 export * from './useEditorSession';
 export * from './useKeyboardShortcuts';
+export * from './useProjectWorkspace';
 export * from './useStructureAnalysis';
 export * from './useSymmetryState';
 export * from './useViewportSettings';

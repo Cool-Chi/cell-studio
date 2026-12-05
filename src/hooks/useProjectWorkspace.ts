@@ -1,0 +1,1034 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { parsePoscar, type StructureState } from '../core';
+import {
+  detectImportFormat,
+  parseCif,
+  parseXyz,
+  type IoWarning,
+} from '../io';
+import {
+  ZipReaderError,
+  clearPersistedProject,
+  collectCalculationNodesByFolderName,
+  extractZipEntryText,
+  filterProjectTree,
+  findProjectNodeById,
+  isBlacklistedDirSegment,
+  loadCachedProjectFile,
+  loadPersistedProject,
+  normalizeArchivePath,
+  planStructureCacheSelection,
+  readZipIndex,
+  savePersistedProject,
+  scanProjectFiles,
+  updatePersistedProjectUiState,
+  type PersistedProjectState,
+  type ProjectCacheWarningCode,
+  type ProjectFileEntry,
+  type ProjectFilterMode,
+  type ProjectIndex,
+  type ProjectStorageMode,
+  type ProjectStorageOptions,
+  type ProjectTreeNode,
+  type RawProjectFileInput,
+  type ZipEntryRecord,
+} from '../project';
+
+const CACHE_EXTRACTION_BATCH_SIZE = 16;
+const DEFAULT_XYZ_VACUUM_PADDING = 10;
+
+export type ProjectImportStatus = 'idle' | 'scanning' | 'caching' | 'ready' | 'error';
+
+export interface ProjectImportProgress {
+  readonly status: ProjectImportStatus;
+  readonly processedFiles: number;
+  readonly totalFiles: number;
+  readonly errorMessage: string | null;
+  readonly warnings: readonly ProjectCacheWarningCode[];
+}
+
+/**
+ * Minimal structural typing for WebKit drag-and-drop `FileSystemEntry` objects
+ * so desktop recursive folder drops work cleanly under strict TypeScript.
+ */
+export interface FileSystemEntryLike {
+  readonly isFile: boolean;
+  readonly isDirectory: boolean;
+  readonly name: string;
+  readonly fullPath?: string;
+  file?: (
+    successCallback: (file: File) => void,
+    errorCallback?: (error: unknown) => void,
+  ) => void;
+  createReader?: () => {
+    readEntries(
+      successCallback: (entries: readonly FileSystemEntryLike[]) => void,
+      errorCallback?: (error: unknown) => void,
+    ): void;
+  };
+}
+
+export type FolderImportInput =
+  | FileList
+  | readonly File[]
+  | readonly FileSystemEntryLike[];
+
+export type LoadNodeStructureErrorCode =
+  | 'no-project'
+  | 'node-not-found'
+  | 'no-structure-file'
+  | 'file-not-found'
+  | 'uncached-after-reload'
+  | 'read-failed'
+  | 'parse-failed';
+
+export type ReadNodeFileTextResult =
+  | {
+      readonly ok: true;
+      readonly text: string;
+      readonly node: ProjectTreeNode;
+      readonly fileEntry: ProjectFileEntry;
+    }
+  | {
+      readonly ok: false;
+      readonly code: LoadNodeStructureErrorCode;
+      readonly message: string;
+    };
+
+export type LoadNodeStructureResult =
+  | {
+      readonly ok: true;
+      readonly structure: StructureState;
+      readonly node: ProjectTreeNode;
+      readonly fileEntry: ProjectFileEntry;
+      readonly ioWarnings: readonly IoWarning[];
+      readonly usedEmptyContcarFallback: boolean;
+    }
+  | {
+      readonly ok: false;
+      readonly code: LoadNodeStructureErrorCode;
+      readonly message: string;
+    };
+
+export interface UseProjectWorkspaceOptions {
+  readonly storageOptions?: ProjectStorageOptions;
+  readonly xyzVacuumPadding?: number;
+}
+
+export interface UseProjectWorkspaceReturn {
+  readonly projectIndex: ProjectIndex | null;
+  readonly filteredRootNodes: readonly ProjectTreeNode[];
+  readonly isHydrating: boolean;
+  readonly importProgress: ProjectImportProgress;
+  readonly storageMode: ProjectStorageMode;
+  readonly storageWarnings: readonly ProjectCacheWarningCode[];
+  readonly searchQuery: string;
+  readonly setSearchQuery: (query: string) => void;
+  readonly filterMode: ProjectFilterMode;
+  readonly setFilterMode: (mode: ProjectFilterMode) => void;
+  readonly expandedNodeIds: ReadonlySet<string>;
+  readonly toggleNodeExpanded: (nodeId: string) => void;
+  readonly setNodeExpanded: (nodeId: string, expanded: boolean) => void;
+  readonly expandAllNodes: () => void;
+  readonly collapseAllNodes: () => void;
+  readonly activeNodeId: string | null;
+  readonly setActiveNodeId: (nodeId: string | null) => void;
+  readonly selectedNodeIds: ReadonlySet<string>;
+  readonly toggleNodeSelected: (nodeId: string) => void;
+  readonly setSelectedNodeIds: (nodeIds: ReadonlySet<string>) => void;
+  readonly selectNodesByFolderName: (folderName: string) => number;
+  readonly clearNodeSelection: () => void;
+  readonly projectReferenceNodeId: string | null;
+  readonly setProjectReferenceNodeId: (nodeId: string | null) => void;
+  readonly importProjectFromFolder: (
+    input: FolderImportInput,
+    projectNameHint?: string,
+  ) => Promise<ProjectIndex | null>;
+  readonly importProjectFromZip: (file: File) => Promise<ProjectIndex | null>;
+  readonly clearProject: () => Promise<void>;
+  readonly readNodeFileText: (
+    nodeId: string,
+    overrideFilePath?: string,
+  ) => Promise<ReadNodeFileTextResult>;
+  readonly loadNodeStructure: (
+    nodeId: string,
+    overrideFilePath?: string,
+  ) => Promise<LoadNodeStructureResult>;
+}
+
+interface ActiveZipSession {
+  readonly file: File;
+  readonly entryBySourcePath: ReadonlyMap<string, ZipEntryRecord>;
+}
+
+interface CollectedFolderFile {
+  readonly sourcePath: string;
+  readonly file: File;
+}
+
+const IDLE_PROGRESS: ProjectImportProgress = {
+  status: 'idle',
+  processedFiles: 0,
+  totalFiles: 0,
+  errorMessage: null,
+  warnings: [],
+};
+
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
+}
+
+function stripUtf8Bom(text: string): string {
+  return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+}
+
+function stripZipExtension(fileName: string): string {
+  const trimmed = fileName.trim();
+  const stripped = trimmed.replace(/\.zip$/i, '').trim();
+  return stripped || 'Project';
+}
+
+function isFileSystemEntryArray(
+  input: FolderImportInput,
+): input is readonly FileSystemEntryLike[] {
+  if (!Array.isArray(input) || input.length === 0) return false;
+  const first = input[0] as unknown;
+  return (
+    typeof first === 'object' &&
+    first !== null &&
+    'isDirectory' in first &&
+    'isFile' in first &&
+    !(first instanceof File)
+  );
+}
+
+function readAllDirectoryEntries(
+  dirEntry: FileSystemEntryLike,
+): Promise<readonly FileSystemEntryLike[]> {
+  return new Promise((resolve, reject) => {
+    if (typeof dirEntry.createReader !== 'function') {
+      resolve([]);
+      return;
+    }
+    const reader = dirEntry.createReader();
+    const collected: FileSystemEntryLike[] = [];
+
+    const readNextBatch = () => {
+      reader.readEntries(
+        (batch) => {
+          if (!batch || batch.length === 0) {
+            resolve(collected);
+            return;
+          }
+          collected.push(...batch);
+          readNextBatch();
+        },
+        (err) => reject(err),
+      );
+    };
+
+    readNextBatch();
+  });
+}
+
+function readFileFromEntry(fileEntry: FileSystemEntryLike): Promise<File | null> {
+  return new Promise((resolve) => {
+    if (typeof fileEntry.file !== 'function') {
+      resolve(null);
+      return;
+    }
+    fileEntry.file(
+      (file) => resolve(file),
+      () => resolve(null),
+    );
+  });
+}
+
+async function collectFilesFromEntries(
+  entries: readonly FileSystemEntryLike[],
+): Promise<CollectedFolderFile[]> {
+  const results: CollectedFolderFile[] = [];
+
+  const walk = async (entry: FileSystemEntryLike, prefix: string): Promise<void> => {
+    if (entry.isDirectory) {
+      if (isBlacklistedDirSegment(entry.name)) {
+        return;
+      }
+      const nextPrefix = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const children = await readAllDirectoryEntries(entry);
+      for (const child of children) {
+        await walk(child, nextPrefix);
+      }
+      return;
+    }
+
+    if (entry.isFile) {
+      const file = await readFileFromEntry(entry);
+      if (!file) return;
+      const rawPath = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const normalized = normalizeArchivePath(rawPath);
+      if (!normalized) return;
+      results.push({ sourcePath: normalized, file });
+    }
+  };
+
+  for (const entry of entries) {
+    await walk(entry, '');
+  }
+
+  return results;
+}
+
+function collectFilesFromList(list: FileList | readonly File[]): CollectedFolderFile[] {
+  const files = Array.from(list);
+  const results: CollectedFolderFile[] = [];
+
+  for (const file of files) {
+    const rawRel =
+      typeof (file as File & { webkitRelativePath?: string }).webkitRelativePath ===
+        'string' &&
+      (file as File & { webkitRelativePath?: string }).webkitRelativePath!.length > 0
+        ? (file as File & { webkitRelativePath?: string }).webkitRelativePath!
+        : file.name;
+    const normalized = normalizeArchivePath(rawRel);
+    if (!normalized) continue;
+    results.push({ sourcePath: normalized, file });
+  }
+
+  return results;
+}
+
+function deriveFolderProjectName(
+  collected: readonly CollectedFolderFile[],
+  hint?: string,
+): string {
+  if (hint && hint.trim().length > 0) return hint.trim();
+  const firstPath = collected[0]?.sourcePath;
+  if (firstPath && firstPath.includes('/')) {
+    const topSegment = firstPath.split('/')[0]?.trim();
+    if (topSegment) return topSegment;
+  }
+  return 'Project';
+}
+
+function collectDefaultExpandedIds(nodes: readonly ProjectTreeNode[]): string[] {
+  const expanded: string[] = [];
+  for (const node of nodes) {
+    if (node.children.length > 0) {
+      expanded.push(node.id);
+    }
+  }
+  return expanded;
+}
+
+function collectAllExpandableIds(nodes: readonly ProjectTreeNode[]): string[] {
+  const expanded: string[] = [];
+  const walk = (list: readonly ProjectTreeNode[]) => {
+    for (const node of list) {
+      if (node.children.length > 0) {
+        expanded.push(node.id);
+        walk(node.children);
+      }
+    }
+  };
+  walk(nodes);
+  return expanded;
+}
+
+function parseStructureFromText(
+  content: string,
+  fileName: string,
+  xyzVacuumPadding: number,
+): { readonly structure: StructureState; readonly ioWarnings: readonly IoWarning[] } {
+  const format = detectImportFormat(content, fileName);
+
+  if (format === 'cif') {
+    const parsed = parseCif(content);
+    return {
+      structure: parsed.structure,
+      ioWarnings: parsed.warnings,
+    };
+  }
+
+  if (format === 'xyz') {
+    const parsed = parseXyz(content, { vacuumPadding: xyzVacuumPadding });
+    return {
+      structure: parsed.structure,
+      ioWarnings: parsed.warnings,
+    };
+  }
+
+  const parsed = parsePoscar(content);
+  return {
+    structure: parsed,
+    ioWarnings: [],
+  };
+}
+
+/**
+ * Manages the active M9.7 VASP project file tree, lightweight IndexedDB structure
+ * cache hydration, folder / ZIP batch import, on-demand structure parsing, search /
+ * filter / batch multi-selection, and project reference node state.
+ */
+export function useProjectWorkspace(
+  options?: UseProjectWorkspaceOptions,
+): UseProjectWorkspaceReturn {
+  const storageOptionsRef = useRef<ProjectStorageOptions | undefined>(
+    options?.storageOptions,
+  );
+  storageOptionsRef.current = options?.storageOptions;
+
+  const xyzVacuumPaddingRef = useRef<number>(
+    options?.xyzVacuumPadding ?? DEFAULT_XYZ_VACUUM_PADDING,
+  );
+  xyzVacuumPaddingRef.current =
+    options?.xyzVacuumPadding ?? DEFAULT_XYZ_VACUUM_PADDING;
+
+  const [projectIndex, setProjectIndex] = useState<ProjectIndex | null>(null);
+  const [isHydrating, setIsHydrating] = useState<boolean>(true);
+  const [importProgress, setImportProgress] =
+    useState<ProjectImportProgress>(IDLE_PROGRESS);
+  const [storageMode, setStorageMode] = useState<ProjectStorageMode>('indexeddb');
+  const [storageWarnings, setStorageWarnings] = useState<
+    readonly ProjectCacheWarningCode[]
+  >([]);
+
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [filterMode, setFilterMode] = useState<ProjectFilterMode>('all');
+  const [expandedNodeIds, setExpandedNodeIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [activeNodeId, setActiveNodeIdState] = useState<string | null>(null);
+  const [selectedNodeIds, setSelectedNodeIdsState] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [projectReferenceNodeId, setProjectReferenceNodeIdState] = useState<
+    string | null
+  >(null);
+
+  const projectIndexRef = useRef<ProjectIndex | null>(projectIndex);
+  projectIndexRef.current = projectIndex;
+
+  // Session-only file handles and in-memory text cache for instant reads
+  const memoryTextCacheRef = useRef<Map<string, string>>(new Map());
+  const folderFilesBySourcePathRef = useRef<Map<string, File>>(new Map());
+  const activeZipSessionRef = useRef<ActiveZipSession | null>(null);
+  const importSeqRef = useRef<number>(0);
+
+  // Hydrate persisted project tree and UI state on mount
+  useEffect(() => {
+    let cancelled = false;
+
+    const hydrate = async () => {
+      const loaded = await loadPersistedProject(storageOptionsRef.current);
+      if (cancelled) return;
+
+      setStorageMode(loaded.storageMode);
+      setStorageWarnings(loaded.warning ? [loaded.warning] : []);
+
+      if (loaded.state) {
+        setProjectIndex(loaded.state.index);
+        setProjectReferenceNodeIdState(loaded.state.referenceNodeId);
+        setExpandedNodeIds(new Set(loaded.state.expandedNodeIds));
+        setActiveNodeIdState(loaded.state.activeNodeId);
+        setImportProgress({
+          status: 'ready',
+          processedFiles: 0,
+          totalFiles: 0,
+          errorMessage: null,
+          warnings: loaded.warning ? [loaded.warning] : [],
+        });
+      }
+      setIsHydrating(false);
+    };
+
+    void hydrate();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const persistUiPatch = useCallback(
+    (patch: {
+      readonly referenceNodeId?: string | null;
+      readonly expandedNodeIds?: readonly string[];
+      readonly activeNodeId?: string | null;
+    }) => {
+      if (!projectIndexRef.current) return;
+      void updatePersistedProjectUiState(patch, storageOptionsRef.current);
+    },
+    [],
+  );
+
+  const setActiveNodeId = useCallback(
+    (nodeId: string | null) => {
+      setActiveNodeIdState(nodeId);
+      persistUiPatch({ activeNodeId: nodeId });
+    },
+    [persistUiPatch],
+  );
+
+  const setProjectReferenceNodeId = useCallback(
+    (nodeId: string | null) => {
+      setProjectReferenceNodeIdState(nodeId);
+      persistUiPatch({ referenceNodeId: nodeId });
+    },
+    [persistUiPatch],
+  );
+
+  const toggleNodeExpanded = useCallback(
+    (nodeId: string) => {
+      setExpandedNodeIds((prev) => {
+        const next = new Set(prev);
+        if (next.has(nodeId)) {
+          next.delete(nodeId);
+        } else {
+          next.add(nodeId);
+        }
+        persistUiPatch({ expandedNodeIds: Array.from(next) });
+        return next;
+      });
+    },
+    [persistUiPatch],
+  );
+
+  const setNodeExpanded = useCallback(
+    (nodeId: string, expanded: boolean) => {
+      setExpandedNodeIds((prev) => {
+        if (prev.has(nodeId) === expanded) return prev;
+        const next = new Set(prev);
+        if (expanded) {
+          next.add(nodeId);
+        } else {
+          next.delete(nodeId);
+        }
+        persistUiPatch({ expandedNodeIds: Array.from(next) });
+        return next;
+      });
+    },
+    [persistUiPatch],
+  );
+
+  const expandAllNodes = useCallback(() => {
+    const index = projectIndexRef.current;
+    if (!index) return;
+    const allIds = collectAllExpandableIds(index.rootNodes);
+    setExpandedNodeIds(new Set(allIds));
+    persistUiPatch({ expandedNodeIds: allIds });
+  }, [persistUiPatch]);
+
+  const collapseAllNodes = useCallback(() => {
+    setExpandedNodeIds(new Set());
+    persistUiPatch({ expandedNodeIds: [] });
+  }, [persistUiPatch]);
+
+  const toggleNodeSelected = useCallback((nodeId: string) => {
+    setSelectedNodeIdsState((prev) => {
+      const next = new Set(prev);
+      if (next.has(nodeId)) {
+        next.delete(nodeId);
+      } else {
+        next.add(nodeId);
+      }
+      return next;
+    });
+  }, []);
+
+  const setSelectedNodeIds = useCallback((nodeIds: ReadonlySet<string>) => {
+    setSelectedNodeIdsState(new Set(nodeIds));
+  }, []);
+
+  const selectNodesByFolderName = useCallback((folderName: string): number => {
+    const index = projectIndexRef.current;
+    if (!index) return 0;
+    const matched = collectCalculationNodesByFolderName(index.rootNodes, folderName);
+    const nextIds = new Set(matched.map((node) => node.id));
+    setSelectedNodeIdsState(nextIds);
+    return nextIds.size;
+  }, []);
+
+  const clearNodeSelection = useCallback(() => {
+    setSelectedNodeIdsState(new Set());
+  }, []);
+
+  const finalizeImportedProject = useCallback(
+    async (
+      importSeq: number,
+      scannedIndex: ProjectIndex,
+      extractedTexts: ReadonlyMap<string, string>,
+    ): Promise<ProjectIndex | null> => {
+      const defaultExpanded = collectDefaultExpandedIds(scannedIndex.rootNodes);
+      const initialState: PersistedProjectState = {
+        index: scannedIndex,
+        referenceNodeId: null,
+        expandedNodeIds: defaultExpanded,
+        activeNodeId: null,
+      };
+
+      const saved = await savePersistedProject(
+        initialState,
+        extractedTexts,
+        storageOptionsRef.current,
+      );
+      if (importSeq !== importSeqRef.current) {
+        return null;
+      }
+
+      memoryTextCacheRef.current = new Map(extractedTexts);
+      setProjectIndex(saved.state.index);
+      setProjectReferenceNodeIdState(null);
+      setActiveNodeIdState(null);
+      setSelectedNodeIdsState(new Set());
+      setExpandedNodeIds(new Set(defaultExpanded));
+      setSearchQuery('');
+      setFilterMode('all');
+      setStorageMode(saved.storageMode);
+      setStorageWarnings(saved.warnings);
+      setImportProgress({
+        status: 'ready',
+        processedFiles: saved.cachedFileCount,
+        totalFiles: saved.cachedFileCount,
+        errorMessage: null,
+        warnings: saved.warnings,
+      });
+
+      return saved.state.index;
+    },
+    [],
+  );
+
+  const importProjectFromFolder = useCallback(
+    async (
+      input: FolderImportInput,
+      projectNameHint?: string,
+    ): Promise<ProjectIndex | null> => {
+      const importSeq = ++importSeqRef.current;
+      setImportProgress({
+        status: 'scanning',
+        processedFiles: 0,
+        totalFiles: 0,
+        errorMessage: null,
+        warnings: [],
+      });
+
+      try {
+        const collected = isFileSystemEntryArray(input)
+          ? await collectFilesFromEntries(input)
+          : collectFilesFromList(input);
+
+        if (importSeq !== importSeqRef.current) return null;
+
+        const rawInputs: RawProjectFileInput[] = collected.map((item) => ({
+          path: item.sourcePath,
+          size: item.file.size,
+        }));
+
+        const scannedIndex = scanProjectFiles(rawInputs, {
+          projectName: deriveFolderProjectName(collected, projectNameHint),
+          sourceType: 'folder',
+        });
+
+        const fileBySourcePath = new Map<string, File>();
+        for (const item of collected) {
+          fileBySourcePath.set(item.sourcePath, item.file);
+        }
+
+        const plan = planStructureCacheSelection(
+          scannedIndex,
+          storageOptionsRef.current,
+        );
+        const totalToCache = plan.selected.length;
+
+        setImportProgress({
+          status: 'caching',
+          processedFiles: 0,
+          totalFiles: totalToCache,
+          errorMessage: null,
+          warnings: [],
+        });
+
+        const extractedTexts = new Map<string, string>();
+        for (let i = 0; i < totalToCache; i += CACHE_EXTRACTION_BATCH_SIZE) {
+          if (importSeq !== importSeqRef.current) return null;
+
+          const batch = plan.selected.slice(i, i + CACHE_EXTRACTION_BATCH_SIZE);
+          const batchResults = await Promise.all(
+            batch.map(async (item) => {
+              const sourceFile = fileBySourcePath.get(item.entry.sourcePath);
+              if (!sourceFile) return null;
+              try {
+                const rawText = await sourceFile.text();
+                return {
+                  path: item.entry.relativePath,
+                  text: stripUtf8Bom(rawText),
+                };
+              } catch {
+                return null;
+              }
+            }),
+          );
+
+          for (const res of batchResults) {
+            if (res) {
+              extractedTexts.set(res.path, res.text);
+            }
+          }
+
+          const processed = Math.min(i + batch.length, totalToCache);
+          setImportProgress({
+            status: 'caching',
+            processedFiles: processed,
+            totalFiles: totalToCache,
+            errorMessage: null,
+            warnings: [],
+          });
+
+          if (processed < totalToCache) {
+            await yieldToEventLoop();
+          }
+        }
+
+        if (importSeq !== importSeqRef.current) return null;
+
+        folderFilesBySourcePathRef.current = fileBySourcePath;
+        activeZipSessionRef.current = null;
+
+        return await finalizeImportedProject(importSeq, scannedIndex, extractedTexts);
+      } catch (err) {
+        if (importSeq !== importSeqRef.current) return null;
+        const message =
+          err instanceof Error ? err.message : 'Failed to import project folder.';
+        setImportProgress({
+          status: 'error',
+          processedFiles: 0,
+          totalFiles: 0,
+          errorMessage: message,
+          warnings: [],
+        });
+        return null;
+      }
+    },
+    [finalizeImportedProject],
+  );
+
+  const importProjectFromZip = useCallback(
+    async (file: File): Promise<ProjectIndex | null> => {
+      const importSeq = ++importSeqRef.current;
+      setImportProgress({
+        status: 'scanning',
+        processedFiles: 0,
+        totalFiles: 0,
+        errorMessage: null,
+        warnings: [],
+      });
+
+      try {
+        const zipIndex = await readZipIndex(file);
+        if (importSeq !== importSeqRef.current) return null;
+
+        const entryBySourcePath = new Map<string, ZipEntryRecord>();
+        const rawInputs: RawProjectFileInput[] = [];
+        for (const entry of zipIndex.entries) {
+          entryBySourcePath.set(entry.path, entry);
+          rawInputs.push({
+            path: entry.path,
+            size: entry.uncompressedSize,
+          });
+        }
+
+        const scannedIndex = scanProjectFiles(rawInputs, {
+          projectName: stripZipExtension(file.name),
+          sourceType: 'zip',
+        });
+
+        const plan = planStructureCacheSelection(
+          scannedIndex,
+          storageOptionsRef.current,
+        );
+        const totalToCache = plan.selected.length;
+
+        setImportProgress({
+          status: 'caching',
+          processedFiles: 0,
+          totalFiles: totalToCache,
+          errorMessage: null,
+          warnings: [],
+        });
+
+        const extractedTexts = new Map<string, string>();
+        for (let i = 0; i < totalToCache; i += CACHE_EXTRACTION_BATCH_SIZE) {
+          if (importSeq !== importSeqRef.current) return null;
+
+          const batch = plan.selected.slice(i, i + CACHE_EXTRACTION_BATCH_SIZE);
+          const batchResults = await Promise.all(
+            batch.map(async (item) => {
+              const zipEntry = entryBySourcePath.get(item.entry.sourcePath);
+              if (!zipEntry || !zipEntry.readable) return null;
+              try {
+                const text = await extractZipEntryText(file, zipEntry);
+                return {
+                  path: item.entry.relativePath,
+                  text,
+                };
+              } catch {
+                return null;
+              }
+            }),
+          );
+
+          for (const res of batchResults) {
+            if (res) {
+              extractedTexts.set(res.path, res.text);
+            }
+          }
+
+          const processed = Math.min(i + batch.length, totalToCache);
+          setImportProgress({
+            status: 'caching',
+            processedFiles: processed,
+            totalFiles: totalToCache,
+            errorMessage: null,
+            warnings: [],
+          });
+
+          if (processed < totalToCache) {
+            await yieldToEventLoop();
+          }
+        }
+
+        if (importSeq !== importSeqRef.current) return null;
+
+        activeZipSessionRef.current = { file, entryBySourcePath };
+        folderFilesBySourcePathRef.current = new Map();
+
+        return await finalizeImportedProject(importSeq, scannedIndex, extractedTexts);
+      } catch (err) {
+        if (importSeq !== importSeqRef.current) return null;
+        const message =
+          err instanceof ZipReaderError || err instanceof Error
+            ? err.message
+            : 'Failed to import ZIP project archive.';
+        setImportProgress({
+          status: 'error',
+          processedFiles: 0,
+          totalFiles: 0,
+          errorMessage: message,
+          warnings: [],
+        });
+        return null;
+      }
+    },
+    [finalizeImportedProject],
+  );
+
+  const clearProject = useCallback(async () => {
+    importSeqRef.current += 1;
+    memoryTextCacheRef.current = new Map();
+    folderFilesBySourcePathRef.current = new Map();
+    activeZipSessionRef.current = null;
+    setProjectIndex(null);
+    setProjectReferenceNodeIdState(null);
+    setActiveNodeIdState(null);
+    setExpandedNodeIds(new Set());
+    setSelectedNodeIdsState(new Set());
+    setSearchQuery('');
+    setFilterMode('all');
+    setStorageWarnings([]);
+    setImportProgress(IDLE_PROGRESS);
+    await clearPersistedProject(storageOptionsRef.current);
+  }, []);
+
+  const readNodeFileText = useCallback(
+    async (
+      nodeId: string,
+      overrideFilePath?: string,
+    ): Promise<ReadNodeFileTextResult> => {
+      const index = projectIndexRef.current;
+      if (!index) {
+        return {
+          ok: false,
+          code: 'no-project',
+          message: 'No active project is loaded.',
+        };
+      }
+
+      const node = findProjectNodeById(index.rootNodes, nodeId);
+      if (!node || !node.calculation) {
+        return {
+          ok: false,
+          code: 'node-not-found',
+          message: `Calculation node "${nodeId}" was not found.`,
+        };
+      }
+
+      const targetPath = overrideFilePath ?? node.calculation.primaryStructurePath;
+      if (!targetPath) {
+        return {
+          ok: false,
+          code: 'no-structure-file',
+          message: `Calculation "${node.name}" has no readable structure file.`,
+        };
+      }
+
+      const fileEntry =
+        node.calculation.structureFiles.find((f) => f.relativePath === targetPath) ??
+        node.calculation.files.find((f) => f.relativePath === targetPath) ??
+        null;
+
+      if (!fileEntry) {
+        return {
+          ok: false,
+          code: 'file-not-found',
+          message: `File "${targetPath}" was not found in "${node.name}".`,
+        };
+      }
+
+      // 1. In-memory session cache hit
+      const fromMemory = memoryTextCacheRef.current.get(fileEntry.relativePath);
+      if (fromMemory !== undefined) {
+        return { ok: true, text: fromMemory, node, fileEntry };
+      }
+
+      // 2. IndexedDB persistent cache hit
+      const fromDb = await loadCachedProjectFile(
+        fileEntry.relativePath,
+        storageOptionsRef.current,
+      );
+      if (fromDb !== null) {
+        memoryTextCacheRef.current.set(fileEntry.relativePath, fromDb);
+        return { ok: true, text: fromDb, node, fileEntry };
+      }
+
+      // 3. On-demand read from current session folder File handle
+      const sessionFolderFile = folderFilesBySourcePathRef.current.get(
+        fileEntry.sourcePath,
+      );
+      if (sessionFolderFile) {
+        try {
+          const text = stripUtf8Bom(await sessionFolderFile.text());
+          memoryTextCacheRef.current.set(fileEntry.relativePath, text);
+          return { ok: true, text, node, fileEntry };
+        } catch (err) {
+          return {
+            ok: false,
+            code: 'read-failed',
+            message:
+              err instanceof Error
+                ? err.message
+                : `Failed to read "${fileEntry.name}".`,
+          };
+        }
+      }
+
+      // 4. On-demand extraction from current session ZIP handle
+      const zipSession = activeZipSessionRef.current;
+      if (zipSession) {
+        const zipEntry = zipSession.entryBySourcePath.get(fileEntry.sourcePath);
+        if (zipEntry) {
+          try {
+            const text = await extractZipEntryText(zipSession.file, zipEntry);
+            memoryTextCacheRef.current.set(fileEntry.relativePath, text);
+            return { ok: true, text, node, fileEntry };
+          } catch (err) {
+            return {
+              ok: false,
+              code: 'read-failed',
+              message:
+                err instanceof Error
+                  ? err.message
+                  : `Failed to extract "${fileEntry.name}" from ZIP archive.`,
+            };
+          }
+        }
+      }
+
+      return {
+        ok: false,
+        code: 'uncached-after-reload',
+        message: `File "${fileEntry.relativePath}" was not cached locally. Re-import the project folder or ZIP archive to read it.`,
+      };
+    },
+    [],
+  );
+
+  const loadNodeStructure = useCallback(
+    async (
+      nodeId: string,
+      overrideFilePath?: string,
+    ): Promise<LoadNodeStructureResult> => {
+      const readResult = await readNodeFileText(nodeId, overrideFilePath);
+      if (!readResult.ok) {
+        return readResult;
+      }
+
+      try {
+        const { structure, ioWarnings } = parseStructureFromText(
+          readResult.text,
+          readResult.fileEntry.name,
+          xyzVacuumPaddingRef.current,
+        );
+        const usedEmptyContcarFallback =
+          !overrideFilePath && Boolean(readResult.node.calculation?.emptyContcarFallback);
+
+        return {
+          ok: true,
+          structure,
+          node: readResult.node,
+          fileEntry: readResult.fileEntry,
+          ioWarnings,
+          usedEmptyContcarFallback,
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          code: 'parse-failed',
+          message:
+            err instanceof Error
+              ? err.message
+              : `Failed to parse structure "${readResult.fileEntry.name}".`,
+        };
+      }
+    },
+    [readNodeFileText],
+  );
+
+  const filteredRootNodes = useMemo<readonly ProjectTreeNode[]>(() => {
+    if (!projectIndex) return [];
+    return filterProjectTree(projectIndex.rootNodes, searchQuery, filterMode);
+  }, [projectIndex, searchQuery, filterMode]);
+
+  return {
+    projectIndex,
+    filteredRootNodes,
+    isHydrating,
+    importProgress,
+    storageMode,
+    storageWarnings,
+    searchQuery,
+    setSearchQuery,
+    filterMode,
+    setFilterMode,
+    expandedNodeIds,
+    toggleNodeExpanded,
+    setNodeExpanded,
+    expandAllNodes,
+    collapseAllNodes,
+    activeNodeId,
+    setActiveNodeId,
+    selectedNodeIds,
+    toggleNodeSelected,
+    setSelectedNodeIds,
+    selectNodesByFolderName,
+    clearNodeSelection,
+    projectReferenceNodeId,
+    setProjectReferenceNodeId,
+    importProjectFromFolder,
+    importProjectFromZip,
+    clearProject,
+    readNodeFileText,
+    loadNodeStructure,
+  };
+}

@@ -13,6 +13,7 @@ export interface WorkspaceTabBarProps {
   readonly onCloseTab: (tabId: string) => void;
   readonly onNewTab: () => void;
   readonly onDuplicateTab: () => void;
+  readonly onPinTab?: (tabId: string) => void;
 }
 
 interface WorkspaceTabItemProps {
@@ -23,6 +24,7 @@ interface WorkspaceTabItemProps {
   readonly onRegisterTab: (tabId: string, node: HTMLElement | null) => void;
   readonly onSelectTab: (tabId: string) => void;
   readonly onCloseTab: (tabId: string) => void;
+  readonly onPinTab?: (tabId: string) => void;
 }
 
 function WorkspaceTabItem({
@@ -33,12 +35,16 @@ function WorkspaceTabItem({
   onRegisterTab,
   onSelectTab,
   onCloseTab,
+  onPinTab,
 }: WorkspaceTabItemProps) {
   const { t } = useI18n();
-  const tooltip =
+  const baseTooltip =
     tab.sourceLabel && tab.sourceLabel !== tab.formula
       ? `${tab.sourceLabel} · ${tab.formula}`
       : tab.formula;
+  const tooltip = tab.isPreview
+    ? `${baseTooltip} · ${t('tabs.previewTabHint')}`
+    : baseTooltip;
 
   // Q1: Only expand and push neighbors apart by 4px when >= 2 tabs exist
   const isExpandedActive = totalTabs >= 2 && tab.isActive;
@@ -66,6 +72,7 @@ function WorkspaceTabItem({
       ref={(el) => onRegisterTab(tab.id, el)}
       data-testid={`workspace-tab-${tab.id}`}
       data-active={tab.isActive ? 'true' : 'false'}
+      data-preview={tab.isPreview ? 'true' : 'false'}
       className={`group relative flex shrink-0 origin-center items-center border-r border-[var(--color-border)] border-b-2 transition-[background-color,border-color,color,margin] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] ${neighborSpacingClass} ${
         isExpandedActive ? 'z-10 rounded-t-sm shadow-xs' : 'z-0'
       } ${
@@ -86,11 +93,20 @@ function WorkspaceTabItem({
         onPointerCancel={tabTactile.onPointerCancel}
         onLostPointerCapture={tabTactile.onLostPointerCapture}
         onClick={tabTactile.onClick}
+        onDoubleClick={
+          tab.isPreview && onPinTab ? () => onPinTab(tab.id) : undefined
+        }
         className={`tactile-press-surface flex h-full min-w-0 items-center gap-0.5 rounded-t-sm text-left text-[length:var(--text-sm)] leading-[1.4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${
           showCloseButton ? 'pl-3 pr-1' : 'px-3'
         } ${tab.isActive ? 'font-semibold' : 'font-medium'}`}
       >
-        <span className="max-w-[140px] truncate tabular-nums">{tab.formula}</span>
+        <span
+          className={`max-w-[140px] truncate tabular-nums ${
+            tab.isPreview ? 'italic' : ''
+          }`.trim()}
+        >
+          {tab.formula}
+        </span>
         {tab.isDirty && (
           <span
             aria-label={t('tabs.unsavedIndicatorAria')}
@@ -130,6 +146,7 @@ export function WorkspaceTabBar({
   onCloseTab,
   onNewTab,
   onDuplicateTab,
+  onPinTab,
 }: WorkspaceTabBarProps) {
   const { t } = useI18n();
   const showCloseButton = tabs.length > 1;
@@ -167,6 +184,7 @@ export function WorkspaceTabBar({
             onRegisterTab={registerTab}
             onSelectTab={onSelectTab}
             onCloseTab={onCloseTab}
+            onPinTab={onPinTab}
           />
         ))}
       </div>
