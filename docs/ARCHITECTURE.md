@@ -4,13 +4,15 @@
 
 ## 1. 單向資料流與架構總覽
 ```text
+ProjectIndex / IndexedDB Cache (src/project) ──► useProjectWorkspace
+                                                        │
 EditorState (src/editor) ─▶ StructureState (src/core) ─▶ RenderSceneData (src/viewer) ─▶ CrystalViewport (src/renderer)
         ▲                              │                                                          │
         │                              └─▶ StructureAnalysisReport (src/analysis/structure)       │
-        └──────── React Hooks (src/hooks: useWorkspaceTabs / useEditorSession / useViewportSettings / useSymmetryState / useStructureAnalysis / useKeyboardShortcuts)
+        └──────── React Hooks (src/hooks: useProjectWorkspace / useWorkspaceTabs / useEditorSession / useViewportSettings / useSymmetryState / useStructureAnalysis / useKeyboardShortcuts)
 ```
-- `src/App.tsx` 為純組合殼層：掛載 `I18nProvider`（`src/main.tsx`）、六個自訂 Hooks、`AppHeader`、`WorkspaceTabBar`、`CameraControlBar`、`EditorToolbar`、`ViewportCanvas`、`InspectorPanel` 與 8 個對話框。
-- 禁止以 Three.js Mesh 狀態取代底層 `StructureState`；所有結構編輯函式（`src/core/operations.ts`）、歷史狀態機（`src/editor/history.ts`）與定量結構分析函式（`src/analysis/structure/`）皆為純函式，嚴禁就地突變（Mutate）參數。
+- `src/App.tsx` 為純組合殼層：掛載 `I18nProvider`（`src/main.tsx`）、七個自訂 Hooks、`AppHeader`、`WorkspaceTabBar`、`ProjectTreeSidebar`（桌面左側邊欄／行動端滑出抽屜）、`CameraControlBar`、`EditorToolbar`、`ViewportCanvas`、`InspectorPanel` 與 8 個對話框。
+- 禁止以 Three.js Mesh 狀態取代底層 `StructureState`；所有結構編輯函式（`src/core/operations.ts`）、歷史狀態機（`src/editor/history.ts`）、定量結構分析函式（`src/analysis/structure/`）與專案目錄掃描／ZIP 讀取（`src/project/` 核心）皆為純函式或無頭模組，嚴禁就地突變（Mutate）參數。
 
 ## 2. 分層依賴隔離矩陣
 
@@ -21,11 +23,12 @@ EditorState (src/editor) ─▶ StructureState (src/core) ─▶ RenderSceneData
 | `src/io/` | 格式自動偵測、CIF/XYZ 讀寫、`.cellstudio.json` | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 純 TS 無頭序列化／解析 |
 | `src/viewer/` | 3D Cell List 成鍵、三套色盤與三層配色、多面體優先篩選、凸包、多面體、`(hkl)`、向量場 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 純 TS 視覺投影資料建構 |
 | `src/analysis/structure/` | M9 定量結構分析（Periodic Image Shell Search、$t/\mu$、鍵長、$D/\sigma^2/\phi$、MD/CSV） | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 純 TS 無頭分析，僅唯讀引用 `src/core/{types,math,elements}`，嚴禁引用 `i18n` |
+| `src/project/` | M9.7 無頭專案掃描、零依賴惰性 ZIP（`zipReader.ts`）與輕量 IndexedDB 快取（`projectStorage.ts`） | 嚴禁 | 嚴禁 | 僅 `projectStorage.ts` 允許 `indexedDB` | 嚴禁 | 嚴禁 | 核心掃描與 ZIP 讀取零 DOM/React/Three.js；非結構檔僅存 metadata |
 | `src/symmetry/` | `@spglib/moyo-wasm` v0.22.3 適配與標準化晶胞 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | **唯一允許** | 嚴禁在其他層直接匯入 `moyo-wasm` |
 | `src/renderer/` | `CrystalViewport`、`AxisGizmo`、四種統一著色與方案 A 純輪廓圖層協調 | 嚴禁 | 允許 | 允許 | 嚴禁 | 嚴禁 | 僅負責 WebGL 渲染、拾取與截圖合成 |
-| `src/hooks/` | 狀態機、多晶體分頁、全域與分頁元素色、三層 `useMemo`、結構分析、對稱快取、快捷鍵 | 允許 | 嚴禁 | `window`/theme | 嚴禁 | 嚴禁 | 不含 JSX |
+| `src/hooks/` | 狀態機、專案樹與快取、多晶體與預覽分頁、三層元素色、三層 `useMemo`、結構分析、對稱快取、快捷鍵 | 允許 | 嚴禁 | `window`/theme | 嚴禁 | 嚴禁 | 不含 JSX |
 | `src/motion/` | 二階阻尼彈簧、觸控滑出、液態切換、主題擴散、IME／磁吸抽屜 | 允許 | 嚴禁 | `RAF`/View Transitions | 嚴禁 | 嚴禁 | 純 DOM `ref` 直寫，動畫期零 `setState` |
-| `src/components/` | UI 原語（`ui/`）、工作區面板與 Modals | 允許 | 嚴禁 | 允許 | 嚴禁 | 嚴禁 | 視覺投影外殼，遵循 `DESIGN_SYSTEM.md` |
+| `src/components/` | UI 原語（`ui/`）、工作區面板、專案檔案樹側欄／抽屜與 Modals | 允許 | 嚴禁 | 允許 | 嚴禁 | 嚴禁 | 視覺投影外殼，遵循 `DESIGN_SYSTEM.md` |
 | `src/i18n/` | 零依賴強型別雙語系統（`en` / `zh-TW`） | `Context` | 嚴禁 | `localStorage`/`html` | 嚴禁 | 嚴禁 | 鍵值與 `{param}` 佔位符須 100% 對齊 |
 
 ## 3. 核心數學與雙重選取語意
@@ -66,3 +69,7 @@ EditorState (src/editor) ─▶ StructureState (src/core) ─▶ RenderSceneData
 3. **物理動效零 Re-render 契約（`src/motion/`）**：
    - 連續物理動畫（`useTactilePress`、`useLiquidIndicator`、`useExpandingTabs`、`useMagneticSheet`）一律於 `requestAnimationFrame` 內透過 `ref` 直接寫入 GPU 合成屬性（`transform`、`opacity`、`clip-path`、`--tactile-dim-alpha`），動畫進行中嚴禁呼叫 `setState`。
    - 行動端三段抽屜拖曳期間僅以 `fixed` GPU `translate3d` 跟手磁吸，保持流內佔位高度不變，待定錨歸位後才一次性提交 `sheetSnap`，確保 3D 視口 `ResizeObserver` 僅於最終定錨時重框一次。
+4. **M9.7 專案掃描、惰性 ZIP 與 IndexedDB 輕量快取契約（`src/project/`）**：
+   - `zipReader.ts` 僅透過 `Blob.slice()` 讀取檔尾 EOCD 與 Central Directory 索引，單檔按需提取採原生 `DecompressionStream('deflate-raw')`，絕不整包解壓巨型 `WAVECAR`/`CHGCAR`。
+   - `projectStorage.ts` 透過 `cellstudio-project-cache`（v1：`meta` 與 `files` 雙 store）僅快取 `role === 'structure'` 且 `0 < size <= 2 MB` 的結構檔文字（單專案總上限 `50 MB`，優先快取各目錄代表結構）；若 IndexedDB 禁用或配額滿則無縫降級至記憶體會話快取。
+   - `useStructureAnalysis` 與 `BatchAnalysisModal` 支援按需解析快取中的專案基準與同資料夾 `POSCAR`，並以每批 8 檔讓出事件迴圈方式批次分析超過 12 分頁上限之已勾選專案節點。
