@@ -193,7 +193,7 @@ export interface ViewerSettings {
   readonly bondTolerance: number;
   /** Scale factor applied to covalent radius in ball-and-stick mode (default 0.45). */
   readonly atomRadiusScale: number;
-  /** Bond cylinder radius in Å; also used as joint radius in stick mode (default 0.14). */
+  /** Bond cylinder radius in Å; also used as joint radius in stick mode (default 0.09). */
   readonly bondRadius: number;
   /** Per-element-pair custom bond cutoffs in Å, keyed by sorted pair (e.g. "Br-Pb"). */
   readonly customCutoffs: Readonly<Record<string, number>>;
@@ -234,7 +234,7 @@ export const DEFAULT_VIEWER_SETTINGS: Required<ViewerSettings> = Object.freeze({
   boundaryTolerance: 0.05,
   bondTolerance: 1.15,
   atomRadiusScale: 0.45,
-  bondRadius: 0.14,
+  bondRadius: 0.09,
   customCutoffs: Object.freeze({}),
   projection: 'orthographic',
   theme: 'dark',

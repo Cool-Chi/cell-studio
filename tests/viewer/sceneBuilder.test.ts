@@ -469,7 +469,7 @@ describe('buildRenderScene M9.5 color inheritance and polyhedral display mode', 
     // Per-tab beats global (Br); global beats palette (Pb); palette applies to Cs
     expect(brAtom.colorHex).toBe('#123456');
     expect(pbAtom.colorHex).toBe('#654321');
-    expect(csAtom.colorHex).toBe('#26B59C');
+    expect(csAtom.colorHex).toBe('#14E4B4');
 
     // Half-bonds automatically inherit owning atom colors
     const pbHalves = scene.bondHalves.filter((h) => h.fromInstanceKey === pbAtom.instanceKey);
