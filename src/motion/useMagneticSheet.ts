@@ -35,6 +35,18 @@ export const SHEET_ENTER_RADIUS_PX = 72;
 export const SHEET_EXIT_RADIUS_PX = 90;
 export const SHEET_RELEASE_WEIGHT_THRESHOLD = 0.35;
 export const SHEET_FLICK_VELOCITY_PX_PER_SEC = 420;
+export const SHEET_DISMISS_FLICK_VELOCITY_PX_PER_SEC = 260;
+export const SHEET_FLICK_MIN_TRAVEL_PX = 28;
+export const SHEET_HALF_DISMISS_MAX_DISTANCE_PX = 75;
+export const SHEET_HALF_DISMISS_RATIO = 0.26;
+export const SHEET_FULL_DISMISS_MAX_DISTANCE_PX = 96;
+export const SHEET_FULL_DISMISS_RATIO = 0.28;
+export const SHEET_EXPAND_MAX_DISTANCE_PX = 72;
+export const SHEET_EXPAND_RATIO = 0.25;
+export const SHEET_TOOLBAR_GENERAL_FADE_RATIO = 0.45;
+export const SHEET_TOOLBAR_SELECTION_FADE_RATIO = 0.55;
+export const SHEET_VELOCITY_WINDOW_MS = 85;
+export const SHEET_VELOCITY_STALE_MS = 100;
 export const SHEET_DRAG_SLOP_PX = 8;
 
 export const SHEET_FOLLOW_SPRING: SpringConfig = {
@@ -42,6 +54,11 @@ export const SHEET_FOLLOW_SPRING: SpringConfig = {
   stiffness: 520,
   threshold: 0.5,
 };
+
+export interface PointerVelocitySample {
+  readonly clientY: number;
+  readonly time: number;
+}
 
 export function computeSheetAnchors(
   viewportHeight: number,
@@ -122,6 +139,106 @@ export function computeBackdropProgress(
   return Math.max(0, Math.min(1, raw));
 }
 
+/**
+ * Computes normalized [0, 1] visibility progress for the portrait mobile floating toolbar.
+ * - General tools: fades smoothly 1 -> 0 over the initial 45% of `collapsed -> half` travel
+ *   (and fades smoothly back in during the final 45% when collapsing).
+ * - Selection action bar: remains 1 across `collapsed <-> half` and fades smoothly 1 -> 0
+ *   over the initial 55% of `half -> full` travel.
+ */
+export function computeMobileToolbarProgress(
+  visualHeightPx: number,
+  anchors: SheetAnchorMetrics,
+  hasSelectionBar: boolean,
+): number {
+  if (!Number.isFinite(visualHeightPx) || visualHeightPx <= 0) return 1;
+
+  if (!hasSelectionBar) {
+    const fadeSpan = Math.max(
+      1,
+      (anchors.half - anchors.collapsed) * SHEET_TOOLBAR_GENERAL_FADE_RATIO,
+    );
+    const raw = 1 - (visualHeightPx - anchors.collapsed) / fadeSpan;
+    return Math.max(0, Math.min(1, raw));
+  }
+
+  const fadeSpan = Math.max(
+    1,
+    (anchors.full - anchors.half) * SHEET_TOOLBAR_SELECTION_FADE_RATIO,
+  );
+  const raw = 1 - (visualHeightPx - anchors.half) / fadeSpan;
+  return Math.max(0, Math.min(1, raw));
+}
+
+/**
+ * Derives intended header snap state during manual drag with hysteresis
+ * so header controls transition smoothly mid-gesture without jitter.
+ */
+export function computeVisualSnapFromHeight(
+  visualHeightPx: number,
+  anchors: SheetAnchorMetrics,
+  currentVisualSnap: SheetSnapId,
+): SheetSnapId {
+  if (!Number.isFinite(visualHeightPx)) return currentVisualSnap;
+  const lowerSpan = Math.max(1, anchors.half - anchors.collapsed);
+  const upperSpan = Math.max(1, anchors.full - anchors.half);
+
+  const collapsedToHalfUp = anchors.collapsed + lowerSpan * 0.28;
+  const halfToCollapsedDown = anchors.collapsed + lowerSpan * 0.2;
+  const halfToFullUp = anchors.half + upperSpan * 0.54;
+  const fullToHalfDown = anchors.half + upperSpan * 0.46;
+
+  if (currentVisualSnap === 'collapsed') {
+    if (visualHeightPx >= halfToFullUp) return 'full';
+    if (visualHeightPx >= collapsedToHalfUp) return 'half';
+    return 'collapsed';
+  }
+
+  if (currentVisualSnap === 'half') {
+    if (visualHeightPx <= halfToCollapsedDown) return 'collapsed';
+    if (visualHeightPx >= halfToFullUp) return 'full';
+    return 'half';
+  }
+
+  if (visualHeightPx <= halfToCollapsedDown) return 'collapsed';
+  if (visualHeightPx <= fullToHalfDown) return 'half';
+  return 'full';
+}
+
+/**
+ * Computes upward swipe velocity (px/s) across a recent sliding window,
+ * guarding against lift-off deceleration jitter while zeroing stale pauses.
+ */
+export function computeWindowVelocityUp(
+  samples: readonly PointerVelocitySample[],
+  nowMs: number,
+): number {
+  if (samples.length < 2) return 0;
+  const latest = samples[samples.length - 1]!;
+  if (nowMs - latest.time > SHEET_VELOCITY_STALE_MS) return 0;
+
+  let endIdx = samples.length - 1;
+  if (samples.length >= 3) {
+    const prev = samples[endIdx - 1]!;
+    const tailDt = latest.time - prev.time;
+    const tailDy = Math.abs(latest.clientY - prev.clientY);
+    if (tailDt <= 20 && tailDy <= 2 && nowMs - prev.time <= 40) {
+      endIdx -= 1;
+    }
+  }
+
+  const endSample = samples[endIdx]!;
+  const windowStart = endSample.time - SHEET_VELOCITY_WINDOW_MS;
+  let startIdx = endIdx - 1;
+  while (startIdx > 0 && samples[startIdx - 1]!.time >= windowStart) {
+    startIdx -= 1;
+  }
+
+  const startSample = samples[startIdx]!;
+  const dtSec = Math.max(0.008, (endSample.time - startSample.time) / 1000);
+  return (startSample.clientY - endSample.clientY) / dtSec;
+}
+
 export function computeBlendedMagneticHeight(
   pointerHeight: number,
   anchors: readonly MagneticAnchor1D<SheetSnapId>[],
@@ -156,8 +273,23 @@ export function resolveSheetReleaseSnap(
   const collapsedPos = getAnchorPosition(anchors, 'collapsed');
   const halfPos = getAnchorPosition(anchors, 'half');
   const fullPos = getAnchorPosition(anchors, 'full');
+  const startPos = getAnchorPosition(anchors, startSnap);
+  const deltaFromStart = pointerHeight - startPos;
 
-  // 1. Fast directional flick takes priority
+  const halfDismissDistance = Math.min(
+    SHEET_HALF_DISMISS_MAX_DISTANCE_PX,
+    Math.round((halfPos - collapsedPos) * SHEET_HALF_DISMISS_RATIO),
+  );
+  const fullDismissDistance = Math.min(
+    SHEET_FULL_DISMISS_MAX_DISTANCE_PX,
+    Math.round((fullPos - halfPos) * SHEET_FULL_DISMISS_RATIO),
+  );
+  const collapsedExpandDistance = Math.min(
+    SHEET_EXPAND_MAX_DISTANCE_PX,
+    Math.round((halfPos - collapsedPos) * SHEET_EXPAND_RATIO),
+  );
+
+  // 1. Fast directional flick takes top priority (allows multi-stop jumps)
   if (Math.abs(velocityUpPxPerSec) >= SHEET_FLICK_VELOCITY_PX_PER_SEC) {
     if (velocityUpPxPerSec > 0) {
       if (pointerHeight >= (halfPos + fullPos) / 2) return 'full';
@@ -167,7 +299,50 @@ export function resolveSheetReleaseSnap(
     return startSnap === 'full' ? 'half' : 'collapsed';
   }
 
-  // 2. Strong magnetic pull locks to the active magnetic anchor
+  // 2. Moderate directional flick with intentional travel
+  if (
+    velocityUpPxPerSec <= -SHEET_DISMISS_FLICK_VELOCITY_PX_PER_SEC &&
+    deltaFromStart <= -SHEET_FLICK_MIN_TRAVEL_PX
+  ) {
+    if (startSnap === 'half') return 'collapsed';
+    if (startSnap === 'full') {
+      return pointerHeight <= halfPos - halfDismissDistance ? 'collapsed' : 'half';
+    }
+  }
+  if (
+    velocityUpPxPerSec >= SHEET_DISMISS_FLICK_VELOCITY_PX_PER_SEC &&
+    deltaFromStart >= SHEET_FLICK_MIN_TRAVEL_PX
+  ) {
+    if (startSnap === 'collapsed') {
+      return pointerHeight >= (halfPos + fullPos) / 2 ? 'full' : 'half';
+    }
+    if (startSnap === 'half') return 'full';
+  }
+
+  // 3. Balanced directional escape threshold (overrides start-anchor magnetic trap)
+  if (
+    startSnap === 'half' &&
+    deltaFromStart <= -halfDismissDistance &&
+    velocityUpPxPerSec <= 80
+  ) {
+    return 'collapsed';
+  }
+  if (
+    startSnap === 'full' &&
+    deltaFromStart <= -fullDismissDistance &&
+    velocityUpPxPerSec <= 80
+  ) {
+    return pointerHeight <= halfPos - halfDismissDistance ? 'collapsed' : 'half';
+  }
+  if (
+    startSnap === 'collapsed' &&
+    deltaFromStart >= collapsedExpandDistance &&
+    velocityUpPxPerSec >= -80
+  ) {
+    return pointerHeight >= (halfPos + fullPos) / 2 ? 'full' : 'half';
+  }
+
+  // 4. Strong magnetic pull locks to the active magnetic anchor
   if (
     magnet.activeId !== null &&
     magnet.weight >= SHEET_RELEASE_WEIGHT_THRESHOLD
@@ -175,7 +350,7 @@ export function resolveSheetReleaseSnap(
     return magnet.activeId;
   }
 
-  // 3. Fallback to nearest anchor
+  // 5. Fallback to nearest anchor
   let nearestId: SheetSnapId = startSnap;
   let nearestDist = Number.POSITIVE_INFINITY;
   for (let i = 0; i < anchors.length; i += 1) {
@@ -221,6 +396,7 @@ export interface UseMagneticSheetOptions {
 
 export interface UseMagneticSheetReturn {
   readonly sheetRef: RefObject<HTMLElement | null>;
+  readonly visualSnap: SheetSnapId;
   readonly isTransitioning: boolean;
   readonly isDraggingFromCollapsed: boolean;
   readonly animateToSnap: (targetSnap: SheetSnapId) => void;
@@ -242,9 +418,7 @@ interface DragSession {
   fullHeight: number;
   collapsedHeight: number;
   engaged: boolean;
-  lastClientY: number;
-  lastTimestamp: number;
-  velocityUp: number;
+  samples: PointerVelocitySample[];
   activeMagnetId: SheetSnapId | null;
   lastMagnet: MagneticSnapResult<SheetSnapId>;
   pointerHeight: number;
@@ -264,11 +438,13 @@ export function useMagneticSheet({
   onVisualHeightChange,
 }: UseMagneticSheetOptions): UseMagneticSheetReturn {
   const sheetRef = useRef<HTMLElement | null>(null);
+  const [visualSnap, setVisualSnap] = useState<SheetSnapId>(snap);
   const [isTransitioning, setIsTransitioning] = useState(false);
   const [isDraggingFromCollapsed, setIsDraggingFromCollapsed] = useState(false);
 
   const snapRef = useRef<SheetSnapId>(snap);
   snapRef.current = snap;
+  const visualSnapRef = useRef<SheetSnapId>(snap);
   const enabledRef = useRef<boolean>(enabled);
   enabledRef.current = enabled;
   const onCommitSnapRef = useRef(onCommitSnap);
@@ -289,6 +465,12 @@ export function useMagneticSheet({
   const committedByHookSnapRef = useRef<SheetSnapId | null>(null);
   const rafIdRef = useRef<number | null>(null);
   const lastTimeRef = useRef<number>(0);
+
+  const updateVisualSnap = useCallback((next: SheetSnapId) => {
+    if (visualSnapRef.current === next) return;
+    visualSnapRef.current = next;
+    setVisualSnap(next);
+  }, []);
 
   const getLiveAnchors = useCallback((): readonly MagneticAnchor1D<SheetSnapId>[] => {
     const viewportH = typeof window !== 'undefined' ? window.innerHeight : 800;
@@ -362,8 +544,10 @@ export function useMagneticSheet({
       emitVisualHeight(finalHeight, anchors);
 
       committedByHookSnapRef.current = targetSnap;
+      visualSnapRef.current = targetSnap;
 
       const commitState = () => {
+        setVisualSnap(targetSnap);
         setIsTransitioning(false);
         setIsDraggingFromCollapsed(false);
         onCommitSnapRef.current(targetSnap);
@@ -419,6 +603,7 @@ export function useMagneticSheet({
   const animateToSnap = useCallback(
     (targetSnap: SheetSnapId) => {
       if (!enabledRef.current) {
+        updateVisualSnap(targetSnap);
         onCommitSnapRef.current(targetSnap);
         return;
       }
@@ -444,6 +629,7 @@ export function useMagneticSheet({
         !isAnimatingRef.current &&
         Math.abs(startHeight - targetHeight) <= 1
       ) {
+        updateVisualSnap(targetSnap);
         return;
       }
 
@@ -456,11 +642,14 @@ export function useMagneticSheet({
         isAnimatingRef.current = true;
         // Apply fixed fullHeight + translate3d BEFORE revealing body so the top edge never jumps
         applySheetHeightTransform(startHeight, fullHeight, anchors);
+        visualSnapRef.current = targetSnap;
         flushSync(() => {
+          setVisualSnap(targetSnap);
           setIsTransitioning(true);
         });
       } else {
         // Mid-flight redirect preserves existing visual position and momentum seamlessly
+        updateVisualSnap(targetSnap);
         springStateRef.current = {
           value: currentVisualHeightRef.current,
           velocity: springStateRef.current.velocity,
@@ -469,7 +658,7 @@ export function useMagneticSheet({
 
       startSpringLoop();
     },
-    [applySheetHeightTransform, finishSettle, getLiveAnchors, startSpringLoop],
+    [applySheetHeightTransform, finishSettle, getLiveAnchors, startSpringLoop, updateVisualSnap],
   );
 
   // Sync settled visual height on mount, breakpoint enable/disable, and window resizes
@@ -480,6 +669,8 @@ export function useMagneticSheet({
       settlingSnapRef.current = null;
       isAnimatingRef.current = false;
       clearSheetInlineStyles();
+      visualSnapRef.current = snapRef.current;
+      setVisualSnap(snapRef.current);
       setIsTransitioning(false);
       setIsDraggingFromCollapsed(false);
       const anchors = getLiveAnchors();
@@ -493,6 +684,8 @@ export function useMagneticSheet({
       const settledHeight = getAnchorPosition(anchors, snapRef.current);
       springStateRef.current = { value: settledHeight, velocity: 0 };
       targetHeightRef.current = settledHeight;
+      visualSnapRef.current = snapRef.current;
+      setVisualSnap(snapRef.current);
       emitVisualHeight(settledHeight, anchors);
     }
 
@@ -525,6 +718,8 @@ export function useMagneticSheet({
     const targetHeight = getAnchorPosition(anchors, snap);
     springStateRef.current = { value: targetHeight, velocity: 0 };
     targetHeightRef.current = targetHeight;
+    visualSnapRef.current = snap;
+    setVisualSnap(snap);
     emitVisualHeight(targetHeight, anchors);
   }, [snap, enabled, emitVisualHeight, getLiveAnchors]);
 
@@ -576,9 +771,7 @@ export function useMagneticSheet({
         fullHeight,
         collapsedHeight,
         engaged: wasAnimating,
-        lastClientY: event.clientY,
-        lastTimestamp: performance.now(),
-        velocityUp: 0,
+        samples: [{ clientY: event.clientY, time: performance.now() }],
         activeMagnetId: initialMagnet.activeId,
         lastMagnet: initialMagnet,
         pointerHeight: startHeight,
@@ -626,11 +819,15 @@ export function useMagneticSheet({
       }
 
       const now = performance.now();
-      const dtSec = Math.max(0.004, (now - session.lastTimestamp) / 1000);
-      const instantVelocityUp = (session.lastClientY - event.clientY) / dtSec;
-      session.velocityUp = session.velocityUp * 0.5 + instantVelocityUp * 0.5;
-      session.lastClientY = event.clientY;
-      session.lastTimestamp = now;
+      session.samples.push({ clientY: event.clientY, time: now });
+      // Trim stale velocity samples beyond recent history window
+      const pruneBefore = now - SHEET_VELOCITY_WINDOW_MS * 2;
+      while (session.samples.length > 2 && session.samples[0]!.time < pruneBefore) {
+        session.samples.shift();
+      }
+      if (session.samples.length > 16) {
+        session.samples.splice(0, session.samples.length - 16);
+      }
 
       const rawHeight = session.startHeight - deltaY;
       const pointerHeight = Math.max(
@@ -638,6 +835,13 @@ export function useMagneticSheet({
         Math.min(session.fullHeight + 16, rawHeight),
       );
       session.pointerHeight = pointerHeight;
+
+      const nextVisualSnap = computeVisualSnapFromHeight(
+        pointerHeight,
+        extractAnchorMetrics(session.anchors),
+        visualSnapRef.current,
+      );
+      updateVisualSnap(nextVisualSnap);
 
       const { blendedHeight, magnet } = computeBlendedMagneticHeight(
         pointerHeight,
@@ -658,7 +862,7 @@ export function useMagneticSheet({
       targetHeightRef.current = blendedHeight;
       startSpringLoop();
     },
-    [applySheetHeightTransform, startSpringLoop, stopRaf],
+    [applySheetHeightTransform, startSpringLoop, stopRaf, updateVisualSnap],
   );
 
   const handleDragPointerEnd = useCallback(
@@ -673,13 +877,16 @@ export function useMagneticSheet({
         return;
       }
 
+      const releaseVelocityUp = computeWindowVelocityUp(session.samples, performance.now());
       const targetSnap = resolveSheetReleaseSnap(
         session.pointerHeight,
-        session.velocityUp,
+        releaseVelocityUp,
         session.anchors,
         session.lastMagnet,
         session.startSnap,
       );
+
+      updateVisualSnap(targetSnap);
 
       if (getPrefersReducedMotion()) {
         finishSettle(targetSnap, true);
@@ -702,7 +909,7 @@ export function useMagneticSheet({
 
       startSpringLoop();
     },
-    [finishSettle, startSpringLoop],
+    [finishSettle, startSpringLoop, updateVisualSnap],
   );
 
   const consumeSuppressedCollapsedClick = useCallback((): boolean => {
@@ -713,6 +920,7 @@ export function useMagneticSheet({
 
   return {
     sheetRef,
+    visualSnap,
     isTransitioning,
     isDraggingFromCollapsed,
     animateToSnap,

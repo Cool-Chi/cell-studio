@@ -334,22 +334,20 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
           })}
         </div>
 
-        {/* Bottom-left AxisGizmo (tracks mobile sheet top edge smoothly via --mobile-sheet-inset) */}
+        {/* Bottom-left AxisGizmo (tracks mobile sheet top edge & toolbar fade smoothly on GPU) */}
         <canvas
           ref={gizmoCanvasRef}
           aria-label={t('viewport.gizmoAria')}
-          className={`pointer-events-none absolute z-10 transition-[bottom] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] ${
+          className={`pointer-events-none absolute z-10 ${
             isCompactLandscape
-              ? mobileSheetSnap === 'collapsed'
-                ? 'bottom-14 left-3'
-                : hasMobileBottomBar
-                  ? 'bottom-14 left-3'
-                  : 'bottom-3 left-3'
-              : `${
-                  mobileSheetSnap === 'collapsed' || hasMobileBottomBar
+              ? `transition-[bottom] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] ${
+                  mobileSheetSnap === 'collapsed'
                     ? 'bottom-14 left-3'
-                    : 'bottom-3 left-3'
-                } [transform:translate3d(0,calc(-1*var(--mobile-sheet-inset,0px)),0)] md:[transform:none]`
+                    : hasMobileBottomBar
+                      ? 'bottom-14 left-3'
+                      : 'bottom-3 left-3'
+                }`
+              : 'bottom-3 left-3 [transform:translate3d(0,calc(-1*var(--mobile-sheet-inset,0px)-var(--mobile-gizmo-toolbar-gap,44px)),0)] md:[transform:none]'
           } md:bottom-4 md:left-4`}
         />
 

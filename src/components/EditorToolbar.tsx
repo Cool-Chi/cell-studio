@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   CheckSquare,
   Crosshair,
@@ -18,9 +18,30 @@ import {
 import { normalizeElementSymbol, type StructureState } from '../core';
 import type { InteractionMode } from '../editor';
 import { useI18n } from '../i18n';
+import { buildScrollMaskImage, computeScrollMaskState } from '../motion';
 import { getElementColor } from '../viewer';
 import type { MobileSheetSnap } from './InspectorPanel';
 import { Button } from './ui';
+
+const TOOLBAR_MASK_FADE_PX = 24;
+
+/**
+ * Converts a WheelEvent delta value to pixels across DOM_DELTA_PIXEL (0),
+ * DOM_DELTA_LINE (1), and DOM_DELTA_PAGE (2) modes.
+ */
+export function normalizeWheelDeltaToPx(
+  delta: number,
+  deltaMode: number,
+  pageSize = 240,
+): number {
+  if (!Number.isFinite(delta) || delta === 0) return 0;
+  if (deltaMode === 1) return delta * 16;
+  if (deltaMode === 2) {
+    const safePage = Number.isFinite(pageSize) && pageSize > 0 ? pageSize : 240;
+    return delta * safePage;
+  }
+  return delta;
+}
 
 export interface EditorToolbarProps {
   readonly structure: StructureState;
@@ -48,6 +69,7 @@ export interface ViewportEditorBarsProps extends EditorToolbarProps {
   readonly selectedAtomIds: ReadonlySet<string>;
   readonly mobileSheetSnap?: MobileSheetSnap;
   readonly isCompactLandscape?: boolean;
+  readonly isPortraitMobileSheet?: boolean;
   readonly isSelectingEquivalent: boolean;
   readonly onSelectEquivalent: () => void;
   readonly onQuickSubstitute: (element: string) => void;
@@ -83,6 +105,7 @@ export function ViewportEditorBars({
   selectedAtomIds,
   mobileSheetSnap = 'collapsed',
   isCompactLandscape = false,
+  isPortraitMobileSheet = false,
   onUndo,
   onRedo,
   onResetToBase,
@@ -101,6 +124,7 @@ export function ViewportEditorBars({
 }: ViewportEditorBarsProps) {
   const { t } = useI18n();
   const [customElement, setCustomElement] = useState('');
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
   const uniqueElements = useMemo(() => {
     const seen = new Set<string>();
@@ -123,15 +147,67 @@ export function ViewportEditorBars({
   const cannotDeleteAll = selectedCount >= structure.atoms.length;
 
   const isMobileExpanded = mobileSheetSnap !== 'collapsed';
-  const hideOnMobile = isCompactLandscape
-    ? isMobileExpanded && !showSelectionBar
-    : mobileSheetSnap === 'full' || (mobileSheetSnap === 'half' && !showSelectionBar);
+  const hideCompactLandscape = isCompactLandscape && isMobileExpanded && !showSelectionBar;
+  const isPortraitSettledHidden =
+    isPortraitMobileSheet &&
+    (mobileSheetSnap === 'full' || (mobileSheetSnap === 'half' && !showSelectionBar));
+
+  // Map vertical mouse wheel to horizontal scroll when overflowing & update edge fade masks (0 React re-renders)
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+
+    const syncScrollMask = () => {
+      const state = computeScrollMaskState(el.scrollLeft, el.clientWidth, el.scrollWidth);
+      const mask = buildScrollMaskImage(state.fadeLeft, state.fadeRight, TOOLBAR_MASK_FADE_PX);
+      el.style.maskImage = mask;
+      el.style.webkitMaskImage = mask;
+    };
+
+    const handleWheel = (event: WheelEvent) => {
+      const overflowX = el.scrollWidth - el.clientWidth;
+      if (overflowX <= 2) return;
+
+      const absY = Math.abs(event.deltaY);
+      const absX = Math.abs(event.deltaX);
+
+      if (absY > absX && event.deltaY !== 0) {
+        const deltaPx = normalizeWheelDeltaToPx(event.deltaY, event.deltaMode, el.clientWidth);
+        if (deltaPx !== 0) {
+          event.preventDefault();
+          event.stopPropagation();
+          el.scrollLeft += deltaPx;
+        }
+        return;
+      }
+
+      if (absX > 0) {
+        event.stopPropagation();
+      }
+    };
+
+    syncScrollMask();
+    el.addEventListener('scroll', syncScrollMask, { passive: true });
+    el.addEventListener('wheel', handleWheel, { passive: false });
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(syncScrollMask);
+      resizeObserver.observe(el);
+    }
+
+    return () => {
+      el.removeEventListener('scroll', syncScrollMask);
+      el.removeEventListener('wheel', handleWheel);
+      resizeObserver?.disconnect();
+    };
+  }, [showSelectionBar, uniqueElements.length, hideCompactLandscape]);
 
   const mobilePositionClass = isCompactLandscape
     ? isMobileExpanded
       ? 'absolute inset-x-2 bottom-2'
       : 'absolute inset-x-2 bottom-2 pr-28'
-    : 'absolute inset-x-2 bottom-2 [transform:translate3d(0,calc(-1*var(--mobile-sheet-inset,0px)),0)] md:[transform:none]';
+    : 'absolute inset-x-2 bottom-2 [opacity:var(--mobile-toolbar-opacity,1)] [transform:translate3d(0,calc(-1*var(--mobile-sheet-inset,0px)+var(--mobile-toolbar-shift,0px)),0)] md:opacity-100 md:[transform:none]';
 
   const handleCustomSubSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -142,15 +218,24 @@ export function ViewportEditorBars({
 
   return (
     <div
+      aria-hidden={isPortraitSettledHidden || undefined}
       className={`pointer-events-none z-20 justify-center ${
-        hideOnMobile ? 'hidden md:flex' : 'flex'
+        hideCompactLandscape ? 'hidden md:flex' : 'flex'
       } ${mobilePositionClass} md:absolute md:inset-x-0 md:bottom-4 md:pl-28 md:pr-4`}
     >
       <div
         role="toolbar"
         aria-label={showSelectionBar ? t('toolbar.selectionAria') : t('toolbar.toolsAria')}
-        className="pointer-events-auto flex w-max max-w-full touch-pan-x items-center overflow-x-auto rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)]/95 p-1 shadow-lg backdrop-blur-sm [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className={`${
+          isCompactLandscape
+            ? 'pointer-events-auto'
+            : '[pointer-events:var(--mobile-toolbar-pointer-events,auto)] md:pointer-events-auto'
+        } flex max-w-full items-center rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)]/95 p-1 shadow-lg backdrop-blur-sm`}
       >
+        <div
+          ref={scrollContainerRef}
+          className="toolbar-hover-scrollbar flex min-w-0 w-max max-w-full touch-pan-x items-center overflow-x-auto"
+        >
         {showSelectionBar ? (
           <div className="flex items-center gap-0.5">
             <span className="shrink-0 whitespace-nowrap px-1.5 text-[length:var(--text-sm)] font-semibold leading-[1.4] tabular-nums text-[var(--color-text)]">
@@ -420,6 +505,7 @@ export function ViewportEditorBars({
             </Button>
           </div>
         )}
+        </div>
       </div>
     </div>
   );

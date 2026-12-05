@@ -588,6 +588,8 @@ export function InspectorPanel({
   );
 
   const isMobileExpanded = mobileSheetSnap !== 'collapsed';
+  const isVisualExpanded = magneticSheet.visualSnap !== 'collapsed';
+  const isVisualFull = magneticSheet.visualSnap === 'full';
   const isPortraitBodyVisible = isMobileExpanded || magneticSheet.isTransitioning;
   const isCollapsedAtRest = mobileSheetSnap === 'collapsed' && !magneticSheet.isTransitioning;
 
@@ -660,7 +662,7 @@ export function InspectorPanel({
             mobileSheetSnap === 'full'
               ? 'h-[78dvh] rounded-t-xl shadow-2xl'
               : mobileSheetSnap === 'half'
-                ? 'h-[min(40dvh,340px)] shadow-lg'
+                ? 'h-[min(40dvh,340px)] rounded-t-xl shadow-lg'
                 : magneticSheet.isTransitioning
                   ? 'rounded-t-xl shadow-2xl'
                   : 'h-[calc(48px+env(safe-area-inset-bottom))] shadow-lg'
@@ -704,57 +706,70 @@ export function InspectorPanel({
                 </span>
               </div>
 
-              {isMobileExpanded ? (
-                <div className="flex shrink-0 items-center gap-1">
-                  {mobileSheetSnap === 'half' ? (
+              {/* Intent-synced cross-fading action slot: smoothly transitions on trigger/drag with zero late settle snap */}
+              <div className="relative flex min-w-7 shrink-0 items-center justify-end">
+                <div
+                  aria-hidden={!isVisualExpanded || undefined}
+                  className={`grid transition-[grid-template-columns,opacity,transform] [transition-duration:150ms] [transition-timing-function:var(--ease-instrument)] ${
+                    isVisualExpanded
+                      ? 'pointer-events-auto grid-cols-[1fr] translate-x-0 opacity-100'
+                      : 'pointer-events-none grid-cols-[0fr] translate-x-1 opacity-0'
+                  }`}
+                >
+                  <div className="flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap">
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={() => magneticSheet.animateToSnap('full')}
-                      className="min-h-7! px-2!"
+                      tabIndex={isVisualExpanded ? 0 : -1}
+                      onClick={() => magneticSheet.animateToSnap(isVisualFull ? 'half' : 'full')}
+                      className="min-h-7! shrink-0 px-2!"
                     >
-                      <ChevronUp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      <span>{t('inspector.expandMore')}</span>
+                      <ChevronUp
+                        className={`h-3.5 w-3.5 shrink-0 transition-transform [transition-duration:150ms] [transition-timing-function:var(--ease-instrument)] ${
+                          isVisualFull ? 'rotate-180' : 'rotate-0'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span>
+                        {isVisualFull ? t('inspector.halfHeight') : t('inspector.expandMore')}
+                      </span>
                     </Button>
-                  ) : (
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={() => magneticSheet.animateToSnap('half')}
-                      className="min-h-7! px-2!"
+                      tabIndex={isVisualExpanded ? 0 : -1}
+                      onClick={() => magneticSheet.animateToSnap('collapsed')}
+                      className="min-h-7! shrink-0 px-2!"
                     >
-                      <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      <span>{t('inspector.halfHeight')}</span>
+                      {isVisualFull ? (
+                        <X className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      )}
+                      <span>{t('inspector.collapseSheet')}</span>
                     </Button>
-                  )}
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => magneticSheet.animateToSnap('collapsed')}
-                    className="min-h-7! px-2!"
-                  >
-                    {mobileSheetSnap === 'half' ? (
-                      <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    ) : (
-                      <X className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    )}
-                    <span>{t('inspector.collapseSheet')}</span>
-                  </Button>
+                  </div>
                 </div>
-              ) : (
+
                 <button
                   type="button"
+                  tabIndex={isVisualExpanded ? -1 : 0}
+                  aria-hidden={isVisualExpanded || undefined}
                   aria-expanded={false}
                   aria-label={t('header.expandInspectorAria')}
                   onClick={(e) => {
                     e.stopPropagation();
                     handleCollapsedBarClick();
                   }}
-                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--color-text-muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+                  className={`absolute right-0 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-[var(--color-text-muted)] transition-[opacity,transform] [transition-duration:150ms] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] ${
+                    isVisualExpanded
+                      ? 'pointer-events-none scale-90 opacity-0'
+                      : 'pointer-events-auto scale-100 opacity-100'
+                  }`}
                 >
                   <ChevronUp className="h-4 w-4 shrink-0" aria-hidden="true" />
                 </button>
-              )}
+              </div>
             </div>
           </div>
 
