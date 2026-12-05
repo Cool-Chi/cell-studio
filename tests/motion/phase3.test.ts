@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   SHEET_COLLAPSED_HEIGHT_PX,
+  SHEET_DISMISS_FLICK_VELOCITY_PX_PER_SEC,
   SHEET_ENTER_RADIUS_PX,
   SHEET_EXIT_RADIUS_PX,
   SHEET_FLICK_VELOCITY_PX_PER_SEC,
@@ -11,13 +12,18 @@ import {
   computeAutoScrollTarget,
   computeBackdropProgress,
   computeBlendedMagneticHeight,
+  computeMobileToolbarProgress,
   computeScrollMaskState,
   computeSheetAnchors,
   computeViewportInsetFromSheetHeight,
+  computeVisualSnapFromHeight,
+  computeWindowVelocityUp,
+  extractAnchorMetrics,
   getAnchorPosition,
   resolveMagneticSnap1D,
   resolveSheetReleaseSnap,
 } from '../../src/motion';
+import { normalizeWheelDeltaToPx } from '../../src/components/EditorToolbar';
 
 describe('motion/useExpandingTabs pure helpers', () => {
   it('clamps FLIP deltas strictly within ±420px', () => {
@@ -194,5 +200,148 @@ describe('motion/useMagneticSheet pure helpers', () => {
     expect(computeBackdropProgress((half + full) / 2, half, full)).toBeCloseTo(0.5, 6);
     expect(computeBackdropProgress(full, half, full)).toBe(1);
     expect(computeBackdropProgress(full + 50, half, full)).toBe(1);
+  });
+
+  it('fades portrait floating toolbar smoothly in initial rise and fades back on collapse (Q1)', () => {
+    const anchors = extractAnchorMetrics(computeSheetAnchors(844));
+    const lowerSpan = anchors.half - anchors.collapsed; // 290
+    const upperSpan = anchors.full - anchors.half; // 320
+
+    // General toolbar: 1 at collapsed, ~0.5 at 22.5% travel, 0 at >= 45% travel
+    expect(computeMobileToolbarProgress(anchors.collapsed, anchors, false)).toBe(1);
+    expect(
+      computeMobileToolbarProgress(anchors.collapsed + lowerSpan * 0.225, anchors, false),
+    ).toBeCloseTo(0.5, 5);
+    expect(
+      computeMobileToolbarProgress(anchors.collapsed + lowerSpan * 0.45, anchors, false),
+    ).toBe(0);
+    expect(computeMobileToolbarProgress(anchors.half, anchors, false)).toBe(0);
+    expect(computeMobileToolbarProgress(anchors.full, anchors, false)).toBe(0);
+
+    // Selection bar: stays 1 across collapsed <-> half, fades 1 -> 0 over first 55% of half -> full
+    expect(computeMobileToolbarProgress(anchors.collapsed, anchors, true)).toBe(1);
+    expect(computeMobileToolbarProgress(anchors.half, anchors, true)).toBe(1);
+    expect(
+      computeMobileToolbarProgress(anchors.half + upperSpan * 0.275, anchors, true),
+    ).toBeCloseTo(0.5, 5);
+    expect(
+      computeMobileToolbarProgress(anchors.half + upperSpan * 0.55, anchors, true),
+    ).toBe(0);
+    expect(computeMobileToolbarProgress(anchors.full, anchors, true)).toBe(0);
+
+    // Disabled / desktop fallback stays fully visible
+    expect(computeMobileToolbarProgress(0, anchors, false)).toBe(1);
+  });
+
+  it('derives visualSnap with hysteresis to prevent header button jitter during drag', () => {
+    const anchors = extractAnchorMetrics(computeSheetAnchors(844));
+    // Rising from collapsed requires crossing ~28% of lower span (~129px)
+    expect(computeVisualSnapFromHeight(100, anchors, 'collapsed')).toBe('collapsed');
+    expect(computeVisualSnapFromHeight(140, anchors, 'collapsed')).toBe('half');
+    // Once at half, staying inside the hysteresis band [106, 510] stays half
+    expect(computeVisualSnapFromHeight(120, anchors, 'half')).toBe('half');
+    expect(computeVisualSnapFromHeight(95, anchors, 'half')).toBe('collapsed');
+    expect(computeVisualSnapFromHeight(520, anchors, 'half')).toBe('full');
+    expect(computeVisualSnapFromHeight(470, anchors, 'full')).toBe('half');
+  });
+
+  it('computes sliding-window velocity resistant to lift-off deceleration jitter while zeroing stale pauses', () => {
+    // Downward swipe (~500 px/s down => -500 upward) followed by 1px lift-off deceleration frame
+    const swipeWithJitter = [
+      { clientY: 500, time: 100 },
+      { clientY: 525, time: 150 },
+      { clientY: 526, time: 162 },
+    ];
+    const velocity = computeWindowVelocityUp(swipeWithJitter, 166);
+    expect(velocity).toBeLessThan(-450);
+
+    // Paused > 100ms before release -> zero velocity
+    expect(computeWindowVelocityUp(swipeWithJitter, 300)).toBe(0);
+  });
+
+  it('supports balanced half-to-collapsed dismissal (~75px pull or moderate flick) while guarding small nudges (Q2)', () => {
+    const anchors = computeSheetAnchors(844);
+    const halfPos = getAnchorPosition(anchors, 'half'); // 338
+    const fullPos = getAnchorPosition(anchors, 'full'); // 658
+    const collapsedPos = getAnchorPosition(anchors, 'collapsed'); // 48
+
+    // 1. 75px downward drag from half overrides half start-anchor magnetic lock
+    const pulledDown75 = halfPos - 75;
+    const stillNearHalfMagnet = resolveMagneticSnap1D(
+      pulledDown75,
+      anchors,
+      'half',
+      SHEET_ENTER_RADIUS_PX,
+      SHEET_EXIT_RADIUS_PX,
+    );
+    expect(
+      resolveSheetReleaseSnap(pulledDown75, -10, anchors, stillNearHalfMagnet, 'half'),
+    ).toBe('collapsed');
+
+    // 2. Moderate downward flick (-270 px/s) after 35px downward travel dismisses cleanly
+    const pulledDown35 = halfPos - 35;
+    const nearHalfMagnet = resolveMagneticSnap1D(
+      pulledDown35,
+      anchors,
+      'half',
+      SHEET_ENTER_RADIUS_PX,
+      SHEET_EXIT_RADIUS_PX,
+    );
+    expect(
+      resolveSheetReleaseSnap(
+        pulledDown35,
+        -(SHEET_DISMISS_FLICK_VELOCITY_PX_PER_SEC + 10),
+        anchors,
+        nearHalfMagnet,
+        'half',
+      ),
+    ).toBe('collapsed');
+
+    // 3. Small accidental nudge (40px, low velocity) rebounds safely to half
+    const nudged40 = halfPos - 40;
+    const nudgeMagnet = resolveMagneticSnap1D(
+      nudged40,
+      anchors,
+      'half',
+      SHEET_ENTER_RADIUS_PX,
+      SHEET_EXIT_RADIUS_PX,
+    );
+    expect(resolveSheetReleaseSnap(nudged40, -30, anchors, nudgeMagnet, 'half')).toBe('half');
+
+    // 4. Balanced downward pull from full (95px) settles to half
+    const pulledFromFull = fullPos - 95;
+    const fullMagnet = resolveMagneticSnap1D(
+      pulledFromFull,
+      anchors,
+      'full',
+      SHEET_ENTER_RADIUS_PX,
+      SHEET_EXIT_RADIUS_PX,
+    );
+    expect(resolveSheetReleaseSnap(pulledFromFull, -20, anchors, fullMagnet, 'full')).toBe(
+      'half',
+    );
+
+    // 5. Balanced upward pull from collapsed (75px) expands cleanly to half
+    const pulledFromCollapsed = collapsedPos + 75;
+    const collapsedMagnet = resolveMagneticSnap1D(
+      pulledFromCollapsed,
+      anchors,
+      'collapsed',
+      SHEET_ENTER_RADIUS_PX,
+      SHEET_EXIT_RADIUS_PX,
+    );
+    expect(
+      resolveSheetReleaseSnap(pulledFromCollapsed, 20, anchors, collapsedMagnet, 'collapsed'),
+    ).toBe('half');
+  });
+});
+
+describe('EditorToolbar wheel horizontal scroll normalization (Q3)', () => {
+  it('normalizes pixel, line, and page wheel deltas cleanly', () => {
+    expect(normalizeWheelDeltaToPx(48, 0)).toBe(48);
+    expect(normalizeWheelDeltaToPx(-3, 1)).toBe(-48);
+    expect(normalizeWheelDeltaToPx(1, 2, 320)).toBe(320);
+    expect(normalizeWheelDeltaToPx(0, 0)).toBe(0);
+    expect(normalizeWheelDeltaToPx(Number.NaN, 0)).toBe(0);
   });
 });
