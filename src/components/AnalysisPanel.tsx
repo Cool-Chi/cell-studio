@@ -17,10 +17,14 @@ import {
   type PerovskiteSiteRole,
   type StructureAnalysisReport,
 } from '../analysis';
-import type {
-  PerTabAnalysisSettings,
-  SharedAnalysisSettings,
-  WorkspaceTabAnalysisSource,
+import {
+  ANALYSIS_REF_PROJECT_VALUE,
+  ANALYSIS_REF_SIBLING_POSCAR_VALUE,
+  type PerTabAnalysisSettings,
+  type ProjectReferenceCandidate,
+  type SharedAnalysisSettings,
+  type SiblingPoscarCandidate,
+  type WorkspaceTabAnalysisSource,
 } from '../hooks/useStructureAnalysis';
 import { useI18n } from '../i18n';
 import { getElementColor } from '../viewer';
@@ -31,12 +35,17 @@ export interface AnalysisPanelProps {
   readonly report: StructureAnalysisReport | null;
   readonly sourceLabel: string;
   readonly analysisTabs: readonly WorkspaceTabAnalysisSource[];
-  readonly referenceTabId: string | null;
+  readonly referenceSelectValue: string;
   readonly isSelfReference: boolean;
+  readonly selfReferenceKind: 'project' | 'tab' | null;
+  readonly projectReferenceOption: ProjectReferenceCandidate | null;
+  readonly siblingPoscarOption: SiblingPoscarCandidate | null;
+  readonly isLoadingReference: boolean;
+  readonly referenceLoadError: string | null;
   readonly sharedSettings: SharedAnalysisSettings;
   readonly activeTabSettings: PerTabAnalysisSettings;
   readonly selectedAtomIds: ReadonlySet<string>;
-  readonly onSetReferenceTabId: (tabId: string | null) => void;
+  readonly onSelectReferenceValue: (value: string) => void;
   readonly onSetFormulaUnitsZ: (z: number | undefined) => void;
   readonly onSetCutoffMode: (mode: CutoffMode | undefined) => void;
   readonly onSetPairCutoffOverride: (pairKey: string, value: number | undefined) => void;
@@ -48,7 +57,7 @@ export interface AnalysisPanelProps {
   readonly onSetShannonRadiusOverride: (element: string, radius: number | undefined) => void;
   readonly onClearShannonOverrides: () => void;
   readonly onSelectAtoms: (atomIds: readonly string[]) => void;
-  /** Optional Phase 3 batch comparison trigger; omitted in Phase 2 to hide the button. */
+  /** Optional batch comparison trigger. */
   readonly onOpenBatchAnalysis?: () => void;
   readonly resolveElementColor?: (symbol: string) => string;
 }
@@ -304,12 +313,17 @@ export function AnalysisPanel({
   report,
   sourceLabel,
   analysisTabs,
-  referenceTabId,
+  referenceSelectValue,
   isSelfReference,
+  selfReferenceKind,
+  projectReferenceOption,
+  siblingPoscarOption,
+  isLoadingReference,
+  referenceLoadError,
   sharedSettings,
   activeTabSettings,
   selectedAtomIds,
-  onSetReferenceTabId,
+  onSelectReferenceValue,
   onSetFormulaUnitsZ,
   onSetCutoffMode,
   onSetPairCutoffOverride,
@@ -501,7 +515,9 @@ export function AnalysisPanel({
       <section className="space-y-3">
         <SectionHeader title={t('analysis.referenceTitle')} />
 
-        {analysisTabs.length <= 1 ? (
+        {projectReferenceOption === null &&
+        siblingPoscarOption === null &&
+        analysisTabs.length <= 1 ? (
           <p className="text-[length:var(--text-sm)] leading-[1.5] text-[var(--color-text-muted)]">
             {t('analysis.referenceNeedMoreTabs')}
           </p>
@@ -509,21 +525,72 @@ export function AnalysisPanel({
           <div className="space-y-2.5">
             <select
               aria-label={t('analysis.referenceSelectAria')}
-              value={referenceTabId ?? ''}
-              onChange={(e) => onSetReferenceTabId(e.target.value || null)}
+              value={referenceSelectValue}
+              onChange={(e) => onSelectReferenceValue(e.target.value)}
               className={`w-full ${SELECT_CLASS}`}
             >
               <option value="">{t('analysis.referenceNone')}</option>
-              {analysisTabs.map((tab) => (
-                <option key={tab.id} value={tab.id}>
-                  {formatTabOptionLabel(tab)}
-                </option>
-              ))}
+
+              {projectReferenceOption && (
+                <optgroup label={t('analysis.referenceGroupProject')}>
+                  <option value={ANALYSIS_REF_PROJECT_VALUE}>
+                    {t('analysis.referenceProjectOption', {
+                      label: projectReferenceOption.label,
+                    })}
+                  </option>
+                </optgroup>
+              )}
+
+              {siblingPoscarOption && (
+                <optgroup label={t('analysis.referenceGroupSibling')}>
+                  <option value={ANALYSIS_REF_SIBLING_POSCAR_VALUE}>
+                    {t('analysis.referenceSiblingPoscar', {
+                      file: siblingPoscarOption.fileName,
+                    })}
+                  </option>
+                </optgroup>
+              )}
+
+              {projectReferenceOption !== null || siblingPoscarOption !== null ? (
+                <optgroup label={t('analysis.referenceGroupTabs')}>
+                  {analysisTabs.map((tab) => (
+                    <option key={tab.id} value={tab.id}>
+                      {formatTabOptionLabel(tab)}
+                    </option>
+                  ))}
+                </optgroup>
+              ) : (
+                analysisTabs.map((tab) => (
+                  <option key={tab.id} value={tab.id}>
+                    {formatTabOptionLabel(tab)}
+                  </option>
+                ))
+              )}
             </select>
+
+            {isLoadingReference && (
+              <p
+                aria-live="polite"
+                className="text-[length:var(--text-sm)] leading-[1.45] text-[var(--color-text-muted)]"
+              >
+                {t('analysis.referenceLoading')}
+              </p>
+            )}
+
+            {referenceLoadError && (
+              <p className="flex items-start gap-1.5 text-[length:var(--text-sm)] leading-[1.45] text-[var(--color-warning)]">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>
+                  {t('analysis.referenceLoadFailed', { reason: referenceLoadError })}
+                </span>
+              </p>
+            )}
 
             {isSelfReference && (
               <p className="text-[length:var(--text-sm)] leading-[1.45] text-[var(--color-text-muted)]">
-                {t('analysis.referenceSelfHint')}
+                {selfReferenceKind === 'project'
+                  ? t('analysis.referenceSelfProjectHint')
+                  : t('analysis.referenceSelfHint')}
               </p>
             )}
 

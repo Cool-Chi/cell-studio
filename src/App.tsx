@@ -38,6 +38,7 @@ import {
   ViewportEditorBars,
   WarningBanner,
   WorkspaceTabBar,
+  type BatchAnalysisSourceMode,
   type MobileSheetSnap,
   type ParseErrorState,
   type ViewportCanvasHandle,
@@ -152,6 +153,8 @@ export function App() {
   const [exportOpen, setExportOpen] = useState<boolean>(false);
   const [snapshotOpen, setSnapshotOpen] = useState<boolean>(false);
   const [batchAnalysisOpen, setBatchAnalysisOpen] = useState<boolean>(false);
+  const [batchAnalysisSource, setBatchAnalysisSource] =
+    useState<BatchAnalysisSourceMode>('open-tabs');
 
   const viewportRef = useRef<ViewportCanvasHandle | null>(null);
   const mainRef = useRef<HTMLElement | null>(null);
@@ -594,11 +597,18 @@ export function App() {
   const {
     report: analysisReport,
     referenceTabId,
+    referenceSelectValue,
     isSelfReference,
+    selfReferenceKind,
+    projectReferenceOption,
+    siblingPoscarOption,
+    isLoadingReference,
+    referenceLoadError,
     sharedSettings: sharedAnalysisSettings,
     activeTabSettings: activeTabAnalysisSettings,
     perTabSettingsByTabId,
     setReferenceTabId,
+    setReferenceSelectValue,
     setFormulaUnitsZ,
     setCutoffMode,
     setPairCutoffOverride,
@@ -616,7 +626,24 @@ export function App() {
     sourceLabel,
     formula,
     isAnalysisTabActive,
+    projectIndex: projectWorkspace.projectIndex,
+    projectReferenceNodeId: projectWorkspace.projectReferenceNodeId,
+    loadProjectNodeStructure: projectWorkspace.loadNodeStructure,
   });
+
+  const handleOpenBatchAnalysisFromAnalysis = useCallback(() => {
+    setBatchAnalysisSource(
+      analysisTabs.length <= 1 && projectWorkspace.selectedNodeIds.size > 0
+        ? 'project-nodes'
+        : 'open-tabs',
+    );
+    setBatchAnalysisOpen(true);
+  }, [analysisTabs.length, projectWorkspace.selectedNodeIds.size]);
+
+  const handleOpenBatchAnalysisFromSidebar = useCallback(() => {
+    setBatchAnalysisSource('project-nodes');
+    setBatchAnalysisOpen(true);
+  }, []);
 
   const handleSelectAnalysisAtoms = useCallback(
     (atomIds: readonly string[]) => {
@@ -964,6 +991,7 @@ export function App() {
             void handleImportProjectFolder(files);
           }}
           onClearProject={handleClearProject}
+          onOpenBatchAnalysis={handleOpenBatchAnalysisFromSidebar}
         />
 
         {/* 3D Viewport Stage */}
@@ -1114,11 +1142,16 @@ export function App() {
           onSymmetryTabActiveChange={setSymmetryTabActive}
           analysisReport={analysisReport}
           analysisTabs={analysisTabs}
-          referenceTabId={referenceTabId}
+          referenceSelectValue={referenceSelectValue}
           isSelfReference={isSelfReference}
+          selfReferenceKind={selfReferenceKind}
+          projectReferenceOption={projectReferenceOption}
+          siblingPoscarOption={siblingPoscarOption}
+          isLoadingReference={isLoadingReference}
+          referenceLoadError={referenceLoadError}
           sharedAnalysisSettings={sharedAnalysisSettings}
           activeTabAnalysisSettings={activeTabAnalysisSettings}
-          onSetReferenceTabId={setReferenceTabId}
+          onSelectReferenceValue={setReferenceSelectValue}
           onSetFormulaUnitsZ={setFormulaUnitsZ}
           onSetCutoffMode={setCutoffMode}
           onSetPairCutoffOverride={setPairCutoffOverride}
@@ -1131,7 +1164,7 @@ export function App() {
           onClearShannonOverrides={clearShannonOverrides}
           onSelectAnalysisAtoms={handleSelectAnalysisAtoms}
           onAnalysisTabActiveChange={setIsAnalysisTabActive}
-          onOpenBatchAnalysis={() => setBatchAnalysisOpen(true)}
+          onOpenBatchAnalysis={handleOpenBatchAnalysisFromAnalysis}
         />
       </main>
 
@@ -1250,10 +1283,11 @@ export function App() {
         />
       )}
 
-      {/* Cross-Tab Batch Structure Benchmark Modal (unmounts after 150ms exit for clean local cutoff reset) */}
+      {/* Cross-Tab & Project-Node Batch Structure Benchmark Modal */}
       {batchAnalysisPresent && (
         <BatchAnalysisModal
           open={batchAnalysisOpen}
+          initialSource={batchAnalysisSource}
           analysisTabs={analysisTabs}
           activeTabId={activeTabId}
           maxTabs={MAX_WORKSPACE_TABS}
@@ -1265,8 +1299,16 @@ export function App() {
           }
           sharedSettings={sharedAnalysisSettings}
           perTabSettingsByTabId={perTabSettingsByTabId}
+          projectIndex={projectWorkspace.projectIndex}
+          selectedProjectNodeIds={projectWorkspace.selectedNodeIds}
+          projectReferenceNodeId={projectWorkspace.projectReferenceNodeId}
+          activeProjectNodeId={activeTreeNodeId}
+          loadProjectNodeStructure={projectWorkspace.loadNodeStructure}
           onSetReferenceTabId={setReferenceTabId}
           onSelectTab={handleSwitchTab}
+          onOpenProjectNodePreview={(node) => {
+            void handleOpenProjectNode(node, 'preview');
+          }}
           onClose={() => setBatchAnalysisOpen(false)}
         />
       )}

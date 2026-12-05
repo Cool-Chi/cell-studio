@@ -69,6 +69,7 @@ export interface ProjectTreeSidebarProps {
   readonly onImportZipFile: (file: File) => void;
   readonly onImportFolderFiles: (files: FileList) => void;
   readonly onClearProject: () => void;
+  readonly onOpenBatchAnalysis?: () => void;
 }
 
 interface VisibleTreeRow {
@@ -147,6 +148,7 @@ export function ProjectTreeSidebar({
   onImportZipFile,
   onImportFolderFiles,
   onClearProject,
+  onOpenBatchAnalysis,
 }: ProjectTreeSidebarProps) {
   const { t } = useI18n();
   const reducedMotion = useReducedMotion();
@@ -924,7 +926,7 @@ export function ProjectTreeSidebar({
             )}
           </div>
 
-          {/* Sticky Batch Action Bar (Phase 3: Batch analysis button disabled until Phase 4 wiring per Q3) */}
+          {/* Sticky Batch Action Bar */}
           {batchMode && (
             <div className="shrink-0 space-y-2 border-t border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-3 py-2.5">
               <div className="flex items-center justify-between gap-2 text-[length:var(--text-sm)] leading-[1.4]">
@@ -940,8 +942,15 @@ export function ProjectTreeSidebar({
               <Button
                 variant="primary"
                 size="sm"
-                disabled
-                title={t('projectTree.batchAnalysisPhase4Hint')}
+                disabled={selectedNodeIds.size === 0 || !onOpenBatchAnalysis}
+                title={t('projectTree.batchAnalysisHint')}
+                onClick={() => {
+                  if (!onOpenBatchAnalysis || selectedNodeIds.size === 0) return;
+                  if (isMobileViewport) {
+                    onCloseMobileDrawer();
+                  }
+                  onOpenBatchAnalysis();
+                }}
                 className="w-full justify-center"
               >
                 {t('projectTree.batchAnalysisButton', { count: selectedNodeIds.size })}

@@ -6,15 +6,22 @@ import {
 } from '../../src/analysis';
 import type { StructureState } from '../../src/core';
 import {
+  ANALYSIS_REF_PROJECT_VALUE,
+  ANALYSIS_REF_SIBLING_POSCAR_VALUE,
   EMPTY_PER_TAB_ANALYSIS_SETTINGS,
+  buildProjectBatchNodeList,
   buildStructureAnalysisOptions,
   computeBatchBenchmarkRows,
   createInitialAnalysisStoreState,
+  findProjectReferenceCandidate,
+  findSiblingPoscarCandidate,
   reconcileAnalysisStoreWithTabs,
+  resolveEffectiveAnalysisReference,
   resolveReferenceTabSource,
   type StructureAnalysisStoreState,
   type WorkspaceTabAnalysisSource,
 } from '../../src/hooks/useStructureAnalysis';
+import { scanProjectFiles } from '../../src/project';
 
 function makeCubicCsSnBr3(a: number): StructureState {
   return {
@@ -42,6 +49,7 @@ function makeTabSource(
   a: number,
   isActive: boolean,
   sourceLabel = `CONTCAR_${id}`,
+  extra?: { readonly projectNodeId?: string; readonly projectFilePath?: string },
 ): WorkspaceTabAnalysisSource {
   return {
     id,
@@ -49,6 +57,7 @@ function makeTabSource(
     sourceLabel,
     isActive,
     structure: makeCubicCsSnBr3(a),
+    ...extra,
   };
 }
 
@@ -246,5 +255,208 @@ describe('useStructureAnalysis pure state helpers', () => {
     const csv = formatBatchBenchmarkCsv(batchDefault.rows, batchDefault.referenceLabel);
     expect(csv.startsWith('structure,source_tag,is_reference,reference_name,')).toBe(true);
     expect(csv).toContain('CONTCAR_pristine,true,CONTCAR_pristine');
+  });
+
+  it('resolves Project Reference and same-folder POSCAR candidates cleanly', () => {
+    const projectIndex = scanProjectFiles(
+      [
+        { path: 'Project/Vanilla/relax/CONTCAR', size: 1200 },
+        { path: 'Project/Vanilla/relax/POSCAR', size: 1100 },
+        { path: 'Project/Doped_Sn/relax/CONTCAR', size: 1250 },
+        { path: 'Project/Doped_Sn/relax/POSCAR_init', size: 1150 },
+        { path: 'Project/Doped_Sn/relax/POSCAR', size: 1180 },
+        { path: 'Project/Empty_Poscar/relax/CONTCAR', size: 1250 },
+        { path: 'Project/Empty_Poscar/relax/POSCAR', size: 0 },
+      ],
+      { projectName: 'Project', sourceType: 'folder' },
+    );
+
+    const refCand = findProjectReferenceCandidate(projectIndex, 'Vanilla/relax');
+    expect(refCand).toEqual({
+      nodeId: 'Vanilla/relax',
+      filePath: 'Vanilla/relax/CONTCAR',
+      label: 'Vanilla/relax',
+    });
+
+    // Prefers canonical POSCAR over POSCAR_init when viewing CONTCAR
+    const siblingCand = findSiblingPoscarCandidate(
+      projectIndex,
+      'Doped_Sn/relax',
+      'Doped_Sn/relax/CONTCAR',
+    );
+    expect(siblingCand).toEqual({
+      nodeId: 'Doped_Sn/relax',
+      filePath: 'Doped_Sn/relax/POSCAR',
+      fileName: 'POSCAR',
+      label: 'Doped_Sn/relax/POSCAR',
+    });
+
+    // Does not suggest sibling POSCAR when already viewing POSCAR or when POSCAR is 0 bytes
+    expect(
+      findSiblingPoscarCandidate(projectIndex, 'Doped_Sn/relax', 'Doped_Sn/relax/POSCAR'),
+    ).toBeNull();
+    expect(
+      findSiblingPoscarCandidate(
+        projectIndex,
+        'Empty_Poscar/relax',
+        'Empty_Poscar/relax/CONTCAR',
+      ),
+    ).toBeNull();
+  });
+
+  it('enforces M9.7 Phase 4 reference precedence across Project Ref, sibling POSCAR, open tabs, and manual None', () => {
+    const projectRefCandidate = {
+      nodeId: 'Vanilla/relax',
+      filePath: 'Vanilla/relax/CONTCAR',
+      label: 'Vanilla/relax',
+    };
+    const siblingPoscarCandidate = {
+      nodeId: 'Doped_Sn/relax',
+      filePath: 'Doped_Sn/relax/POSCAR',
+      fileName: 'POSCAR',
+      label: 'Doped_Sn/relax/POSCAR',
+    };
+    const dopedTab = makeTabSource('tab-doped', 5.9, true, 'Doped_Sn/relax/CONTCAR', {
+      projectNodeId: 'Doped_Sn/relax',
+      projectFilePath: 'Doped_Sn/relax/CONTCAR',
+    });
+
+    // 1. Auto mode aligns to pinned Project Reference on-demand without opening it as a tab
+    const autoExternal = resolveEffectiveAnalysisReference({
+      mode: 'auto',
+      referenceTabId: null,
+      analysisTabs: [dopedTab],
+      activeTabId: 'tab-doped',
+      activeProjectNodeId: 'Doped_Sn/relax',
+      activeProjectFilePath: 'Doped_Sn/relax/CONTCAR',
+      projectRefCandidate,
+      siblingPoscarCandidate,
+    });
+    expect(autoExternal.selectValue).toBe(ANALYSIS_REF_PROJECT_VALUE);
+    expect(autoExternal.kind).toBe('project-ref');
+    expect(autoExternal.isSelfReference).toBe(false);
+    expect(autoExternal.inlineReference).toBeNull();
+    expect(autoExternal.externalRequest?.filePath).toBe('Vanilla/relax/CONTCAR');
+
+    // 2. When Project Reference is also open as a tab, reuses its live structure synchronously
+    const refTab = makeTabSource('tab-ref', 5.8, false, 'Vanilla/relax/CONTCAR', {
+      projectNodeId: 'Vanilla/relax',
+      projectFilePath: 'Vanilla/relax/CONTCAR',
+    });
+    const autoInline = resolveEffectiveAnalysisReference({
+      mode: 'auto',
+      referenceTabId: null,
+      analysisTabs: [refTab, dopedTab],
+      activeTabId: 'tab-doped',
+      activeProjectNodeId: 'Doped_Sn/relax',
+      activeProjectFilePath: 'Doped_Sn/relax/CONTCAR',
+      projectRefCandidate,
+      siblingPoscarCandidate,
+    });
+    expect(autoInline.inlineReference?.label).toBe('Vanilla/relax');
+    expect(autoInline.externalRequest).toBeNull();
+
+    // 3. Viewing the pinned Project Reference node itself flags self-reference
+    const selfProjectRef = resolveEffectiveAnalysisReference({
+      mode: 'auto',
+      referenceTabId: null,
+      analysisTabs: [refTab],
+      activeTabId: 'tab-ref',
+      activeProjectNodeId: 'Vanilla/relax',
+      activeProjectFilePath: 'Vanilla/relax/CONTCAR',
+      projectRefCandidate,
+      siblingPoscarCandidate: null,
+    });
+    expect(selfProjectRef.isSelfReference).toBe(true);
+    expect(selfProjectRef.selfReferenceKind).toBe('project');
+    expect(selfProjectRef.externalRequest).toBeNull();
+
+    // 4. Manual None explicitly overrides pinned Project Reference
+    const manualNone = resolveEffectiveAnalysisReference({
+      mode: 'none',
+      referenceTabId: null,
+      analysisTabs: [dopedTab],
+      activeTabId: 'tab-doped',
+      activeProjectNodeId: 'Doped_Sn/relax',
+      activeProjectFilePath: 'Doped_Sn/relax/CONTCAR',
+      projectRefCandidate,
+      siblingPoscarCandidate,
+    });
+    expect(manualNone.selectValue).toBe('');
+    expect(manualNone.kind).toBe('none');
+    expect(manualNone.externalRequest).toBeNull();
+
+    // 5. Same-folder POSCAR mode targets sibling POSCAR for relaxation comparison
+    const siblingMode = resolveEffectiveAnalysisReference({
+      mode: 'sibling-poscar',
+      referenceTabId: null,
+      analysisTabs: [dopedTab],
+      activeTabId: 'tab-doped',
+      activeProjectNodeId: 'Doped_Sn/relax',
+      activeProjectFilePath: 'Doped_Sn/relax/CONTCAR',
+      projectRefCandidate,
+      siblingPoscarCandidate,
+    });
+    expect(siblingMode.selectValue).toBe(ANALYSIS_REF_SIBLING_POSCAR_VALUE);
+    expect(siblingMode.kind).toBe('sibling-poscar');
+    expect(siblingMode.externalRequest?.filePath).toBe('Doped_Sn/relax/POSCAR');
+  });
+
+  it('prepends unselected pinned Project Reference and benchmarks >12 project nodes', () => {
+    const rawFiles: { path: string; size: number }[] = [
+      { path: 'Series/Vanilla/relax/CONTCAR', size: 1000 },
+    ];
+    for (let i = 1; i <= 15; i++) {
+      rawFiles.push({ path: `Series/Doped_${String(i).padStart(2, '0')}/relax/CONTCAR`, size: 1000 });
+    }
+    const projectIndex = scanProjectFiles(rawFiles, {
+      projectName: 'Series',
+      sourceType: 'zip',
+    });
+
+    const selectedIds = new Set<string>();
+    for (let i = 1; i <= 15; i++) {
+      selectedIds.add(`Doped_${String(i).padStart(2, '0')}/relax`);
+    }
+
+    // Pinned reference not in selected set -> automatically prepended at index 0
+    const batchList = buildProjectBatchNodeList(projectIndex, selectedIds, 'Vanilla/relax');
+    expect(batchList.autoIncludedReferenceNodeId).toBe('Vanilla/relax');
+    expect(batchList.nodes).toHaveLength(16);
+    expect(batchList.nodes[0]?.id).toBe('Vanilla/relax');
+
+    // Already selected -> no duplicate row added
+    const selectedWithRef = new Set(selectedIds);
+    selectedWithRef.add('Vanilla/relax');
+    const noDupList = buildProjectBatchNodeList(projectIndex, selectedWithRef, 'Vanilla/relax');
+    expect(noDupList.autoIncludedReferenceNodeId).toBeNull();
+    expect(noDupList.nodes).toHaveLength(16);
+
+    // Run computeBatchBenchmarkRows across all 16 project nodes (exceeding 12-tab cap)
+    const projectSources: WorkspaceTabAnalysisSource[] = batchList.nodes.map((node, idx) =>
+      makeTabSource(node.id, 5.8 + idx * 0.01, idx === 1, node.relativePath, {
+        projectNodeId: node.id,
+        projectFilePath: node.calculation?.primaryStructurePath ?? undefined,
+      }),
+    );
+    const result = computeBatchBenchmarkRows({
+      analysisTabs: projectSources,
+      referenceTabId: 'Vanilla/relax',
+      cutoffMode: 'halide-fixed',
+      sharedSettings: {
+        referenceTabId: null,
+        shannonPresetOverrides: {},
+        shannonRadiusOverrides: {},
+      },
+      perTabSettingsByTabId: {},
+    });
+
+    expect(result.referenceTabId).toBe('Vanilla/relax');
+    expect(result.rows).toHaveLength(16);
+    expect(result.rows[0]?.isReference).toBe(true);
+    expect(result.rows[15]?.relativeVolumeChangePct).toBeGreaterThan(0);
+
+    const csv = formatBatchBenchmarkCsv(result.rows, result.referenceLabel);
+    expect(csv.trimEnd().split('\n')).toHaveLength(17); // header + 16 project rows
   });
 });

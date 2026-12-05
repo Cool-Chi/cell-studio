@@ -872,8 +872,7 @@ export const en = {
   'projectTree.clearSelection': 'Clear',
   'projectTree.batchSelectedCount': '{count} selected',
   'projectTree.batchAnalysisButton': 'Batch analysis ({count})',
-  'projectTree.batchAnalysisPhase4Hint':
-    'Multi-folder batch benchmark wiring arrives in Phase 4.',
+  'projectTree.batchAnalysisHint': 'Compare selected calculations in Batch Benchmark',
   'projectTree.batchRefHint': 'Tip: mark a reference node to compare ΔV / V₀.',
   'projectTree.noMatches': 'No calculation folders match the current filter.',
   'projectTree.expandFolderAria': 'Expand {name}',
@@ -897,4 +896,32 @@ export const en = {
   'projectTree.loadErrorNotice': 'Could not open {name}: {reason}',
   'projectTree.importedNotice': 'Loaded project "{name}" with {count} calculation folder(s).',
   'projectTree.importFailedNotice': 'Project import failed: {reason}',
+
+  // M9.7 Phase 4: Analysis Project Reference & Dual-Source Batch Benchmark
+  'analysis.referenceGroupProject': 'Project reference',
+  'analysis.referenceGroupSibling': 'Same-folder structure',
+  'analysis.referenceGroupTabs': 'Open workspace tabs',
+  'analysis.referenceProjectOption': 'Project ref · {label}',
+  'analysis.referenceSiblingPoscar': 'Same-folder {file}',
+  'analysis.referenceLoading': 'Loading reference structure from cache...',
+  'analysis.referenceLoadFailed': 'Reference structure unavailable: {reason}',
+  'analysis.referenceSelfProjectHint':
+    'This structure is the pinned project reference. Open another calculation to view relative strain.',
+  'batchAnalysis.sourceAria': 'Batch comparison data source',
+  'batchAnalysis.sourceOpenTabs': 'Open tabs ({count})',
+  'batchAnalysis.sourceProjectNodes': 'Selected nodes ({count})',
+  'batchAnalysis.subtitleProjectNodes':
+    'Comparing {count} selected project calculations against a unified reference.',
+  'batchAnalysis.referenceNodeLabel': 'Reference calculation',
+  'batchAnalysis.referenceNodeSelectAria':
+    'Select reference calculation for project batch comparison',
+  'batchAnalysis.loadingNodes': 'Parsing selected project structures ({done}/{total})...',
+  'batchAnalysis.skippedNotice': 'Skipped {count} unreadable or uncached node(s): {names}',
+  'batchAnalysis.noReadableNodes':
+    'None of the selected project nodes contain a readable cached structure file.',
+  'batchAnalysis.rowClickProjectHint':
+    'Click any row to open that calculation in the 3D preview tab.',
+  'batchAnalysis.openNodePreviewAria': 'Open {name} in preview tab',
+  'batchAnalysis.includedRefNote':
+    'Pinned project reference was automatically included at the top for comparison.',
 } as const;

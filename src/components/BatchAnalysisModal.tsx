@@ -1,21 +1,28 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Copy, Download } from 'lucide-react';
+import { AlertTriangle, Check, Copy, Download } from 'lucide-react';
 import {
   formatBatchBenchmarkCsv,
   formatBatchBenchmarkMarkdown,
   type CutoffMode,
 } from '../analysis';
+import { formatChemicalFormula } from '../hooks/useEditorSession';
+import type { LoadNodeStructureResult } from '../hooks/useProjectWorkspace';
 import {
+  buildProjectBatchNodeList,
   computeBatchBenchmarkRows,
   type PerTabAnalysisSettings,
   type SharedAnalysisSettings,
   type WorkspaceTabAnalysisSource,
 } from '../hooks/useStructureAnalysis';
 import { useI18n } from '../i18n';
+import type { ProjectIndex, ProjectTreeNode } from '../project';
 import { Button, ModalShell, SegmentedControl } from './ui';
+
+export type BatchAnalysisSourceMode = 'open-tabs' | 'project-nodes';
 
 export interface BatchAnalysisModalProps {
   readonly open: boolean;
+  readonly initialSource?: BatchAnalysisSourceMode;
   readonly analysisTabs: readonly WorkspaceTabAnalysisSource[];
   readonly activeTabId: string;
   readonly maxTabs: number;
@@ -23,13 +30,44 @@ export interface BatchAnalysisModalProps {
   readonly initialCutoffMode: CutoffMode;
   readonly sharedSettings: SharedAnalysisSettings;
   readonly perTabSettingsByTabId: Readonly<Record<string, PerTabAnalysisSettings>>;
+  readonly projectIndex?: ProjectIndex | null;
+  readonly selectedProjectNodeIds?: ReadonlySet<string>;
+  readonly projectReferenceNodeId?: string | null;
+  readonly activeProjectNodeId?: string | null;
+  readonly loadProjectNodeStructure?: (
+    nodeId: string,
+    overrideFilePath?: string,
+  ) => Promise<LoadNodeStructureResult>;
   readonly onSetReferenceTabId: (tabId: string | null) => void;
   readonly onSelectTab: (tabId: string) => void;
+  readonly onOpenProjectNodePreview?: (node: ProjectTreeNode) => void;
   readonly onClose: () => void;
 }
 
+interface SkippedProjectNode {
+  readonly id: string;
+  readonly label: string;
+  readonly reason: string;
+}
+
+interface ProjectBatchLoadProgress {
+  readonly active: boolean;
+  readonly done: number;
+  readonly total: number;
+}
+
+const BATCH_PARSE_CHUNK_SIZE = 8;
+const EMPTY_NODE_ID_SET: ReadonlySet<string> = new Set();
+const EMPTY_PER_TAB_MAP: Readonly<Record<string, PerTabAnalysisSettings>> = {};
+
 const SELECT_CLASS =
   'min-h-8 rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 py-1 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)] transition-[border-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]';
+
+function yieldToEventLoop(): Promise<void> {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, 0);
+  });
+}
 
 function formatFixed(value: number | null, digits: number): string {
   if (value === null || !Number.isFinite(value)) return '-';
@@ -57,6 +95,12 @@ function formatTabOptionLabel(tab: WorkspaceTabAnalysisSource): string {
   return `${tab.formula} · ${label}`;
 }
 
+function formatSkippedNodeNames(skipped: readonly SkippedProjectNode[]): string {
+  const preview = skipped.slice(0, 4).map((item) => item.label);
+  const remaining = skipped.length - preview.length;
+  return remaining > 0 ? `${preview.join(', ')} (+${remaining})` : preview.join(', ');
+}
+
 function downloadBatchCsv(csvText: string): void {
   const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
@@ -71,6 +115,7 @@ function downloadBatchCsv(csvText: string): void {
 
 export function BatchAnalysisModal({
   open,
+  initialSource = 'open-tabs',
   analysisTabs,
   activeTabId,
   maxTabs,
@@ -78,15 +123,68 @@ export function BatchAnalysisModal({
   initialCutoffMode,
   sharedSettings,
   perTabSettingsByTabId,
+  projectIndex = null,
+  selectedProjectNodeIds = EMPTY_NODE_ID_SET,
+  projectReferenceNodeId = null,
+  activeProjectNodeId = null,
+  loadProjectNodeStructure,
   onSetReferenceTabId,
   onSelectTab,
+  onOpenProjectNodePreview,
   onClose,
 }: BatchAnalysisModalProps) {
   const { t, locale } = useI18n();
+
+  const hasProjectSelection =
+    projectIndex !== null &&
+    selectedProjectNodeIds.size > 0 &&
+    typeof loadProjectNodeStructure === 'function';
+
+  const resolvedInitialSource: BatchAnalysisSourceMode =
+    initialSource === 'project-nodes' && hasProjectSelection
+      ? 'project-nodes'
+      : 'open-tabs';
+
+  const [sourceMode, setSourceMode] =
+    useState<BatchAnalysisSourceMode>(resolvedInitialSource);
   const [batchCutoffMode, setBatchCutoffMode] = useState<CutoffMode>(initialCutoffMode);
+  const [localProjectRefNodeId, setLocalProjectRefNodeId] = useState<string | null>(
+    projectReferenceNodeId,
+  );
+  const [projectSources, setProjectSources] = useState<
+    readonly WorkspaceTabAnalysisSource[]
+  >([]);
+  const [projectNodesById, setProjectNodesById] = useState<
+    ReadonlyMap<string, ProjectTreeNode>
+  >(() => new Map());
+  const [skippedNodes, setSkippedNodes] = useState<readonly SkippedProjectNode[]>([]);
+  const [loadProgress, setLoadProgress] = useState<ProjectBatchLoadProgress>({
+    active: false,
+    done: 0,
+    total: 0,
+  });
+
   const [copiedMarkdown, setCopiedMarkdown] = useState(false);
   const [copyError, setCopyError] = useState<string | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+  const prevOpenRef = useRef<boolean>(open);
+
+  // Sync initial source and local project reference if modal reopens before exit unmount
+  useEffect(() => {
+    if (open && !prevOpenRef.current) {
+      setSourceMode(resolvedInitialSource);
+      setLocalProjectRefNodeId(projectReferenceNodeId);
+      setBatchCutoffMode(initialCutoffMode);
+    }
+    prevOpenRef.current = open;
+  }, [open, resolvedInitialSource, projectReferenceNodeId, initialCutoffMode]);
+
+  // If project selection disappears while in project-nodes mode, fall back cleanly
+  useEffect(() => {
+    if (sourceMode === 'project-nodes' && !hasProjectSelection) {
+      setSourceMode('open-tabs');
+    }
+  }, [sourceMode, hasProjectSelection]);
 
   useEffect(() => {
     return () => {
@@ -96,20 +194,125 @@ export function BatchAnalysisModal({
     };
   }, []);
 
+  const projectBatchList = useMemo(
+    () =>
+      buildProjectBatchNodeList(
+        projectIndex,
+        selectedProjectNodeIds,
+        projectReferenceNodeId,
+      ),
+    [projectIndex, selectedProjectNodeIds, projectReferenceNodeId],
+  );
+
+  // Chunked background parsing for selected project calculation nodes (breaks 12-tab cap)
+  useEffect(() => {
+    if (
+      !open ||
+      sourceMode !== 'project-nodes' ||
+      !loadProjectNodeStructure ||
+      projectBatchList.nodes.length === 0
+    ) {
+      setLoadProgress({ active: false, done: 0, total: 0 });
+      return;
+    }
+
+    let cancelled = false;
+    const nodes = projectBatchList.nodes;
+    const total = nodes.length;
+    setLoadProgress({ active: true, done: 0, total });
+    setProjectSources([]);
+    setSkippedNodes([]);
+
+    const run = async () => {
+      const resolvedSources: WorkspaceTabAnalysisSource[] = [];
+      const resolvedNodeMap = new Map<string, ProjectTreeNode>();
+      const failed: SkippedProjectNode[] = [];
+
+      for (let i = 0; i < total; i += BATCH_PARSE_CHUNK_SIZE) {
+        if (cancelled) return;
+        const chunk = nodes.slice(i, i + BATCH_PARSE_CHUNK_SIZE);
+        const results = await Promise.all(
+          chunk.map(async (node) => ({
+            node,
+            result: await loadProjectNodeStructure(node.id),
+          })),
+        );
+        if (cancelled) return;
+
+        for (const { node, result } of results) {
+          if (result.ok) {
+            resolvedNodeMap.set(node.id, node);
+            resolvedSources.push({
+              id: node.id,
+              formula: formatChemicalFormula(result.structure),
+              sourceLabel: node.relativePath,
+              isActive: node.id === activeProjectNodeId,
+              structure: result.structure,
+              projectNodeId: node.id,
+              projectFilePath: result.fileEntry.relativePath,
+            });
+          } else {
+            failed.push({
+              id: node.id,
+              label: node.relativePath,
+              reason: result.message,
+            });
+          }
+        }
+
+        const done = Math.min(i + chunk.length, total);
+        setLoadProgress({ active: done < total, done, total });
+
+        if (done < total) {
+          await yieldToEventLoop();
+        }
+      }
+
+      if (cancelled) return;
+      setProjectNodesById(resolvedNodeMap);
+      setProjectSources(resolvedSources);
+      setSkippedNodes(failed);
+      setLoadProgress({ active: false, done: total, total });
+    };
+
+    void run();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    open,
+    sourceMode,
+    projectBatchList.nodes,
+    loadProjectNodeStructure,
+    activeProjectNodeId,
+  ]);
+
+  const isProjectMode = sourceMode === 'project-nodes';
+  const activeSources = isProjectMode ? projectSources : analysisTabs;
+  const activeReferenceId = isProjectMode ? localProjectRefNodeId : referenceTabId;
+
   const {
-    referenceTabId: effectiveReferenceTabId,
+    referenceTabId: effectiveReferenceId,
     referenceLabel,
     rows,
   } = useMemo(
     () =>
       computeBatchBenchmarkRows({
-        analysisTabs,
-        referenceTabId,
+        analysisTabs: activeSources,
+        referenceTabId: activeReferenceId,
         cutoffMode: batchCutoffMode,
         sharedSettings,
-        perTabSettingsByTabId,
+        perTabSettingsByTabId: isProjectMode ? EMPTY_PER_TAB_MAP : perTabSettingsByTabId,
       }),
-    [analysisTabs, referenceTabId, batchCutoffMode, sharedSettings, perTabSettingsByTabId],
+    [
+      activeSources,
+      activeReferenceId,
+      batchCutoffMode,
+      sharedSettings,
+      isProjectMode,
+      perTabSettingsByTabId,
+    ],
   );
 
   const customRadiiCount = useMemo(() => {
@@ -120,6 +323,23 @@ export function BatchAnalysisModal({
     return uniqueElements.size;
   }, [sharedSettings]);
 
+  const showSourceSwitcher =
+    hasProjectSelection && (analysisTabs.length > 1 || initialSource === 'open-tabs');
+
+  const sourceOptions: readonly {
+    readonly value: BatchAnalysisSourceMode;
+    readonly label: string;
+  }[] = [
+    {
+      value: 'open-tabs',
+      label: t('batchAnalysis.sourceOpenTabs', { count: analysisTabs.length }),
+    },
+    {
+      value: 'project-nodes',
+      label: t('batchAnalysis.sourceProjectNodes', { count: selectedProjectNodeIds.size }),
+    },
+  ];
+
   const cutoffOptions: readonly { readonly value: CutoffMode; readonly label: string }[] = [
     { value: 'halide-fixed', label: t('analysis.modeHalideFixed') },
     { value: 'adaptive', label: t('analysis.modeAdaptive') },
@@ -127,6 +347,7 @@ export function BatchAnalysisModal({
   ];
 
   const handleCopyMarkdown = async () => {
+    if (rows.length === 0) return;
     setCopyError(null);
     const md = formatBatchBenchmarkMarkdown(rows, referenceLabel, locale);
     try {
@@ -145,35 +366,83 @@ export function BatchAnalysisModal({
   };
 
   const handleDownloadCsv = () => {
+    if (rows.length === 0) return;
     const csv = formatBatchBenchmarkCsv(rows, referenceLabel);
     downloadBatchCsv(csv);
   };
 
-  const handleRowSelect = (tabId: string) => {
-    onSelectTab(tabId);
+  const handleRowSelect = (rowId: string) => {
+    if (isProjectMode) {
+      const targetNode = projectNodesById.get(rowId);
+      if (targetNode && onOpenProjectNodePreview) {
+        onOpenProjectNodePreview(targetNode);
+      }
+      onClose();
+      return;
+    }
+    onSelectTab(rowId);
     onClose();
   };
 
+  const autoIncludedRefLoaded =
+    isProjectMode &&
+    projectBatchList.autoIncludedReferenceNodeId !== null &&
+    projectNodesById.has(projectBatchList.autoIncludedReferenceNodeId);
+
+  const exportDisabled = rows.length === 0 || (isProjectMode && loadProgress.active);
+
+  const progressRatio =
+    loadProgress.total > 0
+      ? Math.min(100, Math.round((loadProgress.done / loadProgress.total) * 100))
+      : 0;
+
   const subHeader = (
-    <div className="space-y-2 py-1">
+    <div className="space-y-2.5 py-1">
+      {showSourceSwitcher && (
+        <div className="flex items-center justify-between gap-2">
+          <SegmentedControl<BatchAnalysisSourceMode>
+            options={sourceOptions}
+            value={sourceMode}
+            onChange={setSourceMode}
+            ariaLabel={t('batchAnalysis.sourceAria')}
+            size="sm"
+          />
+        </div>
+      )}
+
       <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
         <div className="flex min-w-0 flex-1 flex-col gap-1 sm:max-w-xs">
           <label
             htmlFor="batch-reference-tab-select"
             className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]"
           >
-            {t('batchAnalysis.referenceLabel')}
+            {isProjectMode
+              ? t('batchAnalysis.referenceNodeLabel')
+              : t('batchAnalysis.referenceLabel')}
           </label>
           <select
             id="batch-reference-tab-select"
-            aria-label={t('batchAnalysis.referenceSelectAria')}
-            value={effectiveReferenceTabId ?? ''}
-            onChange={(e) => onSetReferenceTabId(e.target.value || null)}
+            aria-label={
+              isProjectMode
+                ? t('batchAnalysis.referenceNodeSelectAria')
+                : t('batchAnalysis.referenceSelectAria')
+            }
+            value={effectiveReferenceId ?? ''}
+            disabled={activeSources.length === 0}
+            onChange={(e) => {
+              const nextVal = e.target.value || null;
+              if (isProjectMode) {
+                // Q2: keep project batch reference selection strictly local to this table
+                setLocalProjectRefNodeId(nextVal);
+              } else {
+                onSetReferenceTabId(nextVal);
+              }
+            }}
             className={`w-full ${SELECT_CLASS}`}
           >
-            {analysisTabs.map((tab) => (
-              <option key={tab.id} value={tab.id}>
-                {formatTabOptionLabel(tab)}
+            {activeSources.map((item) => (
+              <option key={item.id} value={item.id}>
+                {formatTabOptionLabel(item)}
               </option>
             ))}
           </select>
@@ -193,20 +462,30 @@ export function BatchAnalysisModal({
         </div>
       </div>
 
-      {customRadiiCount > 0 && (
-        <p className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
-          {t('batchAnalysis.inheritedRadiiNote', { count: customRadiiCount })}
-        </p>
+      {(customRadiiCount > 0 || autoIncludedRefLoaded) && (
+        <div className="space-y-0.5 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
+          {autoIncludedRefLoaded && <p>{t('batchAnalysis.includedRefNote')}</p>}
+          {customRadiiCount > 0 && (
+            <p>{t('batchAnalysis.inheritedRadiiNote', { count: customRadiiCount })}</p>
+          )}
+        </div>
       )}
     </div>
   );
+
+  const modalSubtitle = isProjectMode
+    ? t('batchAnalysis.subtitleProjectNodes', {
+        count:
+          projectSources.length > 0 ? projectSources.length : projectBatchList.nodes.length,
+      })
+    : t('batchAnalysis.subtitle', { count: analysisTabs.length });
 
   return (
     <ModalShell
       open={open}
       onClose={onClose}
       title={t('batchAnalysis.title')}
-      subtitle={t('batchAnalysis.subtitle', { count: analysisTabs.length })}
+      subtitle={modalSubtitle}
       closeLabel={t('batchAnalysis.closeLabel')}
       size="xl"
       subHeader={subHeader}
@@ -215,14 +494,26 @@ export function BatchAnalysisModal({
         copyError ? (
           <span className="text-[var(--color-danger)]">{copyError}</span>
         ) : (
-          <span>{t('batchAnalysis.rowClickHint')}</span>
+          <span>
+            {isProjectMode
+              ? t('batchAnalysis.rowClickProjectHint')
+              : t('batchAnalysis.rowClickHint')}
+          </span>
         )
       }
       secondaryActions={
         <>
-          <Button variant="secondary" size="sm" onClick={() => void handleCopyMarkdown()}>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={exportDisabled}
+            onClick={() => void handleCopyMarkdown()}
+          >
             {copiedMarkdown ? (
-              <Check className="h-4 w-4 shrink-0 text-[var(--color-success)]" aria-hidden="true" />
+              <Check
+                className="h-4 w-4 shrink-0 text-[var(--color-success)]"
+                aria-hidden="true"
+              />
             ) : (
               <Copy className="h-4 w-4 shrink-0" aria-hidden="true" />
             )}
@@ -230,7 +521,12 @@ export function BatchAnalysisModal({
               {copiedMarkdown ? t('common.copied') : t('batchAnalysis.copyMarkdown')}
             </span>
           </Button>
-          <Button variant="secondary" size="sm" onClick={handleDownloadCsv}>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={exportDisabled}
+            onClick={handleDownloadCsv}
+          >
             <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>{t('batchAnalysis.downloadCsv')}</span>
           </Button>
@@ -243,191 +539,242 @@ export function BatchAnalysisModal({
       }
     >
       <div className="flex flex-col">
-        {analysisTabs.length <= 1 && (
+        {!isProjectMode && analysisTabs.length <= 1 && (
           <p className="border-b border-[var(--color-border)] bg-[var(--color-surface)] px-5 py-2.5 text-[length:var(--text-sm)] leading-[1.45] text-[var(--color-text-muted)]">
             {t('batchAnalysis.singleTabHint', { max: maxTabs })}
           </p>
         )}
 
-        <div className="overflow-x-auto overscroll-x-contain">
-          <table className="w-full min-w-[1040px] border-collapse text-left text-[length:var(--text-sm)] leading-[1.45] tabular-nums">
-            <thead>
-              <tr className="border-b border-[var(--color-border)] bg-[var(--color-surface-subtle)]">
-                <th
-                  scope="col"
-                  className="sticky left-0 z-20 min-w-[152px] max-w-[204px] border-r border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-4 py-2.5 font-medium whitespace-nowrap text-[var(--color-text)] sm:min-w-[188px] sm:max-w-[240px]"
-                >
-                  {t('batchAnalysis.colStructure')}
-                </th>
-                <th
-                  scope="col"
-                  className="px-3 py-2.5 text-right font-medium whitespace-nowrap text-[var(--color-text-muted)]"
-                >
-                  {t('batchAnalysis.colAbc')}
-                </th>
-                <th
-                  scope="col"
-                  className="px-3 py-2.5 text-right font-medium whitespace-nowrap text-[var(--color-text-muted)]"
-                >
-                  {t('batchAnalysis.colVolume')}
-                </th>
-                <th
-                  scope="col"
-                  className="px-3 py-2.5 text-right font-medium whitespace-nowrap text-[var(--color-text-muted)]"
-                >
-                  {t('batchAnalysis.colDeltaV')}
-                </th>
-                <th
-                  scope="col"
-                  className="px-3 py-2.5 text-right font-medium whitespace-nowrap text-[var(--color-text-muted)]"
-                >
-                  {t('batchAnalysis.colApc')}
-                </th>
-                <th
-                  scope="col"
-                  className="px-3 py-2.5 text-right font-medium whitespace-nowrap text-[var(--color-text-muted)]"
-                >
-                  {t('batchAnalysis.colT')}
-                </th>
-                <th
-                  scope="col"
-                  className="px-3 py-2.5 text-right font-medium whitespace-nowrap text-[var(--color-text-muted)]"
-                >
-                  {t('batchAnalysis.colMu')}
-                </th>
-                <th
-                  scope="col"
-                  className="px-3 py-2.5 text-right font-medium whitespace-nowrap text-[var(--color-text-muted)]"
-                >
-                  {t('batchAnalysis.colMeanBX')}
-                </th>
-                <th
-                  scope="col"
-                  className="px-3 py-2.5 text-right font-medium whitespace-nowrap text-[var(--color-text-muted)]"
-                >
-                  {t('batchAnalysis.colMeanAX')}
-                </th>
-                <th
-                  scope="col"
-                  className="px-3 py-2.5 text-right font-medium whitespace-nowrap text-[var(--color-text-muted)]"
-                >
-                  {t('batchAnalysis.colMeanPhi')}
-                </th>
-                <th
-                  scope="col"
-                  className="px-3 py-2.5 text-right font-medium whitespace-nowrap text-[var(--color-text-muted)]"
-                >
-                  {t('batchAnalysis.colMeanD')}
-                </th>
-                <th
-                  scope="col"
-                  className="px-4 py-2.5 text-right font-medium whitespace-nowrap text-[var(--color-text-muted)]"
-                >
-                  {t('batchAnalysis.colMeanSigma2')}
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[var(--color-border)]">
-              {rows.map((row) => {
-                const isActive = row.id === activeTabId;
-                const rowBgClass = isActive
-                  ? 'bg-[var(--color-accent-subtle)] hover:bg-[var(--color-accent-subtle)]'
-                  : 'bg-[var(--color-surface)] hover:bg-[var(--color-surface-hover)]';
-                const stickyBgClass = isActive
-                  ? 'bg-[var(--color-accent-subtle)] group-hover:bg-[var(--color-accent-subtle)]'
-                  : 'bg-[var(--color-surface)] group-hover:bg-[var(--color-surface-hover)]';
-
-                return (
-                  <tr
-                    key={row.id}
-                    onClick={() => handleRowSelect(row.id)}
-                    className={`group cursor-pointer transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] ${rowBgClass}`}
-                  >
-                    <th
-                      scope="row"
-                      className={`sticky left-0 z-10 min-w-[152px] max-w-[204px] border-r border-[var(--color-border)] px-4 py-2.5 text-left font-normal transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] sm:min-w-[188px] sm:max-w-[240px] ${stickyBgClass}`}
-                    >
-                      <button
-                        type="button"
-                        aria-label={t('batchAnalysis.switchTabAria', {
-                          name: row.sourceTag ? `${row.label} (${row.sourceTag})` : row.label,
-                        })}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleRowSelect(row.id);
-                        }}
-                        className="block w-full min-w-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
-                      >
-                        <div className="flex items-baseline gap-1.5">
-                          <span className="min-w-0 truncate font-semibold text-[var(--color-text)]">
-                            {row.label}
-                          </span>
-                          {row.isReference && (
-                            <span className="shrink-0 font-medium text-[var(--color-accent)]">
-                              {t('batchAnalysis.referenceMarker')}
-                            </span>
-                          )}
-                          {isActive && (
-                            <span className="shrink-0 text-[var(--color-text-muted)]">
-                              · {t('batchAnalysis.activeMarker')}
-                            </span>
-                          )}
-                        </div>
-                        {row.sourceTag && (
-                          <div
-                            title={row.sourceTag}
-                            className="truncate text-[var(--color-text-muted)]"
-                          >
-                            {row.sourceTag}
-                          </div>
-                        )}
-                      </button>
-                    </th>
-                    <td className="px-3 py-2.5 text-right whitespace-nowrap text-[var(--color-text)]">
-                      {row.a.toFixed(3)} / {row.b.toFixed(3)} / {row.c.toFixed(3)}
-                    </td>
-                    <td className="px-3 py-2.5 text-right whitespace-nowrap text-[var(--color-text)]">
-                      {row.volume.toFixed(2)}
-                    </td>
-                    <td
-                      className={`px-3 py-2.5 text-right font-medium whitespace-nowrap ${
-                        row.isReference
-                          ? 'text-[var(--color-accent)]'
-                          : 'text-[var(--color-text)]'
-                      }`}
-                    >
-                      {row.isReference ? 'Ref (0.00%)' : formatSignedPct(row.relativeVolumeChangePct)}
-                    </td>
-                    <td className="px-3 py-2.5 text-right whitespace-nowrap text-[var(--color-text)]">
-                      {row.pseudocubicA.toFixed(4)}
-                    </td>
-                    <td className="px-3 py-2.5 text-right whitespace-nowrap text-[var(--color-text)]">
-                      {formatFixed(row.toleranceFactor, 4)}
-                    </td>
-                    <td className="px-3 py-2.5 text-right whitespace-nowrap text-[var(--color-text)]">
-                      {formatFixed(row.octahedralFactor, 4)}
-                    </td>
-                    <td className="px-3 py-2.5 text-right whitespace-nowrap text-[var(--color-text)]">
-                      {formatFixed(row.meanBX, 4)}
-                    </td>
-                    <td className="px-3 py-2.5 text-right whitespace-nowrap text-[var(--color-text)]">
-                      {formatFixed(row.meanAX, 4)}
-                    </td>
-                    <td className="px-3 py-2.5 text-right whitespace-nowrap text-[var(--color-text)]">
-                      {formatFixed(row.meanTiltDeg, 2)}
-                    </td>
-                    <td className="px-3 py-2.5 text-right whitespace-nowrap text-[var(--color-text)]">
-                      {formatDistortionD(row.meanD)}
-                    </td>
-                    <td className="px-4 py-2.5 text-right whitespace-nowrap text-[var(--color-text)]">
-                      {formatFixed(row.meanSigma2, 2)}
-                    </td>
-                  </tr>
-                );
+        {isProjectMode && loadProgress.active && (
+          <div
+            aria-live="polite"
+            className="space-y-2 border-b border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-5 py-3"
+          >
+            <p className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)] tabular-nums">
+              {t('batchAnalysis.loadingNodes', {
+                done: loadProgress.done,
+                total: loadProgress.total,
               })}
-            </tbody>
-          </table>
-        </div>
+            </p>
+            <div className="h-1 w-full overflow-hidden rounded-sm bg-[var(--color-border)]">
+              <div
+                className="h-full origin-left bg-[var(--color-accent)] transition-[transform] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)]"
+                style={{ transform: `scaleX(${Math.max(0.06, progressRatio / 100)})` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {isProjectMode && !loadProgress.active && skippedNodes.length > 0 && (
+          <div
+            role="status"
+            className="flex items-start gap-2 border-b border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-5 py-2.5 text-[length:var(--text-sm)] leading-[1.45] text-[var(--color-warning)]"
+          >
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>
+              {t('batchAnalysis.skippedNotice', {
+                count: skippedNodes.length,
+                names: formatSkippedNodeNames(skippedNodes),
+              })}
+            </span>
+          </div>
+        )}
+
+        {isProjectMode && !loadProgress.active && rows.length === 0 ? (
+          <p className="px-5 py-8 text-center text-[length:var(--text-sm)] leading-[1.5] text-[var(--color-text-muted)]">
+            {t('batchAnalysis.noReadableNodes')}
+          </p>
+        ) : (
+          <div className="overflow-x-auto overscroll-x-contain">
+            <table className="w-full min-w-[1040px] border-collapse text-left text-[length:var(--text-sm)] leading-[1.45] tabular-nums">
+              <thead>
+                <tr className="border-b border-[var(--color-border)] bg-[var(--color-surface-subtle)]">
+                  <th
+                    scope="col"
+                    className="sticky left-0 z-20 min-w-[152px] max-w-[204px] border-r border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-4 py-2.5 font-medium whitespace-nowrap text-[var(--color-text)] sm:min-w-[188px] sm:max-w-[240px]"
+                  >
+                    {t('batchAnalysis.colStructure')}
+                  </th>
+                  <th
+                    scope="col"
+                    className="px-3 py-2.5 text-right font-medium whitespace-nowrap text-[var(--color-text-muted)]"
+                  >
+                    {t('batchAnalysis.colAbc')}
+                  </th>
+                  <th
+                    scope="col"
+                    className="px-3 py-2.5 text-right font-medium whitespace-nowrap text-[var(--color-text-muted)]"
+                  >
+                    {t('batchAnalysis.colVolume')}
+                  </th>
+                  <th
+                    scope="col"
+                    className="px-3 py-2.5 text-right font-medium whitespace-nowrap text-[var(--color-text-muted)]"
+                  >
+                    {t('batchAnalysis.colDeltaV')}
+                  </th>
+                  <th
+                    scope="col"
+                    className="px-3 py-2.5 text-right font-medium whitespace-nowrap text-[var(--color-text-muted)]"
+                  >
+                    {t('batchAnalysis.colApc')}
+                  </th>
+                  <th
+                    scope="col"
+                    className="px-3 py-2.5 text-right font-medium whitespace-nowrap text-[var(--color-text-muted)]"
+                  >
+                    {t('batchAnalysis.colT')}
+                  </th>
+                  <th
+                    scope="col"
+                    className="px-3 py-2.5 text-right font-medium whitespace-nowrap text-[var(--color-text-muted)]"
+                  >
+                    {t('batchAnalysis.colMu')}
+                  </th>
+                  <th
+                    scope="col"
+                    className="px-3 py-2.5 text-right font-medium whitespace-nowrap text-[var(--color-text-muted)]"
+                  >
+                    {t('batchAnalysis.colMeanBX')}
+                  </th>
+                  <th
+                    scope="col"
+                    className="px-3 py-2.5 text-right font-medium whitespace-nowrap text-[var(--color-text-muted)]"
+                  >
+                    {t('batchAnalysis.colMeanAX')}
+                  </th>
+                  <th
+                    scope="col"
+                    className="px-3 py-2.5 text-right font-medium whitespace-nowrap text-[var(--color-text-muted)]"
+                  >
+                    {t('batchAnalysis.colMeanPhi')}
+                  </th>
+                  <th
+                    scope="col"
+                    className="px-3 py-2.5 text-right font-medium whitespace-nowrap text-[var(--color-text-muted)]"
+                  >
+                    {t('batchAnalysis.colMeanD')}
+                  </th>
+                  <th
+                    scope="col"
+                    className="px-4 py-2.5 text-right font-medium whitespace-nowrap text-[var(--color-text-muted)]"
+                  >
+                    {t('batchAnalysis.colMeanSigma2')}
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--color-border)]">
+                {rows.map((row) => {
+                  const isActive = isProjectMode
+                    ? row.id === activeProjectNodeId
+                    : row.id === activeTabId;
+                  const rowBgClass = isActive
+                    ? 'bg-[var(--color-accent-subtle)] hover:bg-[var(--color-accent-subtle)]'
+                    : 'bg-[var(--color-surface)] hover:bg-[var(--color-surface-hover)]';
+                  const stickyBgClass = isActive
+                    ? 'bg-[var(--color-accent-subtle)] group-hover:bg-[var(--color-accent-subtle)]'
+                    : 'bg-[var(--color-surface)] group-hover:bg-[var(--color-surface-hover)]';
+
+                  const rowAriaLabel = isProjectMode
+                    ? t('batchAnalysis.openNodePreviewAria', {
+                        name: row.sourceTag ?? row.label,
+                      })
+                    : t('batchAnalysis.switchTabAria', {
+                        name: row.sourceTag ? `${row.label} (${row.sourceTag})` : row.label,
+                      });
+
+                  return (
+                    <tr
+                      key={row.id}
+                      onClick={() => handleRowSelect(row.id)}
+                      className={`group cursor-pointer transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] ${rowBgClass}`}
+                    >
+                      <th
+                        scope="row"
+                        className={`sticky left-0 z-10 min-w-[152px] max-w-[204px] border-r border-[var(--color-border)] px-4 py-2.5 text-left font-normal transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] sm:min-w-[188px] sm:max-w-[240px] ${stickyBgClass}`}
+                      >
+                        <button
+                          type="button"
+                          aria-label={rowAriaLabel}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleRowSelect(row.id);
+                          }}
+                          className="block w-full min-w-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+                        >
+                          <div className="flex items-baseline gap-1.5">
+                            <span className="min-w-0 truncate font-semibold text-[var(--color-text)]">
+                              {row.label}
+                            </span>
+                            {row.isReference && (
+                              <span className="shrink-0 font-medium text-[var(--color-accent)]">
+                                {t('batchAnalysis.referenceMarker')}
+                              </span>
+                            )}
+                            {isActive && (
+                              <span className="shrink-0 text-[var(--color-text-muted)]">
+                                · {t('batchAnalysis.activeMarker')}
+                              </span>
+                            )}
+                          </div>
+                          {row.sourceTag && (
+                            <div
+                              title={row.sourceTag}
+                              className="truncate text-[var(--color-text-muted)]"
+                            >
+                              {row.sourceTag}
+                            </div>
+                          )}
+                        </button>
+                      </th>
+                      <td className="px-3 py-2.5 text-right whitespace-nowrap text-[var(--color-text)]">
+                        {row.a.toFixed(3)} / {row.b.toFixed(3)} / {row.c.toFixed(3)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right whitespace-nowrap text-[var(--color-text)]">
+                        {row.volume.toFixed(2)}
+                      </td>
+                      <td
+                        className={`px-3 py-2.5 text-right font-medium whitespace-nowrap ${
+                          row.isReference
+                            ? 'text-[var(--color-accent)]'
+                            : 'text-[var(--color-text)]'
+                        }`}
+                      >
+                        {row.isReference
+                          ? 'Ref (0.00%)'
+                          : formatSignedPct(row.relativeVolumeChangePct)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right whitespace-nowrap text-[var(--color-text)]">
+                        {row.pseudocubicA.toFixed(4)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right whitespace-nowrap text-[var(--color-text)]">
+                        {formatFixed(row.toleranceFactor, 4)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right whitespace-nowrap text-[var(--color-text)]">
+                        {formatFixed(row.octahedralFactor, 4)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right whitespace-nowrap text-[var(--color-text)]">
+                        {formatFixed(row.meanBX, 4)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right whitespace-nowrap text-[var(--color-text)]">
+                        {formatFixed(row.meanAX, 4)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right whitespace-nowrap text-[var(--color-text)]">
+                        {formatFixed(row.meanTiltDeg, 2)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right whitespace-nowrap text-[var(--color-text)]">
+                        {formatDistortionD(row.meanD)}
+                      </td>
+                      <td className="px-4 py-2.5 text-right whitespace-nowrap text-[var(--color-text)]">
+                        {formatFixed(row.meanSigma2, 2)}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </ModalShell>
   );
