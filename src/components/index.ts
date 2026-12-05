@@ -7,6 +7,7 @@ export * from './BatchSelectModal';
 export * from './CameraControlBar';
 export * from './ControlPanel';
 export * from './EditorToolbar';
+export * from './ElementColorSection';
 export * from './ExportModal';
 export * from './HitDisambiguationMenu';
 export * from './ImportModal';

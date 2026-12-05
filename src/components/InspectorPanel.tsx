@@ -78,10 +78,15 @@ export interface InspectorPanelProps {
   readonly renderedVectorCount: number;
   readonly maxVectorMagnitude: number;
   readonly xyzVacuumPadding: number;
+  readonly globalElementColors: Readonly<Record<string, string>>;
+  readonly applyElementColorGlobally: boolean;
+  readonly resolveElementColor?: (symbol: string) => string;
   readonly onUpdateSettings: (patch: Partial<ViewerSettings>) => void;
   readonly onChangeVectorField: (next: VectorFieldData | null) => void;
-  readonly onSetCustomCutoff: (pairKey: string, value: number | undefined) => void;
-  readonly onClearCustomCutoffs: () => void;
+  readonly onSetApplyElementColorGlobally: (enabled: boolean) => void;
+  readonly onSetElementColor: (symbol: string, hex: string, applyGlobally?: boolean) => void;
+  readonly onResetElementColor: (symbol: string, applyGlobally?: boolean) => void;
+  readonly onResetAllElementColors: (applyGlobally?: boolean) => void;
   readonly onClearMeasurement: () => void;
   readonly onSubstitute: (indices: readonly number[], newElement: string) => void;
   readonly onSetPosition: (index: number, coord: Vec3, mode: 'Direct' | 'Cartesian') => void;
@@ -236,10 +241,15 @@ export function InspectorPanel({
   renderedVectorCount,
   maxVectorMagnitude,
   xyzVacuumPadding,
+  globalElementColors,
+  applyElementColorGlobally,
+  resolveElementColor = getElementColor,
   onUpdateSettings,
   onChangeVectorField,
-  onSetCustomCutoff,
-  onClearCustomCutoffs,
+  onSetApplyElementColorGlobally,
+  onSetElementColor,
+  onResetElementColor,
+  onResetAllElementColors,
   onClearMeasurement,
   onSubstitute,
   onSetPosition,
@@ -342,6 +352,20 @@ export function InspectorPanel({
       ? measureAngle(measurementAtoms[0]!, measurementAtoms[1]!, measurementAtoms[2]!)
       : null;
 
+  // Minimal single-line mobile bottom bar status: live measurement or selection count; idle stays blank
+  const isMeasureStatus = interactionMode === 'measure' && measurementAtoms.length > 0;
+  const mobileBottomStatus = isMeasureStatus
+    ? angle123
+      ? angle123.degenerate
+        ? t('inspector.angleDegenerate')
+        : `${angle123.angleDeg.toFixed(1)}°`
+      : dist12
+        ? `${dist12.distance.toFixed(3)} Å`
+        : t('inspector.mobileMeasureProgress', { count: measurementAtoms.length })
+    : selectedAtomIds.size > 0
+      ? t('inspector.mobileSelected', { count: selectedAtomIds.size })
+      : null;
+
   const { latticeParams } = sceneData;
 
   const panelBody = (
@@ -360,10 +384,15 @@ export function InspectorPanel({
             renderedVectorCount={renderedVectorCount}
             maxVectorMagnitude={maxVectorMagnitude}
             xyzVacuumPadding={xyzVacuumPadding}
+            globalElementColors={globalElementColors}
+            applyElementColorGlobally={applyElementColorGlobally}
+            resolveElementColor={resolveElementColor}
             onUpdateSettings={onUpdateSettings}
             onChangeVectorField={onChangeVectorField}
-            onSetCustomCutoff={onSetCustomCutoff}
-            onClearCustomCutoffs={onClearCustomCutoffs}
+            onSetApplyElementColorGlobally={onSetApplyElementColorGlobally}
+            onSetElementColor={onSetElementColor}
+            onResetElementColor={onResetElementColor}
+            onResetAllElementColors={onResetAllElementColors}
           />
         ) : activeTab === 'symmetry' ? (
           <SymmetryPanel
@@ -375,6 +404,7 @@ export function InspectorPanel({
             isStandardizing={isStandardizing}
             error={symmetryError}
             selectedAtomIds={selectedAtomIds}
+            resolveElementColor={resolveElementColor}
             onChangeSymprec={onChangeSymprec}
             onAnalyze={onAnalyzeSymmetry}
             onSelectOrbit={onSelectWyckoffOrbit}
@@ -390,6 +420,7 @@ export function InspectorPanel({
             sharedSettings={sharedAnalysisSettings}
             activeTabSettings={activeTabAnalysisSettings}
             selectedAtomIds={selectedAtomIds}
+            resolveElementColor={resolveElementColor}
             onSetReferenceTabId={onSetReferenceTabId}
             onSetFormulaUnitsZ={onSetFormulaUnitsZ}
             onSetCutoffMode={onSetCutoffMode}
@@ -532,7 +563,7 @@ export function InspectorPanel({
                             </span>
                             <span
                               className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/20"
-                              style={{ backgroundColor: getElementColor(atom.element) }}
+                              style={{ backgroundColor: resolveElementColor(atom.element) }}
                               aria-hidden="true"
                             />
                             <span className="font-medium text-[var(--color-text)]">
@@ -655,6 +686,7 @@ export function InspectorPanel({
               structure={structure}
               selectedAtomIds={selectedAtomIds}
               lastPickedAtom={lastPickedAtom}
+              resolveElementColor={resolveElementColor}
               onSubstitute={onSubstitute}
               onSetPosition={onSetPosition}
               onBatchShift={onBatchShift}
@@ -774,10 +806,30 @@ export function InspectorPanel({
               className="mx-auto mb-1 h-1 w-9 rounded-full bg-[var(--color-border-strong)]"
             />
             <div className="flex items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center">
-                <span className="truncate text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)] tabular-nums">
+              <div className="flex min-w-0 items-baseline gap-1.5">
+                <span className="min-w-0 truncate text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)] tabular-nums">
                   {formula}
                 </span>
+                {mobileBottomStatus && (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className="shrink-0 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]"
+                    >
+                      ·
+                    </span>
+                    <span
+                      data-testid="mobile-sheet-status"
+                      className={`shrink-0 text-[length:var(--text-sm)] font-medium leading-[1.4] tabular-nums ${
+                        isMeasureStatus
+                          ? 'text-[var(--color-warning)]'
+                          : 'text-[var(--color-accent)]'
+                      }`}
+                    >
+                      {mobileBottomStatus}
+                    </span>
+                  </>
+                )}
               </div>
 
               {/* Intent-synced cross-fading action slot: smoothly transitions on trigger/drag with zero late settle snap */}

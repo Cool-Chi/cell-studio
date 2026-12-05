@@ -27,6 +27,7 @@ export interface BatchSelectModalProps {
   readonly currentSelectedIds: ReadonlySet<string>;
   readonly onApplySelection: (nextIds: ReadonlySet<string>) => void;
   readonly onClose: () => void;
+  readonly resolveElementColor?: (symbol: string) => string;
 }
 
 type SelectTab = 'element' | 'slice' | 'radius';
@@ -40,6 +41,7 @@ export function BatchSelectModal({
   currentSelectedIds,
   onApplySelection,
   onClose,
+  resolveElementColor = getElementColor,
 }: BatchSelectModalProps) {
   const { t } = useI18n();
 
@@ -252,7 +254,7 @@ export function BatchSelectModal({
                 >
                   <span
                     className="h-2.5 w-2.5 shrink-0 rounded-full border border-[var(--color-border-strong)]"
-                    style={{ backgroundColor: getElementColor(el) }}
+                    style={{ backgroundColor: resolveElementColor(el) }}
                     aria-hidden="true"
                   />
                   <span>{el}</span>

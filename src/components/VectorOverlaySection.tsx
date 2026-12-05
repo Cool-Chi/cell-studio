@@ -34,6 +34,7 @@ export interface VectorOverlaySectionProps {
   readonly xyzVacuumPadding: number;
   readonly onUpdateSettings: (patch: Partial<ViewerSettings>) => void;
   readonly onChangeVectorField: (next: VectorFieldData | null) => void;
+  readonly hideHeader?: boolean;
 }
 
 type VectorInputTab = 'magmom' | 'table' | 'diff';
@@ -55,6 +56,7 @@ export function VectorOverlaySection({
   xyzVacuumPadding,
   onUpdateSettings,
   onChangeVectorField,
+  hideHeader = false,
 }: VectorOverlaySectionProps) {
   const { t } = useI18n();
   const overlay: VectorOverlaySettings = settings.vectorOverlay ?? DEFAULT_VECTOR_OVERLAY_SETTINGS;
@@ -233,17 +235,19 @@ export function VectorOverlaySection({
   };
 
   return (
-    <section className="space-y-3">
-      <SectionHeader
-        title={t('vectors.title')}
-        action={
-          <span className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
-            {vectorField
-              ? t('vectors.shownCount', { count: renderedVectorCount })
-              : t('vectors.none')}
-          </span>
-        }
-      />
+    <div className="space-y-3">
+      {!hideHeader && (
+        <SectionHeader
+          title={t('vectors.title')}
+          action={
+            <span className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
+              {vectorField
+                ? t('vectors.shownCount', { count: renderedVectorCount })
+                : t('vectors.none')}
+            </span>
+          }
+        />
+      )}
 
       {/* Main visibility toggle */}
       <Switch
@@ -612,6 +616,6 @@ export function VectorOverlaySection({
           </div>
         </div>
       )}
-    </section>
+    </div>
   );
 }

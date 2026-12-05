@@ -16,6 +16,8 @@ export interface PolyhedraSectionProps {
   readonly structure: StructureState;
   readonly settings: ViewerSettings;
   readonly onUpdateSettings: (patch: Partial<ViewerSettings>) => void;
+  readonly resolveElementColor?: (symbol: string) => string;
+  readonly hideHeader?: boolean;
 }
 
 function defaultMaxDistance(
@@ -38,6 +40,8 @@ export function PolyhedraSection({
   structure,
   settings,
   onUpdateSettings,
+  resolveElementColor = getElementColor,
+  hideHeader = false,
 }: PolyhedraSectionProps) {
   const { t } = useI18n();
   const showPolyhedra = settings.showPolyhedra ?? false;
@@ -73,7 +77,7 @@ export function PolyhedraSection({
     setNewLigand(second);
     setNewMaxDist(String(defaultMaxDistance(first, second, settings)));
     setNewMinCN('4');
-    setNewColor(getElementColor(first));
+    setNewColor(resolveElementColor(first));
     setDetectHint(null);
     setAddOpen(true);
   };
@@ -156,15 +160,17 @@ export function PolyhedraSection({
   };
 
   return (
-    <section className="space-y-3">
-      <SectionHeader
-        title={t('polyhedra.title')}
-        action={
-          <span className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
-            {t('common.activeCount', { count: rules.filter((r) => r.enabled).length })}
-          </span>
-        }
-      />
+    <div className="space-y-3">
+      {!hideHeader && (
+        <SectionHeader
+          title={t('polyhedra.title')}
+          action={
+            <span className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
+              {t('common.activeCount', { count: rules.filter((r) => r.enabled).length })}
+            </span>
+          }
+        />
+      )}
 
       {/* Main Visibility Toggle */}
       <Switch
@@ -221,7 +227,7 @@ export function PolyhedraSection({
                 onChange={(e) => {
                   const nextCenter = e.target.value;
                   setNewCenter(nextCenter);
-                  setNewColor(getElementColor(nextCenter));
+                  setNewColor(resolveElementColor(nextCenter));
                   setNewMaxDist(String(defaultMaxDistance(nextCenter, newLigand, settings)));
                 }}
                 className="h-8 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-2 text-[length:var(--text-sm)] font-medium text-[var(--color-text)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
@@ -319,7 +325,7 @@ export function PolyhedraSection({
       {rules.length > 0 && (
         <div className="divide-y divide-[var(--color-border)] border-y border-[var(--color-border)]">
           {rules.map((rule) => {
-            const swatchColor = rule.colorHex ?? getElementColor(rule.centerElement);
+            const swatchColor = rule.colorHex ?? resolveElementColor(rule.centerElement);
             return (
               <div key={rule.id} className="space-y-2 py-2.5">
                 <div className="flex items-center justify-between gap-2">
@@ -450,6 +456,6 @@ export function PolyhedraSection({
           </div>
         </div>
       )}
-    </section>
+    </div>
   );
 }

@@ -21,6 +21,7 @@ export interface LatticePlaneSectionProps {
   readonly structure: StructureState;
   readonly settings: ViewerSettings;
   readonly onUpdateSettings: (patch: Partial<ViewerSettings>) => void;
+  readonly hideHeader?: boolean;
 }
 
 const HKL_PRESETS: readonly {
@@ -57,6 +58,7 @@ export function LatticePlaneSection({
   structure,
   settings,
   onUpdateSettings,
+  hideHeader = false,
 }: LatticePlaneSectionProps) {
   const { t } = useI18n();
   const planes = settings.latticePlanes ?? [];
@@ -160,15 +162,17 @@ export function LatticePlaneSection({
   };
 
   return (
-    <section className="space-y-3">
-      <SectionHeader
-        title={t('planes.title')}
-        action={
-          <span className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
-            {t('common.activeCount', { count: activeCount })}
-          </span>
-        }
-      />
+    <div className="space-y-3">
+      {!hideHeader && (
+        <SectionHeader
+          title={t('planes.title')}
+          action={
+            <span className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
+              {t('common.activeCount', { count: activeCount })}
+            </span>
+          }
+        />
+      )}
 
       <Button
         variant="secondary"
@@ -395,6 +399,6 @@ export function LatticePlaneSection({
           })}
         </div>
       )}
-    </section>
+    </div>
   );
 }

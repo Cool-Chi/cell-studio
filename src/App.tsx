@@ -332,10 +332,15 @@ export function App() {
     latticePlanesData,
     vectorOverlaySettings,
     vectorFieldRenderData,
+    globalElementColors,
+    applyElementColorGlobally,
+    resolveEffectiveElementColor,
     hydrateViewportSession,
     handleUpdateSettings,
-    handleSetCustomCutoff,
-    handleClearCustomCutoffs,
+    handleSetApplyElementColorGlobally,
+    handleSetElementColor,
+    handleResetElementColor,
+    handleResetAllElementColors,
     handleViewportPick,
     handleDisambiguationSelect,
     handleAxisClick,
@@ -763,6 +768,9 @@ export function App() {
               showPolyhedra={settings.showPolyhedra ?? false}
               polyhedronOpacity={settings.polyhedronOpacity ?? 0.42}
               showPolyhedronEdges={settings.showPolyhedronEdges ?? true}
+              shadingStyle={settings.shadingStyle ?? 'standard'}
+              silhouetteOutline={settings.silhouetteOutline ?? false}
+              depthCueing={settings.depthCueing ?? false}
               latticePlanesData={latticePlanesData}
               latticePlaneRules={latticePlaneRules}
               vectorFieldData={vectorFieldRenderData}
@@ -818,6 +826,7 @@ export function App() {
               setEditor((prev) => clearSelection(prev));
               setLastPickedAtom(null);
             }}
+            resolveElementColor={resolveEffectiveElementColor}
           />
         </div>
 
@@ -866,10 +875,15 @@ export function App() {
           renderedVectorCount={vectorFieldRenderData.vectors.length}
           maxVectorMagnitude={vectorFieldRenderData.maxMagnitude}
           xyzVacuumPadding={xyzVacuumPadding}
+          globalElementColors={globalElementColors}
+          applyElementColorGlobally={applyElementColorGlobally}
+          resolveElementColor={resolveEffectiveElementColor}
           onUpdateSettings={handleUpdateSettingsWithThemeSync}
           onChangeVectorField={setVectorField}
-          onSetCustomCutoff={handleSetCustomCutoff}
-          onClearCustomCutoffs={handleClearCustomCutoffs}
+          onSetApplyElementColorGlobally={handleSetApplyElementColorGlobally}
+          onSetElementColor={handleSetElementColor}
+          onResetElementColor={handleResetElementColor}
+          onResetAllElementColors={handleResetAllElementColors}
           onClearMeasurement={() => setMeasurementKeys([])}
           onSubstitute={handleSubstitute}
           onSetPosition={handleSetPosition}
@@ -916,6 +930,7 @@ export function App() {
           anchorY={activeDisambiguation.y}
           onSelect={handleDisambiguationSelect}
           onClose={() => setDisambiguation(null)}
+          resolveElementColor={resolveEffectiveElementColor}
         />
       )}
 
@@ -946,6 +961,7 @@ export function App() {
             setLastPickedAtom(null);
           }}
           onClose={() => setBatchSelectOpen(false)}
+          resolveElementColor={resolveEffectiveElementColor}
         />
       )}
 
@@ -961,6 +977,7 @@ export function App() {
             setAddAtomOpen(false);
             setAddAtomInitialFrac(null);
           }}
+          resolveElementColor={resolveEffectiveElementColor}
         />
       )}
 
