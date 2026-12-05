@@ -14,6 +14,7 @@ export * from './ImportModal';
 export * from './InspectorPanel';
 export * from './LatticePlaneSection';
 export * from './PolyhedraSection';
+export * from './ProjectTreeSidebar';
 export * from './SlabBuilderModal';
 export * from './SnapshotModal';
 export * from './SupercellModal';

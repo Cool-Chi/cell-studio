@@ -50,7 +50,9 @@ import {
   type ProjectArchiveV1,
 } from '../io';
 import { DEFAULT_SAMPLE_ID, getSampleById, loadSampleStructure } from '../viewer';
+import { isZipSignature } from '../project';
 import type { ParseErrorState } from '../components';
+import type { FileSystemEntryLike } from './useProjectWorkspace';
 
 export const LARGE_STRUCTURE_ATOM_THRESHOLD = 2000;
 
@@ -93,6 +95,8 @@ export interface UseEditorSessionParams {
   readonly initialEditor?: EditorState;
   readonly disableBeforeUnload?: boolean;
   readonly onWindowDropFile?: (content: string, filename: string) => void;
+  readonly onWindowDropProjectZip?: (file: File) => void;
+  readonly onWindowDropProjectEntries?: (entries: readonly FileSystemEntryLike[]) => void;
   readonly onClearTransientViewport: (options?: {
     readonly resetAxisPreset?: boolean;
     readonly clearLastPicked?: boolean;
@@ -243,6 +247,8 @@ export function useEditorSession({
   initialEditor,
   disableBeforeUnload = false,
   onWindowDropFile,
+  onWindowDropProjectZip,
+  onWindowDropProjectEntries,
   onClearTransientViewport,
   onNewStructureViewportReset,
   onProjectArchiveViewportRestore,
@@ -276,6 +282,10 @@ export function useEditorSession({
   editorRef.current = editor;
   const onWindowDropFileRef = useRef(onWindowDropFile);
   onWindowDropFileRef.current = onWindowDropFile;
+  const onWindowDropProjectZipRef = useRef(onWindowDropProjectZip);
+  onWindowDropProjectZipRef.current = onWindowDropProjectZip;
+  const onWindowDropProjectEntriesRef = useRef(onWindowDropProjectEntries);
+  onWindowDropProjectEntriesRef.current = onWindowDropProjectEntries;
 
   const structure = editor.current;
   const formula = useMemo(() => formatChemicalFormula(structure), [structure]);
@@ -715,9 +725,39 @@ export function useEditorSession({
       e.preventDefault();
       dragCounterRef.current = 0;
       setWindowDragActive(false);
+
+      // Synchronously extract webkitGetAsEntry items before browser clears DataTransfer
+      if (onWindowDropProjectEntriesRef.current && e.dataTransfer?.items) {
+        const entries: FileSystemEntryLike[] = [];
+        for (let i = 0; i < e.dataTransfer.items.length; i += 1) {
+          const item = e.dataTransfer.items[i] as DataTransferItem & {
+            webkitGetAsEntry?: () => FileSystemEntryLike | null;
+          };
+          const entry =
+            typeof item?.webkitGetAsEntry === 'function' ? item.webkitGetAsEntry() : null;
+          if (entry) {
+            entries.push(entry);
+          }
+        }
+        if (entries.some((entry) => entry.isDirectory)) {
+          onWindowDropProjectEntriesRef.current(entries);
+          return;
+        }
+      }
+
       const file = e.dataTransfer?.files?.[0];
       if (!file) return;
-      void file.text().then((text) => {
+
+      void (async () => {
+        if (
+          onWindowDropProjectZipRef.current &&
+          (file.name.toLowerCase().endsWith('.zip') || (await isZipSignature(file)))
+        ) {
+          onWindowDropProjectZipRef.current(file);
+          return;
+        }
+
+        const text = await file.text();
         const filename = file.name || 'POSCAR';
         if (onWindowDropFileRef.current) {
           onWindowDropFileRef.current(text, filename);
@@ -725,7 +765,7 @@ export function useEditorSession({
         }
         const ok = handleLoadText(text, filename);
         if (ok) onCloseImportModal();
-      });
+      })();
     };
 
     window.addEventListener('dragenter', onDragEnter);
