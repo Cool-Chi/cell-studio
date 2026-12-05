@@ -5,7 +5,7 @@
  * sharing a single merged BufferGeometry, plus a single merged outer-edge LineSegments draw call.
  */
 import * as THREE from 'three';
-import type { RenderPolyhedraData } from '../viewer';
+import type { RenderPolyhedraData, ShadingStyle } from '../viewer';
 
 export interface PolyhedraStyleUpdate {
   readonly visible: boolean;
@@ -13,12 +13,114 @@ export interface PolyhedraStyleUpdate {
   readonly showEdges: boolean;
 }
 
+type PolyhedronSurfaceMaterial =
+  | THREE.MeshStandardMaterial
+  | THREE.MeshPhysicalMaterial
+  | THREE.MeshToonMaterial;
+
+interface PolyhedronMaterialPair {
+  readonly back: PolyhedronSurfaceMaterial;
+  readonly front: PolyhedronSurfaceMaterial;
+}
+
+const SHADING_STYLES: readonly ShadingStyle[] = ['standard', 'glossy', 'matte', 'toon'];
+
+function createSurfacePair(
+  style: ShadingStyle,
+  opacity: number,
+  toonGradientMap: THREE.DataTexture | null,
+): PolyhedronMaterialPair {
+  const baseBack = {
+    color: 0xffffff,
+    vertexColors: true,
+    side: THREE.BackSide,
+    transparent: true,
+    opacity,
+    depthWrite: false,
+  } as const;
+
+  const baseFront = {
+    color: 0xffffff,
+    vertexColors: true,
+    side: THREE.FrontSide,
+    transparent: true,
+    opacity,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: 1,
+    polygonOffsetUnits: 1,
+  } as const;
+
+  if (style === 'glossy') {
+    return {
+      back: new THREE.MeshPhysicalMaterial({
+        ...baseBack,
+        roughness: 0.16,
+        metalness: 0.05,
+        clearcoat: 0.85,
+        clearcoatRoughness: 0.12,
+        envMapIntensity: 1.05,
+      }),
+      front: new THREE.MeshPhysicalMaterial({
+        ...baseFront,
+        roughness: 0.14,
+        metalness: 0.05,
+        clearcoat: 0.85,
+        clearcoatRoughness: 0.1,
+        envMapIntensity: 1.05,
+      }),
+    };
+  }
+
+  if (style === 'matte') {
+    return {
+      back: new THREE.MeshStandardMaterial({
+        ...baseBack,
+        roughness: 0.86,
+        metalness: 0.0,
+        envMapIntensity: 0.35,
+      }),
+      front: new THREE.MeshStandardMaterial({
+        ...baseFront,
+        roughness: 0.85,
+        metalness: 0.0,
+        envMapIntensity: 0.35,
+      }),
+    };
+  }
+
+  if (style === 'toon') {
+    return {
+      back: new THREE.MeshToonMaterial({
+        ...baseBack,
+        gradientMap: toonGradientMap,
+      }),
+      front: new THREE.MeshToonMaterial({
+        ...baseFront,
+        gradientMap: toonGradientMap,
+      }),
+    };
+  }
+
+  return {
+    back: new THREE.MeshStandardMaterial({
+      ...baseBack,
+      roughness: 0.48,
+      metalness: 0.08,
+    }),
+    front: new THREE.MeshStandardMaterial({
+      ...baseFront,
+      roughness: 0.45,
+      metalness: 0.08,
+    }),
+  };
+}
+
 export class PolyhedraLayer {
   public readonly group = new THREE.Group();
 
-  // Shared materials (disposed only in dispose())
-  private readonly backMaterial: THREE.MeshStandardMaterial;
-  private readonly frontMaterial: THREE.MeshStandardMaterial;
+  // Shared materials cached per shading style (disposed only in dispose())
+  private readonly materialPairs: Record<ShadingStyle, PolyhedronMaterialPair>;
   private readonly edgeMaterial: THREE.LineBasicMaterial;
 
   // Replaceable per-scene meshes & geometries
@@ -31,6 +133,7 @@ export class PolyhedraLayer {
   private visible = false;
   private opacity = 0.42;
   private showEdges = true;
+  private shadingStyle: ShadingStyle = 'standard';
 
   // Scratch math objects (zero GC in geometry build loops)
   private readonly scratchVecA = new THREE.Vector3();
@@ -38,32 +141,15 @@ export class PolyhedraLayer {
   private readonly scratchVecC = new THREE.Vector3();
   private readonly scratchColor = new THREE.Color();
 
-  constructor() {
+  constructor(toonGradientMap: THREE.DataTexture | null = null) {
     this.group.name = 'PolyhedraLayer';
 
-    this.backMaterial = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      vertexColors: true,
-      side: THREE.BackSide,
-      transparent: true,
-      opacity: this.opacity,
-      depthWrite: false,
-      roughness: 0.48,
-      metalness: 0.08,
-    });
-    this.frontMaterial = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      vertexColors: true,
-      side: THREE.FrontSide,
-      transparent: true,
-      opacity: this.opacity,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: 1,
-      polygonOffsetUnits: 1,
-      roughness: 0.45,
-      metalness: 0.08,
-    });
+    this.materialPairs = {
+      standard: createSurfacePair('standard', this.opacity, toonGradientMap),
+      glossy: createSurfacePair('glossy', this.opacity, toonGradientMap),
+      matte: createSurfacePair('matte', this.opacity, toonGradientMap),
+      toon: createSurfacePair('toon', this.opacity, toonGradientMap),
+    };
     this.edgeMaterial = new THREE.LineBasicMaterial({
       color: 0xffffff,
       vertexColors: true,
@@ -166,11 +252,12 @@ export class PolyhedraLayer {
     geometry.computeBoundingBox();
     geometry.computeBoundingSphere();
 
-    const backMesh = new THREE.Mesh(geometry, this.backMaterial);
+    const activePair = this.materialPairs[this.shadingStyle];
+    const backMesh = new THREE.Mesh(geometry, activePair.back);
     backMesh.renderOrder = 1;
     backMesh.visible = this.visible;
 
-    const frontMesh = new THREE.Mesh(geometry, this.frontMaterial);
+    const frontMesh = new THREE.Mesh(geometry, activePair.front);
     frontMesh.renderOrder = 2;
     frontMesh.visible = this.visible;
 
@@ -251,8 +338,11 @@ export class PolyhedraLayer {
     this.opacity = clampedOpacity;
     this.showEdges = style.showEdges;
 
-    this.backMaterial.opacity = clampedOpacity;
-    this.frontMaterial.opacity = clampedOpacity;
+    for (const key of SHADING_STYLES) {
+      const pair = this.materialPairs[key];
+      pair.back.opacity = clampedOpacity;
+      pair.front.opacity = clampedOpacity;
+    }
     if (this.backMesh) {
       this.backMesh.visible = style.visible;
     }
@@ -261,6 +351,49 @@ export class PolyhedraLayer {
     }
     if (this.edgesLine) {
       this.edgesLine.visible = style.visible && style.showEdges;
+    }
+  }
+
+  /**
+   * Switches polyhedra surface materials to match the active unified shading style.
+   */
+  public setShadingStyle(
+    style: ShadingStyle,
+    toonGradientMap?: THREE.DataTexture | null,
+  ): void {
+    this.shadingStyle = style;
+    if (toonGradientMap !== undefined) {
+      this.setToonGradientMap(toonGradientMap);
+    }
+    const activePair = this.materialPairs[style];
+    if (this.backMesh) {
+      this.backMesh.material = activePair.back;
+    }
+    if (this.frontMesh) {
+      this.frontMesh.material = activePair.front;
+    }
+  }
+
+  /**
+   * Rebinds the procedural toon gradient texture (e.g. after WebGL context restoration).
+   */
+  public setToonGradientMap(toonGradientMap: THREE.DataTexture | null): void {
+    const toonBack = this.materialPairs.toon.back as THREE.MeshToonMaterial;
+    const toonFront = this.materialPairs.toon.front as THREE.MeshToonMaterial;
+    toonBack.gradientMap = toonGradientMap;
+    toonFront.gradientMap = toonGradientMap;
+    toonBack.needsUpdate = true;
+    toonFront.needsUpdate = true;
+  }
+
+  /**
+   * Flags PBR polyhedra materials for recompilation when PMREM environment status changes.
+   */
+  public markMaterialsDirty(): void {
+    for (const key of SHADING_STYLES) {
+      const pair = this.materialPairs[key];
+      pair.back.needsUpdate = true;
+      pair.front.needsUpdate = true;
     }
   }
 
@@ -286,8 +419,11 @@ export class PolyhedraLayer {
 
   public dispose(): void {
     this.disposeMeshes();
-    this.backMaterial.dispose();
-    this.frontMaterial.dispose();
+    for (const key of SHADING_STYLES) {
+      const pair = this.materialPairs[key];
+      pair.back.dispose();
+      pair.front.dispose();
+    }
     this.edgeMaterial.dispose();
   }
 }

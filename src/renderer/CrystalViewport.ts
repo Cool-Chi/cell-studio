@@ -27,12 +27,28 @@ import {
   type RenderLatticePlanesData,
   type RenderSceneData,
   type RenderVectorFieldData,
+  type ShadingStyle,
   type ThemeMode,
 } from '../viewer';
 
 import type { AxisGizmo } from './AxisGizmo';
 import { LatticePlaneLayer } from './LatticePlaneLayer';
 import { PolyhedraLayer, type PolyhedraStyleUpdate } from './PolyhedraLayer';
+import {
+  buildToonGradientBytes,
+  computeDepthCueingFogRange,
+  computeSnapshotResolutionScale,
+  computeWorldOutlineDelta,
+  DARK_VIEWPORT_BG,
+  getOutlineThemeColors,
+  LIGHT_VIEWPORT_BG,
+  OUTLINE_MAX_RATIO,
+  OUTLINE_MIN_DELTA,
+  OUTLINE_TARGET_PX,
+  partitionHighlightAtoms,
+  resolveSnapshotFogColor,
+  TOON_GRADIENT_LEVELS,
+} from './renderingMath';
 import { VectorFieldLayer, type VectorLayerStyle } from './VectorFieldLayer';
 
 export type { PolyhedraStyleUpdate, VectorLayerStyle };
@@ -73,8 +89,8 @@ export interface CrystalViewportCallbacks {
   readonly onContextLostChange?: (lost: boolean) => void;
 }
 
-const DARK_BG = 0x0b0d10;
-const LIGHT_BG = 0xf5f7fa;
+const DARK_BG = DARK_VIEWPORT_BG;
+const LIGHT_BG = LIGHT_VIEWPORT_BG;
 const DARK_CELL_EDGE = 0x64748b;
 const LIGHT_CELL_EDGE = 0x4a5668;
 const PERSPECTIVE_FOV = 40;
@@ -83,6 +99,91 @@ const TOUCH_TAP_THRESHOLD_PX = 12;
 const TOUCH_HIT_ASSIST_PX = 10;
 
 const UP_Y = new THREE.Vector3(0, 1, 0);
+const X_AXIS = new THREE.Vector3(1, 0, 0);
+
+type SurfaceMaterial =
+  | THREE.MeshStandardMaterial
+  | THREE.MeshPhysicalMaterial
+  | THREE.MeshToonMaterial;
+
+const SHADING_STYLES: readonly ShadingStyle[] = ['standard', 'glossy', 'matte', 'toon'];
+
+function createToonGradientTexture(): THREE.DataTexture {
+  const bytes = buildToonGradientBytes(TOON_GRADIENT_LEVELS);
+  const texture = new THREE.DataTexture(
+    bytes,
+    TOON_GRADIENT_LEVELS.length,
+    1,
+    THREE.RGBAFormat,
+  );
+  texture.minFilter = THREE.NearestFilter;
+  texture.magFilter = THREE.NearestFilter;
+  texture.generateMipmaps = false;
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function createAtomMaterialSet(
+  toonGradientMap: THREE.DataTexture,
+): Record<ShadingStyle, SurfaceMaterial> {
+  return {
+    standard: new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.35,
+      metalness: 0.15,
+    }),
+    glossy: new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      roughness: 0.14,
+      metalness: 0.08,
+      clearcoat: 0.9,
+      clearcoatRoughness: 0.08,
+      envMapIntensity: 1.1,
+    }),
+    matte: new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.85,
+      metalness: 0.0,
+      envMapIntensity: 0.35,
+    }),
+    toon: new THREE.MeshToonMaterial({
+      color: 0xffffff,
+      gradientMap: toonGradientMap,
+    }),
+  };
+}
+
+function createBondMaterialSet(
+  toonGradientMap: THREE.DataTexture,
+): Record<ShadingStyle, SurfaceMaterial> {
+  return {
+    standard: new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.42,
+      metalness: 0.12,
+    }),
+    glossy: new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      roughness: 0.16,
+      metalness: 0.06,
+      clearcoat: 0.85,
+      clearcoatRoughness: 0.1,
+      envMapIntensity: 1.05,
+    }),
+    matte: new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.87,
+      metalness: 0.0,
+      envMapIntensity: 0.32,
+    }),
+    toon: new THREE.MeshToonMaterial({
+      color: 0xffffff,
+      gradientMap: toonGradientMap,
+    }),
+  };
+}
 
 function detectSoftwareGl(): boolean {
   try {
@@ -199,13 +300,16 @@ export class CrystalViewport {
 
   // Shared immutable base geometries & materials (disposed only in dispose())
   private readonly atomGeometry: THREE.SphereGeometry;
-  private readonly atomMaterial: THREE.MeshStandardMaterial;
+  private toonGradientTexture: THREE.DataTexture | null = null;
+  private readonly atomMaterials: Record<ShadingStyle, SurfaceMaterial>;
   private readonly bondGeometry: THREE.CylinderGeometry;
-  private readonly bondMaterial: THREE.MeshStandardMaterial;
+  private readonly bondMaterials: Record<ShadingStyle, SurfaceMaterial>;
+  private readonly silhouetteMaterial: THREE.MeshBasicMaterial;
   private readonly highlightGeometry: THREE.SphereGeometry;
   private readonly selectedHighlightMaterial: THREE.MeshBasicMaterial;
   private readonly measureHighlightMaterial: THREE.MeshBasicMaterial;
   private readonly selectiveDynamicsMaterial: THREE.LineBasicMaterial;
+  private readonly depthFog: THREE.Fog;
 
   // Modular rendering layers
   private readonly polyhedraLayer: PolyhedraLayer;
@@ -215,7 +319,10 @@ export class CrystalViewport {
   // Per-scene replaceable meshes
   private atomMesh: THREE.InstancedMesh | null = null;
   private bondMesh: THREE.InstancedMesh | null = null;
+  private atomOutlineMesh: THREE.InstancedMesh | null = null;
+  private bondOutlineMesh: THREE.InstancedMesh | null = null;
   private selectedHighlightMesh: THREE.InstancedMesh | null = null;
+  private measureHighlightMesh: THREE.InstancedMesh | null = null;
   private selectiveDynamicsLines: THREE.LineSegments | null = null;
   private unitCellGroup: THREE.Group;
   private unitCellEdgeMaterial: THREE.LineBasicMaterial;
@@ -235,18 +342,34 @@ export class CrystalViewport {
   };
   private showUnitCell = true;
   private showSelectiveDynamics = true;
+  private shadingStyle: ShadingStyle = 'standard';
+  private silhouetteOutline = false;
+  private depthCueing = false;
   private theme: ThemeMode = 'dark';
   private measurementAtoms: readonly RenderAtomInstance[] = [];
+  private selectedOutlineAtoms: readonly RenderAtomInstance[] = [];
+  private measuredOutlineAtoms: readonly RenderAtomInstance[] = [];
   private lastOverlaySignature = '';
+  private lastDynamicVisualSignature = '';
 
   // Scratch math objects (zero GC in render/update loops)
   private readonly scratchMat4 = new THREE.Matrix4();
   private readonly scratchVecA = new THREE.Vector3();
   private readonly scratchVecB = new THREE.Vector3();
   private readonly scratchVecC = new THREE.Vector3();
+  private readonly scratchVecD = new THREE.Vector3();
   private readonly scratchQuat = new THREE.Quaternion();
   private readonly scratchScale = new THREE.Vector3();
   private readonly scratchColor = new THREE.Color();
+  private readonly scratchOutlineParams = {
+    mode: 'orthographic' as 'perspective' | 'orthographic',
+    viewportHeightPx: 1,
+    resolutionScale: 1,
+    zoom: 1,
+    orthoFrustumHeight: 16,
+    perspFovDeg: PERSPECTIVE_FOV,
+    perspViewDepth: 10,
+  };
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointerNdc = new THREE.Vector2();
 
@@ -326,18 +449,14 @@ export class CrystalViewport {
     );
 
     // Shared geometries & materials
+    this.toonGradientTexture = createToonGradientTexture();
     this.atomGeometry = new THREE.SphereGeometry(1, 24, 16);
-    this.atomMaterial = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 0.35,
-      metalness: 0.15,
-    });
+    this.atomMaterials = createAtomMaterialSet(this.toonGradientTexture);
     this.bondGeometry = new THREE.CylinderGeometry(1, 1, 1, 16, 1, false);
-    this.bondMaterial = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 0.42,
-      metalness: 0.12,
-    });
+    this.bondMaterials = createBondMaterialSet(this.toonGradientTexture);
+
+    const initialColors = getOutlineThemeColors(this.theme);
+    this.depthFog = new THREE.Fog(initialColors.fog, 12, 60);
 
     // Procedural RoomEnvironment reflections with HalfFloat FBO guard & analytical fallback
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
@@ -347,20 +466,28 @@ export class CrystalViewport {
     } else {
       this.rebuildEnvironment();
     }
-    this.highlightGeometry = new THREE.SphereGeometry(1, 20, 14);
-    this.selectedHighlightMaterial = new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
-      wireframe: true,
-      transparent: true,
-      opacity: 0.85,
+
+    this.silhouetteMaterial = new THREE.MeshBasicMaterial({
+      color: initialColors.silhouette,
+      side: THREE.BackSide,
       depthTest: true,
+      depthWrite: true,
+      fog: true,
+    });
+    this.highlightGeometry = new THREE.SphereGeometry(1, 24, 16);
+    this.selectedHighlightMaterial = new THREE.MeshBasicMaterial({
+      color: initialColors.selection,
+      side: THREE.BackSide,
+      depthTest: true,
+      depthWrite: false,
+      fog: false,
     });
     this.measureHighlightMaterial = new THREE.MeshBasicMaterial({
-      color: 0xf59e0b,
-      wireframe: true,
-      transparent: true,
-      opacity: 0.9,
+      color: initialColors.measurement,
+      side: THREE.BackSide,
       depthTest: true,
+      depthWrite: false,
+      fog: false,
     });
     this.selectiveDynamicsMaterial = new THREE.LineBasicMaterial({
       color: 0xf97316,
@@ -369,7 +496,7 @@ export class CrystalViewport {
       depthTest: true,
     });
 
-    this.polyhedraLayer = new PolyhedraLayer();
+    this.polyhedraLayer = new PolyhedraLayer(this.toonGradientTexture);
     this.latticePlaneLayer = new LatticePlaneLayer();
     this.vectorFieldLayer = new VectorFieldLayer();
 
@@ -440,8 +567,29 @@ export class CrystalViewport {
     }
 
     if (modeChanged) {
-      this.atomMaterial.needsUpdate = true;
-      this.bondMaterial.needsUpdate = true;
+      for (const style of SHADING_STYLES) {
+        this.atomMaterials[style].needsUpdate = true;
+        this.bondMaterials[style].needsUpdate = true;
+      }
+      this.polyhedraLayer?.markMaterialsDirty();
+    }
+  }
+
+  private rebuildToonGradientTexture(): void {
+    const prev = this.toonGradientTexture;
+    const next = createToonGradientTexture();
+    this.toonGradientTexture = next;
+
+    const atomToon = this.atomMaterials.toon as THREE.MeshToonMaterial;
+    const bondToon = this.bondMaterials.toon as THREE.MeshToonMaterial;
+    atomToon.gradientMap = next;
+    bondToon.gradientMap = next;
+    atomToon.needsUpdate = true;
+    bondToon.needsUpdate = true;
+    this.polyhedraLayer.setToonGradientMap(next);
+
+    if (prev) {
+      prev.dispose();
     }
   }
 
@@ -510,15 +658,63 @@ export class CrystalViewport {
     const changed = this.theme !== theme;
     if (!changed && !immediate) return;
     this.theme = theme;
-    this.scene.background = new THREE.Color(theme === 'dark' ? DARK_BG : LIGHT_BG);
+    const colors = getOutlineThemeColors(theme);
+    this.scene.background = new THREE.Color(colors.fog);
     this.unitCellEdgeMaterial.color.setHex(theme === 'dark' ? DARK_CELL_EDGE : LIGHT_CELL_EDGE);
+    this.silhouetteMaterial.color.setHex(colors.silhouette);
+    this.selectedHighlightMaterial.color.setHex(colors.selection);
+    this.measureHighlightMaterial.color.setHex(colors.measurement);
+    this.depthFog.color.setHex(colors.fog);
     if (immediate && !this.disposed && !this.contextLost) {
       this.syncKeyLightWithCamera();
+      this.syncDynamicVisuals(true);
       this.renderer.render(this.scene, this.activeCamera);
       this.callbacks.onCameraQuaternionChange?.(this.activeCamera.quaternion);
     } else {
       this.requestRender();
     }
+  }
+
+  public setShadingStyle(style: ShadingStyle): void {
+    if (this.shadingStyle === style) return;
+    this.shadingStyle = style;
+    if (this.atomMesh) {
+      this.atomMesh.material = this.atomMaterials[style];
+    }
+    if (this.bondMesh) {
+      this.bondMesh.material = this.bondMaterials[style];
+    }
+    this.polyhedraLayer.setShadingStyle(style, this.toonGradientTexture);
+    this.requestRender();
+  }
+
+  public setSilhouetteOutline(enabled: boolean): void {
+    if (this.silhouetteOutline === enabled) return;
+    this.silhouetteOutline = enabled;
+    if (enabled && this.sceneData) {
+      if (!this.atomOutlineMesh && this.sceneData.atoms.length > 0) {
+        this.rebuildAtomOutlineMesh(this.sceneData);
+      }
+      if (!this.bondOutlineMesh && this.sceneData.bondHalves.length > 0) {
+        this.rebuildBondOutlineMesh(this.sceneData);
+      }
+    }
+    if (this.atomOutlineMesh) {
+      this.atomOutlineMesh.visible = enabled;
+    }
+    if (this.bondOutlineMesh) {
+      this.bondOutlineMesh.visible = enabled;
+    }
+    this.lastDynamicVisualSignature = '';
+    this.requestRender();
+  }
+
+  public setDepthCueing(enabled: boolean): void {
+    if (this.depthCueing === enabled) return;
+    this.depthCueing = enabled;
+    this.scene.fog = enabled ? this.depthFog : null;
+    this.lastDynamicVisualSignature = '';
+    this.requestRender();
   }
 
   /**
@@ -738,10 +934,13 @@ export class CrystalViewport {
     this.sceneData = sceneData;
     this.rebuildAtomInstancedMesh(sceneData);
     this.rebuildBondInstancedMesh(sceneData);
+    this.rebuildAtomOutlineMesh(sceneData);
+    this.rebuildBondOutlineMesh(sceneData);
     this.polyhedraLayer.update(sceneData.polyhedra);
     this.rebuildUnitCell(sceneData);
     this.rebuildSelectiveDynamicsMarkers(sceneData);
     this.rebuildHighlights();
+    this.lastDynamicVisualSignature = '';
 
     if (resetCamera) {
       this.resetView();
@@ -843,7 +1042,11 @@ export class CrystalViewport {
     const count = sceneData.atoms.length;
     if (count === 0) return;
 
-    const mesh = new THREE.InstancedMesh(this.atomGeometry, this.atomMaterial, count);
+    const mesh = new THREE.InstancedMesh(
+      this.atomGeometry,
+      this.atomMaterials[this.shadingStyle],
+      count,
+    );
     mesh.instanceMatrix.setUsage(THREE.StaticDrawUsage);
     this.scratchQuat.identity();
 
@@ -869,6 +1072,24 @@ export class CrystalViewport {
     this.scene.add(mesh);
   }
 
+  private rebuildAtomOutlineMesh(sceneData: RenderSceneData): void {
+    if (this.atomOutlineMesh) {
+      this.scene.remove(this.atomOutlineMesh);
+      this.atomOutlineMesh.dispose();
+      this.atomOutlineMesh = null;
+    }
+
+    const count = sceneData.atoms.length;
+    if (!this.silhouetteOutline || count === 0) return;
+
+    const mesh = new THREE.InstancedMesh(this.atomGeometry, this.silhouetteMaterial, count);
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.frustumCulled = false;
+    mesh.visible = this.silhouetteOutline;
+    this.atomOutlineMesh = mesh;
+    this.scene.add(mesh);
+  }
+
   private rebuildBondInstancedMesh(sceneData: RenderSceneData): void {
     if (this.bondMesh) {
       this.scene.remove(this.bondMesh);
@@ -879,7 +1100,11 @@ export class CrystalViewport {
     const count = sceneData.bondHalves.length;
     if (count === 0) return;
 
-    const mesh = new THREE.InstancedMesh(this.bondGeometry, this.bondMaterial, count);
+    const mesh = new THREE.InstancedMesh(
+      this.bondGeometry,
+      this.bondMaterials[this.shadingStyle],
+      count,
+    );
     mesh.instanceMatrix.setUsage(THREE.StaticDrawUsage);
 
     for (let i = 0; i < count; i++) {
@@ -896,7 +1121,7 @@ export class CrystalViewport {
         this.scratchVecC.divideScalar(length);
         // Handle anti-parallel to +Y cleanly
         if (this.scratchVecC.y < -0.999999) {
-          this.scratchQuat.setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI);
+          this.scratchQuat.setFromAxisAngle(X_AXIS, Math.PI);
         } else {
           this.scratchQuat.setFromUnitVectors(UP_Y, this.scratchVecC);
         }
@@ -920,6 +1145,24 @@ export class CrystalViewport {
     mesh.computeBoundingSphere();
 
     this.bondMesh = mesh;
+    this.scene.add(mesh);
+  }
+
+  private rebuildBondOutlineMesh(sceneData: RenderSceneData): void {
+    if (this.bondOutlineMesh) {
+      this.scene.remove(this.bondOutlineMesh);
+      this.bondOutlineMesh.dispose();
+      this.bondOutlineMesh = null;
+    }
+
+    const count = sceneData.bondHalves.length;
+    if (!this.silhouetteOutline || count === 0) return;
+
+    const mesh = new THREE.InstancedMesh(this.bondGeometry, this.silhouetteMaterial, count);
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.frustumCulled = false;
+    mesh.visible = this.silhouetteOutline;
+    this.bondOutlineMesh = mesh;
     this.scene.add(mesh);
   }
 
@@ -1040,52 +1283,239 @@ export class CrystalViewport {
       this.selectedHighlightMesh.dispose();
       this.selectedHighlightMesh = null;
     }
-
-    while (this.highlightGroup.children.length > 0) {
-      this.highlightGroup.remove(this.highlightGroup.children[0]!);
+    if (this.measureHighlightMesh) {
+      this.highlightGroup.remove(this.measureHighlightMesh);
+      this.measureHighlightMesh.dispose();
+      this.measureHighlightMesh = null;
     }
+
+    this.selectedOutlineAtoms = [];
+    this.measuredOutlineAtoms = [];
 
     if (!this.sceneData) return;
 
-    const atomByKey = new Map(this.sceneData.atoms.map((a) => [a.instanceKey, a]));
-    const measureKeySet = new Set(this.measurementAtoms.map((a) => a.instanceKey));
-
-    // Single InstancedMesh draw call for all selected atoms (scales smoothly to hundreds of atoms)
-    const selectedAtoms = this.sceneData.atoms.filter(
-      (atom) => atom.isSelected && !measureKeySet.has(atom.instanceKey),
+    const { selectedOnly, measured } = partitionHighlightAtoms(
+      this.sceneData.atoms,
+      this.measurementAtoms,
     );
-    if (selectedAtoms.length > 0) {
+    this.selectedOutlineAtoms = selectedOnly;
+    this.measuredOutlineAtoms = measured;
+
+    // Plan A pure BackSide InstancedMesh for selected atoms (excludes measured endpoints)
+    if (selectedOnly.length > 0) {
       const mesh = new THREE.InstancedMesh(
         this.highlightGeometry,
         this.selectedHighlightMaterial,
-        selectedAtoms.length,
+        selectedOnly.length,
       );
-      mesh.instanceMatrix.setUsage(THREE.StaticDrawUsage);
-      this.scratchQuat.identity();
-
-      for (let i = 0; i < selectedAtoms.length; i++) {
-        const atom = selectedAtoms[i]!;
-        this.scratchVecA.set(atom.cart[0], atom.cart[1], atom.cart[2]);
-        this.scratchScale.setScalar(atom.radius * 1.18 + 0.04);
-        this.scratchMat4.compose(this.scratchVecA, this.scratchQuat, this.scratchScale);
-        mesh.setMatrixAt(i, this.scratchMat4);
-      }
-
-      mesh.instanceMatrix.needsUpdate = true;
-      mesh.computeBoundingBox();
-      mesh.computeBoundingSphere();
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.frustumCulled = false;
       mesh.renderOrder = 4;
       this.selectedHighlightMesh = mesh;
       this.scene.add(mesh);
     }
 
-    for (const atom of this.measurementAtoms) {
-      const live = atomByKey.get(atom.instanceKey) ?? atom;
-      const shell = new THREE.Mesh(this.highlightGeometry, this.measureHighlightMaterial);
-      shell.position.set(live.cart[0], live.cart[1], live.cart[2]);
-      shell.scale.setScalar(live.radius * 1.2 + 0.05);
-      this.highlightGroup.add(shell);
+    // Plan A pure BackSide InstancedMesh for measurement endpoints (strictly prioritized)
+    if (measured.length > 0) {
+      const mesh = new THREE.InstancedMesh(
+        this.highlightGeometry,
+        this.measureHighlightMaterial,
+        measured.length,
+      );
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.frustumCulled = false;
+      mesh.renderOrder = 5;
+      this.measureHighlightMesh = mesh;
+      this.highlightGroup.add(mesh);
     }
+
+    this.lastDynamicVisualSignature = '';
+  }
+
+  private updateDepthFogRange(): void {
+    if (!this.sceneData) return;
+    this.activeCamera.updateMatrixWorld();
+    const [cx, cy, cz] = this.sceneData.center;
+    this.scratchVecD.set(cx, cy, cz).applyMatrix4(this.activeCamera.matrixWorldInverse);
+    const viewDepth = -this.scratchVecD.z;
+    const camNear =
+      this.activeCamera === this.perspCamera ? this.perspCamera.near : 0.05;
+    const range = computeDepthCueingFogRange(viewDepth, this.sceneData.boundingRadius, camNear);
+    this.depthFog.near = range.near;
+    this.depthFog.far = range.far;
+  }
+
+  private updateOutlineMatricesForCamera(
+    viewportHeightPx: number,
+    resolutionScale: number,
+  ): void {
+    const hasSilhouette =
+      this.silhouetteOutline &&
+      this.sceneData !== null &&
+      (this.atomOutlineMesh !== null || this.bondOutlineMesh !== null);
+    const hasSelection =
+      this.selectedHighlightMesh !== null && this.selectedOutlineAtoms.length > 0;
+    const hasMeasured =
+      this.measureHighlightMesh !== null && this.measuredOutlineAtoms.length > 0;
+
+    if (!hasSilhouette && !hasSelection && !hasMeasured) return;
+
+    this.activeCamera.updateMatrixWorld();
+    const isOrtho = this.activeCamera === this.orthoCamera;
+    const params = this.scratchOutlineParams;
+    params.mode = isOrtho ? 'orthographic' : 'perspective';
+    params.viewportHeightPx = Math.max(1, viewportHeightPx);
+    params.resolutionScale = resolutionScale;
+    params.zoom = this.activeCamera.zoom;
+    params.orthoFrustumHeight = Math.max(this.orthoCamera.top - this.orthoCamera.bottom, 1e-4);
+    params.perspFovDeg = this.perspCamera.fov;
+
+    const invWorld = this.activeCamera.matrixWorldInverse;
+    const computeViewDepth = (x: number, y: number, z: number): number => {
+      this.scratchVecD.set(x, y, z).applyMatrix4(invWorld);
+      return Math.max(-this.scratchVecD.z, 0.05);
+    };
+
+    if (this.silhouetteOutline && this.sceneData) {
+      if (this.atomOutlineMesh && this.sceneData.atoms.length > 0) {
+        this.scratchQuat.identity();
+        const atoms = this.sceneData.atoms;
+        for (let i = 0; i < atoms.length; i += 1) {
+          const atom = atoms[i]!;
+          const [ax, ay, az] = atom.cart;
+          if (!isOrtho) {
+            params.perspViewDepth = computeViewDepth(ax, ay, az);
+          }
+          const delta = computeWorldOutlineDelta(
+            OUTLINE_TARGET_PX.silhouetteAtom,
+            atom.radius,
+            OUTLINE_MAX_RATIO.silhouetteAtom,
+            OUTLINE_MIN_DELTA.silhouetteAtom,
+            params,
+          );
+          this.scratchVecA.set(ax, ay, az);
+          this.scratchScale.setScalar(atom.radius + delta);
+          this.scratchMat4.compose(this.scratchVecA, this.scratchQuat, this.scratchScale);
+          this.atomOutlineMesh.setMatrixAt(i, this.scratchMat4);
+        }
+        this.atomOutlineMesh.instanceMatrix.needsUpdate = true;
+      }
+
+      if (this.bondOutlineMesh && this.sceneData.bondHalves.length > 0) {
+        const halves = this.sceneData.bondHalves;
+        for (let i = 0; i < halves.length; i += 1) {
+          const half = halves[i]!;
+          this.scratchVecA.set(half.from[0], half.from[1], half.from[2]);
+          this.scratchVecB.set(half.to[0], half.to[1], half.to[2]);
+          this.scratchVecC.subVectors(this.scratchVecB, this.scratchVecA);
+          const length = this.scratchVecC.length();
+
+          if (length < 1e-8) {
+            this.scratchScale.set(0, 0, 0);
+            this.scratchQuat.identity();
+          } else {
+            this.scratchVecC.divideScalar(length);
+            if (this.scratchVecC.y < -0.999999) {
+              this.scratchQuat.setFromAxisAngle(X_AXIS, Math.PI);
+            } else {
+              this.scratchQuat.setFromUnitVectors(UP_Y, this.scratchVecC);
+            }
+            this.scratchVecA.add(this.scratchVecB).multiplyScalar(0.5);
+            if (!isOrtho) {
+              params.perspViewDepth = computeViewDepth(
+                this.scratchVecA.x,
+                this.scratchVecA.y,
+                this.scratchVecA.z,
+              );
+            }
+            const delta = computeWorldOutlineDelta(
+              OUTLINE_TARGET_PX.silhouetteBond,
+              half.radius,
+              OUTLINE_MAX_RATIO.silhouetteBond,
+              OUTLINE_MIN_DELTA.silhouetteBond,
+              params,
+            );
+            // Expand radially only so half-bond midpoints meet cleanly without cap z-fighting
+            this.scratchScale.set(half.radius + delta, length, half.radius + delta);
+          }
+
+          if (length < 1e-8) {
+            this.scratchVecA.add(this.scratchVecB).multiplyScalar(0.5);
+          }
+          this.scratchMat4.compose(this.scratchVecA, this.scratchQuat, this.scratchScale);
+          this.bondOutlineMesh.setMatrixAt(i, this.scratchMat4);
+        }
+        this.bondOutlineMesh.instanceMatrix.needsUpdate = true;
+      }
+    }
+
+    if (this.selectedHighlightMesh && this.selectedOutlineAtoms.length > 0) {
+      this.scratchQuat.identity();
+      for (let i = 0; i < this.selectedOutlineAtoms.length; i += 1) {
+        const atom = this.selectedOutlineAtoms[i]!;
+        const [ax, ay, az] = atom.cart;
+        if (!isOrtho) {
+          params.perspViewDepth = computeViewDepth(ax, ay, az);
+        }
+        const delta = computeWorldOutlineDelta(
+          OUTLINE_TARGET_PX.selection,
+          atom.radius,
+          OUTLINE_MAX_RATIO.selection,
+          OUTLINE_MIN_DELTA.selection,
+          params,
+        );
+        this.scratchVecA.set(ax, ay, az);
+        this.scratchScale.setScalar(atom.radius + delta);
+        this.scratchMat4.compose(this.scratchVecA, this.scratchQuat, this.scratchScale);
+        this.selectedHighlightMesh.setMatrixAt(i, this.scratchMat4);
+      }
+      this.selectedHighlightMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    if (this.measureHighlightMesh && this.measuredOutlineAtoms.length > 0) {
+      this.scratchQuat.identity();
+      for (let i = 0; i < this.measuredOutlineAtoms.length; i += 1) {
+        const atom = this.measuredOutlineAtoms[i]!;
+        const [ax, ay, az] = atom.cart;
+        if (!isOrtho) {
+          params.perspViewDepth = computeViewDepth(ax, ay, az);
+        }
+        const delta = computeWorldOutlineDelta(
+          OUTLINE_TARGET_PX.measurement,
+          atom.radius,
+          OUTLINE_MAX_RATIO.measurement,
+          OUTLINE_MIN_DELTA.measurement,
+          params,
+        );
+        this.scratchVecA.set(ax, ay, az);
+        this.scratchScale.setScalar(atom.radius + delta);
+        this.scratchMat4.compose(this.scratchVecA, this.scratchQuat, this.scratchScale);
+        this.measureHighlightMesh.setMatrixAt(i, this.scratchMat4);
+      }
+      this.measureHighlightMesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  private syncDynamicVisuals(force = false): void {
+    const effectiveHeight = this.getEffectiveVisibleHeight(Math.max(1, this.container.clientHeight));
+    const cam = this.activeCamera;
+    const isOrtho = cam === this.orthoCamera;
+    const frustumH = isOrtho ? this.orthoCamera.top - this.orthoCamera.bottom : this.perspCamera.fov;
+    const sig = `${isOrtho ? 'O' : 'P'}|${cam.position.x.toFixed(3)},${cam.position.y.toFixed(3)},${cam.position.z.toFixed(3)}|${cam.quaternion.x.toFixed(4)},${cam.quaternion.y.toFixed(4)},${cam.quaternion.z.toFixed(4)},${cam.quaternion.w.toFixed(4)}|${cam.zoom.toFixed(4)}|${frustumH.toFixed(3)}|${effectiveHeight.toFixed(1)}|${this.silhouetteOutline ? 1 : 0}|${this.depthCueing ? 1 : 0}|${this.selectedOutlineAtoms.length}|${this.measuredOutlineAtoms.length}`;
+
+    if (!force && sig === this.lastDynamicVisualSignature) {
+      return;
+    }
+    this.lastDynamicVisualSignature = sig;
+
+    if (this.depthCueing) {
+      this.updateDepthFogRange();
+      this.scene.fog = this.depthFog;
+    } else if (this.scene.fog !== null) {
+      this.scene.fog = null;
+    }
+
+    this.updateOutlineMatricesForCamera(effectiveHeight, 1);
   }
 
   private rebuildMeasurementLines(): void {
@@ -1339,6 +1769,13 @@ export class CrystalViewport {
     this.renderer.getClearColor(origClearColor);
     const origClearAlpha = this.renderer.getClearAlpha();
     const origBackground = this.scene.background;
+    const origFog = this.scene.fog;
+    const origFogColorHex = this.depthFog.color.getHex();
+    const origFogNear = this.depthFog.near;
+    const origFogFar = this.depthFog.far;
+    const origSilhouetteColorHex = this.silhouetteMaterial.color.getHex();
+    const origSelectedColorHex = this.selectedHighlightMaterial.color.getHex();
+    const origMeasureColorHex = this.measureHighlightMaterial.color.getHex();
 
     const origPerspAspect = this.perspCamera.aspect;
     const origOrthoLeft = this.orthoCamera.left;
@@ -1349,6 +1786,8 @@ export class CrystalViewport {
     const origSelectedVis = this.selectedHighlightMesh?.visible ?? true;
     const origMeasureHighlightVis = this.highlightGroup.visible;
     const origMeasureLineVis = this.measurementLine?.visible ?? true;
+    const liveEffectiveHeight = this.getEffectiveVisibleHeight(Math.max(1, origSize.y));
+    const snapshotResolutionScale = computeSnapshotResolutionScale(targetH, liveEffectiveHeight);
 
     const outCanvas = document.createElement('canvas');
     outCanvas.width = targetW;
@@ -1381,9 +1820,27 @@ export class CrystalViewport {
       } else if (options.background === 'white') {
         this.scene.background = new THREE.Color(0xffffff);
         this.renderer.setClearColor(0xffffff, 1);
+        const lightOutlineColors = getOutlineThemeColors('light');
+        this.silhouetteMaterial.color.setHex(lightOutlineColors.silhouette);
+        this.selectedHighlightMaterial.color.setHex(lightOutlineColors.selection);
+        this.measureHighlightMaterial.color.setHex(lightOutlineColors.measurement);
       } else {
         this.scene.background = origBackground;
         this.renderer.setClearColor(this.theme === 'dark' ? DARK_BG : LIGHT_BG, 1);
+      }
+
+      // Isolate or synchronize depth-cueing fog for snapshot background mode
+      const snapshotFogHex = resolveSnapshotFogColor(
+        this.depthCueing,
+        options.background,
+        this.theme,
+      );
+      if (snapshotFogHex === null) {
+        this.scene.fog = null;
+      } else {
+        this.depthFog.color.setHex(snapshotFogHex);
+        this.updateDepthFogRange();
+        this.scene.fog = this.depthFog;
       }
 
       if (this.selectedHighlightMesh) {
@@ -1395,6 +1852,7 @@ export class CrystalViewport {
       }
 
       this.syncKeyLightWithCamera();
+      this.updateOutlineMatricesForCamera(targetH, snapshotResolutionScale);
       this.renderer.render(this.scene, this.activeCamera);
 
       ctx.clearRect(0, 0, targetW, targetH);
@@ -1423,6 +1881,13 @@ export class CrystalViewport {
       this.renderer.setSize(Math.max(1, origSize.x), Math.max(1, origSize.y), false);
       this.renderer.setClearColor(origClearColor, origClearAlpha);
       this.scene.background = origBackground;
+      this.depthFog.color.setHex(origFogColorHex);
+      this.depthFog.near = origFogNear;
+      this.depthFog.far = origFogFar;
+      this.scene.fog = origFog;
+      this.silhouetteMaterial.color.setHex(origSilhouetteColorHex);
+      this.selectedHighlightMaterial.color.setHex(origSelectedColorHex);
+      this.measureHighlightMaterial.color.setHex(origMeasureColorHex);
 
       this.perspCamera.aspect = origPerspAspect;
       this.orthoCamera.left = origOrthoLeft;
@@ -1440,6 +1905,8 @@ export class CrystalViewport {
       }
 
       this.syncKeyLightWithCamera();
+      this.lastDynamicVisualSignature = '';
+      this.syncDynamicVisuals(true);
       this.renderer.render(this.scene, this.activeCamera);
       this.requestRender();
     }
@@ -1705,9 +2172,12 @@ export class CrystalViewport {
     this.contextLost = false;
     this.callbacks.onContextLostChange?.(false);
     this.rebuildEnvironment();
+    this.rebuildToonGradientTexture();
     if (this.sceneData) {
       this.rebuildAtomInstancedMesh(this.sceneData);
       this.rebuildBondInstancedMesh(this.sceneData);
+      this.rebuildAtomOutlineMesh(this.sceneData);
+      this.rebuildBondOutlineMesh(this.sceneData);
       this.polyhedraLayer.update(this.sceneData.polyhedra);
       this.rebuildUnitCell(this.sceneData);
       this.rebuildSelectiveDynamicsMarkers(this.sceneData);
@@ -1719,6 +2189,7 @@ export class CrystalViewport {
       this.latticePlaneLayer.setStyle(this.latticePlaneRules);
     }
     this.vectorFieldLayer.update(this.vectorFieldData, this.vectorLayerStyle);
+    this.lastDynamicVisualSignature = '';
     this.requestRender();
   };
 
@@ -1800,6 +2271,7 @@ export class CrystalViewport {
       const transitioning = this.stepCameraTransition(now);
       const damped = this.controls.update();
       this.syncKeyLightWithCamera();
+      this.syncDynamicVisuals(false);
       this.renderer.render(this.scene, this.activeCamera);
 
       this.callbacks.onCameraQuaternionChange?.(this.activeCamera.quaternion);
@@ -1871,10 +2343,25 @@ export class CrystalViewport {
       this.bondMesh.dispose();
       this.bondMesh = null;
     }
+    if (this.atomOutlineMesh) {
+      this.scene.remove(this.atomOutlineMesh);
+      this.atomOutlineMesh.dispose();
+      this.atomOutlineMesh = null;
+    }
+    if (this.bondOutlineMesh) {
+      this.scene.remove(this.bondOutlineMesh);
+      this.bondOutlineMesh.dispose();
+      this.bondOutlineMesh = null;
+    }
     if (this.selectedHighlightMesh) {
       this.scene.remove(this.selectedHighlightMesh);
       this.selectedHighlightMesh.dispose();
       this.selectedHighlightMesh = null;
+    }
+    if (this.measureHighlightMesh) {
+      this.highlightGroup.remove(this.measureHighlightMesh);
+      this.measureHighlightMesh.dispose();
+      this.measureHighlightMesh = null;
     }
     if (this.selectiveDynamicsLines) {
       this.scene.remove(this.selectiveDynamicsLines);
@@ -1893,14 +2380,20 @@ export class CrystalViewport {
     this.vectorFieldLayer.dispose();
     this.disposeGroupChildren(this.unitCellGroup);
     this.atomGeometry.dispose();
-    this.atomMaterial.dispose();
     this.bondGeometry.dispose();
-    this.bondMaterial.dispose();
+    for (const style of SHADING_STYLES) {
+      this.atomMaterials[style].dispose();
+      this.bondMaterials[style].dispose();
+    }
+    this.toonGradientTexture?.dispose();
+    this.toonGradientTexture = null;
+    this.silhouetteMaterial.dispose();
     this.highlightGeometry.dispose();
     this.selectedHighlightMaterial.dispose();
     this.measureHighlightMaterial.dispose();
     this.selectiveDynamicsMaterial.dispose();
     this.unitCellEdgeMaterial.dispose();
+    this.scene.fog = null;
     this.scene.environment = null;
     this.envRenderTarget?.dispose();
     this.envRenderTarget = null;

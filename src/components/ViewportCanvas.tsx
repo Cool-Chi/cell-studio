@@ -19,6 +19,7 @@ import type {
   RenderLatticePlanesData,
   RenderSceneData,
   RenderVectorFieldData,
+  ShadingStyle,
   ThemeMode,
   VectorOverlaySettings,
 } from '../viewer';
@@ -55,6 +56,9 @@ export interface ViewportCanvasProps {
   readonly showPolyhedra: boolean;
   readonly polyhedronOpacity: number;
   readonly showPolyhedronEdges: boolean;
+  readonly shadingStyle?: ShadingStyle;
+  readonly silhouetteOutline?: boolean;
+  readonly depthCueing?: boolean;
   readonly latticePlanesData: RenderLatticePlanesData;
   readonly latticePlaneRules: readonly LatticePlaneRule[];
   readonly vectorFieldData: RenderVectorFieldData;
@@ -83,6 +87,9 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
       showPolyhedra,
       polyhedronOpacity,
       showPolyhedronEdges,
+      shadingStyle = 'standard',
+      silhouetteOutline = false,
+      depthCueing = false,
       latticePlanesData,
       latticePlaneRules,
       vectorFieldData,
@@ -245,6 +252,19 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
         showEdges: showPolyhedronEdges,
       });
     }, [showPolyhedra, polyhedronOpacity, showPolyhedronEdges]);
+
+    // Sync unified material shading style, silhouette outline, and depth-cueing fog
+    useEffect(() => {
+      viewportRef.current?.setShadingStyle(shadingStyle);
+    }, [shadingStyle]);
+
+    useEffect(() => {
+      viewportRef.current?.setSilhouetteOutline(silhouetteOutline);
+    }, [silhouetteOutline]);
+
+    useEffect(() => {
+      viewportRef.current?.setDepthCueing(depthCueing);
+    }, [depthCueing]);
 
     // Sync Miller-index lattice plane polygon geometry
     useEffect(() => {
