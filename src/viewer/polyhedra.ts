@@ -18,7 +18,7 @@ import {
   type Vec3,
 } from '../core';
 import { computeConvexHull3D } from './convexHull3d';
-import { getCovalentRadiusOrDefault, getElementColor } from './cpkPalette';
+import { getCovalentRadiusOrDefault, normalizeHexColor } from './cpkPalette';
 import type {
   PolyhedronMetrics,
   PolyhedronRule,
@@ -160,7 +160,6 @@ export function autoDetectPolyhedronRules(
           ligandElement: ligandEl,
           maxDistance,
           minCoordination: 4,
-          colorHex: getElementColor(centerEl),
           enabled: true,
         });
       }
@@ -284,7 +283,7 @@ export function buildPolyhedra(
         centerAtomId: center.atomId,
         centerElement: center.element,
         ligandElement: rule.ligandElement,
-        colorHex: rule.colorHex ?? center.colorHex,
+        colorHex: normalizeHexColor(rule.colorHex) ?? center.colorHex,
         vertices: hull.vertices,
         triangleIndices: hull.triangleIndices,
         edgeIndices: hull.edgeIndices,

@@ -6,7 +6,13 @@
  */
 import type { Vec3 } from '../core';
 
-export type DisplayStyle = 'ball-and-stick' | 'space-filling' | 'stick';
+export type DisplayStyle = 'ball-and-stick' | 'space-filling' | 'stick' | 'polyhedral';
+
+export type DisplayMode = DisplayStyle;
+
+export type ColorPaletteId = 'cpk' | 'vesta' | 'muted';
+
+export type ShadingStyle = 'standard' | 'glossy' | 'matte' | 'toon';
 
 export type ProjectionMode = 'orthographic' | 'perspective';
 
@@ -34,7 +40,7 @@ export interface PolyhedronRule {
   readonly maxDistance: number;
   /** Minimum coordination number required to render a polyhedron (typically 4). */
   readonly minCoordination: number;
-  /** Optional custom hex color; defaults to the center element's CPK color. */
+  /** Optional custom hex color; defaults to the resolved center element color. */
   readonly colorHex?: string;
   readonly enabled: boolean;
 }
@@ -207,6 +213,16 @@ export interface ViewerSettings {
   readonly latticePlanes?: readonly LatticePlaneRule[];
   /** Visual settings for 3D atomic vector overlay (default DEFAULT_VECTOR_OVERLAY_SETTINGS). */
   readonly vectorOverlay?: VectorOverlaySettings;
+  /** Built-in base element color palette (default 'cpk'). */
+  readonly colorPalette?: ColorPaletteId;
+  /** Per-tab element color overrides keyed by element symbol, values in #RRGGBB (default {}). */
+  readonly elementColorOverrides?: Readonly<Record<string, string>>;
+  /** Unified 3D material shading style (default 'standard'). */
+  readonly shadingStyle?: ShadingStyle;
+  /** Toggle screen-space silhouette outline on atoms (default false). */
+  readonly silhouetteOutline?: boolean;
+  /** Toggle depth-cueing atmospheric fog matched to canvas background (default false). */
+  readonly depthCueing?: boolean;
 }
 
 export const DEFAULT_VIEWER_SETTINGS: Required<ViewerSettings> = Object.freeze({
@@ -229,6 +245,11 @@ export const DEFAULT_VIEWER_SETTINGS: Required<ViewerSettings> = Object.freeze({
   polyhedronRules: Object.freeze([]),
   latticePlanes: Object.freeze([]),
   vectorOverlay: DEFAULT_VECTOR_OVERLAY_SETTINGS,
+  colorPalette: 'cpk',
+  elementColorOverrides: Object.freeze({}),
+  shadingStyle: 'standard',
+  silhouetteOutline: false,
+  depthCueing: false,
 });
 
 export interface RenderAtomInstance {
