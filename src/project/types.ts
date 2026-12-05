@@ -1,0 +1,136 @@
+/**
+ * Headless TypeScript data model for the CellStudio M9.7 project file tree
+ * and zero-dependency lazy ZIP archive reader.
+ *
+ * Architecture invariant: zero React, Three.js, DOM, Node.js, or WASM dependencies.
+ */
+
+export type VaspFileRole = 'structure' | 'config' | 'electronic' | 'energy' | 'other';
+
+export type ProjectSourceType = 'folder' | 'zip';
+
+export type ProjectFilterMode = 'all' | 'has-structure' | 'has-contcar';
+
+/**
+ * Minimal sliceable binary source contract compatible with browser `File` / `Blob`
+ * and headless unit-test doubles without importing DOM globals.
+ */
+export interface ZipBlobLike {
+  readonly size: number;
+  slice(start?: number, end?: number): {
+    arrayBuffer(): Promise<ArrayBuffer>;
+  };
+}
+
+export type ZipErrorCode =
+  | 'INVALID_SIGNATURE'
+  | 'ZIP64_UNSUPPORTED'
+  | 'ENCRYPTED_ENTRY'
+  | 'UNSUPPORTED_COMPRESSION'
+  | 'CORRUPT_ARCHIVE'
+  | 'UNSUPPORTED_RUNTIME';
+
+export type ZipUnreadableReason =
+  | 'encrypted'
+  | 'unsupported-compression'
+  | 'zip64-entry';
+
+export interface ZipEntryRecord {
+  /** Safe normalized forward-slash relative path inside the archive. */
+  readonly path: string;
+  readonly compressionMethod: number;
+  readonly compressedSize: number;
+  readonly uncompressedSize: number;
+  readonly localHeaderOffset: number;
+  readonly generalPurposeFlags: number;
+  readonly crc32: number;
+  readonly readable: boolean;
+  readonly unreadableReason: ZipUnreadableReason | null;
+}
+
+export interface ZipIndexResult {
+  readonly entries: readonly ZipEntryRecord[];
+  readonly totalEntryCount: number;
+  readonly unreadableEntryCount: number;
+  readonly skippedUnsafePathCount: number;
+}
+
+/**
+ * Unified raw file descriptor fed into `scanProjectFiles` from either a folder
+ * listing (`webkitRelativePath`) or a lazily indexed `.zip` Central Directory.
+ */
+export interface RawProjectFileInput {
+  readonly path: string;
+  readonly size: number;
+}
+
+export interface ProjectFileEntry {
+  /** Normalized project-relative path (unique identifier within the project). */
+  readonly id: string;
+  readonly name: string;
+  /** Display path relative to the unwrapped project root. */
+  readonly relativePath: string;
+  /** Original normalized path prior to outer container unwrapping, for exact source lookup. */
+  readonly sourcePath: string;
+  readonly size: number;
+  readonly role: VaspFileRole;
+  /** Whether this file's text content has been persisted in local cache (Phase 2). */
+  readonly cached: boolean;
+}
+
+export interface CalculationRoleFlags {
+  readonly hasContcar: boolean;
+  readonly hasPoscar: boolean;
+  readonly hasOtherStructure: boolean;
+  readonly hasDos: boolean;
+  readonly hasBand: boolean;
+  readonly hasEnergy: boolean;
+  readonly hasConfig: boolean;
+}
+
+export interface CalculationBundle {
+  /** Automatically elected representative structure path (`relativePath`), or `null` if none readable. */
+  readonly primaryStructurePath: string | null;
+  /** All loadable structure files in this directory, sorted by election priority. */
+  readonly structureFiles: readonly ProjectFileEntry[];
+  /** `true` when `CONTCAR` exists with 0 bytes and election fell back to another structure (e.g. `POSCAR`). */
+  readonly emptyContcarFallback: boolean;
+  readonly roleFlags: CalculationRoleFlags;
+  /** All non-blacklisted files directly inside this directory. */
+  readonly files: readonly ProjectFileEntry[];
+}
+
+export interface ProjectTreeNode {
+  /** Directory relative path (or `.` for synthetic root calculation node). */
+  readonly id: string;
+  readonly name: string;
+  readonly relativePath: string;
+  readonly isCalculation: boolean;
+  readonly calculation: CalculationBundle | null;
+  readonly children: readonly ProjectTreeNode[];
+  /** Total calculation nodes in this subtree, including this node when `isCalculation` is true. */
+  readonly descendantCalculationCount: number;
+}
+
+export interface CommonSubfolderSummary {
+  readonly name: string;
+  readonly count: number;
+}
+
+export interface ProjectIndex {
+  readonly id: string;
+  readonly name: string;
+  readonly sourceType: ProjectSourceType;
+  readonly importedAt: number;
+  readonly rootNodes: readonly ProjectTreeNode[];
+  readonly calculationCount: number;
+  readonly ignoredLargeFileCount: number;
+  readonly commonSubfolderNames: readonly CommonSubfolderSummary[];
+}
+
+export interface ScanProjectOptions {
+  readonly projectName: string;
+  readonly sourceType: ProjectSourceType;
+  readonly projectId?: string;
+  readonly importedAt?: number;
+}
