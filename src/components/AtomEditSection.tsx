@@ -29,6 +29,7 @@ export interface AtomEditSectionProps {
   readonly onBatchShift: (indices: readonly number[], delta: Vec3, mode: 'Direct' | 'Cartesian') => void;
   readonly onSetSelectiveDynamics: (indices: readonly number[], flags: SelectiveDynamicsFlags) => void;
   readonly onClearSelection: () => void;
+  readonly resolveElementColor?: (symbol: string) => string;
 }
 
 const SHIFT_MODE_OPTIONS: readonly SegmentedControlOption<'Direct' | 'Cartesian'>[] = [
@@ -50,6 +51,7 @@ export function AtomEditSection({
   onBatchShift,
   onSetSelectiveDynamics,
   onClearSelection,
+  resolveElementColor = getElementColor,
 }: AtomEditSectionProps) {
   const { t } = useI18n();
 
@@ -212,7 +214,7 @@ export function AtomEditSection({
           <div className="flex min-w-0 items-center gap-2 tabular-nums">
             <span
               className="h-3.5 w-3.5 shrink-0 rounded-full border border-black/20"
-              style={{ backgroundColor: getElementColor(singleAtom.element) }}
+              style={{ backgroundColor: resolveElementColor(singleAtom.element) }}
               aria-hidden="true"
             />
             <span className="text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)]">
@@ -296,7 +298,7 @@ export function AtomEditSection({
                 <>
                   <span
                     className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/20"
-                    style={{ backgroundColor: getElementColor(singleElemNorm.norm.element) }}
+                    style={{ backgroundColor: resolveElementColor(singleElemNorm.norm.element) }}
                     aria-hidden="true"
                   />
                   <span className="text-[var(--color-text-muted)]">
@@ -486,7 +488,7 @@ export function AtomEditSection({
               )}
               <span
                 className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/20"
-                style={{ backgroundColor: getElementColor(el) }}
+                style={{ backgroundColor: resolveElementColor(el) }}
                 aria-hidden="true"
               />
               <span>
@@ -527,7 +529,7 @@ export function AtomEditSection({
               <>
                 <span
                   className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/20"
-                  style={{ backgroundColor: getElementColor(batchElemNorm.norm.element) }}
+                  style={{ backgroundColor: resolveElementColor(batchElemNorm.norm.element) }}
                   aria-hidden="true"
                 />
                 <span className="text-[var(--color-text-muted)]">

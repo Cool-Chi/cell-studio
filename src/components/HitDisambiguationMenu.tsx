@@ -10,6 +10,7 @@ export interface HitDisambiguationMenuProps {
   readonly anchorY: number;
   readonly onSelect: (candidate: HitCandidate) => void;
   readonly onClose: () => void;
+  readonly resolveElementColor?: (symbol: string) => string;
 }
 
 const VIEWPORT_MARGIN = 12;
@@ -41,6 +42,7 @@ export function HitDisambiguationMenu({
   anchorY,
   onSelect,
   onClose,
+  resolveElementColor = getElementColor,
 }: HitDisambiguationMenuProps) {
   const { t } = useI18n();
   const isVisible = open && candidates.length > 1;
@@ -132,7 +134,7 @@ export function HitDisambiguationMenu({
                 <div className="flex items-center gap-1.5">
                   <span
                     className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/20"
-                    style={{ backgroundColor: getElementColor(cand.element) }}
+                    style={{ backgroundColor: resolveElementColor(cand.element) }}
                     aria-hidden="true"
                   />
                   <span className="font-semibold text-[var(--color-text)]">{cand.element}</span>

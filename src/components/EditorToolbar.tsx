@@ -93,6 +93,7 @@ export interface ViewportEditorBarsProps extends EditorToolbarProps {
   readonly onInsertMidpoint: () => void;
   readonly onDeleteSelected: () => void;
   readonly onClearSelection: () => void;
+  readonly resolveElementColor?: (symbol: string) => string;
 }
 
 /**
@@ -138,6 +139,7 @@ export function ViewportEditorBars({
   onInsertMidpoint,
   onDeleteSelected,
   onClearSelection,
+  resolveElementColor = getElementColor,
 }: ViewportEditorBarsProps) {
   const { t } = useI18n();
   const [customElement, setCustomElement] = useState('');
@@ -341,7 +343,7 @@ export function ViewportEditorBars({
               >
                 <span
                   className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/20"
-                  style={{ backgroundColor: getElementColor(el) }}
+                  style={{ backgroundColor: resolveElementColor(el) }}
                   aria-hidden="true"
                 />
                 <span>{el}</span>

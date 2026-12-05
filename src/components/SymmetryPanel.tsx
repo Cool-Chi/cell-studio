@@ -23,6 +23,7 @@ export interface SymmetryPanelProps {
   readonly onAnalyze: () => void;
   readonly onSelectOrbit: (orbit: WyckoffOrbit) => void;
   readonly onStandardize: (mode: 'conventional' | 'primitive') => void;
+  readonly resolveElementColor?: (symbol: string) => string;
 }
 
 const SYMPREC_PRESETS: readonly { readonly value: number; readonly label: string }[] = [
@@ -58,6 +59,7 @@ export function SymmetryPanel({
   onAnalyze,
   onSelectOrbit,
   onStandardize,
+  resolveElementColor = getElementColor,
 }: SymmetryPanelProps) {
   const { t } = useI18n();
   const isLargeCell = structure.atoms.length > SYMMETRY_AUTO_ATOM_LIMIT;
@@ -247,7 +249,7 @@ export function SymmetryPanel({
                     <div className="flex min-w-0 items-center gap-2 tabular-nums">
                       <span
                         className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/20"
-                        style={{ backgroundColor: getElementColor(orbit.element) }}
+                        style={{ backgroundColor: resolveElementColor(orbit.element) }}
                         aria-hidden="true"
                       />
                       <span className="w-9 shrink-0 text-[length:var(--text-body)] font-semibold leading-[1.4]">

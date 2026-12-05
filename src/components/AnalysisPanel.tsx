@@ -50,6 +50,7 @@ export interface AnalysisPanelProps {
   readonly onSelectAtoms: (atomIds: readonly string[]) => void;
   /** Optional Phase 3 batch comparison trigger; omitted in Phase 2 to hide the button. */
   readonly onOpenBatchAnalysis?: () => void;
+  readonly resolveElementColor?: (symbol: string) => string;
 }
 
 const INPUT_CLASS =
@@ -321,6 +322,7 @@ export function AnalysisPanel({
   onClearShannonOverrides,
   onSelectAtoms,
   onOpenBatchAnalysis,
+  resolveElementColor = getElementColor,
 }: AnalysisPanelProps) {
   const { t, locale } = useI18n();
   const [copiedMarkdown, setCopiedMarkdown] = useState(false);
@@ -800,7 +802,7 @@ export function AnalysisPanel({
                     <div className="flex min-w-0 items-center gap-2 text-[length:var(--text-sm)] leading-[1.4] tabular-nums">
                       <span
                         className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/20"
-                        style={{ backgroundColor: getElementColor(item.element) }}
+                        style={{ backgroundColor: resolveElementColor(item.element) }}
                         aria-hidden="true"
                       />
                       <span className="font-semibold text-[var(--color-text)]">{item.element}</span>
@@ -1139,7 +1141,7 @@ export function AnalysisPanel({
                         <span className="flex min-w-0 items-center gap-2">
                           <span
                             className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/20"
-                            style={{ backgroundColor: getElementColor(oct.centerElement) }}
+                            style={{ backgroundColor: resolveElementColor(oct.centerElement) }}
                             aria-hidden="true"
                           />
                           <span className="truncate font-medium text-[var(--color-text)]">

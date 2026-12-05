@@ -32,6 +32,7 @@ export interface AddAtomModalProps {
     readonly selectiveDynamics?: SelectiveDynamicsFlags;
   }) => void;
   readonly onClose: () => void;
+  readonly resolveElementColor?: (symbol: string) => string;
 }
 
 const INPUT_CLASS =
@@ -49,6 +50,7 @@ export function AddAtomModal({
   initialFrac = null,
   onConfirm,
   onClose,
+  resolveElementColor = getElementColor,
 }: AddAtomModalProps) {
   const { t } = useI18n();
   const [elementInput, setElementInput] = useState('H');
@@ -183,7 +185,7 @@ export function AddAtomModal({
               <>
                 <span
                   className="h-3 w-3 shrink-0 rounded-full border border-[var(--color-border-strong)]"
-                  style={{ backgroundColor: getElementColor(elemCheck.norm.element) }}
+                  style={{ backgroundColor: resolveElementColor(elemCheck.norm.element) }}
                   aria-hidden="true"
                 />
                 <span className="text-[var(--color-text-muted)]">

@@ -7,5 +7,10 @@ export {
 } from './SegmentedControl';
 export { Switch, type SwitchProps, type SwitchSize } from './Switch';
 export { ModalShell, type ModalShellProps, type ModalShellSize } from './ModalShell';
-export { SectionHeader, type SectionHeaderProps } from './SectionHeader';
+export {
+  CollapsibleSection,
+  SectionHeader,
+  type CollapsibleSectionProps,
+  type SectionHeaderProps,
+} from './SectionHeader';
 export { SliderField, type SliderFieldProps } from './SliderField';
