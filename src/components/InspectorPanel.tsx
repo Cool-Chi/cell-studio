@@ -1,24 +1,33 @@
-import { useEffect, useMemo, useState, type MutableRefObject } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MutableRefObject,
+} from 'react';
 import {
   ChevronDown,
   ChevronUp,
-  Info,
   PanelRightClose,
   PanelRightOpen,
-  SlidersHorizontal,
-  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
+import type { CutoffMode, PerovskiteSiteRole, StructureAnalysisReport } from '../analysis';
 import type { SelectiveDynamicsFlags, StructureState, Vec3 } from '../core';
 import { idsToIndices, type InteractionMode } from '../editor';
+import type {
+  PerTabAnalysisSettings,
+  SharedAnalysisSettings,
+  WorkspaceTabAnalysisSource,
+} from '../hooks/useStructureAnalysis';
 import { useI18n } from '../i18n';
 import {
   useLiquidIndicator,
   useMagneticSheet,
   useTactilePress,
   type SheetAnchorMetrics,
-  type ThemeTransitionOrigin,
 } from '../motion';
 import type { SymmetryAnalysisResult, WyckoffOrbit } from '../symmetry';
 import {
@@ -28,10 +37,10 @@ import {
   type RenderAtomInstance,
   type RenderPolyhedron,
   type RenderSceneData,
-  type ThemeMode,
   type VectorFieldData,
   type ViewerSettings,
 } from '../viewer';
+import { AnalysisPanel } from './AnalysisPanel';
 import { AtomEditSection } from './AtomEditSection';
 import { ControlPanel } from './ControlPanel';
 import { SymmetryPanel } from './SymmetryPanel';
@@ -70,10 +79,6 @@ export interface InspectorPanelProps {
   readonly maxVectorMagnitude: number;
   readonly xyzVacuumPadding: number;
   readonly onUpdateSettings: (patch: Partial<ViewerSettings>) => void;
-  readonly onChangeTheme?: (
-    theme: ThemeMode,
-    origin: ThemeTransitionOrigin | null,
-  ) => void;
   readonly onChangeVectorField: (next: VectorFieldData | null) => void;
   readonly onSetCustomCutoff: (pairKey: string, value: number | undefined) => void;
   readonly onClearCustomCutoffs: () => void;
@@ -88,18 +93,42 @@ export interface InspectorPanelProps {
   readonly onSelectWyckoffOrbit: (orbit: WyckoffOrbit) => void;
   readonly onStandardizeCell: (mode: 'conventional' | 'primitive') => void;
   readonly onSymmetryTabActiveChange?: (active: boolean) => void;
+  readonly analysisReport: StructureAnalysisReport | null;
+  readonly analysisTabs: readonly WorkspaceTabAnalysisSource[];
+  readonly referenceTabId: string | null;
+  readonly isSelfReference: boolean;
+  readonly sharedAnalysisSettings: SharedAnalysisSettings;
+  readonly activeTabAnalysisSettings: PerTabAnalysisSettings;
+  readonly onSetReferenceTabId: (tabId: string | null) => void;
+  readonly onSetFormulaUnitsZ: (z: number | undefined) => void;
+  readonly onSetCutoffMode: (mode: CutoffMode | undefined) => void;
+  readonly onSetPairCutoffOverride: (pairKey: string, value: number | undefined) => void;
+  readonly onClearPairCutoffOverrides: () => void;
+  readonly onSetCovalentScale: (scale: number | undefined) => void;
+  readonly onSetSiteAssignment: (element: string, role: PerovskiteSiteRole | undefined) => void;
+  readonly onClearSiteAssignments: () => void;
+  readonly onSetShannonPresetOverride: (element: string, presetId: string | undefined) => void;
+  readonly onSetShannonRadiusOverride: (element: string, radius: number | undefined) => void;
+  readonly onClearShannonOverrides: () => void;
+  readonly onSelectAnalysisAtoms: (atomIds: readonly string[]) => void;
+  readonly onAnalysisTabActiveChange?: (active: boolean) => void;
+  readonly onOpenBatchAnalysis?: () => void;
 }
 
-type PanelTab = 'inspect' | 'display' | 'symmetry';
+type PanelTab = 'inspect' | 'display' | 'analysis' | 'symmetry';
 
 const TAB_CONFIG: readonly {
   readonly id: PanelTab;
-  readonly labelKey: 'inspector.tabInspect' | 'inspector.tabDisplay' | 'inspector.tabSymmetry';
-  readonly Icon: typeof Info;
+  readonly labelKey:
+    | 'inspector.tabInspect'
+    | 'inspector.tabDisplay'
+    | 'inspector.tabAnalysis'
+    | 'inspector.tabSymmetry';
 }[] = [
-  { id: 'inspect', labelKey: 'inspector.tabInspect', Icon: Info },
-  { id: 'display', labelKey: 'inspector.tabDisplay', Icon: SlidersHorizontal },
-  { id: 'symmetry', labelKey: 'inspector.tabSymmetry', Icon: Sparkles },
+  { id: 'inspect', labelKey: 'inspector.tabInspect' },
+  { id: 'display', labelKey: 'inspector.tabDisplay' },
+  { id: 'analysis', labelKey: 'inspector.tabAnalysis' },
+  { id: 'symmetry', labelKey: 'inspector.tabSymmetry' },
 ];
 
 interface InspectorTabBarProps {
@@ -110,6 +139,7 @@ interface InspectorTabBarProps {
 function InspectorTabBar({ activeTab, onChangeTab }: InspectorTabBarProps) {
   const { t } = useI18n();
   const activeTabIndex = TAB_CONFIG.findIndex((tab) => tab.id === activeTab);
+  const tabButtonRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const { containerRef, indicatorRef, registerItem } = useLiquidIndicator<
     HTMLDivElement,
     HTMLDivElement
@@ -118,35 +148,54 @@ function InspectorTabBar({ activeTab, onChangeTab }: InspectorTabBarProps) {
     itemCount: TAB_CONFIG.length,
   });
 
+  const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const count = TAB_CONFIG.length;
+    let nextIndex: number | null = null;
+    if (event.key === 'ArrowRight') {
+      nextIndex = (index + 1) % count;
+    } else if (event.key === 'ArrowLeft') {
+      nextIndex = (index - 1 + count) % count;
+    } else if (event.key === 'Home') {
+      nextIndex = 0;
+    } else if (event.key === 'End') {
+      nextIndex = count - 1;
+    }
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const target = TAB_CONFIG[nextIndex];
+    if (!target) return;
+    onChangeTab(target.id);
+    tabButtonRefs.current[nextIndex]?.focus();
+  };
+
   return (
     <div
       ref={containerRef}
       role="tablist"
       aria-label={t('inspector.tabsAria')}
-      className="relative grid shrink-0 grid-cols-3 border-b border-[var(--color-border)] bg-[var(--color-surface)] px-2 pt-1"
+      className="relative grid shrink-0 grid-cols-4 border-b border-[var(--color-border)] bg-[var(--color-surface)] px-2 pt-1"
     >
-      {TAB_CONFIG.map(({ id, labelKey, Icon }, index) => {
+      {TAB_CONFIG.map(({ id, labelKey }, index) => {
         const isActive = activeTab === id;
         return (
           <button
             key={id}
-            ref={(el) => registerItem(index, el)}
+            ref={(el) => {
+              tabButtonRefs.current[index] = el;
+              registerItem(index, el);
+            }}
             type="button"
             role="tab"
+            tabIndex={isActive ? 0 : -1}
             aria-selected={isActive}
             onClick={() => onChangeTab(id)}
-            className={`inline-flex items-center justify-center gap-1.5 border-b-2 border-transparent px-2 py-2.5 text-[length:var(--text-body)] font-medium leading-[1.4] whitespace-nowrap transition-[color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${
+            onKeyDown={(event) => handleTabKeyDown(event, index)}
+            className={`inline-flex items-center justify-center border-b-2 border-transparent px-1.5 py-2.5 text-[length:var(--text-sm)] font-medium leading-[1.4] whitespace-nowrap transition-[color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${
               isActive
                 ? 'text-[var(--color-text)]'
                 : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
             }`}
           >
-            <Icon
-              className={`h-4 w-4 shrink-0 ${
-                isActive ? 'text-[var(--color-accent)]' : 'text-[var(--color-text-muted)]'
-              }`}
-              aria-hidden="true"
-            />
             <span>{t(labelKey)}</span>
           </button>
         );
@@ -188,7 +237,6 @@ export function InspectorPanel({
   maxVectorMagnitude,
   xyzVacuumPadding,
   onUpdateSettings,
-  onChangeTheme,
   onChangeVectorField,
   onSetCustomCutoff,
   onClearCustomCutoffs,
@@ -203,6 +251,26 @@ export function InspectorPanel({
   onSelectWyckoffOrbit,
   onStandardizeCell,
   onSymmetryTabActiveChange,
+  analysisReport,
+  analysisTabs,
+  referenceTabId,
+  isSelfReference,
+  sharedAnalysisSettings,
+  activeTabAnalysisSettings,
+  onSetReferenceTabId,
+  onSetFormulaUnitsZ,
+  onSetCutoffMode,
+  onSetPairCutoffOverride,
+  onClearPairCutoffOverrides,
+  onSetCovalentScale,
+  onSetSiteAssignment,
+  onClearSiteAssignments,
+  onSetShannonPresetOverride,
+  onSetShannonRadiusOverride,
+  onClearShannonOverrides,
+  onSelectAnalysisAtoms,
+  onAnalysisTabActiveChange,
+  onOpenBatchAnalysis,
 }: InspectorPanelProps) {
   const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<PanelTab>('inspect');
@@ -210,6 +278,10 @@ export function InspectorPanel({
   useEffect(() => {
     onSymmetryTabActiveChange?.(activeTab === 'symmetry');
   }, [activeTab, onSymmetryTabActiveChange]);
+
+  useEffect(() => {
+    onAnalysisTabActiveChange?.(activeTab === 'analysis');
+  }, [activeTab, onAnalysisTabActiveChange]);
 
   const magneticSheet = useMagneticSheet({
     snap: mobileSheetSnap,
@@ -272,21 +344,6 @@ export function InspectorPanel({
 
   const { latticeParams } = sceneData;
 
-  const mobileSummary = useMemo(() => {
-    if (selectedIndices.length > 1) {
-      return t('inspector.mobileSelectedMultiple', { count: selectedIndices.length });
-    }
-    if (selectedIndices.length === 1) {
-      const idx = selectedIndices[0]!;
-      const atom = structure.atoms[idx];
-      if (atom) return `${atom.element} #${idx + 1}`;
-    }
-    return t('inspector.mobileSummary', {
-      count: structure.atoms.length,
-      volume: latticeParams.volume.toFixed(1),
-    });
-  }, [selectedIndices, structure.atoms, latticeParams.volume, t]);
-
   const panelBody = (
     <div className="flex h-full min-h-0 flex-col bg-[var(--color-surface)] text-[var(--color-text)]">
       {/* Tab Switcher */}
@@ -304,7 +361,6 @@ export function InspectorPanel({
             maxVectorMagnitude={maxVectorMagnitude}
             xyzVacuumPadding={xyzVacuumPadding}
             onUpdateSettings={onUpdateSettings}
-            onChangeTheme={onChangeTheme}
             onChangeVectorField={onChangeVectorField}
             onSetCustomCutoff={onSetCustomCutoff}
             onClearCustomCutoffs={onClearCustomCutoffs}
@@ -323,6 +379,30 @@ export function InspectorPanel({
             onAnalyze={onAnalyzeSymmetry}
             onSelectOrbit={onSelectWyckoffOrbit}
             onStandardize={onStandardizeCell}
+          />
+        ) : activeTab === 'analysis' ? (
+          <AnalysisPanel
+            report={analysisReport}
+            sourceLabel={sourceLabel}
+            analysisTabs={analysisTabs}
+            referenceTabId={referenceTabId}
+            isSelfReference={isSelfReference}
+            sharedSettings={sharedAnalysisSettings}
+            activeTabSettings={activeTabAnalysisSettings}
+            selectedAtomIds={selectedAtomIds}
+            onSetReferenceTabId={onSetReferenceTabId}
+            onSetFormulaUnitsZ={onSetFormulaUnitsZ}
+            onSetCutoffMode={onSetCutoffMode}
+            onSetPairCutoffOverride={onSetPairCutoffOverride}
+            onClearPairCutoffOverrides={onClearPairCutoffOverrides}
+            onSetCovalentScale={onSetCovalentScale}
+            onSetSiteAssignment={onSetSiteAssignment}
+            onClearSiteAssignments={onClearSiteAssignments}
+            onSetShannonPresetOverride={onSetShannonPresetOverride}
+            onSetShannonRadiusOverride={onSetShannonRadiusOverride}
+            onClearShannonOverrides={onClearShannonOverrides}
+            onSelectAtoms={onSelectAnalysisAtoms}
+            onOpenBatchAnalysis={onOpenBatchAnalysis}
           />
         ) : (
           <div className="space-y-5 text-[length:var(--text-body)]">
@@ -694,15 +774,9 @@ export function InspectorPanel({
               className="mx-auto mb-1 h-1 w-9 rounded-full bg-[var(--color-border-strong)]"
             />
             <div className="flex items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <span className="whitespace-nowrap text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)] tabular-nums">
+              <div className="flex min-w-0 items-center">
+                <span className="truncate text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)] tabular-nums">
                   {formula}
-                </span>
-                <span aria-hidden="true" className="text-[var(--color-text-muted)]">
-                  ·
-                </span>
-                <span className="truncate text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
-                  {mobileSummary}
                 </span>
               </div>
 

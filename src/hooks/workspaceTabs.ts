@@ -20,7 +20,7 @@ import {
   type ViewerSettings,
 } from '../viewer';
 
-export const MAX_WORKSPACE_TABS = 8;
+export const MAX_WORKSPACE_TABS = 12;
 export const DEFAULT_TAB_SYMPREC = 1e-2;
 
 export interface WorkspaceTab {
