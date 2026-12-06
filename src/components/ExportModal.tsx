@@ -366,17 +366,25 @@ export function ExportModal({
           ? t('exportModal.subtitleXyz')
           : t('exportModal.subtitleProject');
 
-  const customCutoffCount = Object.keys(viewerSettings.customCutoffs).length;
+  const bondSpecTotalCount = viewerSettings.bondSpecs?.length ?? 0;
+  const bondSpecEnabledCount =
+    viewerSettings.bondSpecs?.filter((spec) => spec.enabled).length ?? 0;
+  const boundaryCompleteLabel =
+    (viewerSettings.completeBoundaryLigands ?? true)
+      ? t('exportModal.boundaryCompleteOn')
+      : t('exportModal.boundaryCompleteOff');
   const polyRuleCount = viewerSettings.polyhedronRules?.length ?? 0;
   const planeRuleCount = viewerSettings.latticePlanes?.length ?? 0;
   const vectorEntryCount = vectorField ? Object.keys(vectorField.vectorsByAtomId).length : 0;
 
   const localizedViewerStyle =
-    viewerSettings.style === 'space-filling'
-      ? t('display.styleSpaceFill')
-      : viewerSettings.style === 'stick'
-        ? t('display.styleStick')
-        : t('display.styleBallStick');
+    viewerSettings.style === 'polyhedral'
+      ? t('display.stylePolyhedral')
+      : viewerSettings.style === 'space-filling'
+        ? t('display.styleSpaceFill')
+        : viewerSettings.style === 'stick'
+          ? t('display.styleStick')
+          : t('display.styleBallStick');
 
   const localizedCameraPose = cameraSnapshot
     ? cameraSnapshot.projection === 'orthographic'
@@ -779,18 +787,14 @@ export function ExportModal({
               </div>
               <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 py-2">
                 <dt className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
-                  {t('exportModal.projCutoffs')}
+                  {t('exportModal.projBondRules')}
                 </dt>
                 <dd className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)] tabular-nums">
-                  {customCutoffCount === 1
-                    ? t('exportModal.cutoffsSingle', {
-                        count: customCutoffCount,
-                        tol: viewerSettings.bondTolerance.toFixed(2),
-                      })
-                    : t('exportModal.cutoffsPlural', {
-                        count: customCutoffCount,
-                        tol: viewerSettings.bondTolerance.toFixed(2),
-                      })}
+                  {t('exportModal.bondRulesSummary', {
+                    enabled: bondSpecEnabledCount,
+                    total: bondSpecTotalCount,
+                    boundary: boundaryCompleteLabel,
+                  })}
                 </dd>
               </div>
               <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 py-2">

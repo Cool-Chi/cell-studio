@@ -693,16 +693,46 @@ function buildBondSpecsScene(
     bondsByPairKey.delete(key);
   }
 
-  // Prune any boundary-completed atom left with zero bonds after H CN=1 pruning
+  // Prune any boundary-completed atoms disconnected from primary atoms after H CN=1 pruning
   if (prunedBondKeys.size > 0) {
-    const bondedKeys = new Set<string>();
+    const adjacency = new Map<string, string[]>();
     for (const bond of bondsByPairKey.values()) {
-      bondedKeys.add(bond.keyA);
-      bondedKeys.add(bond.keyB);
+      let listA = adjacency.get(bond.keyA);
+      if (!listA) {
+        listA = [];
+        adjacency.set(bond.keyA, listA);
+      }
+      listA.push(bond.keyB);
+      let listB = adjacency.get(bond.keyB);
+      if (!listB) {
+        listB = [];
+        adjacency.set(bond.keyB, listB);
+      }
+      listB.push(bond.keyA);
     }
+
+    const reachable = new Set<string>(primaryKeySet);
+    const queue: string[] = Array.from(primaryKeySet);
+    for (let head = 0; head < queue.length; head++) {
+      const currKey = queue[head]!;
+      const neighbors = adjacency.get(currKey);
+      if (!neighbors) continue;
+      for (const nextKey of neighbors) {
+        if (!reachable.has(nextKey)) {
+          reachable.add(nextKey);
+          queue.push(nextKey);
+        }
+      }
+    }
+
     for (const [key, inst] of atomsByKey.entries()) {
-      if (inst.isBoundaryCompleted && !bondedKeys.has(key)) {
+      if (inst.isBoundaryCompleted && !reachable.has(key)) {
         atomsByKey.delete(key);
+      }
+    }
+    for (const [pairKey, bond] of bondsByPairKey.entries()) {
+      if (!atomsByKey.has(bond.keyA) || !atomsByKey.has(bond.keyB)) {
+        bondsByPairKey.delete(pairKey);
       }
     }
   }

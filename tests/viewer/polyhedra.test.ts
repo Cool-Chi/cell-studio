@@ -248,17 +248,29 @@ describe('buildPolyhedra & buildRenderScene integration', () => {
       }
     }
 
-    // Even when a rule carries an older tighter maxDistance, buildPolyhedra syncs with bondSpecs
-    const tighterLegacyRule = [{ ...syncedRules[0]!, maxDistance: 3.0 }];
-    const sceneResynced = buildRenderScene(stretchedCornerPb, {
+    // Manually tightening rule.maxDistance takes effect immediately instead of being overridden by bondSpecs
+    const tighterManualRule = [{ ...syncedRules[0]!, maxDistance: 3.0 }];
+    const sceneTighter = buildRenderScene(stretchedCornerPb, {
       ...DEFAULT_VIEWER_SETTINGS,
       showBoundaryAtoms: true,
       bondSpecs,
       completeBoundaryLigands: true,
       showPolyhedra: true,
-      polyhedronRules: tighterLegacyRule,
+      polyhedronRules: tighterManualRule,
     });
-    expect(sceneResynced.polyhedra.polyhedra).toHaveLength(8);
+    expect(sceneTighter.polyhedra.polyhedra).toHaveLength(0);
+
+    // Even when a matching BondSpec is disabled, an explicit PolyhedronRule still builds using its own maxDistance
+    const disabledBondSpecs: BondSpec[] = [{ ...bondSpecs[0]!, enabled: false }];
+    const sceneDisabledBondSpec = buildRenderScene(stretchedCornerPb, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      showBoundaryAtoms: true,
+      bondSpecs: disabledBondSpecs,
+      completeBoundaryLigands: true,
+      showPolyhedra: true,
+      polyhedronRules: syncedRules,
+    });
+    expect(sceneDisabledBondSpec.polyhedra.polyhedra).toHaveLength(8);
 
     // Boundary Mode 1 (completeBoundaryLigands: false): polyhedra clip with bonds (zero floating vertices)
     const sceneMode1 = buildRenderScene(stretchedCornerPb, {

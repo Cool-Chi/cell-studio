@@ -106,19 +106,27 @@ function BondRuleRow({
 
   const commitMinBlur = () => {
     const trimmed = minDraft.trim();
+    const formattedCurrent = spec.minLength.toFixed(2);
+    if (trimmed === formattedCurrent) {
+      return;
+    }
     const parsed = Number(trimmed);
     if (trimmed === '' || !Number.isFinite(parsed)) {
-      setMinDraft(spec.minLength.toFixed(2));
+      setMinDraft(formattedCurrent);
       return;
     }
     const upperBound = Math.max(0, Number((spec.maxLength - MIN_BOND_GAP_ANGSTROM).toFixed(2)));
     const clamped = Math.max(0, Math.min(upperBound, parsed));
     const rounded = Number(clamped.toFixed(2));
+    if (Math.abs(rounded - spec.minLength) <= 1e-9) {
+      setMinDraft(formattedCurrent);
+      return;
+    }
     if (rounded < spec.maxLength) {
       onUpdateBondSpec(spec.id, { minLength: rounded });
       setMinDraft(rounded.toFixed(2));
     } else {
-      setMinDraft(spec.minLength.toFixed(2));
+      setMinDraft(formattedCurrent);
     }
   };
 
@@ -138,9 +146,13 @@ function BondRuleRow({
 
   const commitMaxBlur = () => {
     const trimmed = maxDraft.trim();
+    const formattedCurrent = spec.maxLength.toFixed(2);
+    if (trimmed === formattedCurrent) {
+      return;
+    }
     const parsed = Number(trimmed);
     if (trimmed === '' || !Number.isFinite(parsed)) {
-      setMaxDraft(spec.maxLength.toFixed(2));
+      setMaxDraft(formattedCurrent);
       return;
     }
     const lowerBound = Math.min(
@@ -149,11 +161,15 @@ function BondRuleRow({
     );
     const clamped = Math.max(lowerBound, Math.min(MAX_BOND_LENGTH_ANGSTROM, parsed));
     const rounded = Number(clamped.toFixed(2));
+    if (Math.abs(rounded - spec.maxLength) <= 1e-9) {
+      setMaxDraft(formattedCurrent);
+      return;
+    }
     if (rounded > spec.minLength) {
       onUpdateBondSpec(spec.id, { maxLength: rounded });
       setMaxDraft(rounded.toFixed(2));
     } else {
-      setMaxDraft(spec.maxLength.toFixed(2));
+      setMaxDraft(formattedCurrent);
     }
   };
 
