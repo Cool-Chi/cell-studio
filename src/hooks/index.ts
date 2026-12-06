@@ -1,4 +1,5 @@
 export * from './useEditorSession';
+export * from './useElectronicWorkspace';
 export * from './useKeyboardShortcuts';
 export * from './useProjectWorkspace';
 export * from './useStructureAnalysis';

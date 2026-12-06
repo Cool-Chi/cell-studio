@@ -3,6 +3,7 @@ import {
   lazy,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type Dispatch,
@@ -28,6 +29,8 @@ import {
   BatchAnalysisModal,
   BatchSelectModal,
   CameraControlBar,
+  ElectronicControlSkeleton,
+  ElectronicWorkspaceSkeleton,
   ExportModal,
   HitDisambiguationMenu,
   ImportModal,
@@ -40,6 +43,7 @@ import {
   WarningBanner,
   WorkspaceTabBar,
   type BatchAnalysisSourceMode,
+  type MainCanvasView,
   type MobileSheetSnap,
   type ParseErrorState,
   type ViewportCanvasHandle,
@@ -50,6 +54,7 @@ import {
   MAX_WORKSPACE_TABS,
   createDefaultWorkspaceTab,
   useEditorSession,
+  useElectronicWorkspace,
   useKeyboardShortcuts,
   useProjectWorkspace,
   useStructureAnalysis,
@@ -96,6 +101,7 @@ const COMPACT_LANDSCAPE_MEDIA_QUERY = '(max-width: 767px) and (max-height: 520px
 export function App() {
   const { t } = useI18n();
   const [initialTab] = useState<WorkspaceTab>(() => createDefaultWorkspaceTab());
+  const [mainView, setMainView] = useState<MainCanvasView>('3d');
   const [desktopInspectorOpen, setDesktopInspectorOpen] = useState<boolean>(true);
   const [desktopProjectTreeOpen, setDesktopProjectTreeOpen] = useState<boolean>(false);
   const [mobileProjectDrawerOpen, setMobileProjectDrawerOpen] = useState<boolean>(false);
@@ -572,11 +578,42 @@ export function App() {
     [projectWorkspace, revealProjectTreePanel, t],
   );
 
+  const electronicWorkspace = useElectronicWorkspace({
+    projectIndex: projectWorkspace.projectIndex,
+    readNodeFileText: projectWorkspace.readNodeFileText,
+    readProjectFileTailText: projectWorkspace.readProjectFileTailText,
+    openProjectFileStream: projectWorkspace.openProjectFileStream,
+    resolveEffectiveElementColor,
+  });
+
+  const activeElectronicNodeIds = useMemo<ReadonlySet<string>>(() => {
+    const ids = new Set<string>();
+    const bundle = electronicWorkspace.activeBundle;
+    if (bundle) {
+      ids.add(bundle.groupId);
+      ids.add(bundle.targetNodeId);
+      if (bundle.bandNodeId) ids.add(bundle.bandNodeId);
+      if (bundle.dosNodeId) ids.add(bundle.dosNodeId);
+    }
+    return ids;
+  }, [electronicWorkspace.activeBundle]);
+
+  const handlePlotElectronicNode = useCallback(
+    (node: ProjectTreeNode) => {
+      setMainView('electronic');
+      void electronicWorkspace.loadElectronicFromProjectNode(node.id);
+    },
+    [electronicWorkspace],
+  );
+
   const handleClearProject = useCallback(() => {
     void projectWorkspace.clearProject();
+    if (electronicWorkspace.sourceMode === 'project') {
+      electronicWorkspace.clearElectronicWorkspace();
+    }
     setDesktopProjectTreeOpen(false);
     setMobileProjectDrawerOpen(false);
-  }, [projectWorkspace]);
+  }, [projectWorkspace, electronicWorkspace]);
 
   const handleOpenProjectNode = useCallback(
     async (
@@ -932,11 +969,13 @@ export function App() {
         formula={formula}
         sourceLabel={sourceLabel}
         isDirty={editor.isDirty}
+        mainView={mainView}
         interactionMode={interactionMode}
         theme={settings.theme}
         desktopInspectorOpen={desktopInspectorOpen}
         projectTreeOpen={projectTreeOpen}
         hasActiveProject={projectWorkspace.projectIndex !== null}
+        onChangeMainView={setMainView}
         onToggleMode={handleToggleMode}
         onToggleProjectTree={handleToggleProjectTree}
         onOpenImport={handleOpenImportReplace}
@@ -952,17 +991,19 @@ export function App() {
         onToggleDesktopInspector={() => setDesktopInspectorOpen((prev) => !prev)}
       />
 
-      {/* Multi-Crystal Workspace Tab Bar */}
-      <WorkspaceTabBar
-        tabs={tabItems}
-        maxTabs={MAX_WORKSPACE_TABS}
-        canAddTab={canAddTab}
-        onSelectTab={handleSwitchTab}
-        onCloseTab={handleRequestCloseTab}
-        onNewTab={handleOpenImportNewTab}
-        onDuplicateTab={handleDuplicateActiveTab}
-        onPinTab={handlePinTab}
-      />
+      {/* Multi-Crystal Workspace Tab Bar (3D view) */}
+      {mainView === '3d' && (
+        <WorkspaceTabBar
+          tabs={tabItems}
+          maxTabs={MAX_WORKSPACE_TABS}
+          canAddTab={canAddTab}
+          onSelectTab={handleSwitchTab}
+          onCloseTab={handleRequestCloseTab}
+          onNewTab={handleOpenImportNewTab}
+          onDuplicateTab={handleDuplicateActiveTab}
+          onPinTab={handlePinTab}
+        />
+      )}
 
       {/* Main Split Workspace */}
       <main
@@ -1015,87 +1056,108 @@ export function App() {
           }}
           onClearProject={handleClearProject}
           onOpenBatchAnalysis={handleOpenBatchAnalysisFromSidebar}
+          mainView={mainView}
+          activeElectronicGroupId={electronicWorkspace.groupId}
+          activeElectronicNodeIds={activeElectronicNodeIds}
+          onPlotElectronicNode={handlePlotElectronicNode}
         />
 
-        {/* 3D Viewport Stage */}
+        {/* Main Canvas Stage: keeps 3D WebGL mounted without collapsing dimensions while switching to Band & DOS */}
         <div className="relative min-h-0 min-w-0 flex-1">
-          <Suspense fallback={<div className="h-full w-full" />}>
-            <ViewportCanvas
-              ref={viewportRef}
-              sceneData={sceneData}
-              lattice={structure.lattice}
-              structureKey={structureKey}
-              cameraResetKey={cameraResetKey}
-              theme={settings.theme}
+          <div
+            aria-hidden={mainView !== '3d' || undefined}
+            className={
+              mainView === '3d'
+                ? 'relative h-full w-full'
+                : 'pointer-events-none invisible absolute inset-0'
+            }
+          >
+            <Suspense fallback={<div className="h-full w-full" />}>
+              <ViewportCanvas
+                ref={viewportRef}
+                sceneData={sceneData}
+                lattice={structure.lattice}
+                structureKey={structureKey}
+                cameraResetKey={cameraResetKey}
+                theme={settings.theme}
+                projection={settings.projection}
+                showUnitCell={settings.showUnitCell}
+                showSelectiveDynamics={settings.showSelectiveDynamics}
+                showPolyhedra={settings.showPolyhedra ?? false}
+                polyhedronOpacity={settings.polyhedronOpacity ?? 0.42}
+                showPolyhedronEdges={settings.showPolyhedronEdges ?? true}
+                shadingStyle={settings.shadingStyle ?? 'standard'}
+                silhouetteOutline={settings.silhouetteOutline ?? false}
+                depthCueing={settings.depthCueing ?? false}
+                latticePlanesData={latticePlanesData}
+                latticePlaneRules={latticePlaneRules}
+                vectorFieldData={vectorFieldRenderData}
+                vectorOverlaySettings={vectorOverlaySettings}
+                measurementAtoms={measurementAtoms}
+                interactionMode={interactionMode}
+                mobileSheetSnap={mobileSheetSnap}
+                isCompactLandscape={isCompactLandscape}
+                hasMobileBottomBar={hasMobileSelectionBar}
+                onPick={handleViewportPick}
+                consumePendingCameraState={consumePendingCameraState}
+                getInitialBottomInset={getInitialViewportBottomInset}
+              />
+            </Suspense>
+
+            {/* Top-Left Floating Camera & Axis Alignment Control Bar */}
+            <CameraControlBar
               projection={settings.projection}
-              showUnitCell={settings.showUnitCell}
-              showSelectiveDynamics={settings.showSelectiveDynamics}
-              showPolyhedra={settings.showPolyhedra ?? false}
-              polyhedronOpacity={settings.polyhedronOpacity ?? 0.42}
-              showPolyhedronEdges={settings.showPolyhedronEdges ?? true}
-              shadingStyle={settings.shadingStyle ?? 'standard'}
-              silhouetteOutline={settings.silhouetteOutline ?? false}
-              depthCueing={settings.depthCueing ?? false}
-              latticePlanesData={latticePlanesData}
-              latticePlaneRules={latticePlaneRules}
-              vectorFieldData={vectorFieldRenderData}
-              vectorOverlaySettings={vectorOverlaySettings}
-              measurementAtoms={measurementAtoms}
+              activeAxisPreset={activeAxisPreset}
+              mobileSheetSnap={mobileSheetSnap}
+              onChangeProjection={(projection) => handleUpdateSettings({ projection })}
+              onAxisClick={handleAxisClick}
+              onResetView={handleResetView}
+            />
+
+            {/* Parser Warnings, Operation Errors & Info Notices Overlay */}
+            <div className="pointer-events-none absolute inset-x-0 top-14 z-10 max-w-xl md:top-16">
+              <WarningBanner
+                warnings={combinedWarnings}
+                parseError={parseError}
+                onDismissError={() => setParseError(null)}
+                operationError={operationError}
+                onDismissOperationError={() => setOperationError(null)}
+                infoNotice={infoNotice}
+                onDismissInfoNotice={() => setInfoNotice(null)}
+              />
+            </div>
+
+            {/* Desktop Floating Selection Bar + Mobile Context-Switched Bottom Editor Bar */}
+            <ViewportEditorBars
+              {...toolbarSharedProps}
               interactionMode={interactionMode}
+              selectedAtomIds={editor.selectedAtomIds}
               mobileSheetSnap={mobileSheetSnap}
               isCompactLandscape={isCompactLandscape}
-              hasMobileBottomBar={hasMobileSelectionBar}
-              onPick={handleViewportPick}
-              consumePendingCameraState={consumePendingCameraState}
-              getInitialBottomInset={getInitialViewportBottomInset}
-            />
-          </Suspense>
-
-          {/* Top-Left Floating Camera & Axis Alignment Control Bar */}
-          <CameraControlBar
-            projection={settings.projection}
-            activeAxisPreset={activeAxisPreset}
-            mobileSheetSnap={mobileSheetSnap}
-            onChangeProjection={(projection) => handleUpdateSettings({ projection })}
-            onAxisClick={handleAxisClick}
-            onResetView={handleResetView}
-          />
-
-          {/* Parser Warnings, Operation Errors & Info Notices Overlay */}
-          <div className="pointer-events-none absolute inset-x-0 top-14 z-10 max-w-xl md:top-16">
-            <WarningBanner
-              warnings={combinedWarnings}
-              parseError={parseError}
-              onDismissError={() => setParseError(null)}
-              operationError={operationError}
-              onDismissOperationError={() => setOperationError(null)}
-              infoNotice={infoNotice}
-              onDismissInfoNotice={() => setInfoNotice(null)}
+              isPortraitMobileSheet={isPortraitMobileSheet}
+              isSelectingEquivalent={isSelectingEquivalent}
+              onSelectEquivalent={() => void handleSelectEquivalent()}
+              onQuickSubstitute={handleQuickSubstitute}
+              onInsertMidpoint={handleInsertMidpoint}
+              onDeleteSelected={handleDeleteSelected}
+              onClearSelection={() => {
+                setEditor((prev) => clearSelection(prev));
+                setLastPickedAtom(null);
+              }}
+              resolveElementColor={resolveEffectiveElementColor}
             />
           </div>
 
-          {/* Desktop Floating Selection Bar + Mobile Context-Switched Bottom Editor Bar */}
-          <ViewportEditorBars
-            {...toolbarSharedProps}
-            interactionMode={interactionMode}
-            selectedAtomIds={editor.selectedAtomIds}
-            mobileSheetSnap={mobileSheetSnap}
-            isCompactLandscape={isCompactLandscape}
-            isPortraitMobileSheet={isPortraitMobileSheet}
-            isSelectingEquivalent={isSelectingEquivalent}
-            onSelectEquivalent={() => void handleSelectEquivalent()}
-            onQuickSubstitute={handleQuickSubstitute}
-            onInsertMidpoint={handleInsertMidpoint}
-            onDeleteSelected={handleDeleteSelected}
-            onClearSelection={() => {
-              setEditor((prev) => clearSelection(prev));
-              setLastPickedAtom(null);
-            }}
-            resolveElementColor={resolveEffectiveElementColor}
-          />
+          {mainView === 'electronic' && (
+            <ElectronicWorkspaceSkeleton
+              workspace={electronicWorkspace}
+              projectIndex={projectWorkspace.projectIndex}
+              onSelectProjectGroup={handlePlotElectronicNode}
+            />
+          )}
         </div>
 
-        {/* Exposed 3D viewport tap zone fading smoothly between half and full (78dvh) mobile sheet */}
+        {/* Exposed viewport tap zone fading smoothly between half and full (78dvh) mobile sheet */}
         {isPortraitMobileSheet && (
           <button
             ref={mobileBackdropRef}
@@ -1112,87 +1174,100 @@ export function App() {
           />
         )}
 
-        {/* Responsive Inspector & Display Panel */}
-        <InspectorPanel
-          structure={structure}
-          formula={formula}
-          sourceLabel={sourceLabel}
-          sceneData={sceneData}
-          settings={settings}
-          interactionMode={interactionMode}
-          selectedAtomIds={editor.selectedAtomIds}
-          lastPickedAtom={lastPickedAtom}
-          measurementAtoms={measurementAtoms}
-          desktopOpen={desktopInspectorOpen}
-          mobileSheetSnap={mobileSheetSnap}
-          isCompactLandscape={isCompactLandscape}
-          isPortraitMobileSheet={isPortraitMobileSheet}
-          onChangeMobileSheetSnap={setMobileSheetSnap}
-          onMobileSheetVisualHeightChange={handleMobileSheetVisualHeightChange}
-          sheetAnimateToRef={mobileSheetAnimateToRef}
-          symprec={symprec}
-          symmetryAnalysis={symmetryAnalysis}
-          isSymmetryAnalyzing={isSymmetryAnalyzing}
-          isSymmetryOutdated={!isSymmetryCacheFresh}
-          isStandardizing={isStandardizing}
-          symmetryError={symmetryError}
-          vectorField={vectorField}
-          renderedVectorCount={vectorFieldRenderData.vectors.length}
-          maxVectorMagnitude={vectorFieldRenderData.maxMagnitude}
-          xyzVacuumPadding={xyzVacuumPadding}
-          globalElementColors={globalElementColors}
-          applyElementColorGlobally={applyElementColorGlobally}
-          resolveElementColor={resolveEffectiveElementColor}
-          onUpdateSettings={handleUpdateSettingsWithThemeSync}
-          onUpdateBondSpec={handleUpdateBondSpec}
-          onAddBondSpec={handleAddBondSpec}
-          onRemoveBondSpec={handleRemoveBondSpec}
-          onResetBondSpecsAuto={resetBondSpecsAuto}
-          onChangeVectorField={setVectorField}
-          onSetApplyElementColorGlobally={handleSetApplyElementColorGlobally}
-          onSetElementColor={handleSetElementColor}
-          onResetElementColor={handleResetElementColor}
-          onResetAllElementColors={handleResetAllElementColors}
-          onClearMeasurement={() => setMeasurementKeys([])}
-          onSubstitute={handleSubstitute}
-          onSetPosition={handleSetPosition}
-          onBatchShift={handleBatchShift}
-          onSetSelectiveDynamics={handleSetSelectiveDynamics}
-          onClearSelection={() => {
-            setEditor((prev) => clearSelection(prev));
-            setLastPickedAtom(null);
-          }}
-          onChangeSymprec={setSymprec}
-          onAnalyzeSymmetry={handleAnalyzeSymmetryManual}
-          onSelectWyckoffOrbit={handleSelectWyckoffOrbit}
-          onStandardizeCell={(mode) => void handleStandardizeCell(mode)}
-          onSymmetryTabActiveChange={setSymmetryTabActive}
-          analysisReport={analysisReport}
-          analysisTabs={analysisTabs}
-          referenceSelectValue={referenceSelectValue}
-          isSelfReference={isSelfReference}
-          selfReferenceKind={selfReferenceKind}
-          projectReferenceOption={projectReferenceOption}
-          siblingPoscarOption={siblingPoscarOption}
-          isLoadingReference={isLoadingReference}
-          referenceLoadError={referenceLoadError}
-          sharedAnalysisSettings={sharedAnalysisSettings}
-          activeTabAnalysisSettings={activeTabAnalysisSettings}
-          onSelectReferenceValue={setReferenceSelectValue}
-          onSetFormulaUnitsZ={setFormulaUnitsZ}
-          onSetCutoffMode={setCutoffMode}
-          onSetPairCutoffOverride={setPairCutoffOverride}
-          onClearPairCutoffOverrides={clearPairCutoffOverrides}
-          onSetCovalentScale={setCovalentScale}
-          onSetSiteAssignment={setSiteAssignment}
-          onClearSiteAssignments={clearSiteAssignments}
-          onSetShannonPresetOverride={setShannonPresetOverride}
-          onSetShannonRadiusOverride={setShannonRadiusOverride}
-          onClearShannonOverrides={clearShannonOverrides}
-          onSelectAnalysisAtoms={handleSelectAnalysisAtoms}
-          onAnalysisTabActiveChange={setIsAnalysisTabActive}
-          onOpenBatchAnalysis={handleOpenBatchAnalysisFromAnalysis}
-        />
+        {/* Responsive Right Rail / Mobile Bottom Sheet: swaps cleanly between 3D Inspector & Band/DOS Controls */}
+        {mainView === '3d' ? (
+          <InspectorPanel
+            structure={structure}
+            formula={formula}
+            sourceLabel={sourceLabel}
+            sceneData={sceneData}
+            settings={settings}
+            interactionMode={interactionMode}
+            selectedAtomIds={editor.selectedAtomIds}
+            lastPickedAtom={lastPickedAtom}
+            measurementAtoms={measurementAtoms}
+            desktopOpen={desktopInspectorOpen}
+            mobileSheetSnap={mobileSheetSnap}
+            isCompactLandscape={isCompactLandscape}
+            isPortraitMobileSheet={isPortraitMobileSheet}
+            onChangeMobileSheetSnap={setMobileSheetSnap}
+            onMobileSheetVisualHeightChange={handleMobileSheetVisualHeightChange}
+            sheetAnimateToRef={mobileSheetAnimateToRef}
+            symprec={symprec}
+            symmetryAnalysis={symmetryAnalysis}
+            isSymmetryAnalyzing={isSymmetryAnalyzing}
+            isSymmetryOutdated={!isSymmetryCacheFresh}
+            isStandardizing={isStandardizing}
+            symmetryError={symmetryError}
+            vectorField={vectorField}
+            renderedVectorCount={vectorFieldRenderData.vectors.length}
+            maxVectorMagnitude={vectorFieldRenderData.maxMagnitude}
+            xyzVacuumPadding={xyzVacuumPadding}
+            globalElementColors={globalElementColors}
+            applyElementColorGlobally={applyElementColorGlobally}
+            resolveElementColor={resolveEffectiveElementColor}
+            onUpdateSettings={handleUpdateSettingsWithThemeSync}
+            onUpdateBondSpec={handleUpdateBondSpec}
+            onAddBondSpec={handleAddBondSpec}
+            onRemoveBondSpec={handleRemoveBondSpec}
+            onResetBondSpecsAuto={resetBondSpecsAuto}
+            onChangeVectorField={setVectorField}
+            onSetApplyElementColorGlobally={handleSetApplyElementColorGlobally}
+            onSetElementColor={handleSetElementColor}
+            onResetElementColor={handleResetElementColor}
+            onResetAllElementColors={handleResetAllElementColors}
+            onClearMeasurement={() => setMeasurementKeys([])}
+            onSubstitute={handleSubstitute}
+            onSetPosition={handleSetPosition}
+            onBatchShift={handleBatchShift}
+            onSetSelectiveDynamics={handleSetSelectiveDynamics}
+            onClearSelection={() => {
+              setEditor((prev) => clearSelection(prev));
+              setLastPickedAtom(null);
+            }}
+            onChangeSymprec={setSymprec}
+            onAnalyzeSymmetry={handleAnalyzeSymmetryManual}
+            onSelectWyckoffOrbit={handleSelectWyckoffOrbit}
+            onStandardizeCell={(mode) => void handleStandardizeCell(mode)}
+            onSymmetryTabActiveChange={setSymmetryTabActive}
+            analysisReport={analysisReport}
+            analysisTabs={analysisTabs}
+            referenceSelectValue={referenceSelectValue}
+            isSelfReference={isSelfReference}
+            selfReferenceKind={selfReferenceKind}
+            projectReferenceOption={projectReferenceOption}
+            siblingPoscarOption={siblingPoscarOption}
+            isLoadingReference={isLoadingReference}
+            referenceLoadError={referenceLoadError}
+            sharedAnalysisSettings={sharedAnalysisSettings}
+            activeTabAnalysisSettings={activeTabAnalysisSettings}
+            onSelectReferenceValue={setReferenceSelectValue}
+            onSetFormulaUnitsZ={setFormulaUnitsZ}
+            onSetCutoffMode={setCutoffMode}
+            onSetPairCutoffOverride={setPairCutoffOverride}
+            onClearPairCutoffOverrides={clearPairCutoffOverrides}
+            onSetCovalentScale={setCovalentScale}
+            onSetSiteAssignment={setSiteAssignment}
+            onClearSiteAssignments={clearSiteAssignments}
+            onSetShannonPresetOverride={setShannonPresetOverride}
+            onSetShannonRadiusOverride={setShannonRadiusOverride}
+            onClearShannonOverrides={clearShannonOverrides}
+            onSelectAnalysisAtoms={handleSelectAnalysisAtoms}
+            onAnalysisTabActiveChange={setIsAnalysisTabActive}
+            onOpenBatchAnalysis={handleOpenBatchAnalysisFromAnalysis}
+          />
+        ) : (
+          <ElectronicControlSkeleton
+            workspace={electronicWorkspace}
+            desktopOpen={desktopInspectorOpen}
+            mobileSheetSnap={mobileSheetSnap}
+            isCompactLandscape={isCompactLandscape}
+            isPortraitMobileSheet={isPortraitMobileSheet}
+            onChangeMobileSheetSnap={setMobileSheetSnap}
+            onMobileSheetVisualHeightChange={handleMobileSheetVisualHeightChange}
+            sheetAnimateToRef={mobileSheetAnimateToRef}
+          />
+        )}
       </main>
 
       {/* Overlapping Atom Raycast Disambiguation Menu */}
