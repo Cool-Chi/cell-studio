@@ -21,14 +21,14 @@ EditorState (src/editor) ─▶ StructureState (src/core) ─▶ RenderSceneData
 | `src/core/` | M1 物理、數學、POSCAR I/O 與基本編輯 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | **唯讀穩定**（禁止改公開簽章與物理演算） |
 | `src/editor/` | Undo/Redo、`cleanState`、批次選取、Slab 建模 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 僅純 TS 不可變邏輯 |
 | `src/io/` | 格式自動偵測、CIF/XYZ 讀寫、`.cellstudio.json` | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 純 TS 無頭序列化／解析 |
-| `src/viewer/` | 3D Cell List 成鍵、三套色盤與三層配色、多面體優先篩選、凸包、多面體、`(hkl)`、向量場 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 純 TS 視覺投影資料建構 |
+| `src/viewer/` | M9.9 三層混合化學鍵引擎、Boundary Mode 2 邊界補齊、三套色盤與三層配色、多面體優先篩選、凸包、多面體、`(hkl)`、向量場 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 純 TS 視覺投影資料建構 |
 | `src/analysis/structure/` | M9 定量結構分析（Periodic Image Shell Search、$t/\mu$、鍵長、$D/\sigma^2/\phi$、MD/CSV） | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 純 TS 無頭分析，僅唯讀引用 `src/core/{types,math,elements}`，嚴禁引用 `i18n` |
 | `src/project/` | M9.7 無頭專案掃描、零依賴惰性 ZIP（`zipReader.ts`）與輕量 IndexedDB 快取（`projectStorage.ts`） | 嚴禁 | 嚴禁 | 僅 `projectStorage.ts` 允許 `indexedDB` | 嚴禁 | 嚴禁 | 核心掃描與 ZIP 讀取零 DOM/React/Three.js；非結構檔僅存 metadata |
 | `src/symmetry/` | `@spglib/moyo-wasm` v0.22.3 適配與標準化晶胞 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | **唯一允許** | 嚴禁在其他層直接匯入 `moyo-wasm` |
-| `src/renderer/` | `CrystalViewport`、`AxisGizmo`、四種統一著色與方案 A 純輪廓圖層協調 | 嚴禁 | 允許 | 允許 | 嚴禁 | 嚴禁 | 僅負責 WebGL 渲染、拾取與截圖合成 |
-| `src/hooks/` | 狀態機、專案樹與快取、多晶體與預覽分頁、三層元素色、三層 `useMemo`、結構分析、對稱快取、快捷鍵 | 允許 | 嚴禁 | `window`/theme | 嚴禁 | 嚴禁 | 不含 JSX |
+| `src/renderer/` | `CrystalViewport`、`AxisGizmo`、實線／分段虛線單批次化學鍵、四種統一著色與方案 A 純輪廓圖層協調 | 嚴禁 | 允許 | 允許 | 嚴禁 | 嚴禁 | 僅負責 WebGL 渲染、拾取與截圖合成 |
+| `src/hooks/` | 狀態機、專案樹與快取、多晶體與預覽分頁、鍵結規則自動協調、三層元素色、三層 `useMemo`、結構分析、對稱快取、快捷鍵 | 允許 | 嚴禁 | `window`/theme | 嚴禁 | 嚴禁 | 不含 JSX |
 | `src/motion/` | 二階阻尼彈簧、觸控滑出、液態切換、主題擴散、IME／磁吸抽屜 | 允許 | 嚴禁 | `RAF`/View Transitions | 嚴禁 | 嚴禁 | 純 DOM `ref` 直寫，動畫期零 `setState` |
-| `src/components/` | UI 原語（`ui/`）、工作區面板、專案檔案樹側欄／抽屜與 Modals | 允許 | 嚴禁 | 允許 | 嚴禁 | 嚴禁 | 視覺投影外殼，遵循 `DESIGN_SYSTEM.md` |
+| `src/components/` | UI 原語（`ui/`）、工作區面板、化學鍵規則表、專案檔案樹側欄／抽屜與 Modals | 允許 | 嚴禁 | 允許 | 嚴禁 | 嚴禁 | 視覺投影外殼，遵循 `DESIGN_SYSTEM.md` |
 | `src/i18n/` | 零依賴強型別雙語系統（`en` / `zh-TW`） | `Context` | 嚴禁 | `localStorage`/`html` | 嚴禁 | 嚴禁 | 鍵值與 `{param}` 佔位符須 100% 對齊 |
 
 ## 3. 核心數學與雙重選取語意
@@ -42,15 +42,15 @@ EditorState (src/editor) ─▶ StructureState (src/core) ─▶ RenderSceneData
    - **`instanceKey`**：週期性擴展後（含邊界影像原子）每顆視覺實例的唯一鍵，專供 3D 射線拾取消歧（`HitDisambiguationMenu`）、跨邊界配位多面體與量測點（`measurementKeys`）使用。
 
 ## 4. Three.js 渲染圖層與 `renderOrder` 契約
-`CrystalViewport.ts` 負責相機、光源、四種材質著色（`standard` / `glossy` / `matte` / `toon`，含程式動態 4 階 `DataTexture`）、`BackSide` 輪廓描邊、`depthCueing` 動態線性霧效、方案 A 螢幕空間等像素選取／量測純輪廓、拾取與截圖協調，並組合三個獨立圖層：
+`CrystalViewport.ts` 負責相機、光源、四種材質著色（`standard` / `glossy` / `matte` / `toon`，含程式動態 4 階 `DataTexture`）、單一批次實線＋偶數分段 3D 虛線化學鍵（`InstancedMesh`）、`BackSide` 輪廓描邊（含虛線分段防縫隙貼合補償）、`depthCueing` 動態線性霧效、方案 A 螢幕空間等像素選取／量測純輪廓、拾取與截圖協調，並組合三個獨立圖層：
 - `PolyhedraLayer.ts`：Two-Pass Convex Transparency（`BackSide` + `FrontSide`）與稜線，並同步套用與原子／化學鍵一致之四種著色風格。
 - `LatticePlaneLayer.ts`：`(hkl)` 凸多邊形面（`polygonOffset`）與閉合 `LineLoop` 邊框，支援 `setStyle` 零重建更新。
 - `VectorFieldLayer.ts`：雙 `InstancedMesh`（箭桿＋箭頭）渲染原子向量場，含極短向量防倒插。
-- **WebGL 上下文與出圖**：`new THREE.WebGLRenderer({ alpha: true })`，平時**不**開啟 `preserveDrawingBuffer`；`captureSnapshot` 於離屏目標合成 3D 場景與透明 `AxisGizmo`，並依輸出解析度按比例重算方案 A 輪廓厚度、於透明背景強制隔離霧效、於純白背景自動切換白底霧色與深墨輪廓。
+- **WebGL 上下文與出圖**：`new THREE.WebGLRenderer({ alpha: true })`，平時**不**開啟 `preserveDrawingBuffer`；`captureSnapshot` 於離屏目標合成 3D 場景與透明 `AxisGizmo`，同步輸出實線／分段虛線鍵與邊界補齊原子，並依輸出解析度按比例重算方案 A 輪廓厚度、於透明背景強制隔離霧效、於純白背景自動切換白底霧色與深墨輪廓。
 
 | `renderOrder` | 渲染物件 | 備註 |
 |---|---|---|
-| `0`（預設） | 原子球體、化學鍵（`InstancedMesh`）、`BackSide` 輪廓描邊、向量場箭頭（`VectorFieldLayer`） | 實心不透明主體與全域細輪廓 |
+| `0`（預設） | 原子球體（含邊界補齊原子）、化學鍵（實線與分段虛線共用單一 `InstancedMesh`）、`BackSide` 輪廓描邊、向量場箭頭（`VectorFieldLayer`） | 實心不透明主體與全域細輪廓 |
 | `1` | `PolyhedraLayer` 背面（`backMesh`） | 雙通道半透明第一通道 |
 | `2` | `PolyhedraLayer` 正面（`frontMesh`）、晶胞座標軸線（`axisLines`） | 雙通道半透明第二通道 |
 | `3` | `PolyhedraLayer` 多面體稜線（`edgeLines`）、`Selective dynamics` 標記線 | 結構輔助線條 |
@@ -73,3 +73,7 @@ EditorState (src/editor) ─▶ StructureState (src/core) ─▶ RenderSceneData
    - `zipReader.ts` 僅透過 `Blob.slice()` 讀取檔尾 EOCD 與 Central Directory 索引，單檔按需提取採原生 `DecompressionStream('deflate-raw')`，絕不整包解壓巨型 `WAVECAR`/`CHGCAR`。
    - `projectStorage.ts` 透過 `cellstudio-project-cache`（v1：`meta` 與 `files` 雙 store）僅快取 `role === 'structure'` 且 `0 < size <= 2 MB` 的結構檔文字（單專案總上限 `50 MB`，優先快取各目錄代表結構）；若 IndexedDB 禁用或配額滿則無縫降級至記憶體會話快取。
    - `useStructureAnalysis` 與 `BatchAnalysisModal` 支援按需解析快取中的專案基準與同資料夾 `POSCAR`，並以每批 8 檔讓出事件迴圈方式批次分析超過 12 分頁上限之已勾選專案節點。
+5. **M9.9 化學鍵規則與 Boundary Mode 2 同步契約（`src/viewer/bondChemistry.ts`、`src/viewer/bondDetection.ts`、`src/viewer/sceneBuilder.ts`、`src/viewer/polyhedra.ts`）**：
+   - 依晶面間距 $h_i = V / \|\mathbf{a}_j \times \mathbf{a}_k\|$ 動態計算週期掃描格層，透過三層混合演算法（化學極性與多元骨架過濾 → 物理半徑護欄＋Hoppe ECoN 首殼層識別 → 次殼層中點上限夾限）產生方向性 `BondSpec[]`。
+   - `sceneBuilder.ts` 於 `completeBoundaryLigands: true` 時以 VESTA Boundary Mode 2 僅自 `primaryAtoms` 中心原子單向補齊外部配體與純非金屬有機分子（上限 64 顆，排除類金屬與金屬鍵），補齊原子標記 `isBoundaryCompleted: true` 且仍保有真實 `atomId` 與 `imageShift` 供拾取／量測／選取高光使用。
+   - `polyhedra.ts` 同步讀取 `bondSpecs` 截斷上限與 `completeBoundaryLigands` 邊界補齊模式，跳過 `isBoundaryCompleted` 作為多面體中心，並於 `PolyhedraSection` 提供一鍵同步鍵結上限操作。
