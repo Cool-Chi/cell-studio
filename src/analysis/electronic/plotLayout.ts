@@ -27,6 +27,21 @@ export type DosOrientation = 'horizontal' | 'vertical';
 export type BandProjectionStyle = 'plain' | 'colorline' | 'fatband';
 export type SpinDisplayFilter = 'both' | 'up' | 'down';
 export type PlotThemeMode = 'light' | 'dark' | 'publication-light' | 'transparent';
+export type PlotAspectRatioPreset = 'standard' | 'wide' | 'compact';
+
+export function resolvePlotDimensions(
+  resolvedLayout: ResolvedPlotLayoutMode,
+  preset: PlotAspectRatioPreset = 'standard',
+): { readonly width: number; readonly height: number } {
+  if (resolvedLayout === 'linked') {
+    if (preset === 'wide') return { width: 1040, height: 540 };
+    if (preset === 'compact') return { width: 840, height: 600 };
+    return { width: 960, height: 560 };
+  }
+  if (preset === 'wide') return { width: 880, height: 495 };
+  if (preset === 'compact') return { width: 700, height: 525 };
+  return { width: 760, height: 540 };
+}
 
 export interface PlotProjectionChannel {
   readonly id: string;
@@ -54,6 +69,9 @@ export interface ElectronicPlotOptions {
   /** Primary band / DOS curve stroke width in viewBox units. Defaults to 1.7. */
   readonly lineWidth?: number;
   readonly spinDisplay?: SpinDisplayFilter;
+  /** When true (default), ISPIN=2 Spin-Down bands use dashed strokes; false uses solid distinct color. */
+  readonly spinDownDashed?: boolean;
+  readonly aspectRatioPreset?: PlotAspectRatioPreset;
   readonly showGapMarkers?: boolean;
   readonly showLegend?: boolean;
   readonly theme?: PlotThemeMode;
@@ -784,14 +802,12 @@ export function computeElectronicPlotLayout(
       ? 'vertical'
       : (options.dosOrientation ?? 'horizontal');
 
-  const width = Math.max(
-    420,
-    Math.round(options.width ?? (resolvedLayout === 'linked' ? 960 : 760)),
+  const defaultDims = resolvePlotDimensions(
+    resolvedLayout,
+    options.aspectRatioPreset ?? 'standard',
   );
-  const height = Math.max(
-    320,
-    Math.round(options.height ?? (resolvedLayout === 'linked' ? 560 : 540)),
-  );
+  const width = Math.max(420, Math.round(options.width ?? defaultDims.width));
+  const height = Math.max(320, Math.round(options.height ?? defaultDims.height));
 
   const fontScale = clamp(options.fontScale ?? 1, 0.9, 1.35);
   const fonts: PlotFontSizes = {
@@ -945,7 +961,8 @@ export function computeElectronicPlotLayout(
             ? projectedBand.weightsDown
             : projectedBand.weightsUp
           : null;
-      const isDashed = spin === 'down' && bandData.spinMode === 2;
+      const isDashed =
+        spin === 'down' && bandData.spinMode === 2 && (options.spinDownDashed ?? true);
 
       for (let b = 0; b < bandData.nBands; b++) {
         // Energy window band culling
@@ -1169,7 +1186,7 @@ export function computeElectronicPlotLayout(
           id: 'spin-down',
           label: labels.spinDownLabel,
           color: colors.bandDownStroke,
-          dashed: true,
+          dashed: options.spinDownDashed ?? true,
           kind: 'line',
         });
       }

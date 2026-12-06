@@ -12,6 +12,7 @@ import {
   Activity,
   AlertTriangle,
   Crosshair,
+  Download,
   FolderTree,
   Upload,
   X,
@@ -37,6 +38,7 @@ export interface ElectronicPlotCanvasProps {
   readonly projectIndex: ProjectIndex | null;
   readonly theme: 'light' | 'dark';
   readonly onSelectProjectGroup: (node: ProjectTreeNode) => void;
+  readonly onOpenExportModal?: () => void;
 }
 
 const MAJOR_TICK_LEN = 6;
@@ -896,6 +898,7 @@ export function ElectronicPlotCanvas({
   projectIndex,
   theme,
   onSelectProjectGroup,
+  onOpenExportModal,
 }: ElectronicPlotCanvasProps) {
   const { t } = useI18n();
   const [dragActive, setDragActive] = useState(false);
@@ -945,6 +948,8 @@ export function ElectronicPlotCanvas({
         fatbandScale: plotSettings.fatbandScale,
         lineWidth: plotSettings.lineWidth,
         spinDisplay: plotSettings.spinDisplay,
+        spinDownDashed: plotSettings.spinDownDashed,
+        aspectRatioPreset: plotSettings.aspectRatioPreset,
         showGapMarkers: plotSettings.showGapMarkers,
         showLegend: plotSettings.showLegend,
         fontScale: plotSettings.fontScale,
@@ -1257,6 +1262,17 @@ export function ElectronicPlotCanvas({
                 <Upload className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>{t('electronic.addFiles')}</span>
               </Button>
+
+              {onOpenExportModal && (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={onOpenExportModal}
+                >
+                  <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>{t('electronic.exportShort')}</span>
+                </Button>
+              )}
             </div>
           </div>
 

@@ -464,4 +464,30 @@ describe('plotLayout (headless SVG geometry, projection & XML serializer)', () =
     const transparentSvg = buildStandaloneSvgString(transparentLayout);
     expect(transparentSvg).not.toContain('<rect x="0" y="0" width="960" height="560"');
   });
+
+  it('supports aspectRatioPreset viewBox sizing and spinDownDashed toggle', () => {
+    const bandData = createSyntheticBandData({ spinMode: 2, nBands: 4 });
+    const dosData = createSyntheticDosData(2);
+
+    const wideLinked = computeElectronicPlotLayout(
+      { bandData, projectedBand: null, dosData, bandGap: null, eFermi: 2.0 },
+      {
+        layoutMode: 'linked',
+        aspectRatioPreset: 'wide',
+        spinDownDashed: false,
+      },
+    );
+    expect(wideLinked.viewBox).toEqual({ width: 1040, height: 540 });
+    expect(wideLinked.bandPanel!.curves.every((c) => c.dashed === false)).toBe(true);
+    expect(wideLinked.dosPanel!.series.every((s) => s.dashed === false)).toBe(true);
+
+    const compactSingle = computeElectronicPlotLayout(
+      { bandData, projectedBand: null, dosData: null, bandGap: null, eFermi: 2.0 },
+      {
+        layoutMode: 'band',
+        aspectRatioPreset: 'compact',
+      },
+    );
+    expect(compactSingle.viewBox).toEqual({ width: 700, height: 525 });
+  });
 });
