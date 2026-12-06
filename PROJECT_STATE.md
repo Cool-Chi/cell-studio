@@ -1,9 +1,9 @@
 # PROJECT_STATE.md — CellStudio
 
 - **專案名稱**：CellStudio（Repo：`cell-studio`）
-- **目前版本**：`v0.10.7-rc`（`main` 先前已標記至 `v0.9.7`；M9、M9.5 與 M9.7 Phase 1 至 Phase 4 已於 AI Studio 完成並通過全部檢查）
-- **當前階段**：M9.7（專案檔案樹系統、零依賴惰性壓縮檔匯入、VS Code 預覽分頁與 M9 批次分析深度聯動）已正式結案
-- **最後更新**：2026-12-05
+- **目前版本**：`v0.10.9`（`main` 先前已標記至 `v0.9.7`；M9、M9.5、M9.7 與 M9.9 Phase 1 至 Phase 3 已於 AI Studio 完成並通過全部檢查）
+- **當前階段**：M9.9（三層混合化學鍵判定引擎、VESTA Boundary Mode 2 邊界補齊、3D 實體分段虛線鍵結與 Display 面板鍵結規則表 UI）已正式結案
+- **最後更新**：2026-12-06
 
 ---
 
@@ -106,6 +106,12 @@
 - [x] Phase 4（`useStructureAnalysis.ts` + `AnalysisPanel.tsx` + `InspectorPanel.tsx` + `ProjectTreeSidebar.tsx` + `BatchAnalysisModal.tsx` + `App.tsx` + 4 份基準文檔同步）：結構分析頁分組 Reference（專案基準自動對齊、同資料夾 `POSCAR`、已開啟分頁）、`BatchAnalysisModal` 雙來源（已開啟分頁／專案選取節點，突破 12 分頁上限並以每 8 節點分段解析防主執行緒卡頓）、自動前置未選中之專案基準、批次內局部覆寫基準與跳過提示，並同步更新 `ARCHITECTURE.md`、`COMPONENTS.md`、`DECISIONS.md` 與 `PROJECT_STATE.md`
 - [x] `npm run check`（`tsc --noEmit && vitest run && vite build`）100% 通過（**37 個測試檔、304 項測試**全數通過，設計系統 6 項靜態掃描 0 命中）
 
+### M9.9：三層混合化學鍵判定引擎、Boundary Mode 2、3D 分段虛線鍵與鍵結規則表 UI（Chemical Bonding Engine & Bond Rules UI）`[已完成 · v0.10.9]`
+- [x] Phase 1（`src/viewer/bondChemistry.ts`、`src/viewer/bondDetection.ts`、`src/viewer/sceneBuilder.ts`、`src/viewer/types.ts`、`src/io/projectArchive.ts`、`src/hooks/useViewportSettings.ts`、`tests/`）：純無頭 Cordero (2008) 共價半徑／Pauling 電負度／Shannon 護欄常數表、動態格層週期掃描與三層混合偵測引擎（極性過濾＋Hoppe ECoN 首殼層＋次殼層中點上限夾限）、VESTA Boundary Mode 2 單向配體補齊與純非金屬分子 BFS（上限 64 顆，排除類金屬）、結構編輯自動協調與 `.cellstudio.json` 向後相容持久化
+- [x] Phase 2（`src/renderer/renderingMath.ts`、`src/renderer/CrystalViewport.ts`、`src/viewer/polyhedra.ts`、`tests/renderer/renderingMath.test.ts`、`tests/viewer/polyhedra.test.ts`）：單一 `InstancedMesh` 批次渲染實線雙半鍵與偶數分段（`6` / `8` 段）3D 實體虛線鍵（支援全部 4 種材質風格、防縫隙外輪廓描邊、景深霧效、Context 復原與高解析 PNG 出圖同步）、邊界補齊原子拾取與方案 A 選取／量測高光相容，以及配位多面體動態多層鄰居搜尋、鍵結上限與 Boundary Mode 2 同步
+- [x] Phase 3（`src/components/BondRulesSection.tsx`、`src/components/ControlPanel.tsx`、`src/components/PolyhedraSection.tsx`、`src/components/InspectorPanel.tsx`、`src/App.tsx`、`src/hooks/useViewportSettings.ts`、`src/i18n/` + 4 份基準文檔同步）：於 `Display` 分頁移除舊版 `bondTolerance` 滑桿與 `Pair cutoffs` UI，新增預設展開之「化學鍵規則」雙列髮絲線規則表（邊界配體補齊開關、重新自動偵測、元素色點與 `Pb-Br` 標籤、`0 <= min < max <= 10` 防呆、實線／虛線切換、刪除與防重複新增元素對列），同步 `PolyhedraSection` 自動偵測／新增預填／一鍵同步鍵結上限並移除重複邊界開關，同步更新 `ARCHITECTURE.md`、`COMPONENTS.md`、`DECISIONS.md` 與 `PROJECT_STATE.md`
+- [x] `npm run check`（`tsc --noEmit && vitest run && vite build`）100% 通過（**38 個測試檔、329 項測試**全數通過，設計系統 6 項靜態掃描 0 命中）
+
 ---
 
 ## 3. 目前檔案結構
@@ -147,31 +153,31 @@ cell-studio/
 │   ├── analysis/   (M9 純 TS 無頭定量結構分析引擎與 MD/CSV 報表格式化)
 │   ├── core/       (M1 無頭核心引擎，唯讀穩定)
 │   ├── editor/     (M3/M6 純 TS 編輯狀態、Undo/Redo、批次選取、輔助與 Slab Builder)
-│   ├── hooks/      (M7–M9.7 自 App.tsx 拆解之狀態、12 分頁與預覽分頁工作區、專案工作區、三層配色、視口、對稱性、結構分析與快捷鍵 Hooks)
+│   ├── hooks/      (M7–M9.9 自 App.tsx 拆解之狀態、12 分頁與預覽分頁工作區、專案工作區、鍵結規則協調、三層配色、視口、對稱性、結構分析與快捷鍵 Hooks)
 │   ├── i18n/       (零依賴 en / zh-TW 雙語字典與 I18nProvider)
-│   ├── io/         (M5/M6/M9.5 純 TS 多格式 CIF/XYZ/.cellstudio.json 互通與專案存檔)
+│   ├── io/         (M5/M6/M9.5/M9.9 純 TS 多格式 CIF/XYZ/.cellstudio.json 互通與專案存檔)
 │   ├── motion/     (M8.5 無頭物理彈簧引擎、滑出取消、液態切換、圓形主題擴散、IME 定錨與磁吸抽屜)
 │   ├── project/    (M9.7 零依賴惰性 ZIP 讀取器、無頭 VASP 專案目錄掃描器與 IndexedDB 輕量快取層)
 │   ├── symmetry/   (M4 @spglib/moyo-wasm 隔離適配與對稱操作)
-│   ├── viewer/     (M2–M9.5 純 TS 視覺投影、三套色盤、多面體優先篩選、3D 凸包、配位多面體、(hkl) 晶面與向量場)
-│   ├── renderer/   (M2–M9.5 Three.js 協調器、四種著色風格、方案 A 純輪廓、圖層、觸控拾取、Snapshot 與 AxisGizmo)
-│   └── components/ (M2–M9.7 跨平台響應式 React UI、ProjectTreeSidebar、ElementColorSection、折疊顯示面板、AnalysisPanel、雙來源 BatchAnalysisModal 與 ui/ 原語)
+│   ├── viewer/     (M2–M9.9 純 TS 三層混合鍵結引擎、Boundary Mode 2 補齊、三套色盤、多面體優先篩選、3D 凸包、配位多面體、(hkl) 晶面與向量場)
+│   ├── renderer/   (M2–M9.9 Three.js 協調器、實線／分段虛線單批次鍵結、四種著色風格、方案 A 純輪廓、圖層、觸控拾取、Snapshot 與 AxisGizmo)
+│   └── components/ (M2–M9.9 跨平台響應式 React UI、BondRulesSection、ProjectTreeSidebar、ElementColorSection、7 區折疊顯示面板、AnalysisPanel、雙來源 BatchAnalysisModal 與 ui/ 原語)
 └── tests/
     ├── analysis/   (3 test files, 14 tests: neighborSearch, perovskiteAnalysis, exportReport)
     ├── core/       (4 test files, 75 tests, 11 fixtures)
     ├── editor/     (4 test files, 28 tests)
-    ├── hooks/      (3 test files, 26 tests: workspaceTabs, useStructureAnalysis, useViewportSettings)
+    ├── hooks/      (3 test files, 29 tests: workspaceTabs, useStructureAnalysis, useViewportSettings)
     ├── i18n/       (1 test file, 7 tests)
-    ├── io/         (4 test files, 24 tests, 8 fixtures)
+    ├── io/         (4 test files, 25 tests, 8 fixtures)
     ├── motion/     (3 test files, 36 tests: spring, phase2, phase3)
     ├── project/    (3 test files, 18 tests: zipReader, projectScanner, projectStorage)
-    ├── renderer/   (2 test files, 16 tests: AxisGizmo, renderingMath)
+    ├── renderer/   (2 test files, 21 tests: AxisGizmo, renderingMath)
     ├── symmetry/   (2 test files, 6 tests)
-    └── viewer/     (8 test files, 54 tests)
+    └── viewer/     (9 test files, 70 tests: bondDetection, sceneBuilder, polyhedra, cpkPalette, convexHull3d, latticePlane, vectorField, measurement, cameraMath)
 ```
 
 ---
 
 ## 4. 下一步行動（Next Actions）
-1. 完成本地白名單回流（`src/`、`tests/` 與已同步基準文檔）並於 `origin` 標記 M9.7 發行版本。
+1. 完成本地白名單回流（`src/`、`tests/` 與已同步基準文檔）並於 `origin` 標記 M9.9（`v0.10.9`）發行版本。
 2. 視需要將 `src/hooks/` 動態通知與復原標籤納入 `src/i18n/`（i18n Phase 3 選做）。

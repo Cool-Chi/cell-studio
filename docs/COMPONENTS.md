@@ -22,11 +22,12 @@
 |---|---|---|
 | Inspector Sidebar / 檢視側欄 | `InspectorPanel` — `src/components/InspectorPanel.tsx`（桌面右側欄，或行動端三段式抽屜／橫屏右側欄） | 提供液態底線之純文字 `Inspect`、`Display`、`Analysis`、`Symmetry` 四分頁切換、全站元素色點轉發，並於行動端支援三段跟手磁吸與極簡底部列即時狀態（選取數／即時鍵長鍵角）。 |
 | Atom Editor / 原子編輯器 | `AtomEditSection` — `src/components/AtomEditSection.tsx`（內嵌於 `InspectorPanel` 的 `Inspect` 分頁） | 提供單顆與多顆選取原子的元素置換、分數／笛卡兒座標編輯、相對位移與 `Selective dynamics` 旗標設定。 |
-| Display Controls / 顯示控制面板 | `ControlPanel` — `src/components/ControlPanel.tsx`（內嵌於 `InspectorPanel` 的 `Display` 分頁） | 以 6 個平滑折疊區塊組織著色與特效（`Standard/Glossy/Matte/Toon`、輪廓描邊、景深霧效）、元素配色、4 模式顯示與球棍比例（含多面體優先空規則提示）及三個進階圖層。 |
-| Element Color Controls / 元素配色控制 | `ElementColorSection` — `src/components/ElementColorSection.tsx`（內嵌於 `ControlPanel` 第 2 折疊區） | 提供 `CPK / VESTA / Muted` 三套基礎色盤、全域預設開關、當前結構元素原生色票選取器（`>= 36px` 熱區）、純文字覆寫來源標記與單元素／作用域重設。 |
-| Coordination Polyhedra / 配位多面體設定 | `PolyhedraSection` — `src/components/PolyhedraSection.tsx`（內嵌於 `ControlPanel` 第 4 折疊區） | 控制配位多面體顯示開關、透明度、稜線可視性與中心－配體元素對規則增刪，並同步三層元素配色預覽。 |
-| Lattice Planes / (hkl) 晶面設定 | `LatticePlaneSection` — `src/components/LatticePlaneSection.tsx`（內嵌於 `ControlPanel` 第 5 折疊區） | 新增、編輯與切換密勒指數 `(hkl)` 晶面的偏移、顏色、透明度與外框線顯示。 |
-| Vector Overlay / 3D 向量場設定 | `VectorOverlaySection` — `src/components/VectorOverlaySection.tsx`（內嵌於 `ControlPanel` 第 6 折疊區） | 支援匯入 `MAGMOM`、三欄向量表或計算弛豫前後位移差，並調整 3D 箭頭縮放、著色模式與圖例。 |
+| Display Controls / 顯示控制面板 | `ControlPanel` (`src/components/ControlPanel.tsx`，內嵌於 `InspectorPanel` 的 `Display` 分頁) | 以 7 個平滑折疊區塊組織著色與特效（`Standard/Glossy/Matte/Toon`、輪廓描邊、景深霧效）、元素配色、顯示模式與球棍比例、化學鍵規則及三個進階圖層。 |
+| Element Color Controls / 元素配色控制 | `ElementColorSection` (`src/components/ElementColorSection.tsx`，內嵌於 `ControlPanel` 第 2 折疊區) | 提供 `CPK / VESTA / Muted` 三套基礎色盤、全域預設開關、當前結構元素原生色票選取器（`>= 36px` 熱區）、純文字覆寫來源標記與單元素／作用域重設。 |
+| Bond Rules / 化學鍵規則 | `BondRulesSection` (`src/components/BondRulesSection.tsx`，內嵌於 `ControlPanel` 第 4 折疊區) | 提供 VESTA Boundary Mode 2 邊界配體補齊開關、三層自動偵測重算、雙列髮絲線元素對規則清單（啟用／即時元素色點／`Min-Max` 鍵長驗證／3D 實線與虛線切換／刪除）與防重複新增元素對列。 |
+| Coordination Polyhedra / 配位多面體設定 | `PolyhedraSection` (`src/components/PolyhedraSection.tsx`，內嵌於 `ControlPanel` 第 5 折疊區) | 控制配位多面體顯示開關、透明度、稜線可視性與中心至配體規則增刪，自動同步化學鍵規則截斷上限與邊界補齊開關，提供一鍵同步鍵結上限與三層元素配色預覽。 |
+| Lattice Planes / (hkl) 晶面設定 | `LatticePlaneSection` (`src/components/LatticePlaneSection.tsx`，內嵌於 `ControlPanel` 第 6 折疊區) | 新增、編輯與切換密勒指數 `(hkl)` 晶面的偏移、顏色、透明度與外框線顯示。 |
+| Vector Overlay / 3D 向量場設定 | `VectorOverlaySection` (`src/components/VectorOverlaySection.tsx`，內嵌於 `ControlPanel` 第 7 折疊區) | 支援匯入 `MAGMOM`、三欄向量表或計算弛豫前後位移差，並調整 3D 箭頭縮放、著色模式與圖例。 |
 | Symmetry & Wyckoff / 對稱性與 Wyckoff 分析 | `SymmetryPanel` — `src/components/SymmetryPanel.tsx`（內嵌於 `InspectorPanel` 的 `Symmetry` 分頁） | 調整 `symprec` 容差執行空間群分析、點擊選取 `Wyckoff` 等效軌道，並轉換慣用胞或原胞。 |
 | Structure Analysis / 定量結構分析 | `AnalysisPanel` (`src/components/AnalysisPanel.tsx`，內嵌於 `InspectorPanel` 的 `Analysis` 分頁) | 顯示分組基準對照（自動對齊專案基準、同資料夾 `POSCAR` 弛豫前對照與已開啟分頁）、偽立方常數與手動 $Z$ 值、鈣鈦礦 $t/\mu$ 與香農半徑覆寫、三模式成對鍵長與陽離子間距、八面體畸變／傾斜角 3D 高亮聯動與 Markdown／CSV 匯出。 |
 
