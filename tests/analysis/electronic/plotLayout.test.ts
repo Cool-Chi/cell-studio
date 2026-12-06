@@ -8,6 +8,7 @@ import {
   computeElectronicPlotLayout,
   computeMagnifierScreenPosition,
   computeMagnifierViewBox,
+  computeMobilePlotStageTransform,
   createOrbitalBasis,
   evaluatePlotCrosshair,
   getBandValueIndex,
@@ -315,7 +316,7 @@ describe('plotLayout (headless SVG geometry, projection & XML serializer)', () =
 
     expect(layout.resolvedLayout).toBe('linked');
     expect(layout.effectiveDosOrientation).toBe('vertical');
-    expect(layout.viewBox).toEqual({ width: 960, height: 560 });
+    expect(layout.viewBox).toEqual({ width: 960, height: 540 });
 
     const bp = layout.bandPanel!;
     const dp = layout.dosPanel!;
@@ -351,7 +352,7 @@ describe('plotLayout (headless SVG geometry, projection & XML serializer)', () =
     );
     expect(dosOnly.resolvedLayout).toBe('dos');
     expect(dosOnly.effectiveDosOrientation).toBe('horizontal');
-    expect(dosOnly.viewBox).toEqual({ width: 760, height: 540 });
+    expect(dosOnly.viewBox).toEqual({ width: 880, height: 495 });
     expect(dosOnly.dosPanel!.showEnergyTickLabels).toBe(true);
     expect(dosOnly.dosPanel!.isSpinPolarizedMirrored).toBe(true);
     // Zero mirror axis sits cleanly at vertical midpoint of frame
@@ -449,7 +450,7 @@ describe('plotLayout (headless SVG geometry, projection & XML serializer)', () =
     const pubSvg = buildStandaloneSvgString(pubLayout);
     expect(pubSvg.startsWith('<?xml version="1.0" encoding="UTF-8"?>')).toBe(true);
     expect(pubSvg).toContain('<svg xmlns="http://www.w3.org/2000/svg"');
-    expect(pubSvg).toContain('viewBox="0 0 960 560"');
+    expect(pubSvg).toContain('viewBox="0 0 960 540"');
     expect(pubSvg).toContain('<style>');
     expect(pubSvg).toContain('fill="#FFFFFF"');
     expect(pubSvg).toContain('stroke="#111827"');
@@ -468,33 +469,63 @@ describe('plotLayout (headless SVG geometry, projection & XML serializer)', () =
       { layoutMode: 'linked', theme: 'transparent' },
     );
     const transparentSvg = buildStandaloneSvgString(transparentLayout);
-    expect(transparentSvg).not.toContain('<rect x="0" y="0" width="960" height="560"');
+    expect(transparentSvg).not.toContain('<rect x="0" y="0" width="960" height="540"');
   });
 
-  it('supports aspectRatioPreset viewBox sizing and spinDownDashed toggle', () => {
+  it('supports 16:9, 4:3, and 1:1 aspectRatioPreset viewBox sizing and spinDownDashed toggle', () => {
     const bandData = createSyntheticBandData({ spinMode: 2, nBands: 4 });
     const dosData = createSyntheticDosData(2);
 
-    const wideLinked = computeElectronicPlotLayout(
+    const linked16x9 = computeElectronicPlotLayout(
       { bandData, projectedBand: null, dosData, bandGap: null, eFermi: 2.0 },
       {
         layoutMode: 'linked',
-        aspectRatioPreset: 'wide',
+        aspectRatioPreset: '16:9',
         spinDownDashed: false,
       },
     );
-    expect(wideLinked.viewBox).toEqual({ width: 1040, height: 540 });
-    expect(wideLinked.bandPanel!.curves.every((c) => c.dashed === false)).toBe(true);
-    expect(wideLinked.dosPanel!.series.every((s) => s.dashed === false)).toBe(true);
+    expect(linked16x9.viewBox).toEqual({ width: 960, height: 540 });
+    expect(linked16x9.viewBox.width / linked16x9.viewBox.height).toBeCloseTo(16 / 9, 4);
+    expect(linked16x9.bandPanel!.curves.every((c) => c.dashed === false)).toBe(true);
+    expect(linked16x9.dosPanel!.series.every((s) => s.dashed === false)).toBe(true);
 
-    const compactSingle = computeElectronicPlotLayout(
+    const linked4x3 = computeElectronicPlotLayout(
+      { bandData, projectedBand: null, dosData, bandGap: null, eFermi: 2.0 },
+      {
+        layoutMode: 'linked',
+        aspectRatioPreset: '4:3',
+      },
+    );
+    expect(linked4x3.viewBox).toEqual({ width: 880, height: 660 });
+    expect(linked4x3.viewBox.width / linked4x3.viewBox.height).toBeCloseTo(4 / 3, 4);
+
+    const linked1x1 = computeElectronicPlotLayout(
+      { bandData, projectedBand: null, dosData, bandGap: null, eFermi: 2.0 },
+      {
+        layoutMode: 'linked',
+        aspectRatioPreset: '1:1',
+      },
+    );
+    expect(linked1x1.viewBox).toEqual({ width: 720, height: 720 });
+
+    const single4x3 = computeElectronicPlotLayout(
       { bandData, projectedBand: null, dosData: null, bandGap: null, eFermi: 2.0 },
       {
         layoutMode: 'band',
-        aspectRatioPreset: 'compact',
+        aspectRatioPreset: '4:3',
       },
     );
-    expect(compactSingle.viewBox).toEqual({ width: 700, height: 525 });
+    expect(single4x3.viewBox).toEqual({ width: 760, height: 570 });
+    expect(single4x3.viewBox.width / single4x3.viewBox.height).toBeCloseTo(4 / 3, 4);
+
+    const single1x1 = computeElectronicPlotLayout(
+      { bandData, projectedBand: null, dosData: null, bandGap: null, eFermi: 2.0 },
+      {
+        layoutMode: 'band',
+        aspectRatioPreset: '1:1',
+      },
+    );
+    expect(single1x1.viewBox).toEqual({ width: 640, height: 640 });
   });
 
   it('batches plain curves and quantized Colorline segments into significantly fewer compound SVG paths', () => {
@@ -633,5 +664,45 @@ describe('plotLayout (headless SVG geometry, projection & XML serializer)', () =
     const mobileTopEdge = computeMagnifierScreenPosition(20, 40, 390, 500, 156, -84, 8);
     expect(mobileTopEdge.left).toBe(8);
     expect(mobileTopEdge.top).toBe(8);
+  });
+
+  it('computes mobile half-sheet upward translation and scale-to-fit transform', () => {
+    // Collapsed sheet or desktop viewport -> identity transform
+    const collapsed = computeMobilePlotStageTransform({
+      isPortraitMobile: true,
+      sheetInsetPx: 0,
+      stageWidthPx: 374,
+      stageHeightPx: 660,
+      viewBox: { width: 960, height: 540 },
+    });
+    expect(collapsed.active).toBe(false);
+    expect(collapsed.shiftY).toBe(0);
+    expect(collapsed.scale).toBe(1);
+
+    // Half-sheet open on portrait mobile (340px inset) -> shifts upward & scales down
+    const half16x9 = computeMobilePlotStageTransform({
+      isPortraitMobile: true,
+      sheetInsetPx: 340,
+      stageWidthPx: 374,
+      stageHeightPx: 660,
+      viewBox: { width: 960, height: 540 },
+    });
+    expect(half16x9.active).toBe(true);
+    expect(half16x9.shiftY).toBe(-170);
+    expect(half16x9.hudShiftY).toBe(-340);
+    expect(half16x9.scale).toBeLessThan(1);
+    expect(half16x9.scale).toBeGreaterThanOrEqual(0.52);
+
+    // 1:1 square figure scales down further to fit inside the remaining upper preview window
+    const half1x1 = computeMobilePlotStageTransform({
+      isPortraitMobile: true,
+      sheetInsetPx: 340,
+      stageWidthPx: 374,
+      stageHeightPx: 660,
+      viewBox: { width: 720, height: 720 },
+    });
+    expect(half1x1.active).toBe(true);
+    expect(half1x1.shiftY).toBe(-170);
+    expect(half1x1.scale).toBeLessThan(half16x9.scale);
   });
 });

@@ -95,6 +95,7 @@ export interface UseEditorSessionParams {
   readonly initialEditor?: EditorState;
   readonly disableBeforeUnload?: boolean;
   readonly onWindowDropFile?: (content: string, filename: string) => void;
+  readonly onWindowDropRawFiles?: (files: FileList) => boolean;
   readonly onWindowDropProjectZip?: (file: File) => void;
   readonly onWindowDropProjectEntries?: (entries: readonly FileSystemEntryLike[]) => void;
   readonly onClearTransientViewport: (options?: {
@@ -197,6 +198,7 @@ export interface UseEditorSessionReturn {
   readonly pendingLoad: PendingLoadAction | null;
   readonly setPendingLoad: Dispatch<SetStateAction<PendingLoadAction | null>>;
   readonly windowDragActive: boolean;
+  readonly resetWindowDragState: () => void;
   readonly lastUndoLabel: string | null;
   readonly lastRedoLabel: string | null;
   readonly consumePendingCameraState: () => CameraSnapshotState | null;
@@ -250,6 +252,7 @@ export function useEditorSession({
   initialEditor,
   disableBeforeUnload = false,
   onWindowDropFile,
+  onWindowDropRawFiles,
   onWindowDropProjectZip,
   onWindowDropProjectEntries,
   onClearTransientViewport,
@@ -285,10 +288,17 @@ export function useEditorSession({
   editorRef.current = editor;
   const onWindowDropFileRef = useRef(onWindowDropFile);
   onWindowDropFileRef.current = onWindowDropFile;
+  const onWindowDropRawFilesRef = useRef(onWindowDropRawFiles);
+  onWindowDropRawFilesRef.current = onWindowDropRawFiles;
   const onWindowDropProjectZipRef = useRef(onWindowDropProjectZip);
   onWindowDropProjectZipRef.current = onWindowDropProjectZip;
   const onWindowDropProjectEntriesRef = useRef(onWindowDropProjectEntries);
   onWindowDropProjectEntriesRef.current = onWindowDropProjectEntries;
+
+  const resetWindowDragState = useCallback(() => {
+    dragCounterRef.current = 0;
+    setWindowDragActive(false);
+  }, []);
 
   const structure = editor.current;
   const formula = useMemo(() => formatChemicalFormula(structure), [structure]);
@@ -706,6 +716,11 @@ export function useEditorSession({
     const hasFiles = (e: DragEvent): boolean =>
       Array.from(e.dataTransfer?.types ?? []).includes('Files');
 
+    const resetDrag = () => {
+      dragCounterRef.current = 0;
+      setWindowDragActive(false);
+    };
+
     const onDragEnter = (e: DragEvent) => {
       if (!hasFiles(e)) return;
       e.preventDefault();
@@ -718,16 +733,33 @@ export function useEditorSession({
     };
     const onDragLeave = (e: DragEvent) => {
       if (!hasFiles(e)) return;
+      if (
+        e.relatedTarget === null ||
+        (e.clientX <= 0 && e.clientY <= 0) ||
+        e.clientX >= window.innerWidth ||
+        e.clientY >= window.innerHeight
+      ) {
+        resetDrag();
+        return;
+      }
       dragCounterRef.current = Math.max(0, dragCounterRef.current - 1);
       if (dragCounterRef.current === 0) {
         setWindowDragActive(false);
       }
     };
+    // Capture-phase drop reset guarantees overlay clears even when a child dropzone calls stopPropagation()
+    const onDropCapture = () => {
+      resetDrag();
+    };
+    const onKeyDownCapture = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        resetDrag();
+      }
+    };
     const onDrop = (e: DragEvent) => {
-      if (!hasFiles(e)) return;
+      resetDrag();
+      if (e.defaultPrevented || !hasFiles(e)) return;
       e.preventDefault();
-      dragCounterRef.current = 0;
-      setWindowDragActive(false);
 
       // Synchronously extract webkitGetAsEntry items before browser clears DataTransfer
       if (onWindowDropProjectEntriesRef.current && e.dataTransfer?.items) {
@@ -748,8 +780,9 @@ export function useEditorSession({
         }
       }
 
-      const file = e.dataTransfer?.files?.[0];
-      if (!file) return;
+      const files = e.dataTransfer?.files;
+      const file = files?.[0];
+      if (!file || !files) return;
 
       void (async () => {
         if (
@@ -757,6 +790,10 @@ export function useEditorSession({
           (file.name.toLowerCase().endsWith('.zip') || (await isZipSignature(file)))
         ) {
           onWindowDropProjectZipRef.current(file);
+          return;
+        }
+
+        if (onWindowDropRawFilesRef.current && onWindowDropRawFilesRef.current(files)) {
           return;
         }
 
@@ -771,15 +808,23 @@ export function useEditorSession({
       })();
     };
 
-    window.addEventListener('dragenter', onDragEnter);
+    window.addEventListener('dragenter', onDragEnter, true);
     window.addEventListener('dragover', onDragOver);
-    window.addEventListener('dragleave', onDragLeave);
+    window.addEventListener('dragleave', onDragLeave, true);
+    window.addEventListener('drop', onDropCapture, true);
     window.addEventListener('drop', onDrop);
+    window.addEventListener('dragend', resetDrag, true);
+    window.addEventListener('blur', resetDrag);
+    window.addEventListener('keydown', onKeyDownCapture, true);
     return () => {
-      window.removeEventListener('dragenter', onDragEnter);
+      window.removeEventListener('dragenter', onDragEnter, true);
       window.removeEventListener('dragover', onDragOver);
-      window.removeEventListener('dragleave', onDragLeave);
+      window.removeEventListener('dragleave', onDragLeave, true);
+      window.removeEventListener('drop', onDropCapture, true);
       window.removeEventListener('drop', onDrop);
+      window.removeEventListener('dragend', resetDrag, true);
+      window.removeEventListener('blur', resetDrag);
+      window.removeEventListener('keydown', onKeyDownCapture, true);
     };
   }, [handleLoadText, onCloseImportModal]);
 
@@ -806,6 +851,7 @@ export function useEditorSession({
     pendingLoad,
     setPendingLoad,
     windowDragActive,
+    resetWindowDragState,
     lastUndoLabel,
     lastRedoLabel,
     consumePendingCameraState,

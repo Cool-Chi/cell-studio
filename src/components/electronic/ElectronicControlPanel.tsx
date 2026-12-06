@@ -439,9 +439,9 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
   ];
 
   const aspectRatioOptions: readonly SegmentedControlOption<PlotAspectRatioPreset>[] = [
-    { value: 'standard', label: t('electronic.aspectStandard') },
-    { value: 'wide', label: t('electronic.aspectWide') },
-    { value: 'compact', label: t('electronic.aspectCompact') },
+    { value: '16:9', label: t('electronic.aspect16x9') },
+    { value: '4:3', label: t('electronic.aspect4x3') },
+    { value: '1:1', label: t('electronic.aspect1x1') },
   ];
 
   const projectionStyleOptions: readonly SegmentedControlOption<BandProjectionStyle>[] = [

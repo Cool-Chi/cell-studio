@@ -171,12 +171,14 @@ export function App() {
   const mobileBackdropRef = useRef<HTMLButtonElement | null>(null);
   const mobileSheetAnimateToRef = useRef<((next: MobileSheetSnap) => void) | null>(null);
   const latestViewportInsetRef = useRef<number>(0);
+  const electronicBottomInsetListenerRef = useRef<((insetPx: number) => void) | null>(null);
   const latestSheetVisualRef = useRef<{
     visualHeightPx: number;
     anchors: SheetAnchorMetrics;
   } | null>(null);
   const hasMobileSelectionBarRef = useRef<boolean>(false);
   const windowDropHandlerRef = useRef<(content: string, filename: string) => void>(NOOP);
+  const windowDropRawFilesRef = useRef<(files: FileList) => boolean>(() => false);
   const windowDropProjectZipRef = useRef<(file: File) => void>(NOOP);
   const windowDropProjectEntriesRef = useRef<
     (entries: readonly FileSystemEntryLike[]) => void
@@ -295,6 +297,10 @@ export function App() {
     windowDropHandlerRef.current(content, filename);
   }, []);
 
+  const handleWindowDropRawFilesBridge = useCallback((files: FileList): boolean => {
+    return windowDropRawFilesRef.current(files);
+  }, []);
+
   const handleWindowDropProjectZipBridge = useCallback((file: File) => {
     windowDropProjectZipRef.current(file);
   }, []);
@@ -324,6 +330,7 @@ export function App() {
     pendingLoad,
     setPendingLoad,
     windowDragActive,
+    resetWindowDragState,
     lastUndoLabel,
     lastRedoLabel,
     consumePendingCameraState,
@@ -351,6 +358,7 @@ export function App() {
     initialEditor: initialTab.editor,
     disableBeforeUnload: true,
     onWindowDropFile: handleWindowDropBridge,
+    onWindowDropRawFiles: handleWindowDropRawFilesBridge,
     onWindowDropProjectZip: handleWindowDropProjectZipBridge,
     onWindowDropProjectEntries: handleWindowDropProjectEntriesBridge,
     onClearTransientViewport: handleClearTransientViewport,
@@ -725,6 +733,14 @@ export function App() {
   );
 
   windowDropHandlerRef.current = handleWindowDropFile;
+  windowDropRawFilesRef.current = (files: FileList): boolean => {
+    if (mainView === 'electronic') {
+      resetWindowDragState();
+      void electronicWorkspace.loadStandaloneElectronicFiles(files);
+      return true;
+    }
+    return false;
+  };
   windowDropProjectZipRef.current = (file: File) => {
     void handleImportProjectZip(file);
   };
@@ -817,6 +833,7 @@ export function App() {
           : 0;
       latestViewportInsetRef.current = viewportInsetPx;
       viewportRef.current?.setViewportBottomInset(viewportInsetPx);
+      electronicBottomInsetListenerRef.current?.(viewportInsetPx);
 
       if (mainRef.current) {
         mainRef.current.style.setProperty(
@@ -840,6 +857,13 @@ export function App() {
   );
 
   const getInitialViewportBottomInset = useCallback(() => latestViewportInsetRef.current, []);
+
+  const handleRegisterElectronicBottomInsetListener = useCallback(
+    (listener: ((insetPx: number) => void) | null) => {
+      electronicBottomInsetListenerRef.current = listener;
+    },
+    [],
+  );
 
   // Preserve conditionally mounted modals and disambiguation popover for 150ms exit transitions
   const batchSelectPresent = useExitPresence(batchSelectOpen);
@@ -1163,6 +1187,11 @@ export function App() {
               theme={settings.theme}
               onSelectProjectGroup={handlePlotElectronicNode}
               onOpenExportModal={handleOpenElectronicExportModal}
+              onResetWindowDrag={resetWindowDragState}
+              mobileSheetSnap={mobileSheetSnap}
+              isPortraitMobileSheet={isPortraitMobileSheet}
+              getInitialBottomInset={getInitialViewportBottomInset}
+              registerBottomInsetListener={handleRegisterElectronicBottomInsetListener}
             />
           )}
         </div>
