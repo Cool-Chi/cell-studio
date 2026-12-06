@@ -17,14 +17,20 @@ import {
 } from '../editor';
 import type { PickScreenPoint } from '../renderer';
 import {
+  DEFAULT_MIN_BOND_LENGTH,
   DEFAULT_VECTOR_OVERLAY_SETTINGS,
   DEFAULT_VIEWER_SETTINGS,
   buildLatticePlanes,
   buildRenderScene,
   buildVectorField,
+  createDefaultBondSpecForPair,
+  detectBondSpecs,
+  makePairKey,
   normalizeElementOverrides,
   resolveElementColor,
   type AxisPreset,
+  type BondRulesMode,
+  type BondSpec,
   type HitCandidate,
   type LatticePlaneRule,
   type RenderAtomInstance,
@@ -223,6 +229,156 @@ export function applyResetAllElementColors(params: {
   };
 }
 
+export type BondSpecPatch = Partial<Pick<BondSpec, 'minLength' | 'maxLength' | 'enabled' | 'style'>>;
+
+/**
+ * Pure M9.9 bond-rule reconciliation when `structure` changes due to editing
+ * (substitution, supercell, slab, atom add/delete, undo/redo).
+ * - In `'auto'` mode (or when no prior specs exist): recomputes `detectBondSpecs(structure)`.
+ * - In `'custom'` mode: preserves all existing customized rules and appends newly detected
+ *   rules for element pairs not yet present in `prevSpecs` (e.g. after doping/substitution).
+ */
+export function reconcileBondSpecsForStructure(
+  structure: StructureState,
+  prevSpecs: readonly BondSpec[] | undefined,
+  mode: BondRulesMode | undefined,
+): readonly BondSpec[] {
+  const detected = detectBondSpecs(structure);
+  if (mode !== 'custom' || !prevSpecs) {
+    return detected;
+  }
+  const existingIds = new Set(prevSpecs.map((spec) => spec.id));
+  const additions = detected.filter((spec) => !existingIds.has(spec.id));
+  if (additions.length === 0) {
+    return prevSpecs;
+  }
+  return [...prevSpecs, ...additions];
+}
+
+export function applyUpdateBondSpec(
+  specs: readonly BondSpec[],
+  id: string,
+  patch: BondSpecPatch,
+): readonly BondSpec[] {
+  let changed = false;
+  const next = specs.map((spec) => {
+    if (spec.id !== id) return spec;
+    const rawMin =
+      patch.minLength !== undefined && Number.isFinite(patch.minLength)
+        ? Math.max(0, Math.min(19.99, patch.minLength))
+        : spec.minLength;
+    const rawMax =
+      patch.maxLength !== undefined && Number.isFinite(patch.maxLength)
+        ? Math.max(0.01, Math.min(20, patch.maxLength))
+        : spec.maxLength;
+    const safeMin = rawMin < rawMax ? rawMin : Math.max(0, rawMax - 0.01);
+    const safeMax = rawMax > safeMin ? rawMax : Math.min(20, safeMin + 0.01);
+    const nextEnabled = patch.enabled !== undefined ? patch.enabled : spec.enabled;
+    const nextStyle = patch.style !== undefined ? patch.style : spec.style;
+    if (
+      safeMin === spec.minLength &&
+      safeMax === spec.maxLength &&
+      nextEnabled === spec.enabled &&
+      nextStyle === spec.style
+    ) {
+      return spec;
+    }
+    changed = true;
+    return {
+      ...spec,
+      minLength: safeMin,
+      maxLength: safeMax,
+      enabled: nextEnabled,
+      style: nextStyle,
+    };
+  });
+  return changed ? next : specs;
+}
+
+export function applyAddBondSpec(
+  structure: StructureState,
+  specs: readonly BondSpec[],
+  elementA: string,
+  elementB: string,
+  overrides?: BondSpecPatch,
+): readonly BondSpec[] {
+  const created = createDefaultBondSpecForPair(structure, elementA, elementB);
+  const rawMin =
+    overrides?.minLength !== undefined && Number.isFinite(overrides.minLength)
+      ? Math.max(0, Math.min(19.99, overrides.minLength))
+      : created.minLength;
+  const rawMax =
+    overrides?.maxLength !== undefined && Number.isFinite(overrides.maxLength)
+      ? Math.max(0.01, Math.min(20, overrides.maxLength))
+      : created.maxLength;
+  const safeMin = rawMin < rawMax ? rawMin : Math.max(0, rawMax - 0.01);
+  const safeMax = rawMax > safeMin ? rawMax : Math.min(20, safeMin + 0.01);
+  const resolved: BondSpec = {
+    ...created,
+    minLength: safeMin,
+    maxLength: safeMax,
+    enabled: overrides?.enabled ?? true,
+    style: overrides?.style ?? created.style,
+  };
+  const existingIdx = specs.findIndex((s) => s.id === resolved.id);
+  if (existingIdx >= 0) {
+    return specs.map((s, idx) => (idx === existingIdx ? resolved : s));
+  }
+  return [...specs, resolved];
+}
+
+export function applyRemoveBondSpec(
+  specs: readonly BondSpec[],
+  id: string,
+): readonly BondSpec[] {
+  const next = specs.filter((spec) => spec.id !== id);
+  return next.length === specs.length ? specs : next;
+}
+
+function syncCustomCutoffIntoBondSpecs(
+  structure: StructureState,
+  specs: readonly BondSpec[] | undefined,
+  pairKey: string,
+  value: number | undefined,
+): readonly BondSpec[] | undefined {
+  if (!specs) return specs;
+  const parts = pairKey.split('-').map((p) => p.trim()).filter(Boolean);
+  if (parts.length !== 2) return specs;
+  const [elA, elB] = parts as [string, string];
+  const canonicalId = makePairKey(elA, elB);
+
+  if (value !== undefined && Number.isFinite(value) && value > 0) {
+    const clampedMax = Math.min(20, Math.max(0.05, value));
+    const existing = specs.find((s) => s.id === canonicalId);
+    if (existing) {
+      return applyUpdateBondSpec(specs, canonicalId, {
+        minLength: Math.min(existing.minLength, Math.max(0, clampedMax - 0.01)),
+        maxLength: clampedMax,
+        enabled: true,
+      });
+    }
+    return applyAddBondSpec(structure, specs, elA, elB, {
+      minLength: Math.min(DEFAULT_MIN_BOND_LENGTH, Math.max(0, clampedMax - 0.01)),
+      maxLength: clampedMax,
+      enabled: true,
+    });
+  }
+
+  const autoMatch = detectBondSpecs(structure).find((s) => s.id === canonicalId);
+  if (autoMatch) {
+    return applyUpdateBondSpec(specs, canonicalId, {
+      minLength: autoMatch.minLength,
+      maxLength: autoMatch.maxLength,
+      enabled: autoMatch.enabled,
+    });
+  }
+  const fallback = createDefaultBondSpecForPair(structure, elA, elB);
+  return applyUpdateBondSpec(specs, canonicalId, {
+    minLength: fallback.minLength,
+    maxLength: fallback.maxLength,
+  });
+}
+
 export type BaseAxis = 'a' | 'b' | 'c' | 'a*' | 'b*' | 'c*';
 
 export interface DisambiguationState {
@@ -280,9 +436,19 @@ export interface UseViewportSettingsReturn {
   readonly vectorOverlaySettings: VectorOverlaySettings;
   readonly vectorFieldRenderData: RenderVectorFieldData;
   readonly hydrateViewportSession: (snapshot: HydrateViewportSessionInput) => void;
+  readonly markBondSpecsHydrated: (targetStructure: StructureState) => void;
   readonly handleUpdateSettings: (patch: Partial<ViewerSettings>) => void;
   readonly handleSetCustomCutoff: (pairKey: string, value: number | undefined) => void;
   readonly handleClearCustomCutoffs: () => void;
+  readonly handleUpdateBondSpec: (id: string, patch: BondSpecPatch) => void;
+  readonly handleAddBondSpec: (
+    elementA: string,
+    elementB: string,
+    overrides?: BondSpecPatch,
+  ) => void;
+  readonly handleRemoveBondSpec: (id: string) => void;
+  readonly handleSetBondSpecs: (specs: readonly BondSpec[]) => void;
+  readonly resetBondSpecsAuto: () => void;
   readonly handleViewportPick: (
     candidates: readonly HitCandidate[],
     point: PickScreenPoint,
@@ -299,7 +465,12 @@ export function useViewportSettings({
   viewportRef,
   onInfoNotice,
 }: UseViewportSettingsParams): UseViewportSettingsReturn {
-  const [settings, setSettings] = useState<ViewerSettings>(DEFAULT_VIEWER_SETTINGS);
+  const [settings, setSettings] = useState<ViewerSettings>(() => ({
+    ...DEFAULT_VIEWER_SETTINGS,
+    bondSpecs: detectBondSpecs(editor.current),
+    bondRulesMode: 'auto',
+    completeBoundaryLigands: true,
+  }));
   const [globalElementColors, setGlobalElementColors] = useState<Readonly<Record<string, string>>>(
     () => loadGlobalElementColors(),
   );
@@ -318,8 +489,12 @@ export function useViewportSettings({
   const [disambiguation, setDisambiguation] = useState<DisambiguationState | null>(null);
   const [activeAxisPreset, setActiveAxisPreset] = useState<AxisPreset | null>(null);
   const skipPruneForStructureRef = useRef<StructureState | null>(null);
+  const skipBondReconcileForStructureRef = useRef<StructureState | null>(null);
 
   const structure = editor.current;
+  const prevStructureRef = useRef<StructureState>(structure);
+  const structureRef = useRef<StructureState>(structure);
+  structureRef.current = structure;
 
   // Sync Tailwind v4 `.dark` class and PWA theme-color meta tag with ViewerSettings.theme
   useEffect(() => {
@@ -346,6 +521,9 @@ export function useViewportSettings({
       atomRadiusScale: settings.atomRadiusScale,
       bondRadius: settings.bondRadius,
       customCutoffs: settings.customCutoffs,
+      ...(settings.bondSpecs !== undefined ? { bondSpecs: settings.bondSpecs } : {}),
+      bondRulesMode: settings.bondRulesMode ?? 'auto',
+      completeBoundaryLigands: settings.completeBoundaryLigands ?? true,
       projection: 'orthographic',
       theme: 'dark',
       showPolyhedra: settings.showPolyhedra ?? false,
@@ -370,6 +548,9 @@ export function useViewportSettings({
       settings.atomRadiusScale,
       settings.bondRadius,
       settings.customCutoffs,
+      settings.bondSpecs,
+      settings.bondRulesMode,
+      settings.completeBoundaryLigands,
       settings.showPolyhedra,
       settings.completeBoundaryPolyhedra,
       settings.polyhedronRules,
@@ -445,6 +626,34 @@ export function useViewportSettings({
       };
     });
   }, [structure, onInfoNotice]);
+
+  // Reconcile M9.9 bondSpecs whenever structure edits occur (substitution, supercell, slab, undo/redo)
+  useEffect(() => {
+    if (prevStructureRef.current === structure) {
+      return;
+    }
+    prevStructureRef.current = structure;
+    if (skipBondReconcileForStructureRef.current === structure) {
+      skipBondReconcileForStructureRef.current = null;
+      return;
+    }
+    skipBondReconcileForStructureRef.current = null;
+
+    setSettings((prev) => {
+      const nextSpecs = reconcileBondSpecsForStructure(
+        structure,
+        prev.bondSpecs,
+        prev.bondRulesMode,
+      );
+      if (nextSpecs === prev.bondSpecs) {
+        return prev;
+      }
+      return {
+        ...prev,
+        bondSpecs: nextSpecs,
+      };
+    });
+  }, [structure]);
 
   const atomByKey = useMemo(
     () => new Map(sceneData.atoms.map((a) => [a.instanceKey, a])),
@@ -534,7 +743,19 @@ export function useViewportSettings({
   );
 
   const handleUpdateSettings = useCallback((patch: Partial<ViewerSettings>) => {
-    setSettings((prev) => ({ ...prev, ...patch }));
+    setSettings((prev) => {
+      const nextMode =
+        patch.bondRulesMode !== undefined
+          ? patch.bondRulesMode
+          : patch.bondSpecs !== undefined
+            ? 'custom'
+            : prev.bondRulesMode;
+      return {
+        ...prev,
+        ...patch,
+        ...(nextMode !== undefined ? { bondRulesMode: nextMode } : {}),
+      };
+    });
   }, []);
 
   const handleSetCustomCutoff = useCallback((pairKey: string, value: number | undefined) => {
@@ -545,12 +766,94 @@ export function useViewportSettings({
       } else {
         nextCutoffs[pairKey] = value;
       }
-      return { ...prev, customCutoffs: nextCutoffs };
+      const nextBondSpecs = syncCustomCutoffIntoBondSpecs(
+        structureRef.current,
+        prev.bondSpecs,
+        pairKey,
+        value,
+      );
+      return {
+        ...prev,
+        customCutoffs: nextCutoffs,
+        ...(nextBondSpecs !== undefined ? { bondSpecs: nextBondSpecs } : {}),
+        ...(value !== undefined ? { bondRulesMode: 'custom' as const } : {}),
+      };
     });
   }, []);
 
   const handleClearCustomCutoffs = useCallback(() => {
-    setSettings((prev) => ({ ...prev, customCutoffs: {} }));
+    setSettings((prev) => ({
+      ...prev,
+      customCutoffs: {},
+      bondSpecs: detectBondSpecs(structureRef.current),
+      bondRulesMode: 'auto',
+    }));
+  }, []);
+
+  const handleUpdateBondSpec = useCallback((id: string, patch: BondSpecPatch) => {
+    setSettings((prev) => {
+      const base = prev.bondSpecs ?? detectBondSpecs(structureRef.current);
+      const nextSpecs = applyUpdateBondSpec(base, id, patch);
+      return {
+        ...prev,
+        bondSpecs: nextSpecs,
+        bondRulesMode: 'custom',
+      };
+    });
+  }, []);
+
+  const handleAddBondSpec = useCallback(
+    (elementA: string, elementB: string, overrides?: BondSpecPatch) => {
+      setSettings((prev) => {
+        const base = prev.bondSpecs ?? detectBondSpecs(structureRef.current);
+        const nextSpecs = applyAddBondSpec(
+          structureRef.current,
+          base,
+          elementA,
+          elementB,
+          overrides,
+        );
+        return {
+          ...prev,
+          bondSpecs: nextSpecs,
+          bondRulesMode: 'custom',
+        };
+      });
+    },
+    [],
+  );
+
+  const handleRemoveBondSpec = useCallback((id: string) => {
+    setSettings((prev) => {
+      const base = prev.bondSpecs ?? detectBondSpecs(structureRef.current);
+      const nextSpecs = applyRemoveBondSpec(base, id);
+      return {
+        ...prev,
+        bondSpecs: nextSpecs,
+        bondRulesMode: 'custom',
+      };
+    });
+  }, []);
+
+  const handleSetBondSpecs = useCallback((specs: readonly BondSpec[]) => {
+    setSettings((prev) => ({
+      ...prev,
+      bondSpecs: specs.map((spec) => ({ ...spec })),
+      bondRulesMode: 'custom',
+    }));
+  }, []);
+
+  const resetBondSpecsAuto = useCallback(() => {
+    setSettings((prev) => ({
+      ...prev,
+      bondSpecs: detectBondSpecs(structureRef.current),
+      bondRulesMode: 'auto',
+      customCutoffs: {},
+    }));
+  }, []);
+
+  const markBondSpecsHydrated = useCallback((targetStructure: StructureState) => {
+    skipBondReconcileForStructureRef.current = targetStructure;
   }, []);
 
   const handleAxisClick = useCallback(
@@ -571,7 +874,17 @@ export function useViewportSettings({
 
   const hydrateViewportSession = useCallback((snapshot: HydrateViewportSessionInput) => {
     skipPruneForStructureRef.current = snapshot.structure;
-    setSettings(snapshot.settings);
+    skipBondReconcileForStructureRef.current = snapshot.structure;
+    const hydratedSettings: ViewerSettings =
+      snapshot.settings.bondSpecs !== undefined
+        ? snapshot.settings
+        : {
+            ...snapshot.settings,
+            bondSpecs: detectBondSpecs(snapshot.structure),
+            bondRulesMode: snapshot.settings.bondRulesMode ?? 'auto',
+            completeBoundaryLigands: snapshot.settings.completeBoundaryLigands ?? true,
+          };
+    setSettings(hydratedSettings);
     setVectorField(snapshot.vectorField);
     setInteractionMode(snapshot.interactionMode);
     setMeasurementKeys(snapshot.measurementKeys);
@@ -722,9 +1035,15 @@ export function useViewportSettings({
     vectorOverlaySettings,
     vectorFieldRenderData,
     hydrateViewportSession,
+    markBondSpecsHydrated,
     handleUpdateSettings,
     handleSetCustomCutoff,
     handleClearCustomCutoffs,
+    handleUpdateBondSpec,
+    handleAddBondSpec,
+    handleRemoveBondSpec,
+    handleSetBondSpecs,
+    resetBondSpecsAuto,
     handleViewportPick,
     handleDisambiguationSelect,
     handleAxisClick,

@@ -1,12 +1,18 @@
 import { describe, expect, it } from 'vitest';
+import { makeSupercell, substituteAtoms } from '../../src/core';
+import { detectBondSpecs, loadSampleStructure } from '../../src/viewer';
 import {
   APPLY_ELEMENT_COLOR_GLOBALLY_STORAGE_KEY,
   GLOBAL_ELEMENT_COLORS_STORAGE_KEY,
+  applyAddBondSpec,
   applyElementColorOverride,
+  applyRemoveBondSpec,
   applyResetAllElementColors,
   applyResetElementColor,
+  applyUpdateBondSpec,
   loadApplyElementColorGlobally,
   loadGlobalElementColors,
+  reconcileBondSpecsForStructure,
   saveApplyElementColorGlobally,
   saveGlobalElementColors,
   type StorageLike,
@@ -132,3 +138,69 @@ describe('useViewportSettings global element color storage and mutations', () =>
     expect(resetAllGlobal.tabElementColors).toEqual({});
   });
 });
+
+describe('useViewportSettings M9.9 bondSpecs reconciliation and mutations', () => {
+  it('recomputes bondSpecs in auto mode and preserves custom rules while appending newly introduced element pairs on substitution', () => {
+    const base = makeSupercell(loadSampleStructure('cspbbr3'), [
+      [2, 0, 0],
+      [0, 2, 0],
+      [0, 0, 2],
+    ]);
+    const initialSpecs = detectBondSpecs(base);
+    // Customize Pb-Br to dashed with custom maxLength 3.60 A
+    const customized = applyUpdateBondSpec(initialSpecs, 'Br-Pb', {
+      maxLength: 3.6,
+      style: 'dashed',
+    });
+
+    // Substitute one Pb site with Sn
+    const pbIdx = base.atoms.findIndex((a) => a.element === 'Pb');
+    const doped = substituteAtoms(base, [pbIdx], 'Sn');
+
+    // In 'auto' mode, rules are freshly recomputed
+    const autoReconciled = reconcileBondSpecsForStructure(doped, customized, 'auto');
+    const autoPbBr = autoReconciled.find((s) => s.id === 'Br-Pb');
+    const autoSnBr = autoReconciled.find((s) => s.id === 'Br-Sn');
+    expect(autoPbBr?.style).toBe('solid');
+    expect(autoSnBr?.enabled).toBe(true);
+
+    // In 'custom' mode, customized Pb-Br is preserved while newly introduced Sn-Br is appended
+    const customReconciled = reconcileBondSpecsForStructure(doped, customized, 'custom');
+    const keptPbBr = customReconciled.find((s) => s.id === 'Br-Pb');
+    const addedSnBr = customReconciled.find((s) => s.id === 'Br-Sn');
+    expect(keptPbBr?.style).toBe('dashed');
+    expect(keptPbBr?.maxLength).toBe(3.6);
+    expect(addedSnBr?.enabled).toBe(true);
+    expect(addedSnBr?.elementA).toBe('Sn');
+    expect(addedSnBr?.elementB).toBe('Br');
+  });
+
+  it('supports adding, updating, and removing bondSpecs immutably with range validation', () => {
+    const cspbbr3 = loadSampleStructure('cspbbr3');
+    const specs = detectBondSpecs(cspbbr3);
+
+    const added = applyAddBondSpec(cspbbr3, specs, 'Br', 'Cs', {
+      enabled: true,
+      style: 'dashed',
+      maxLength: 4.35,
+    });
+    const csBr = added.find((s) => s.id === 'Br-Cs');
+    expect(csBr?.enabled).toBe(true);
+    expect(csBr?.style).toBe('dashed');
+    expect(csBr?.maxLength).toBe(4.35);
+    expect(csBr?.elementA).toBe('Cs');
+    expect(csBr?.elementB).toBe('Br');
+
+    const clamped = applyUpdateBondSpec(added, 'Br-Cs', {
+      minLength: 5.0,
+      maxLength: 4.35,
+    });
+    const clampedCsBr = clamped.find((s) => s.id === 'Br-Cs')!;
+    expect(clampedCsBr.minLength).toBeLessThan(clampedCsBr.maxLength);
+
+    const removed = applyRemoveBondSpec(clamped, 'Br-Cs');
+    expect(removed.find((s) => s.id === 'Br-Cs')).toBeUndefined();
+    expect(applyRemoveBondSpec(removed, 'Non-Existent')).toBe(removed);
+  });
+});
+

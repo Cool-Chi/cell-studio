@@ -179,6 +179,27 @@ export interface RenderVectorFieldData {
   readonly maxMagnitude: number;
 }
 
+export type BondStyle = 'solid' | 'dashed';
+
+export type BondRulesMode = 'auto' | 'custom';
+
+export interface BondSpec {
+  /** Canonical sorted element-pair lookup key (e.g. "Br-Pb"). */
+  readonly id: string;
+  /** Lower-electronegativity center/cation element (e.g. "Pb"). */
+  readonly elementA: string;
+  /** Higher-electronegativity ligand/anion element (e.g. "Br"). */
+  readonly elementB: string;
+  /** Minimum valid bond length in Å (default 0.40). */
+  readonly minLength: number;
+  /** Maximum valid bond length in Å. */
+  readonly maxLength: number;
+  /** Whether bonds matching this rule are rendered. */
+  readonly enabled: boolean;
+  /** Bond cylinder style ('solid' or 'dashed'). */
+  readonly style: BondStyle;
+}
+
 export interface ViewerSettings {
   readonly style: DisplayStyle;
   readonly showUnitCell: boolean;
@@ -189,7 +210,7 @@ export interface ViewerSettings {
   readonly showSelectiveDynamics: boolean;
   /** Fractional tolerance for expanding periodic boundary atoms (default 0.05). */
   readonly boundaryTolerance: number;
-  /** Multiplier applied to sum of covalent radii for bond detection (default 1.15). */
+  /** Multiplier applied to sum of covalent radii for legacy bond detection fallback (default 1.15). */
   readonly bondTolerance: number;
   /** Scale factor applied to covalent radius in ball-and-stick mode (default 0.45). */
   readonly atomRadiusScale: number;
@@ -197,6 +218,12 @@ export interface ViewerSettings {
   readonly bondRadius: number;
   /** Per-element-pair custom bond cutoffs in Å, keyed by sorted pair (e.g. "Br-Pb"). */
   readonly customCutoffs: Readonly<Record<string, number>>;
+  /** Explicit M9.9 element-pair bond rules; when undefined, sceneBuilder falls back to legacy cutoffs. */
+  readonly bondSpecs?: readonly BondSpec[];
+  /** Whether bondSpecs are auto-managed ('auto') or user-edited ('custom'). */
+  readonly bondRulesMode?: BondRulesMode;
+  /** VESTA Boundary Mode 2: complete external ligands and pure covalent molecules across boundaries (default true). */
+  readonly completeBoundaryLigands?: boolean;
   readonly projection: ProjectionMode;
   readonly theme: ThemeMode;
   /** Toggle coordination polyhedra rendering (default false). */
@@ -207,7 +234,7 @@ export interface ViewerSettings {
   readonly showPolyhedronEdges?: boolean;
   /** Complete polyhedra across periodic unit-cell boundaries via MIC neighbors (default true). */
   readonly completeBoundaryPolyhedra?: boolean;
-  /** Active center–ligand polyhedron rules (default []). */
+  /** Active center-ligand polyhedron rules (default []). */
   readonly polyhedronRules?: readonly PolyhedronRule[];
   /** Active Miller-index (hkl) lattice plane rules (default []). */
   readonly latticePlanes?: readonly LatticePlaneRule[];
@@ -225,7 +252,11 @@ export interface ViewerSettings {
   readonly depthCueing?: boolean;
 }
 
-export const DEFAULT_VIEWER_SETTINGS: Required<ViewerSettings> = Object.freeze({
+export type ViewportSettings = ViewerSettings;
+
+export const DEFAULT_VIEWER_SETTINGS: Omit<Required<ViewerSettings>, 'bondSpecs'> & {
+  readonly bondSpecs?: readonly BondSpec[];
+} = Object.freeze({
   style: 'ball-and-stick',
   showUnitCell: true,
   showBoundaryAtoms: true,
@@ -236,6 +267,8 @@ export const DEFAULT_VIEWER_SETTINGS: Required<ViewerSettings> = Object.freeze({
   atomRadiusScale: 0.45,
   bondRadius: 0.09,
   customCutoffs: Object.freeze({}),
+  bondRulesMode: 'auto',
+  completeBoundaryLigands: true,
   projection: 'orthographic',
   theme: 'dark',
   showPolyhedra: false,
@@ -271,6 +304,8 @@ export interface RenderAtomInstance {
   readonly imageShift: Vec3;
   /** True when expanded across a unit cell boundary (non-zero delta shift). */
   readonly isBoundaryImage: boolean;
+  /** True when added outside the primary cell+boundary box by VESTA Boundary Mode 2. */
+  readonly isBoundaryCompleted?: boolean;
   /** Display sphere radius (Å). */
   readonly radius: number;
   /** Hex color string (e.g. "#575961"). */
@@ -280,6 +315,8 @@ export interface RenderAtomInstance {
   /** True when `atom.selectiveDynamics` has at least one fixed (`false`) axis. */
   readonly isFixed: boolean;
 }
+
+export type SceneAtom = RenderAtomInstance;
 
 export interface RenderBondHalf {
   /** Atom endpoint in Cartesian Å. */
@@ -296,7 +333,13 @@ export interface RenderBondHalf {
   readonly toInstanceKey: string;
   /** Full Euclidean bond length between the two bonded atoms (Å). */
   readonly bondLength: number;
+  /** Bond cylinder rendering style ('solid' or 'dashed'). */
+  readonly style?: BondStyle;
+  /** Canonical BondSpec id that produced this bond half (e.g. "Br-Pb"). */
+  readonly specId?: string;
 }
+
+export type SceneBond = RenderBondHalf;
 
 export interface UnitCellEdge {
   readonly from: Vec3;

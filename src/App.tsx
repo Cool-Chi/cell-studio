@@ -9,10 +9,11 @@ import {
   type SetStateAction,
 } from 'react';
 import { AlertTriangle, Upload } from 'lucide-react';
-import type { Vec3 } from './core';
+import type { StructureState, Vec3 } from './core';
 import { clearSelection, setMultiSelectMode, setSelectedAtomIds } from './editor';
 import {
   DEFAULT_VECTOR_OVERLAY_SETTINGS,
+  detectBondSpecs,
   type AxisPreset,
   type RenderAtomInstance,
   type ThemeMode,
@@ -85,6 +86,7 @@ interface SessionBridgeHandlers {
   setDisambiguation: Dispatch<SetStateAction<DisambiguationState | null>>;
   setActiveAxisPreset: Dispatch<SetStateAction<AxisPreset | null>>;
   resetSymmetryState: (nextSymprec?: number) => void;
+  markBondSpecsHydrated: (targetStructure: StructureState) => void;
 }
 
 const NOOP = () => {};
@@ -181,6 +183,7 @@ export function App() {
     setDisambiguation: NOOP,
     setActiveAxisPreset: NOOP,
     resetSymmetryState: NOOP,
+    markBondSpecsHydrated: NOOP,
   });
 
   const handleClearTransientViewport = useCallback(
@@ -200,22 +203,36 @@ export function App() {
     [],
   );
 
-  const handleNewStructureViewportReset = useCallback((isLarge: boolean) => {
-    sessionBridgeRef.current.setVectorField(null);
-    sessionBridgeRef.current.setSettings((prev) => ({
-      ...prev,
-      showBonds: !isLarge,
-      showPolyhedra: false,
-      polyhedronRules: [],
-      latticePlanes: [],
-      vectorOverlay: DEFAULT_VECTOR_OVERLAY_SETTINGS,
-      customCutoffs: {},
-    }));
-  }, []);
+  const handleNewStructureViewportReset = useCallback(
+    (isLarge: boolean, nextStructure?: StructureState) => {
+      sessionBridgeRef.current.setVectorField(null);
+      if (nextStructure) {
+        sessionBridgeRef.current.markBondSpecsHydrated(nextStructure);
+      }
+      sessionBridgeRef.current.setSettings((prev) => ({
+        ...prev,
+        showBonds: !isLarge,
+        showPolyhedra: false,
+        polyhedronRules: [],
+        latticePlanes: [],
+        vectorOverlay: DEFAULT_VECTOR_OVERLAY_SETTINGS,
+        customCutoffs: {},
+        ...(nextStructure
+          ? {
+              bondSpecs: detectBondSpecs(nextStructure),
+              bondRulesMode: 'auto' as const,
+              completeBoundaryLigands: true,
+            }
+          : {}),
+      }));
+    },
+    [],
+  );
 
   const handleProjectArchiveViewportRestore = useCallback((archive: ProjectArchiveV1) => {
     const restoredProjection =
       archive.cameraState?.projection ?? archive.viewerSettings.projection;
+    sessionBridgeRef.current.markBondSpecsHydrated(archive.structure.current);
     sessionBridgeRef.current.setVectorField(archive.vectorField ?? null);
     sessionBridgeRef.current.setSettings((prev) => ({
       ...archive.viewerSettings,
@@ -364,6 +381,7 @@ export function App() {
     applyElementColorGlobally,
     resolveEffectiveElementColor,
     hydrateViewportSession,
+    markBondSpecsHydrated,
     handleUpdateSettings,
     handleSetApplyElementColorGlobally,
     handleSetElementColor,
@@ -679,6 +697,7 @@ export function App() {
     setDisambiguation,
     setActiveAxisPreset,
     resetSymmetryState,
+    markBondSpecsHydrated,
   };
 
   const handleUpdateSettingsWithThemeSync = useCallback(

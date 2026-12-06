@@ -12,6 +12,7 @@ import {
   DEFAULT_SAMPLE_ID,
   DEFAULT_VECTOR_OVERLAY_SETTINGS,
   DEFAULT_VIEWER_SETTINGS,
+  detectBondSpecs,
   getSampleById,
   loadSampleStructure,
   type AxisPreset,
@@ -223,6 +224,12 @@ export function cloneViewerSettings(
     ...settings,
     theme: themeOverride ?? settings.theme,
     customCutoffs: { ...settings.customCutoffs },
+    ...(settings.bondSpecs !== undefined
+      ? { bondSpecs: settings.bondSpecs.map((spec) => ({ ...spec })) }
+      : {}),
+    bondRulesMode: settings.bondRulesMode ?? DEFAULT_VIEWER_SETTINGS.bondRulesMode,
+    completeBoundaryLigands:
+      settings.completeBoundaryLigands ?? DEFAULT_VIEWER_SETTINGS.completeBoundaryLigands,
     polyhedronRules: (settings.polyhedronRules ?? []).map((rule) => ({ ...rule })),
     latticePlanes: (settings.latticePlanes ?? []).map((plane) => ({ ...plane })),
     vectorOverlay: {
@@ -282,12 +289,21 @@ export function formatDuplicateSourceLabel(
 
 export function createWorkspaceTab(input: CreateWorkspaceTabInput): WorkspaceTab {
   const baseSettings = input.settings ?? DEFAULT_VIEWER_SETTINGS;
+  const resolvedSettings: ViewerSettings =
+    baseSettings.bondSpecs !== undefined
+      ? baseSettings
+      : {
+          ...baseSettings,
+          bondSpecs: detectBondSpecs(input.editor.current),
+          bondRulesMode: baseSettings.bondRulesMode ?? 'auto',
+          completeBoundaryLigands: baseSettings.completeBoundaryLigands ?? true,
+        };
   return {
     id: input.id ?? generateWorkspaceTabId(),
     sourceLabel: input.sourceLabel,
     activeSampleId: input.activeSampleId ?? null,
     editor: input.editor,
-    settings: cloneViewerSettings(baseSettings, input.theme ?? baseSettings.theme),
+    settings: cloneViewerSettings(resolvedSettings, input.theme ?? resolvedSettings.theme),
     vectorField: cloneVectorField(input.vectorField ?? null),
     cameraState: cloneCameraState(input.cameraState ?? null),
     symprec: input.symprec ?? DEFAULT_TAB_SYMPREC,
@@ -691,9 +707,17 @@ function buildFreshProjectSettings(
   inheritedSettings?: ViewerSettings,
 ): ViewerSettings {
   const atomCount = input.editor.current.atoms.length;
+  const freshBondSpecs = detectBondSpecs(input.editor.current);
   if (inheritedSettings) {
+    // Keep display aesthetics from the replaced preview/default tab, but unconditionally
+    // recompute chemistry-specific bondSpecs and reset bondRulesMode to 'auto' for the new structure.
     const cloned = cloneViewerSettings(
-      inheritedSettings,
+      {
+        ...inheritedSettings,
+        bondSpecs: freshBondSpecs,
+        bondRulesMode: 'auto',
+        customCutoffs: {},
+      },
       input.theme ?? inheritedSettings.theme,
     );
     return applyLargeStructureSettingsGuard(cloned, atomCount);
@@ -709,6 +733,12 @@ function buildFreshProjectSettings(
       latticePlanes: [],
       vectorOverlay: DEFAULT_VECTOR_OVERLAY_SETTINGS,
       customCutoffs: {},
+      bondSpecs: input.settings?.bondSpecs ?? freshBondSpecs,
+      bondRulesMode:
+        input.settings?.bondSpecs !== undefined
+          ? (input.settings.bondRulesMode ?? 'custom')
+          : 'auto',
+      completeBoundaryLigands: base.completeBoundaryLigands ?? true,
     },
     input.theme ?? base.theme,
   );

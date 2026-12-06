@@ -305,5 +305,115 @@ describe('ProjectArchiveV1 (.cellstudio.json)', () => {
     expect(sanitized.viewerSettings.silhouetteOutline).toBe(false);
     expect(sanitized.viewerSettings.depthCueing).toBe(false);
   });
+
+  it('round-trips M9.9 bondSpecs, bondRulesMode, completeBoundaryLigands and migrates legacy archives (Refinement 6)', () => {
+    const baseArchive = makeSampleArchive();
+    const archiveM99: ProjectArchiveV1 = {
+      ...baseArchive,
+      viewerSettings: {
+        ...baseArchive.viewerSettings,
+        bondSpecs: [
+          {
+            id: 'Br-Pb',
+            elementA: 'Pb',
+            elementB: 'Br',
+            minLength: 0.4,
+            maxLength: 3.45,
+            enabled: true,
+            style: 'solid',
+          },
+          {
+            id: 'Br-Cs',
+            elementA: 'Cs',
+            elementB: 'Br',
+            minLength: 0.4,
+            maxLength: 4.3,
+            enabled: true,
+            style: 'dashed',
+          },
+        ],
+        bondRulesMode: 'custom',
+        completeBoundaryLigands: false,
+      },
+    };
+
+    const json = serializeProjectArchive(archiveM99);
+    const { archive: restored, warnings } = deserializeProjectArchive(json);
+    expect(warnings).toHaveLength(0);
+    expect(restored.viewerSettings.bondRulesMode).toBe('custom');
+    expect(restored.viewerSettings.completeBoundaryLigands).toBe(false);
+    expect(restored.viewerSettings.bondSpecs).toEqual(archiveM99.viewerSettings.bondSpecs);
+
+    // Pre-M9.9 archive without bondSpecs: ignores legacy bondTolerance (e.g. 2.2),
+    // recomputes detectBondSpecs, and overlays only explicit customCutoffs.
+    const parsedLegacy = JSON.parse(serializeProjectArchive(baseArchive)) as Record<
+      string,
+      unknown
+    >;
+    const legacySettings = parsedLegacy.viewerSettings as Record<string, unknown>;
+    delete legacySettings.bondSpecs;
+    delete legacySettings.bondRulesMode;
+    delete legacySettings.completeBoundaryLigands;
+    legacySettings.bondTolerance = 2.2;
+    legacySettings.customCutoffs = {};
+
+    const { archive: legacyAuto } = deserializeProjectArchive(JSON.stringify(parsedLegacy));
+    expect(legacyAuto.viewerSettings.bondRulesMode).toBe('auto');
+    expect(legacyAuto.viewerSettings.completeBoundaryLigands).toBe(true);
+    const legacyPbBr = legacyAuto.viewerSettings.bondSpecs?.find((s) => s.id === 'Br-Pb');
+    const legacyCsBr = legacyAuto.viewerSettings.bondSpecs?.find((s) => s.id === 'Br-Cs');
+    expect(legacyPbBr?.enabled).toBe(true);
+    expect(legacyCsBr?.enabled).toBe(false);
+
+    // Legacy archive with explicit customCutoffs overlays them and marks mode as custom
+    legacySettings.customCutoffs = { 'Br-Cs': 4.4 };
+    const { archive: legacyCustom } = deserializeProjectArchive(JSON.stringify(parsedLegacy));
+    expect(legacyCustom.viewerSettings.bondRulesMode).toBe('custom');
+    const customCsBr = legacyCustom.viewerSettings.bondSpecs?.find((s) => s.id === 'Br-Cs');
+    expect(customCsBr?.enabled).toBe(true);
+    expect(customCsBr?.maxLength).toBe(4.4);
+    expect(customCsBr?.elementA).toBe('Cs');
+    expect(customCsBr?.elementB).toBe('Br');
+
+    // Sanitizes corrupt bondSpecs entries, normalizes element order, and deduplicates by id
+    const corruptM99 = {
+      ...parsedLegacy,
+      viewerSettings: {
+        ...legacySettings,
+        bondRulesMode: 'invalid-mode',
+        completeBoundaryLigands: 'yes',
+        bondSpecs: [
+          { id: 'ignored', elementA: 'Br', elementB: 'Pb', minLength: 0.4, maxLength: 3.3, enabled: true, style: 'dashed' },
+          { id: 'dup', elementA: 'Pb', elementB: 'Br', minLength: 0.4, maxLength: 3.8, enabled: false, style: 'solid' },
+          { id: 'bad-range', elementA: 'Cs', elementB: 'Br', minLength: 4.0, maxLength: 3.0, enabled: true, style: 'solid' },
+          { id: 'bad-style', elementA: 'Cs', elementB: 'Br', minLength: 0.4, maxLength: 4.2, enabled: false, style: 'dotted' },
+        ],
+      },
+    };
+    const { archive: sanitized } = deserializeProjectArchive(JSON.stringify(corruptM99));
+    expect(sanitized.viewerSettings.bondRulesMode).toBe('custom');
+    expect(sanitized.viewerSettings.completeBoundaryLigands).toBe(true);
+    expect(sanitized.viewerSettings.bondSpecs).toEqual([
+      {
+        id: 'Br-Pb',
+        elementA: 'Pb',
+        elementB: 'Br',
+        minLength: 0.4,
+        maxLength: 3.3,
+        enabled: true,
+        style: 'dashed',
+      },
+      {
+        id: 'Br-Cs',
+        elementA: 'Cs',
+        elementB: 'Br',
+        minLength: 0.4,
+        maxLength: 4.2,
+        enabled: false,
+        style: 'solid',
+      },
+    ]);
+  });
 });
+
 
