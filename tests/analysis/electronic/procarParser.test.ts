@@ -1,0 +1,165 @@
+import { describe, expect, it } from 'vitest';
+import {
+  computeBandGap,
+  getBandValueIndex,
+  getProjectedWeightIndex,
+  parseProcarStream,
+  parseProcarText,
+} from '../../../src/analysis/electronic';
+
+async function* chunkStringToStream(text: string, chunkSize: number): AsyncIterable<Uint8Array> {
+  const bytes = new TextEncoder().encode(text);
+  for (let offset = 0; offset < bytes.byteLength; offset += chunkSize) {
+    yield bytes.subarray(offset, Math.min(offset + chunkSize, bytes.byteLength));
+  }
+}
+
+describe('procarParser', () => {
+  it('handles VASP glued negative coordinates and weights, streams across chunk boundaries, and rebuilds BandStructureData', async () => {
+    // 2 k-points (second has glued negative coordinate), 2 bands, 3 ions (Pb, Br, Br), LORBIT=11
+    const procarText = [
+      'PROCAR lm decomposed',
+      '# of k-points:    2         # of bands:   2         # of ions:   3',
+      '',
+      ' k-point    1 :    0.00000000 0.00000000 0.00000000     weight = 0.50000000',
+      '',
+      'band   1 # energy   -1.00000000 # occ.  2.00000000',
+      '',
+      'ion      s     py     pz     px    dxy    dyz    dz2    dxz  x2-y2    tot',
+      '  1  0.200  0.010  0.020  0.030  0.000  0.000  0.000  0.000  0.000  0.260',
+      '  2  0.000  0.150  0.100  0.050  0.000  0.000  0.000  0.000  0.000  0.300',
+      '  3  0.000  0.200  0.100  0.050  0.000  0.000  0.000  0.000  0.000  0.350',
+      'tot  0.200  0.360  0.220  0.130  0.000  0.000  0.000  0.000  0.000  0.910',
+      '',
+      'band   2 # energy    1.50000000 # occ.  0.00000000',
+      '',
+      'ion      s     py     pz     px    dxy    dyz    dz2    dxz  x2-y2    tot',
+      '  1  0.050  0.250  0.200  0.150  0.000  0.000  0.000  0.000  0.050  0.700',
+      '  2  0.000  0.050  0.050  0.000  0.000  0.000  0.000  0.000  0.000  0.100',
+      '  3  0.000  0.050  0.050  0.000  0.000  0.000  0.000  0.000  0.000  0.100',
+      'tot  0.050  0.350  0.300  0.150  0.000  0.000  0.000  0.000  0.050  0.900',
+      '',
+      ' k-point    2 :    0.50000000-0.50000000 0.50000000     weight = 0.50000000',
+      '',
+      'band   1 # energy   -0.20000000 # occ.  2.00000000',
+      '',
+      'ion      s     py     pz     px    dxy    dyz    dz2    dxz  x2-y2    tot',
+      '  1  0.300  0.000  0.000  0.000  0.000  0.000  0.000  0.000  0.000  0.300',
+      '  2  0.000  0.250  0.000  0.000  0.000  0.000  0.000  0.000  0.000  0.250',
+      '  3  0.000  0.350  0.000  0.000  0.000  0.000  0.000  0.000  0.000  0.350',
+      'tot  0.300  0.600  0.000  0.000  0.000  0.000  0.000  0.000  0.000  0.900',
+      '',
+      'band   2 # energy    1.20000000 # occ.  0.00000000',
+      '',
+      'ion      s     py     pz     px    dxy    dyz    dz2    dxz  x2-y2    tot',
+      '  1  0.010  0.400  0.200  0.200  0.000  0.000  0.000  0.000  0.020  0.830',
+      '  2  0.000  0.020  0.020  0.000  0.000  0.000  0.000  0.000  0.000  0.040',
+      '  3  0.000  0.020  0.020  0.000  0.000  0.000  0.000  0.000  0.000  0.040',
+      'tot  0.010  0.440  0.240  0.200  0.000  0.000  0.000  0.000  0.020  0.910',
+    ].join('\n');
+
+    const syncRes = parseProcarText(procarText, { speciesPerIon: ['Pb', 'Br', 'Br'] });
+
+    // Stream in tiny 23-byte chunks to split mid-line and mid-glued-coordinate
+    let progressCalls = 0;
+    const totalBytes = new TextEncoder().encode(procarText).byteLength;
+    const streamRes = await parseProcarStream(chunkStringToStream(procarText, 23), {
+      speciesPerIon: ['Pb', 'Br', 'Br'],
+      totalBytes,
+      onProgress: (read, total) => {
+        progressCalls++;
+        expect(read).toBeGreaterThan(0);
+        expect(total).toBe(totalBytes);
+      },
+    });
+
+    expect(progressCalls).toBeGreaterThan(5);
+    expect(Array.from(streamRes.projected.weightsUp)).toEqual(
+      Array.from(syncRes.projected.weightsUp),
+    );
+    expect(Array.from(streamRes.bandStructure.kPointsFrac)).toEqual(
+      Array.from(syncRes.bandStructure.kPointsFrac),
+    );
+
+    // Verify glued negative coordinate parsed cleanly with no NaN
+    expect(streamRes.bandStructure.kPointsFrac[3]).toBeCloseTo(0.5, 8);
+    expect(streamRes.bandStructure.kPointsFrac[4]).toBeCloseTo(-0.5, 8);
+    expect(streamRes.bandStructure.kPointsFrac[5]).toBeCloseTo(0.5, 8);
+
+    // Verify canonical orbital label normalization (x2-y2 -> dx2-y2)
+    expect(streamRes.projected.orbitalLabels[8]).toBe('dx2-y2');
+    expect(streamRes.projected.speciesNames).toEqual(['Pb', 'Br']);
+
+    // Br (species 1), py (orbital 1), k=1, band=0: 0.250 + 0.350 = 0.600
+    const brPyK1B0 = getProjectedWeightIndex(1, 1, 1, 0, 9, 2, 2);
+    expect(streamRes.projected.weightsUp[brPyK1B0]).toBeCloseTo(0.6, 5);
+
+    // Verify standalone reconstructed BandStructureData feeds straight into computeBandGap
+    const gap = computeBandGap(streamRes.bandStructure, 0.5);
+    expect(gap.overall.isMetal).toBe(false);
+    expect(gap.overall.isDirect).toBe(true);
+    expect(gap.overall.gapEv).toBeCloseTo(1.4, 5); // 1.2 - (-0.2) at k=1
+  });
+
+  it('parses ISPIN=2 dual-block PROCAR and skips SOC magnetization sub-blocks', () => {
+    const procarSpin2Soc = [
+      'PROCAR lm decomposed',
+      '# of k-points:    1         # of bands:   2         # of ions:   2',
+      ' k-point    1 :    0.00000000 0.00000000 0.00000000     weight = 1.00000000',
+      'band   1 # energy   -0.50000000 # occ.  1.00000000',
+      'ion      s      p      d    tot',
+      '  1  0.100  0.000  0.700  0.800',
+      '  2  0.000  0.200  0.000  0.200',
+      'tot  0.100  0.200  0.700  1.000',
+      // Simulated SOC magnetization block (mx) after tot: must be skipped!
+      '  1 -0.050  0.000-0.350 -0.400',
+      '  2  0.000 -0.100  0.000 -0.100',
+      'tot -0.050 -0.100 -0.350 -0.500',
+      'band   2 # energy    1.10000000 # occ.  0.00000000',
+      'ion      s      p      d    tot',
+      '  1  0.000  0.600  0.100  0.700',
+      '  2  0.000  0.100  0.000  0.100',
+      'tot  0.000  0.700  0.100  0.800',
+      '',
+      '# of k-points:    1         # of bands:   2         # of ions:   2',
+      ' k-point    1 :    0.00000000 0.00000000 0.00000000     weight = 1.00000000',
+      'band   1 # energy   -0.80000000 # occ.  1.00000000',
+      'ion      s      p      d    tot',
+      '  1  0.050  0.000  0.150  0.200',
+      '  2  0.000  0.750  0.000  0.750',
+      'tot  0.050  0.750  0.150  0.950',
+      'band   2 # energy    1.60000000 # occ.  0.00000000',
+      'ion      s      p      d    tot',
+      '  1  0.000  0.200  0.650  0.850',
+      '  2  0.000  0.100  0.000  0.100',
+      'tot  0.000  0.300  0.650  0.950',
+    ].join('\n');
+
+    const res = parseProcarText(procarSpin2Soc, { speciesPerIon: ['Mn', 'Br'] });
+    expect(res.projected.spinMode).toBe(2);
+    expect(res.projected.orbitalBasis.lorbit).toBe(10);
+    expect(res.projected.weightsDown).not.toBeNull();
+
+    // Spin-up Mn d band 0 must remain 0.700 (SOC -0.350 sub-block skipped)
+    const mnDUp = getProjectedWeightIndex(0, 2, 0, 0, 3, 1, 2);
+    expect(res.projected.weightsUp[mnDUp]).toBeCloseTo(0.7, 5);
+
+    // Spin-down Mn d band 1 must be 0.650
+    const mnDDown = getProjectedWeightIndex(0, 2, 0, 1, 3, 1, 2);
+    expect(res.projected.weightsDown![mnDDown]).toBeCloseTo(0.65, 5);
+
+    expect(res.bandStructure.energiesUp[getBandValueIndex(0, 0, 2)]).toBeCloseTo(-0.5, 6);
+    expect(res.bandStructure.energiesDown![getBandValueIndex(0, 1, 2)]).toBeCloseTo(1.6, 6);
+  });
+
+  it('aborts streaming cleanly when AbortSignal is triggered', async () => {
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(
+      parseProcarStream(chunkStringToStream('# of k-points: 1 # of bands: 1 # of ions: 1\n', 16), {
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow(/aborted/i);
+  });
+});
