@@ -35,11 +35,14 @@ import type { AxisGizmo } from './AxisGizmo';
 import { LatticePlaneLayer } from './LatticePlaneLayer';
 import { PolyhedraLayer, type PolyhedraStyleUpdate } from './PolyhedraLayer';
 import {
+  buildHitCandidateFromAtom,
   buildToonGradientBytes,
+  computeBondOutlineScale,
   computeDepthCueingFogRange,
   computeSnapshotResolutionScale,
   computeWorldOutlineDelta,
   DARK_VIEWPORT_BG,
+  expandBondHalvesToCylinders,
   getOutlineThemeColors,
   getShadingOpticalProfile,
   getUnitCellEdgeStyle,
@@ -51,6 +54,7 @@ import {
   resolveSnapshotFogColor,
   TOON_GRADIENT_LEVELS,
   VESTA_KEY_LIGHT_LOCAL_DIR,
+  type BondCylinderSegment,
 } from './renderingMath';
 import { VectorFieldLayer, type VectorLayerStyle } from './VectorFieldLayer';
 
@@ -337,6 +341,7 @@ export class CrystalViewport {
 
   // Cached scene & overlay data
   private sceneData: RenderSceneData | null = null;
+  private bondSegments: readonly BondCylinderSegment[] = [];
   private latticePlanesData: RenderLatticePlanesData = { planes: [] };
   private latticePlaneRules: readonly LatticePlaneRule[] = [];
   private vectorFieldData: RenderVectorFieldData = { vectors: [], maxMagnitude: 0 };
@@ -716,8 +721,8 @@ export class CrystalViewport {
       if (!this.atomOutlineMesh && this.sceneData.atoms.length > 0) {
         this.rebuildAtomOutlineMesh(this.sceneData);
       }
-      if (!this.bondOutlineMesh && this.sceneData.bondHalves.length > 0) {
-        this.rebuildBondOutlineMesh(this.sceneData);
+      if (!this.bondOutlineMesh && this.bondSegments.length > 0) {
+        this.rebuildBondOutlineMesh();
       }
     }
     if (this.atomOutlineMesh) {
@@ -956,7 +961,7 @@ export class CrystalViewport {
     this.rebuildAtomInstancedMesh(sceneData);
     this.rebuildBondInstancedMesh(sceneData);
     this.rebuildAtomOutlineMesh(sceneData);
-    this.rebuildBondOutlineMesh(sceneData);
+    this.rebuildBondOutlineMesh();
     this.polyhedraLayer.update(sceneData.polyhedra);
     this.rebuildUnitCell(sceneData);
     this.rebuildSelectiveDynamicsMarkers(sceneData);
@@ -1118,7 +1123,10 @@ export class CrystalViewport {
       this.bondMesh = null;
     }
 
-    const count = sceneData.bondHalves.length;
+    const segments = expandBondHalvesToCylinders(sceneData.bondHalves);
+    this.bondSegments = segments;
+
+    const count = segments.length;
     if (count === 0) return;
 
     const mesh = new THREE.InstancedMesh(
@@ -1129,32 +1137,21 @@ export class CrystalViewport {
     mesh.instanceMatrix.setUsage(THREE.StaticDrawUsage);
 
     for (let i = 0; i < count; i++) {
-      const half = sceneData.bondHalves[i]!;
-      this.scratchVecA.set(half.from[0], half.from[1], half.from[2]);
-      this.scratchVecB.set(half.to[0], half.to[1], half.to[2]);
-      this.scratchVecC.subVectors(this.scratchVecB, this.scratchVecA);
-      const length = this.scratchVecC.length();
+      const seg = segments[i]!;
+      this.scratchVecA.set(seg.center[0], seg.center[1], seg.center[2]);
+      this.scratchVecC.set(seg.direction[0], seg.direction[1], seg.direction[2]);
 
-      if (length < 1e-8) {
-        this.scratchScale.set(0, 0, 0);
-        this.scratchQuat.identity();
+      // Handle anti-parallel to +Y cleanly
+      if (this.scratchVecC.y < -0.999999) {
+        this.scratchQuat.setFromAxisAngle(X_AXIS, Math.PI);
       } else {
-        this.scratchVecC.divideScalar(length);
-        // Handle anti-parallel to +Y cleanly
-        if (this.scratchVecC.y < -0.999999) {
-          this.scratchQuat.setFromAxisAngle(X_AXIS, Math.PI);
-        } else {
-          this.scratchQuat.setFromUnitVectors(UP_Y, this.scratchVecC);
-        }
-        this.scratchScale.set(half.radius, length, half.radius);
+        this.scratchQuat.setFromUnitVectors(UP_Y, this.scratchVecC);
       }
-
-      // Midpoint of the half-bond cylinder
-      this.scratchVecA.add(this.scratchVecB).multiplyScalar(0.5);
+      this.scratchScale.set(seg.radius, seg.length, seg.radius);
       this.scratchMat4.compose(this.scratchVecA, this.scratchQuat, this.scratchScale);
       mesh.setMatrixAt(i, this.scratchMat4);
 
-      this.scratchColor.set(half.colorHex);
+      this.scratchColor.set(seg.colorHex);
       mesh.setColorAt(i, this.scratchColor);
     }
 
@@ -1169,14 +1166,14 @@ export class CrystalViewport {
     this.scene.add(mesh);
   }
 
-  private rebuildBondOutlineMesh(sceneData: RenderSceneData): void {
+  private rebuildBondOutlineMesh(): void {
     if (this.bondOutlineMesh) {
       this.scene.remove(this.bondOutlineMesh);
       this.bondOutlineMesh.dispose();
       this.bondOutlineMesh = null;
     }
 
-    const count = sceneData.bondHalves.length;
+    const count = this.bondSegments.length;
     if (!this.silhouetteOutline || count === 0) return;
 
     const mesh = new THREE.InstancedMesh(this.bondGeometry, this.silhouetteMaterial, count);
@@ -1422,47 +1419,36 @@ export class CrystalViewport {
         this.atomOutlineMesh.instanceMatrix.needsUpdate = true;
       }
 
-      if (this.bondOutlineMesh && this.sceneData.bondHalves.length > 0) {
-        const halves = this.sceneData.bondHalves;
-        for (let i = 0; i < halves.length; i += 1) {
-          const half = halves[i]!;
-          this.scratchVecA.set(half.from[0], half.from[1], half.from[2]);
-          this.scratchVecB.set(half.to[0], half.to[1], half.to[2]);
-          this.scratchVecC.subVectors(this.scratchVecB, this.scratchVecA);
-          const length = this.scratchVecC.length();
+      if (this.bondOutlineMesh && this.bondSegments.length > 0) {
+        const segments = this.bondSegments;
+        for (let i = 0; i < segments.length; i += 1) {
+          const seg = segments[i]!;
+          this.scratchVecA.set(seg.center[0], seg.center[1], seg.center[2]);
+          this.scratchVecC.set(seg.direction[0], seg.direction[1], seg.direction[2]);
 
-          if (length < 1e-8) {
-            this.scratchScale.set(0, 0, 0);
-            this.scratchQuat.identity();
+          if (this.scratchVecC.y < -0.999999) {
+            this.scratchQuat.setFromAxisAngle(X_AXIS, Math.PI);
           } else {
-            this.scratchVecC.divideScalar(length);
-            if (this.scratchVecC.y < -0.999999) {
-              this.scratchQuat.setFromAxisAngle(X_AXIS, Math.PI);
-            } else {
-              this.scratchQuat.setFromUnitVectors(UP_Y, this.scratchVecC);
-            }
-            this.scratchVecA.add(this.scratchVecB).multiplyScalar(0.5);
-            if (!isOrtho) {
-              params.perspViewDepth = computeViewDepth(
-                this.scratchVecA.x,
-                this.scratchVecA.y,
-                this.scratchVecA.z,
-              );
-            }
-            const delta = computeWorldOutlineDelta(
-              OUTLINE_TARGET_PX.silhouetteBond,
-              half.radius,
-              OUTLINE_MAX_RATIO.silhouetteBond,
-              OUTLINE_MIN_DELTA.silhouetteBond,
-              params,
-            );
-            // Expand radially only so half-bond midpoints meet cleanly without cap z-fighting
-            this.scratchScale.set(half.radius + delta, length, half.radius + delta);
+            this.scratchQuat.setFromUnitVectors(UP_Y, this.scratchVecC);
           }
 
-          if (length < 1e-8) {
-            this.scratchVecA.add(this.scratchVecB).multiplyScalar(0.5);
+          if (!isOrtho) {
+            params.perspViewDepth = computeViewDepth(
+              this.scratchVecA.x,
+              this.scratchVecA.y,
+              this.scratchVecA.z,
+            );
           }
+
+          const delta = computeWorldOutlineDelta(
+            OUTLINE_TARGET_PX.silhouetteBond,
+            seg.radius,
+            OUTLINE_MAX_RATIO.silhouetteBond,
+            OUTLINE_MIN_DELTA.silhouetteBond,
+            params,
+          );
+          const outlineScale = computeBondOutlineScale(seg, delta);
+          this.scratchScale.set(outlineScale.radius, outlineScale.length, outlineScale.radius);
           this.scratchMat4.compose(this.scratchVecA, this.scratchQuat, this.scratchScale);
           this.bondOutlineMesh.setMatrixAt(i, this.scratchMat4);
         }
@@ -1522,7 +1508,7 @@ export class CrystalViewport {
     const cam = this.activeCamera;
     const isOrtho = cam === this.orthoCamera;
     const frustumH = isOrtho ? this.orthoCamera.top - this.orthoCamera.bottom : this.perspCamera.fov;
-    const sig = `${isOrtho ? 'O' : 'P'}|${cam.position.x.toFixed(3)},${cam.position.y.toFixed(3)},${cam.position.z.toFixed(3)}|${cam.quaternion.x.toFixed(4)},${cam.quaternion.y.toFixed(4)},${cam.quaternion.z.toFixed(4)},${cam.quaternion.w.toFixed(4)}|${cam.zoom.toFixed(4)}|${frustumH.toFixed(3)}|${effectiveHeight.toFixed(1)}|${this.silhouetteOutline ? 1 : 0}|${this.depthCueing ? 1 : 0}|${this.selectedOutlineAtoms.length}|${this.measuredOutlineAtoms.length}`;
+    const sig = `${isOrtho ? 'O' : 'P'}|${cam.position.x.toFixed(3)},${cam.position.y.toFixed(3)},${cam.position.z.toFixed(3)}|${cam.quaternion.x.toFixed(4)},${cam.quaternion.y.toFixed(4)},${cam.quaternion.z.toFixed(4)},${cam.quaternion.w.toFixed(4)}|${cam.zoom.toFixed(4)}|${frustumH.toFixed(3)}|${effectiveHeight.toFixed(1)}|${this.silhouetteOutline ? 1 : 0}|${this.depthCueing ? 1 : 0}|${this.selectedOutlineAtoms.length}|${this.measuredOutlineAtoms.length}|${this.bondSegments.length}`;
 
     if (!force && sig === this.lastDynamicVisualSignature) {
       return;
@@ -2072,16 +2058,7 @@ export class CrystalViewport {
 
     if (!bestAtom) return null;
 
-    return {
-      instanceKey: bestAtom.instanceKey,
-      atomIndex: bestAtom.atomIndex,
-      atomId: bestAtom.atomId,
-      element: bestAtom.element,
-      rawLabel: bestAtom.rawLabel,
-      frac: bestAtom.frac,
-      imageShift: bestAtom.imageShift,
-      cameraDistance: bestCameraDist,
-    };
+    return buildHitCandidateFromAtom(bestAtom, bestCameraDist);
   }
 
   private readonly handlePointerUp = (event: PointerEvent): void => {
@@ -2139,16 +2116,7 @@ export class CrystalViewport {
     for (const [instanceId, cameraDistance] of bestByInstance.entries()) {
       const atom = this.sceneData.atoms[instanceId];
       if (!atom) continue;
-      candidates.push({
-        instanceKey: atom.instanceKey,
-        atomIndex: atom.atomIndex,
-        atomId: atom.atomId,
-        element: atom.element,
-        rawLabel: atom.rawLabel,
-        frac: atom.frac,
-        imageShift: atom.imageShift,
-        cameraDistance,
-      });
+      candidates.push(buildHitCandidateFromAtom(atom, cameraDistance));
     }
 
     candidates.sort((a, b) => a.cameraDistance - b.cameraDistance);
@@ -2205,7 +2173,7 @@ export class CrystalViewport {
       this.rebuildAtomInstancedMesh(this.sceneData);
       this.rebuildBondInstancedMesh(this.sceneData);
       this.rebuildAtomOutlineMesh(this.sceneData);
-      this.rebuildBondOutlineMesh(this.sceneData);
+      this.rebuildBondOutlineMesh();
       this.polyhedraLayer.update(this.sceneData.polyhedra);
       this.rebuildUnitCell(this.sceneData);
       this.rebuildSelectiveDynamicsMarkers(this.sceneData);
@@ -2388,6 +2356,7 @@ export class CrystalViewport {
       this.bondOutlineMesh.dispose();
       this.bondOutlineMesh = null;
     }
+    this.bondSegments = [];
     if (this.selectedHighlightMesh) {
       this.scene.remove(this.selectedHighlightMesh);
       this.selectedHighlightMesh.dispose();

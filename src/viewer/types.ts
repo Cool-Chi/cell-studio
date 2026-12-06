@@ -387,6 +387,8 @@ export interface HitCandidate {
   readonly frac: Vec3;
   readonly imageShift: Vec3;
   readonly cameraDistance: number;
+  /** True when the picked sphere is an external boundary-completed ligand or molecule atom. */
+  readonly isBoundaryCompleted?: boolean;
 }
 
 export interface DistanceMeasurement {
