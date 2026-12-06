@@ -82,6 +82,8 @@ export interface ElectronicPlotOptions {
   /** Font scale factor (every rendered SVG font size is strictly clamped >= 13). */
   readonly fontScale?: number;
   readonly channels?: readonly PlotProjectionChannel[];
+  /** Optional Stage A precomputed data cache to skip redundant DOS Gaussian smearing on style/color updates. */
+  readonly dataCache?: ElectronicPlotDataCache | null;
   /** Axis title strings (optional, defaults to standard physics journal English). */
   readonly labels?: {
     readonly energyAxisTitle?: string;
@@ -160,6 +162,31 @@ export interface PlotColorlineSegment {
   readonly dashed: boolean;
 }
 
+export interface PlotBatchedPath {
+  readonly id: string;
+  readonly d: string;
+  readonly stroke: string;
+  readonly strokeWidth: number;
+  readonly dashed: boolean;
+  readonly opacity: number;
+}
+
+export interface PreparedSmearedPdosEntry {
+  readonly key: string;
+  readonly up: Float32Array;
+  readonly down: Float32Array | null;
+}
+
+export interface ElectronicPlotDataCache {
+  readonly dosData: DosData | null;
+  readonly dosSmearing: number;
+  readonly totalUpSmeared: Float32Array | null;
+  readonly totalDownSmeared: Float32Array | null;
+  readonly pdosByKey: ReadonlyMap<string, PreparedSmearedPdosEntry>;
+  readonly energyBounds: readonly [number, number];
+  readonly defaultEnergyRange: readonly [number, number];
+}
+
 export interface PlotFatbandRibbon {
   readonly id: string;
   readonly channelId: string;
@@ -206,7 +233,9 @@ export interface PlotBandPanelLayout {
   readonly totalBandCount: number;
   readonly renderedBandCount: number;
   readonly curves: readonly PlotBandCurve[];
+  readonly batchedCurves: readonly PlotBatchedPath[];
   readonly colorlineSegments: readonly PlotColorlineSegment[];
+  readonly batchedColorlinePaths: readonly PlotBatchedPath[];
   readonly fatbandRibbons: readonly PlotFatbandRibbon[];
   readonly gapAnnotation: PlotGapAnnotation | null;
   readonly energyAxisTitle: string;
@@ -556,6 +585,22 @@ function rgbToHex(r: number, g: number, b: number): string {
   );
 }
 
+function quantizeByte(v: number, step = 4): number {
+  return clamp(Math.round(v / step) * step, 0, 255);
+}
+
+function rgbToQuantizedHex(r: number, g: number, b: number, step = 4): string {
+  return rgbToHex(
+    quantizeByte(r, step),
+    quantizeByte(g, step),
+    quantizeByte(b, step),
+  );
+}
+
+function buildPdosCacheKey(species: string, orbital: string): string {
+  return `${species.trim().toLowerCase()}:${normalizeOrbitalLabel(orbital)}`;
+}
+
 interface ResolvedChannelMatcher {
   readonly channel: PlotProjectionChannel;
   readonly rgb: RgbColor;
@@ -711,6 +756,354 @@ function resolveEnergyRange(
   const span = Math.max(1, dataMax - dataMin);
   const pad = span * 0.08;
   return [round2(dataMin - pad), round2(dataMax + pad)];
+}
+
+/**
+ * Compute clean relative energy bounds [min, max] (eV) covering the loaded
+ * band/DOS dataset for Dual-Thumb Range Slider limits, alongside the default
+ * smart energy window.
+ */
+export function computeElectronicDataBounds(
+  bandData: BandStructureData | null,
+  dosData: DosData | null,
+  eFermi: number | null,
+): {
+  readonly energyBounds: readonly [number, number];
+  readonly defaultEnergyRange: readonly [number, number];
+} {
+  const ef = eFermi ?? dosData?.eFermi ?? 0;
+  const defaultEnergyRange = resolveEnergyRange(undefined, bandData, dosData, ef);
+
+  let rawMin = Number.POSITIVE_INFINITY;
+  let rawMax = Number.NEGATIVE_INFINITY;
+
+  if (bandData && bandData.nKpoints > 0 && bandData.nBands > 0) {
+    for (let i = 0; i < bandData.energiesUp.length; i++) {
+      const e = (bandData.energiesUp[i] ?? 0) - ef;
+      if (e < rawMin) rawMin = e;
+      if (e > rawMax) rawMax = e;
+    }
+    if (bandData.energiesDown) {
+      for (let i = 0; i < bandData.energiesDown.length; i++) {
+        const e = (bandData.energiesDown[i] ?? 0) - ef;
+        if (e < rawMin) rawMin = e;
+        if (e > rawMax) rawMax = e;
+      }
+    }
+  }
+
+  if (dosData && dosData.nGrid > 0) {
+    for (let i = 0; i < dosData.nGrid; i++) {
+      const e = (dosData.energies[i] ?? 0) - ef;
+      if (e < rawMin) rawMin = e;
+      if (e > rawMax) rawMax = e;
+    }
+  }
+
+  if (!Number.isFinite(rawMin) || !Number.isFinite(rawMax) || rawMax - rawMin < 0.5) {
+    return {
+      energyBounds: [-12, 12],
+      defaultEnergyRange,
+    };
+  }
+
+  // Round cleanly to 0.5 eV steps and guarantee bounds enclose the default window
+  const boundMin = Math.min(Math.floor(rawMin * 2) / 2, Math.floor(defaultEnergyRange[0] * 2) / 2);
+  const boundMax = Math.max(Math.ceil(rawMax * 2) / 2, Math.ceil(defaultEnergyRange[1] * 2) / 2);
+
+  if (boundMax - boundMin < 1.0) {
+    const mid = round2((boundMin + boundMax) * 0.5);
+    return {
+      energyBounds: [round2(mid - 2), round2(mid + 2)],
+      defaultEnergyRange,
+    };
+  }
+
+  return {
+    energyBounds: [round2(boundMin), round2(boundMax)],
+    defaultEnergyRange,
+  };
+}
+
+/**
+ * Stage A headless cache builder: precomputes Gaussian-smeared Total & Partial
+ * DOS arrays and dataset energy bounds once per (dataset, smearing, enabled
+ * channel topology), completely decoupled from colors, line widths, and themes.
+ */
+export function prepareElectronicPlotDataCache(input: {
+  readonly bandData: BandStructureData | null;
+  readonly dosData: DosData | null;
+  readonly eFermi: number | null;
+  readonly dosSmearing?: number;
+  readonly channels?: readonly Pick<
+    PlotProjectionChannel,
+    'species' | 'orbital' | 'enabled'
+  >[];
+}): ElectronicPlotDataCache {
+  const { bandData, dosData } = input;
+  const dosSmearing = Math.max(0, input.dosSmearing ?? 0);
+  const { energyBounds, defaultEnergyRange } = computeElectronicDataBounds(
+    bandData,
+    dosData,
+    input.eFermi,
+  );
+
+  if (!dosData || dosData.nGrid <= 1) {
+    return {
+      dosData: dosData ?? null,
+      dosSmearing,
+      totalUpSmeared: null,
+      totalDownSmeared: null,
+      pdosByKey: new Map(),
+      energyBounds,
+      defaultEnergyRange,
+    };
+  }
+
+  const totalUpSmeared =
+    dosSmearing > 0
+      ? applyGaussianSmearing(dosData.totalUp, dosData.energies, dosSmearing)
+      : dosData.totalUp;
+  const totalDownSmeared =
+    dosData.totalDown !== null
+      ? dosSmearing > 0
+        ? applyGaussianSmearing(dosData.totalDown, dosData.energies, dosSmearing)
+        : dosData.totalDown
+      : null;
+
+  const pdosByKey = new Map<string, PreparedSmearedPdosEntry>();
+  if (dosData.hasPartial && dosData.partialUp && input.channels && input.channels.length > 0) {
+    const dummyChannels: PlotProjectionChannel[] = input.channels.map((ch, idx) => ({
+      id: `cache-${idx}`,
+      species: ch.species,
+      orbital: ch.orbital,
+      label: '',
+      color: '#000000',
+      enabled: ch.enabled,
+    }));
+    const matchers = matchChannelsToDataset(
+      dummyChannels,
+      dosData.speciesNames,
+      dosData.orbitalLabels,
+    );
+    const nOrb = dosData.orbitalLabels.length;
+    for (const matcher of matchers) {
+      const key = buildPdosCacheKey(matcher.channel.species, matcher.channel.orbital);
+      if (pdosByKey.has(key)) continue;
+      const rawUp = extractPdosSeries(dosData.partialUp, matcher, nOrb, dosData.nGrid);
+      const up =
+        dosSmearing > 0
+          ? applyGaussianSmearing(rawUp, dosData.energies, dosSmearing)
+          : rawUp;
+      let down: Float32Array | null = null;
+      if (dosData.partialDown) {
+        const rawDown = extractPdosSeries(
+          dosData.partialDown,
+          matcher,
+          nOrb,
+          dosData.nGrid,
+        );
+        down =
+          dosSmearing > 0
+            ? applyGaussianSmearing(rawDown, dosData.energies, dosSmearing)
+            : rawDown;
+      }
+      pdosByKey.set(key, { key, up, down });
+    }
+  }
+
+  return {
+    dosData,
+    dosSmearing,
+    totalUpSmeared,
+    totalDownSmeared,
+    pdosByKey,
+    energyBounds,
+    defaultEnergyRange,
+  };
+}
+
+/**
+ * Compute the auto-scaled DOS axis upper bound (states/eV) within the active
+ * energy window, reusing Stage A smeared arrays when provided.
+ */
+export function computeAutoDosMax(
+  dosData: DosData | null,
+  eFermi: number | null,
+  energyRange: readonly [number, number],
+  spinDisplay: SpinDisplayFilter = 'both',
+  dosSmearing = 0,
+  dataCache?: ElectronicPlotDataCache | null,
+): number {
+  if (!dosData || dosData.nGrid <= 1) return 1;
+  const ef = eFermi ?? dosData.eFermi ?? 0;
+  const [eMin, eMax] = energyRange;
+  const dosSpins = activeSpinsFor(dosData.spinMode, spinDisplay);
+  const useCache =
+    dataCache !== undefined &&
+    dataCache !== null &&
+    dataCache.dosData === dosData &&
+    Math.abs(dataCache.dosSmearing - Math.max(0, dosSmearing)) < 1e-9 &&
+    dataCache.totalUpSmeared !== null;
+
+  const totalUpSmeared = useCache
+    ? dataCache.totalUpSmeared!
+    : dosSmearing > 0
+      ? applyGaussianSmearing(dosData.totalUp, dosData.energies, dosSmearing)
+      : dosData.totalUp;
+  const totalDownSmeared = useCache
+    ? dataCache.totalDownSmeared
+    : dosData.totalDown !== null
+      ? dosSmearing > 0
+        ? applyGaussianSmearing(dosData.totalDown, dosData.energies, dosSmearing)
+        : dosData.totalDown
+      : null;
+
+  let maxPeak = 0;
+  let foundInWindow = false;
+  for (let g = 0; g < dosData.nGrid; g++) {
+    const eRel = (dosData.energies[g] ?? 0) - ef;
+    if (eRel < eMin - 0.15 || eRel > eMax + 0.15) continue;
+    foundInWindow = true;
+    if (dosSpins.includes('up')) {
+      maxPeak = Math.max(maxPeak, Math.abs(totalUpSmeared[g] ?? 0));
+    }
+    if (dosSpins.includes('down') && totalDownSmeared) {
+      maxPeak = Math.max(maxPeak, Math.abs(totalDownSmeared[g] ?? 0));
+    }
+  }
+
+  if (!foundInWindow) {
+    for (let g = 0; g < dosData.nGrid; g++) {
+      if (dosSpins.includes('up')) {
+        maxPeak = Math.max(maxPeak, Math.abs(totalUpSmeared[g] ?? 0));
+      }
+      if (dosSpins.includes('down') && totalDownSmeared) {
+        maxPeak = Math.max(maxPeak, Math.abs(totalDownSmeared[g] ?? 0));
+      }
+    }
+  }
+
+  return maxPeak > 1e-8 ? niceNumber(maxPeak * 1.12, false) : 1;
+}
+
+/**
+ * Clamp a dual-thumb range [minVal, maxVal] strictly inside [boundMin, boundMax]
+ * while preserving a minimum non-crossover gap.
+ */
+export function clampDualRange(
+  minVal: number,
+  maxVal: number,
+  boundMin: number,
+  boundMax: number,
+  minGap: number,
+  activeThumb?: 'min' | 'max',
+): readonly [number, number] {
+  const safeBoundMin = Number.isFinite(boundMin) ? boundMin : -12;
+  const safeBoundMax =
+    Number.isFinite(boundMax) && boundMax > safeBoundMin ? boundMax : safeBoundMin + 1;
+  const safeGap = Math.min(Math.max(0.01, minGap), (safeBoundMax - safeBoundMin) * 0.5);
+
+  let lo = clamp(Number.isFinite(minVal) ? minVal : safeBoundMin, safeBoundMin, safeBoundMax);
+  let hi = clamp(Number.isFinite(maxVal) ? maxVal : safeBoundMax, safeBoundMin, safeBoundMax);
+
+  if (activeThumb === 'min') {
+    lo = Math.min(lo, hi - safeGap);
+    if (lo < safeBoundMin) {
+      lo = safeBoundMin;
+      hi = Math.min(safeBoundMax, lo + safeGap);
+    }
+  } else if (activeThumb === 'max') {
+    hi = Math.max(hi, lo + safeGap);
+    if (hi > safeBoundMax) {
+      hi = safeBoundMax;
+      lo = Math.max(safeBoundMin, hi - safeGap);
+    }
+  } else {
+    if (lo > hi) {
+      const tmp = lo;
+      lo = hi;
+      hi = tmp;
+    }
+    if (hi - lo < safeGap) {
+      const mid = clamp((lo + hi) * 0.5, safeBoundMin + safeGap * 0.5, safeBoundMax - safeGap * 0.5);
+      lo = mid - safeGap * 0.5;
+      hi = mid + safeGap * 0.5;
+    }
+  }
+
+  return [round2(lo), round2(hi)];
+}
+
+export interface MagnifierViewBoxResult {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly viewBoxAttr: string;
+}
+
+/**
+ * Compute cropped SVG viewBox centered precisely on (focusSvgX, focusSvgY)
+ * for a circular vector Magnifier Loupe at exact visual zoom factor (default 2.8x).
+ */
+export function computeMagnifierViewBox(
+  focusSvgX: number,
+  focusSvgY: number,
+  plotViewBox: { readonly width: number; readonly height: number },
+  renderedWidthPx: number,
+  renderedHeightPx: number,
+  lensDiameterPx: number,
+  zoom = 2.8,
+): MagnifierViewBoxResult {
+  const safeZoom = Math.max(1.2, zoom);
+  const safeLens = Math.max(64, lensDiameterPx);
+  const safeRenderW = Math.max(1, renderedWidthPx);
+  const safeRenderH = Math.max(1, renderedHeightPx);
+
+  // SVG preserveAspectRatio="xMidYMid meet" uses uniform scale = min(renderW/vbW, renderH/vbH)
+  const pxPerSvgUnit = Math.min(
+    safeRenderW / Math.max(1, plotViewBox.width),
+    safeRenderH / Math.max(1, plotViewBox.height),
+  );
+  const svgUnitsPerPx = pxPerSvgUnit > 1e-6 ? 1 / pxPerSvgUnit : 1;
+
+  const width = round2((safeLens * svgUnitsPerPx) / safeZoom);
+  const height = round2((safeLens * svgUnitsPerPx) / safeZoom);
+  const x = round2(focusSvgX - width * 0.5);
+  const y = round2(focusSvgY - height * 0.5);
+
+  return {
+    x,
+    y,
+    width,
+    height,
+    viewBoxAttr: `${fmt2(x)} ${fmt2(y)} ${fmt2(width)} ${fmt2(height)}`,
+  };
+}
+
+/**
+ * Compute clamped top-left screen coordinates for the circular Magnifier Loupe
+ * inside its host container (centered on desktop, offset upward on mobile touch).
+ */
+export function computeMagnifierScreenPosition(
+  pointerX: number,
+  pointerY: number,
+  containerWidth: number,
+  containerHeight: number,
+  lensDiameterPx: number,
+  offsetY = 0,
+  padding = 8,
+): { readonly left: number; readonly top: number } {
+  const half = lensDiameterPx * 0.5;
+  const maxLeft = Math.max(padding, containerWidth - lensDiameterPx - padding);
+  const maxTop = Math.max(padding, containerHeight - lensDiameterPx - padding);
+  const rawLeft = pointerX - half;
+  const rawTop = pointerY + offsetY - half;
+  return {
+    left: round2(clamp(rawLeft, padding, maxLeft)),
+    top: round2(clamp(rawTop, padding, maxTop)),
+  };
 }
 
 function buildPolylinePath(points: readonly (readonly [number, number])[]): string {
@@ -945,6 +1338,18 @@ export function computeElectronicPlotLayout(
     const colorlineSegments: PlotColorlineSegment[] = [];
     const fatbandRibbons: PlotFatbandRibbon[] = [];
 
+    // Batched Colorline path buckets: key = `${quantizedHex}|${dashed ? 1 : 0}|${strokeWidth}`
+    interface ColorlineBucket {
+      readonly stroke: string;
+      readonly strokeWidth: number;
+      readonly dashed: boolean;
+      readonly parts: string[];
+      lastX: number;
+      lastY: number;
+      hasLast: boolean;
+    }
+    const colorlineBuckets = new Map<string, ColorlineBucket>();
+
     const totalBandCount = bandData.nBands * bandSpins.length;
     let renderedBandCount = 0;
 
@@ -1016,6 +1421,7 @@ export function computeElectronicPlotLayout(
         // PROCAR Colorline weighted RGB mixing per k-segment (never bridges segmentBreaks)
         if (effectiveProjectionStyle === 'colorline' && weights && projectedBand) {
           const nOrb = projectedBand.orbitalLabels.length;
+          const segStrokeWidth = round2(lineWidth * 1.1);
           for (const [runStart, runEnd] of kRuns) {
             for (let k = runStart; k < runEnd; k++) {
               const e1 =
@@ -1064,32 +1470,65 @@ export function computeElectronicPlotLayout(
               }
 
               let segColor = colors.bandNeutral;
+              let bucketColor = colors.bandNeutral;
               if (sumW > 1e-5) {
                 const normR = mixR / sumW;
                 const normG = mixG / sumW;
                 const normB = mixB / sumW;
                 // Smoothly blend toward neutral when orbital weight is very weak
                 const alpha = clamp(sumW / 0.25, 0, 1);
-                segColor = rgbToHex(
-                  neutralRgb.r * (1 - alpha) + normR * alpha,
-                  neutralRgb.g * (1 - alpha) + normG * alpha,
-                  neutralRgb.b * (1 - alpha) + normB * alpha,
-                );
+                const finalR = neutralRgb.r * (1 - alpha) + normR * alpha;
+                const finalG = neutralRgb.g * (1 - alpha) + normG * alpha;
+                const finalB = neutralRgb.b * (1 - alpha) + normB * alpha;
+                segColor = rgbToHex(finalR, finalG, finalB);
+                bucketColor = rgbToQuantizedHex(finalR, finalG, finalB, 4);
               }
+
+              const x1 = round2(kToX(bandData.kDistances[k] ?? 0));
+              const y1 = round2(energyToVerticalY(e1));
+              const x2 = round2(kToX(bandData.kDistances[k + 1] ?? 0));
+              const y2 = round2(energyToVerticalY(e2));
 
               colorlineSegments.push({
                 bandIndex: b,
                 spin,
                 kIndexStart: k,
                 kIndexEnd: k + 1,
-                x1: round2(kToX(bandData.kDistances[k] ?? 0)),
-                y1: round2(energyToVerticalY(e1)),
-                x2: round2(kToX(bandData.kDistances[k + 1] ?? 0)),
-                y2: round2(energyToVerticalY(e2)),
+                x1,
+                y1,
+                x2,
+                y2,
                 color: segColor,
-                strokeWidth: round2(lineWidth * 1.1),
+                strokeWidth: segStrokeWidth,
                 dashed: isDashed,
               });
+
+              const bucketKey = `${bucketColor}|${isDashed ? 1 : 0}|${segStrokeWidth}`;
+              let bucket = colorlineBuckets.get(bucketKey);
+              if (!bucket) {
+                bucket = {
+                  stroke: bucketColor,
+                  strokeWidth: segStrokeWidth,
+                  dashed: isDashed,
+                  parts: [],
+                  lastX: 0,
+                  lastY: 0,
+                  hasLast: false,
+                };
+                colorlineBuckets.set(bucketKey, bucket);
+              }
+              if (
+                bucket.hasLast &&
+                Math.abs(bucket.lastX - x1) < 0.01 &&
+                Math.abs(bucket.lastY - y1) < 0.01
+              ) {
+                bucket.parts.push(`L ${fmt2(x2)} ${fmt2(y2)}`);
+              } else {
+                bucket.parts.push(`M ${fmt2(x1)} ${fmt2(y1)} L ${fmt2(x2)} ${fmt2(y2)}`);
+              }
+              bucket.lastX = x2;
+              bucket.lastY = y2;
+              bucket.hasLast = true;
             }
           }
         }
@@ -1253,6 +1692,58 @@ export function computeElectronicPlotLayout(
       }
     }
 
+    // Merge same-style plain/base band curves into minimal <path> elements
+    const curveBatchMap = new Map<
+      string,
+      {
+        readonly stroke: string;
+        readonly strokeWidth: number;
+        readonly dashed: boolean;
+        readonly opacity: number;
+        readonly parts: string[];
+      }
+    >();
+    for (const c of curves) {
+      const key = `${c.stroke}|${c.strokeWidth}|${c.dashed ? 1 : 0}|${c.opacity}`;
+      let entry = curveBatchMap.get(key);
+      if (!entry) {
+        entry = {
+          stroke: c.stroke,
+          strokeWidth: c.strokeWidth,
+          dashed: c.dashed,
+          opacity: c.opacity,
+          parts: [],
+        };
+        curveBatchMap.set(key, entry);
+      }
+      entry.parts.push(c.d);
+    }
+    const batchedCurves: PlotBatchedPath[] = [];
+    let cbIdx = 0;
+    for (const entry of curveBatchMap.values()) {
+      batchedCurves.push({
+        id: `band-batch-${cbIdx++}`,
+        d: entry.parts.join(' '),
+        stroke: entry.stroke,
+        strokeWidth: entry.strokeWidth,
+        dashed: entry.dashed,
+        opacity: entry.opacity,
+      });
+    }
+
+    const batchedColorlinePaths: PlotBatchedPath[] = [];
+    let clIdx = 0;
+    for (const bucket of colorlineBuckets.values()) {
+      batchedColorlinePaths.push({
+        id: `colorline-batch-${clIdx++}`,
+        d: bucket.parts.join(' '),
+        stroke: bucket.stroke,
+        strokeWidth: bucket.strokeWidth,
+        dashed: bucket.dashed,
+        opacity: 1,
+      });
+    }
+
     bandPanel = {
       clipId: 'cellstudio-band-clip',
       frame: bandFrame,
@@ -1265,7 +1756,9 @@ export function computeElectronicPlotLayout(
       totalBandCount,
       renderedBandCount,
       curves,
+      batchedCurves,
       colorlineSegments,
+      batchedColorlinePaths,
       fatbandRibbons,
       gapAnnotation,
       energyAxisTitle: labels.energyAxisTitle,
@@ -1288,12 +1781,21 @@ export function computeElectronicPlotLayout(
       dosSpins.includes('up') &&
       dosSpins.includes('down');
 
-    const totalUpSmeared =
-      dosSmearing > 0
+    const cacheMatchesDos =
+      options.dataCache !== undefined &&
+      options.dataCache !== null &&
+      options.dataCache.dosData === dosData &&
+      Math.abs(options.dataCache.dosSmearing - dosSmearing) < 1e-9 &&
+      options.dataCache.totalUpSmeared !== null;
+
+    const totalUpSmeared = cacheMatchesDos
+      ? options.dataCache!.totalUpSmeared!
+      : dosSmearing > 0
         ? applyGaussianSmearing(dosData.totalUp, dosData.energies, dosSmearing)
         : dosData.totalUp;
-    const totalDownSmeared =
-      dosData.totalDown !== null
+    const totalDownSmeared = cacheMatchesDos
+      ? options.dataCache!.totalDownSmeared
+      : dosData.totalDown !== null
         ? dosSmearing > 0
           ? applyGaussianSmearing(dosData.totalDown, dosData.energies, dosSmearing)
           : dosData.totalDown
@@ -1329,6 +1831,21 @@ export function computeElectronicPlotLayout(
     if (dosData.hasPartial && dosData.partialUp) {
       const nOrb = dosData.orbitalLabels.length;
       for (const matcher of matchedPdosChannels) {
+        const cacheKey = buildPdosCacheKey(
+          matcher.channel.species,
+          matcher.channel.orbital,
+        );
+        const cachedEntry = cacheMatchesDos
+          ? options.dataCache!.pdosByKey.get(cacheKey)
+          : undefined;
+        if (cachedEntry) {
+          preparedPdos.push({
+            matcher,
+            up: cachedEntry.up,
+            down: cachedEntry.down,
+          });
+          continue;
+        }
         const rawUp = extractPdosSeries(dosData.partialUp, matcher, nOrb, dosData.nGrid);
         const up =
           dosSmearing > 0
@@ -1665,6 +2182,7 @@ export function evaluatePlotCrosshair(
     readonly channels: readonly PlotProjectionChannel[];
     readonly spinDisplay?: SpinDisplayFilter;
     readonly dosSmearing?: number;
+    readonly dataCache?: ElectronicPlotDataCache | null;
   },
 ): PlotCrosshairHit | null {
   const [eMin, eMax] = layout.energyRange;
@@ -1829,12 +2347,20 @@ export function evaluatePlotCrosshair(
     const snappedEnergyRel = (data.dosData.energies[gridIndex] ?? 0) - layout.eFermi;
 
     const smearing = Math.max(0, data.dosSmearing ?? 0);
-    const totalUpArr =
-      smearing > 0
+    const cacheMatches =
+      data.dataCache !== undefined &&
+      data.dataCache !== null &&
+      data.dataCache.dosData === data.dosData &&
+      Math.abs(data.dataCache.dosSmearing - smearing) < 1e-9 &&
+      data.dataCache.totalUpSmeared !== null;
+    const totalUpArr = cacheMatches
+      ? data.dataCache!.totalUpSmeared!
+      : smearing > 0
         ? applyGaussianSmearing(data.dosData.totalUp, data.dosData.energies, smearing)
         : data.dosData.totalUp;
-    const totalDownArr =
-      data.dosData.totalDown !== null
+    const totalDownArr = cacheMatches
+      ? data.dataCache!.totalDownSmeared
+      : data.dosData.totalDown !== null
         ? smearing > 0
           ? applyGaussianSmearing(data.dosData.totalDown, data.dosData.energies, smearing)
           : data.dosData.totalDown
@@ -1999,8 +2525,8 @@ export function buildStandaloneSvgString(layout: PlotLayoutResult): string {
       );
     }
 
-    // Plain or base band curves
-    for (const curve of bp.curves) {
+    // Plain or base band curves (batched compound paths)
+    for (const curve of bp.batchedCurves) {
       const dashAttr = curve.dashed ? ' stroke-dasharray="5 3"' : '';
       const opAttr = curve.opacity < 1 ? ` stroke-opacity="${fmt2(curve.opacity)}"` : '';
       parts.push(
@@ -2008,11 +2534,11 @@ export function buildStandaloneSvgString(layout: PlotLayoutResult): string {
       );
     }
 
-    // Colorline segments
-    for (const seg of bp.colorlineSegments) {
-      const dashAttr = seg.dashed ? ' stroke-dasharray="5 3"' : '';
+    // Colorline segments (quantized batched paths)
+    for (const batch of bp.batchedColorlinePaths) {
+      const dashAttr = batch.dashed ? ' stroke-dasharray="5 3"' : '';
       parts.push(
-        `<line x1="${fmt2(seg.x1)}" y1="${fmt2(seg.y1)}" x2="${fmt2(seg.x2)}" y2="${fmt2(seg.y2)}" stroke="${escapeXml(seg.color)}" stroke-width="${fmt2(seg.strokeWidth)}" stroke-linecap="round"${dashAttr} />`,
+        `<path d="${escapeXml(batch.d)}" fill="none" stroke="${escapeXml(batch.stroke)}" stroke-width="${fmt2(batch.strokeWidth)}" stroke-linejoin="round" stroke-linecap="round"${dashAttr} />`,
       );
     }
 

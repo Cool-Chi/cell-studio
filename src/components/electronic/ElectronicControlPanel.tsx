@@ -1,5 +1,8 @@
 import {
+  memo,
+  useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ChangeEvent,
@@ -20,15 +23,22 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import type {
-  BandProjectionStyle,
-  DosOrientation,
-  PlotAspectRatioPreset,
-  PlotLayoutMode,
-  SpinDisplayFilter,
-  SpinGapInfo,
+import {
+  computeAutoDosMax,
+  computeElectronicDataBounds,
+  prepareElectronicPlotDataCache,
+  type BandProjectionStyle,
+  type DosOrientation,
+  type PlotAspectRatioPreset,
+  type PlotLayoutMode,
+  type SpinDisplayFilter,
+  type SpinGapInfo,
 } from '../../analysis/electronic';
-import type { ElectronicFermiMode, UseElectronicWorkspaceReturn } from '../../hooks';
+import type {
+  ElectronicFermiMode,
+  ElectronicPlotSettings,
+  UseElectronicWorkspaceReturn,
+} from '../../hooks';
 import { useI18n } from '../../i18n';
 import {
   useMagneticSheet,
@@ -39,6 +49,7 @@ import type { MobileSheetSnap } from '../InspectorPanel';
 import {
   Button,
   CollapsibleSection,
+  DualRangeSlider,
   SegmentedControl,
   SliderField,
   Switch,
@@ -136,7 +147,7 @@ function resolveCurrentLayout(
   return 'dos';
 }
 
-export function ElectronicControlPanel({
+export const ElectronicControlPanel = memo(function ElectronicControlPanel({
   workspace,
   desktopOpen,
   mobileSheetSnap,
@@ -154,15 +165,29 @@ export function ElectronicControlPanel({
   const [projectionOpen, setProjectionOpen] = useState(true);
 
   const [manualFermiInput, setManualFermiInput] = useState('');
-  const [eMinInput, setEMinInput] = useState('');
-  const [eMaxInput, setEMaxInput] = useState('');
-  const [dosMaxInput, setDosMaxInput] = useState('');
   const [selectedSpecies, setSelectedSpecies] = useState('');
   const [selectedOrbital, setSelectedOrbital] = useState('p');
   const [copiedGap, setCopiedGap] = useState(false);
 
+  // Instant local drafts for continuous controls so sliders & swatches never feel sluggish
+  const [sliderDrafts, setSliderDrafts] = useState<Partial<ElectronicPlotSettings>>({});
+  const [colorDrafts, setColorDrafts] = useState<Readonly<Record<string, string>>>({});
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+
+  // rAF coalescing refs for continuous plot settings & color picker drags
+  const pendingPlotPatchRef = useRef<Partial<ElectronicPlotSettings>>({});
+  const plotRafIdRef = useRef<number | null>(null);
+  const pendingColorUpdatesRef = useRef<Map<string, string>>(new Map());
+  const colorRafIdRef = useRef<number | null>(null);
+  const colorTimeoutIdRef = useRef<number | null>(null);
+  const lastColorCommitMsRef = useRef<number>(0);
+
+  const updatePlotSettingsRef = useRef(workspace.updatePlotSettings);
+  updatePlotSettingsRef.current = workspace.updatePlotSettings;
+  const setProjectionChannelColorRef = useRef(workspace.setProjectionChannelColor);
+  setProjectionChannelColorRef.current = workspace.setProjectionChannelColor;
 
   const hasBand = workspace.bandData !== null;
   const hasDos = workspace.dosData !== null;
@@ -177,14 +202,90 @@ export function ElectronicControlPanel({
     hasBand,
     hasDos,
   );
+  const isHeavyColorline =
+    hasProjectedBand && workspace.plotSettings.projectionStyle === 'colorline';
+
+  // Cached dataset energy bounds & smeared Total DOS for fast DOS Max auto-range
+  const dataBounds = useMemo(
+    () =>
+      computeElectronicDataBounds(
+        workspace.bandData,
+        workspace.dosData,
+        workspace.resolvedFermi.eFermi,
+      ),
+    [workspace.bandData, workspace.dosData, workspace.resolvedFermi.eFermi],
+  );
+
+  const totalDosCache = useMemo(
+    () =>
+      workspace.dosData
+        ? prepareElectronicPlotDataCache({
+            bandData: null,
+            dosData: workspace.dosData,
+            eFermi: workspace.resolvedFermi.eFermi,
+            dosSmearing: workspace.plotSettings.dosSmearing,
+            channels: [],
+          })
+        : null,
+    [workspace.dosData, workspace.resolvedFermi.eFermi, workspace.plotSettings.dosSmearing],
+  );
+
+  const committedEnergyWindow =
+    workspace.plotSettings.energyWindow ?? dataBounds.defaultEnergyRange;
+
+  const autoDosMax = useMemo(
+    () =>
+      computeAutoDosMax(
+        workspace.dosData,
+        workspace.resolvedFermi.eFermi,
+        committedEnergyWindow,
+        workspace.plotSettings.spinDisplay,
+        workspace.plotSettings.dosSmearing,
+        totalDosCache,
+      ),
+    [
+      workspace.dosData,
+      workspace.resolvedFermi.eFermi,
+      committedEnergyWindow,
+      workspace.plotSettings.spinDisplay,
+      workspace.plotSettings.dosSmearing,
+      totalDosCache,
+    ],
+  );
+
+  const dosMaxSliderMin = Math.max(0.2, Math.round(autoDosMax * 0.2 * 10) / 10);
+  const dosMaxSliderMax = Math.max(
+    dosMaxSliderMin + 1,
+    Math.round(Math.max(autoDosMax * 3.0, 2.0) * 10) / 10,
+  );
+  const dosMaxStep = dosMaxSliderMax > 40 ? 0.5 : dosMaxSliderMax > 10 ? 0.2 : 0.1;
 
   useEffect(() => {
     return () => {
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }
+      if (plotRafIdRef.current !== null) {
+        window.cancelAnimationFrame(plotRafIdRef.current);
+      }
+      if (colorRafIdRef.current !== null) {
+        window.cancelAnimationFrame(colorRafIdRef.current);
+      }
+      if (colorTimeoutIdRef.current !== null) {
+        window.clearTimeout(colorTimeoutIdRef.current);
+      }
     };
   }, []);
+
+  // Clear local slider drafts when committed workspace plot settings update
+  useEffect(() => {
+    setSliderDrafts({});
+  }, [workspace.plotSettings]);
+
+  // Clear local color drafts when projection channels commit or reset
+  useEffect(() => {
+    setColorDrafts({});
+  }, [workspace.projectionChannels]);
 
   useEffect(() => {
     if (
@@ -201,22 +302,57 @@ export function ElectronicControlPanel({
     }
   }, [workspace.manualEFermi]);
 
-  useEffect(() => {
-    const win = workspace.plotSettings.energyWindow;
-    if (win) {
-      setEMinInput(String(win[0]));
-      setEMaxInput(String(win[1]));
-    } else {
-      setEMinInput('');
-      setEMaxInput('');
-    }
-  }, [workspace.plotSettings.energyWindow]);
+  const schedulePlotSettingsPatch = useCallback(
+    (patch: Partial<ElectronicPlotSettings>) => {
+      setSliderDrafts((prev) => ({ ...prev, ...patch }));
+      pendingPlotPatchRef.current = { ...pendingPlotPatchRef.current, ...patch };
+      if (plotRafIdRef.current === null) {
+        plotRafIdRef.current = window.requestAnimationFrame(() => {
+          plotRafIdRef.current = null;
+          const batch = pendingPlotPatchRef.current;
+          pendingPlotPatchRef.current = {};
+          if (Object.keys(batch).length > 0) {
+            updatePlotSettingsRef.current(batch);
+          }
+        });
+      }
+    },
+    [],
+  );
 
-  useEffect(() => {
-    setDosMaxInput(
-      workspace.plotSettings.dosMax !== null ? String(workspace.plotSettings.dosMax) : '',
-    );
-  }, [workspace.plotSettings.dosMax]);
+  const flushPendingColors = useCallback(() => {
+    colorRafIdRef.current = null;
+    colorTimeoutIdRef.current = null;
+    const pending = pendingColorUpdatesRef.current;
+    if (pending.size === 0) return;
+    const entries = Array.from(pending.entries());
+    pending.clear();
+    lastColorCommitMsRef.current = performance.now();
+    for (const [channelId, hex] of entries) {
+      setProjectionChannelColorRef.current(channelId, hex);
+    }
+  }, []);
+
+  const scheduleChannelColorChange = useCallback(
+    (channelId: string, color: string) => {
+      setColorDrafts((prev) => ({ ...prev, [channelId]: color }));
+      pendingColorUpdatesRef.current.set(channelId, color);
+      if (colorRafIdRef.current !== null || colorTimeoutIdRef.current !== null) {
+        return;
+      }
+      const minIntervalMs = isHeavyColorline ? 32 : 0;
+      const elapsed = performance.now() - lastColorCommitMsRef.current;
+      if (minIntervalMs > 0 && elapsed < minIntervalMs) {
+        colorTimeoutIdRef.current = window.setTimeout(() => {
+          colorTimeoutIdRef.current = null;
+          colorRafIdRef.current = window.requestAnimationFrame(flushPendingColors);
+        }, Math.max(1, Math.ceil(minIntervalMs - elapsed)));
+      } else {
+        colorRafIdRef.current = window.requestAnimationFrame(flushPendingColors);
+      }
+    },
+    [flushPendingColors, isHeavyColorline],
+  );
 
   const magneticSheet = useMagneticSheet({
     enabled: isPortraitMobileSheet,
@@ -257,32 +393,6 @@ export function ElectronicControlPanel({
     if (Number.isFinite(parsed)) {
       workspace.setManualEFermi(parsed);
       workspace.setFermiMode('manual');
-    }
-  };
-
-  const handleEnergyWindowCommit = () => {
-    const minStr = eMinInput.trim();
-    const maxStr = eMaxInput.trim();
-    if (!minStr && !maxStr) {
-      workspace.updatePlotSettings({ energyWindow: null });
-      return;
-    }
-    const parsedMin = Number.parseFloat(minStr);
-    const parsedMax = Number.parseFloat(maxStr);
-    if (Number.isFinite(parsedMin) && Number.isFinite(parsedMax) && parsedMax > parsedMin) {
-      workspace.updatePlotSettings({ energyWindow: [parsedMin, parsedMax] });
-    }
-  };
-
-  const handleDosMaxCommit = () => {
-    const trimmed = dosMaxInput.trim();
-    if (!trimmed) {
-      workspace.updatePlotSettings({ dosMax: null });
-      return;
-    }
-    const parsed = Number.parseFloat(trimmed);
-    if (Number.isFinite(parsed) && parsed > 0) {
-      workspace.updatePlotSettings({ dosMax: parsed });
     }
   };
 
@@ -374,10 +484,30 @@ export function ElectronicControlPanel({
     magneticSheet.animateToSnap('half');
   };
 
-  const activeWindow = workspace.plotSettings.energyWindow;
-  const isPresetAuto = activeWindow === null;
-  const isPreset4 = activeWindow !== null && activeWindow[0] === -4 && activeWindow[1] === 4;
-  const isPreset6 = activeWindow !== null && activeWindow[0] === -6 && activeWindow[1] === 6;
+  const activeEnergyWindow =
+    sliderDrafts.energyWindow !== undefined
+      ? (sliderDrafts.energyWindow ?? dataBounds.defaultEnergyRange)
+      : (workspace.plotSettings.energyWindow ?? dataBounds.defaultEnergyRange);
+  const isEnergyAuto =
+    (sliderDrafts.energyWindow !== undefined
+      ? sliderDrafts.energyWindow
+      : workspace.plotSettings.energyWindow) === null;
+
+  const activeDosMaxSetting =
+    sliderDrafts.dosMax !== undefined ? sliderDrafts.dosMax : workspace.plotSettings.dosMax;
+  const isDosMaxAuto = activeDosMaxSetting === null;
+  const activeDosMaxValue = Math.max(
+    dosMaxSliderMin,
+    Math.min(dosMaxSliderMax, activeDosMaxSetting ?? autoDosMax),
+  );
+
+  const activeSmearing = sliderDrafts.dosSmearing ?? workspace.plotSettings.dosSmearing;
+  const activeLineWidth = sliderDrafts.lineWidth ?? workspace.plotSettings.lineWidth;
+  const activeDosFillOpacity =
+    sliderDrafts.dosFillOpacity ?? workspace.plotSettings.dosFillOpacity;
+  const activeFontScale = sliderDrafts.fontScale ?? workspace.plotSettings.fontScale;
+  const activeFatbandScale =
+    sliderDrafts.fatbandScale ?? workspace.plotSettings.fatbandScale;
 
   const panelBody = (
     <div className="flex h-full min-h-0 flex-col bg-[var(--color-surface)] text-[var(--color-text)]">
@@ -715,132 +845,97 @@ export function ElectronicControlPanel({
                 </div>
               )}
 
-              {/* Energy Window */}
-              <div className="space-y-1.5">
-                <span className="block text-[length:var(--text-sm)] font-medium text-[var(--color-text)]">
-                  {t('electronic.energyWindowLabel')}
-                </span>
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    value={eMinInput}
-                    onChange={(e) => setEMinInput(e.target.value)}
-                    onBlur={handleEnergyWindowCommit}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') handleEnergyWindowCommit();
-                    }}
-                    placeholder={t('electronic.energyMinPlaceholder')}
-                    aria-label={t('electronic.energyMinAria')}
-                    className="h-8 min-w-0 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 font-mono text-[length:var(--text-sm)] text-[var(--color-text)] tabular-nums focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
-                  />
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    value={eMaxInput}
-                    onChange={(e) => setEMaxInput(e.target.value)}
-                    onBlur={handleEnergyWindowCommit}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') handleEnergyWindowCommit();
-                    }}
-                    placeholder={t('electronic.energyMaxPlaceholder')}
-                    aria-label={t('electronic.energyMaxAria')}
-                    className="h-8 min-w-0 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 font-mono text-[length:var(--text-sm)] text-[var(--color-text)] tabular-nums focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
-                  />
-                </div>
-                <div className="flex items-center gap-1.5">
+              {/* Energy Window: Dual-Thumb Range Slider + Auto Reset ONLY */}
+              <DualRangeSlider
+                label={t('electronic.energyWindowLabel')}
+                value={activeEnergyWindow}
+                min={dataBounds.energyBounds[0]}
+                max={dataBounds.energyBounds[1]}
+                step={0.1}
+                minGap={0.5}
+                onChange={(next) => schedulePlotSettingsPatch({ energyWindow: next })}
+                formatRange={(val) =>
+                  t('electronic.energyRangeReadout', {
+                    min: val[0].toFixed(1),
+                    max: val[1].toFixed(1),
+                  })
+                }
+                formatBound={(v) => `${v.toFixed(1)} eV`}
+                minThumbAriaLabel={t('electronic.energyMinThumbAria')}
+                maxThumbAriaLabel={t('electronic.energyMaxThumbAria')}
+                resetAction={
                   <Button
-                    variant={isPresetAuto ? 'primary' : 'secondary'}
+                    variant={isEnergyAuto ? 'secondary' : 'ghost'}
                     size="sm"
                     onClick={() => workspace.updatePlotSettings({ energyWindow: null })}
-                    className="flex-1 justify-center"
+                    className="min-h-7! px-2!"
                   >
                     {t('electronic.presetAuto')}
                   </Button>
-                  <Button
-                    variant={isPreset4 ? 'primary' : 'secondary'}
-                    size="sm"
-                    onClick={() => workspace.updatePlotSettings({ energyWindow: [-4, 4] })}
-                    className="flex-1 justify-center font-mono"
-                  >
-                    [-4, 4]
-                  </Button>
-                  <Button
-                    variant={isPreset6 ? 'primary' : 'secondary'}
-                    size="sm"
-                    onClick={() => workspace.updatePlotSettings({ energyWindow: [-6, 6] })}
-                    className="flex-1 justify-center font-mono"
-                  >
-                    [-6, 6]
-                  </Button>
-                </div>
-              </div>
+                }
+              />
 
-              {/* DOS Max */}
+              {/* DOS Max: Single Slider + Auto Reset */}
               {hasDos && (
-                <div className="space-y-1.5">
-                  <span className="block text-[length:var(--text-sm)] font-medium text-[var(--color-text)]">
-                    {t('electronic.dosMaxLabel')}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      value={dosMaxInput}
-                      onChange={(e) => setDosMaxInput(e.target.value)}
-                      onBlur={handleDosMaxCommit}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') handleDosMaxCommit();
-                      }}
-                      placeholder={t('electronic.presetAuto')}
-                      aria-label={t('electronic.dosMaxAria')}
-                      className="h-8 min-w-0 flex-1 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 font-mono text-[length:var(--text-sm)] text-[var(--color-text)] tabular-nums focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
-                    />
+                <SliderField
+                  label={t('electronic.dosMaxLabel')}
+                  value={activeDosMaxValue}
+                  min={dosMaxSliderMin}
+                  max={dosMaxSliderMax}
+                  step={dosMaxStep}
+                  formatValue={(v) =>
+                    isDosMaxAuto
+                      ? t('electronic.dosMaxAutoReadout', { value: autoDosMax.toFixed(1) })
+                      : `${v.toFixed(1)}`
+                  }
+                  onChange={(v) => schedulePlotSettingsPatch({ dosMax: v })}
+                  resetAction={
                     <Button
-                      variant={workspace.plotSettings.dosMax === null ? 'secondary' : 'ghost'}
+                      variant={isDosMaxAuto ? 'secondary' : 'ghost'}
                       size="sm"
                       onClick={() => workspace.updatePlotSettings({ dosMax: null })}
+                      className="min-h-7! px-2!"
                     >
                       {t('electronic.presetAuto')}
                     </Button>
-                  </div>
-                </div>
+                  }
+                />
               )}
 
               {/* Gaussian Smearing */}
               {hasDos && (
                 <SliderField
                   label={t('electronic.dosSmearingLabel')}
-                  value={workspace.plotSettings.dosSmearing}
+                  value={activeSmearing}
                   min={0}
                   max={0.3}
                   step={0.01}
                   formatValue={(v) => `${v.toFixed(2)} eV`}
-                  onChange={(v) => workspace.updatePlotSettings({ dosSmearing: v })}
+                  onChange={(v) => schedulePlotSettingsPatch({ dosSmearing: v })}
                 />
               )}
 
               {/* Line Width */}
               <SliderField
                 label={t('electronic.lineWidthLabel')}
-                value={workspace.plotSettings.lineWidth}
+                value={activeLineWidth}
                 min={1.0}
                 max={3.0}
                 step={0.1}
                 formatValue={(v) => `${v.toFixed(1)} px`}
-                onChange={(v) => workspace.updatePlotSettings({ lineWidth: v })}
+                onChange={(v) => schedulePlotSettingsPatch({ lineWidth: v })}
               />
 
               {/* DOS Fill Opacity */}
               {hasDos && (
                 <SliderField
                   label={t('electronic.dosFillOpacityLabel')}
-                  value={workspace.plotSettings.dosFillOpacity}
+                  value={activeDosFillOpacity}
                   min={0}
                   max={0.6}
                   step={0.02}
                   formatValue={(v) => `${Math.round(v * 100)}%`}
-                  onChange={(v) => workspace.updatePlotSettings({ dosFillOpacity: v })}
+                  onChange={(v) => schedulePlotSettingsPatch({ dosFillOpacity: v })}
                 />
               )}
 
@@ -864,12 +959,12 @@ export function ElectronicControlPanel({
               {/* Font Scale */}
               <SliderField
                 label={t('electronic.fontScaleLabel')}
-                value={workspace.plotSettings.fontScale}
+                value={activeFontScale}
                 min={1.0}
                 max={1.3}
                 step={0.05}
                 formatValue={(v) => `${v.toFixed(2)}x`}
-                onChange={(v) => workspace.updatePlotSettings({ fontScale: v })}
+                onChange={(v) => schedulePlotSettingsPatch({ fontScale: v })}
               />
 
               <div className="flex items-center justify-between gap-2 border-t border-[var(--color-border)] pt-2">
@@ -926,12 +1021,12 @@ export function ElectronicControlPanel({
                   {workspace.plotSettings.projectionStyle === 'fatband' && (
                     <SliderField
                       label={t('electronic.fatbandScaleLabel')}
-                      value={workspace.plotSettings.fatbandScale}
+                      value={activeFatbandScale}
                       min={0.4}
                       max={2.4}
                       step={0.1}
                       formatValue={(v) => `${v.toFixed(1)}x`}
-                      onChange={(v) => workspace.updatePlotSettings({ fatbandScale: v })}
+                      onChange={(v) => schedulePlotSettingsPatch({ fatbandScale: v })}
                     />
                   )}
                 </div>
@@ -1049,9 +1144,9 @@ export function ElectronicControlPanel({
                         <div className="flex shrink-0 items-center gap-1.5">
                           <input
                             type="color"
-                            value={ch.resolvedColor}
+                            value={colorDrafts[ch.id] ?? ch.resolvedColor}
                             onChange={(e) =>
-                              workspace.setProjectionChannelColor(ch.id, e.target.value)
+                              scheduleChannelColorChange(ch.id, e.target.value)
                             }
                             aria-label={t('electronic.channelColorAria', { label: ch.label })}
                             className="h-6 w-7 cursor-pointer rounded border border-[var(--color-border)] bg-transparent p-0.5"
@@ -1274,4 +1369,4 @@ export function ElectronicControlPanel({
       )}
     </>
   );
-}
+});

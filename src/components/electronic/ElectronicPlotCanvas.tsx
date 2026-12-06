@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -19,7 +20,10 @@ import {
 } from 'lucide-react';
 import {
   computeElectronicPlotLayout,
+  computeMagnifierScreenPosition,
+  computeMagnifierViewBox,
   evaluatePlotCrosshair,
+  prepareElectronicPlotDataCache,
   type BandProjectionStyle,
   type PlotCrosshairHit,
   type PlotLayoutMode,
@@ -43,6 +47,25 @@ export interface ElectronicPlotCanvasProps {
 
 const MAJOR_TICK_LEN = 6;
 const MINOR_TICK_LEN = 3.5;
+
+const LOUPE_ZOOM = 2.8;
+const DESKTOP_LOUPE_DIAMETER = 176;
+const MOBILE_LOUPE_DIAMETER = 156;
+const MOBILE_LOUPE_OFFSET_Y = -84;
+const LONG_PRESS_DELAY_MS = 320;
+const LONG_PRESS_MOVE_TOLERANCE_PX = 10;
+
+interface LoupeRenderState {
+  readonly svgX: number;
+  readonly svgY: number;
+  readonly stageX: number;
+  readonly stageY: number;
+  readonly stageWidth: number;
+  readonly stageHeight: number;
+  readonly svgWidth: number;
+  readonly svgHeight: number;
+  readonly isTouch: boolean;
+}
 
 function formatGapSummary(
   info: SpinGapInfo,
@@ -79,96 +102,52 @@ function clientToSvgCoords(
   };
 }
 
-interface ElectronicSvgPlotProps {
-  readonly layout: PlotLayoutResult;
-  readonly crosshair: PlotCrosshairHit | null;
-  readonly ariaLabel: string;
-  readonly onPointerSvgMove: (svgX: number, svgY: number) => void;
-  readonly onPointerSvgLeave: () => void;
+function isPointInActivePlotFrame(
+  svgX: number,
+  svgY: number,
+  layout: PlotLayoutResult,
+): boolean {
+  if (layout.bandPanel) {
+    const f = layout.bandPanel.frame;
+    if (svgX >= f.x && svgX <= f.x + f.width && svgY >= f.y && svgY <= f.y + f.height) {
+      return true;
+    }
+  }
+  if (layout.dosPanel) {
+    const f = layout.dosPanel.frame;
+    if (svgX >= f.x && svgX <= f.x + f.width && svgY >= f.y && svgY <= f.y + f.height) {
+      return true;
+    }
+  }
+  return false;
 }
 
-function ElectronicSvgPlot({
+interface ElectronicPlotSceneProps {
+  readonly layout: PlotLayoutResult;
+  /** Unique prefix (`"live"` or `"loupe"`) so `<clipPath>` and `<marker>` IDs never collide. */
+  readonly clipPrefix: string;
+}
+
+/**
+ * Memoized pure SVG scene interior shared between the primary plot and the circular 2.8x
+ * vector magnifier loupe. Uses batched compound `<path>` elements for ~100x SVG DOM reduction
+ * and intentionally omits crosshair props so hovering never reconciles curves.
+ */
+const ElectronicPlotScene = memo(function ElectronicPlotScene({
   layout,
-  crosshair,
-  ariaLabel,
-  onPointerSvgMove,
-  onPointerSvgLeave,
-}: ElectronicSvgPlotProps) {
-  const svgRef = useRef<SVGSVGElement | null>(null);
-  const activeTouchPointerRef = useRef<number | null>(null);
-
-  const emitFromEvent = useCallback(
-    (event: ReactPointerEvent<SVGSVGElement>) => {
-      const svg = svgRef.current;
-      if (!svg) return;
-      const coords = clientToSvgCoords(
-        svg,
-        event.clientX,
-        event.clientY,
-        layout.viewBox.width,
-        layout.viewBox.height,
-      );
-      if (coords) {
-        onPointerSvgMove(coords.x, coords.y);
-      }
-    },
-    [layout.viewBox.height, layout.viewBox.width, onPointerSvgMove],
-  );
-
-  const handlePointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
-    if (event.pointerType === 'touch' || event.pointerType === 'pen') {
-      activeTouchPointerRef.current = event.pointerId;
-      try {
-        event.currentTarget.setPointerCapture(event.pointerId);
-      } catch {
-        // Ignore capture failure on synthetic events
-      }
-      emitFromEvent(event);
-    }
-  };
-
-  const handlePointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
-    if (event.pointerType === 'mouse' || activeTouchPointerRef.current === event.pointerId) {
-      emitFromEvent(event);
-    }
-  };
-
-  const handlePointerUpOrCancel = (event: ReactPointerEvent<SVGSVGElement>) => {
-    if (activeTouchPointerRef.current === event.pointerId) {
-      activeTouchPointerRef.current = null;
-      try {
-        if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-          event.currentTarget.releasePointerCapture(event.pointerId);
-        }
-      } catch {
-        // Ignore capture release failure
-      }
-    }
-  };
-
+  clipPrefix,
+}: ElectronicPlotSceneProps) {
   const { viewBox, colors, fonts, bandPanel, dosPanel, legend } = layout;
   const legendRowH = Math.max(20, Math.round(fonts.legend * 1.48));
+  const bandClipId = bandPanel ? `${clipPrefix}-${bandPanel.clipId}` : '';
+  const dosClipId = dosPanel ? `${clipPrefix}-${dosPanel.clipId}` : '';
+  const gapArrowId = `${clipPrefix}-gap-arrow`;
 
   return (
-    <svg
-      ref={svgRef}
-      viewBox={`0 0 ${viewBox.width} ${viewBox.height}`}
-      role="img"
-      aria-label={ariaLabel}
-      data-testid="electronic-plot-svg"
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUpOrCancel}
-      onPointerCancel={handlePointerUpOrCancel}
-      onPointerLeave={() => {
-        activeTouchPointerRef.current = null;
-        onPointerSvgLeave();
-      }}
-      className="h-auto max-h-full w-full touch-none select-none"
-    >
+    <>
       <defs>
         {bandPanel && (
-          <clipPath id={bandPanel.clipId}>
+          <clipPath id={bandClipId}>
             <rect
               x={bandPanel.frame.x}
               y={bandPanel.frame.y}
@@ -178,7 +157,7 @@ function ElectronicSvgPlot({
           </clipPath>
         )}
         {dosPanel && (
-          <clipPath id={dosPanel.clipId}>
+          <clipPath id={dosClipId}>
             <rect
               x={dosPanel.frame.x}
               y={dosPanel.frame.y}
@@ -188,7 +167,7 @@ function ElectronicSvgPlot({
           </clipPath>
         )}
         <marker
-          id="cs-live-gap-arrow"
+          id={gapArrowId}
           viewBox="0 0 10 10"
           refX="8"
           refY="5"
@@ -214,7 +193,7 @@ function ElectronicSvgPlot({
       {/* Band Structure Panel */}
       {bandPanel && (
         <g data-panel="band">
-          <g clipPath={`url(#${bandPanel.clipId})`}>
+          <g clipPath={`url(#${bandClipId})`}>
             {/* High-symmetry vertical guides */}
             {bandPanel.kTicks.map((tick, idx) => {
               if (
@@ -261,33 +240,33 @@ function ElectronicSvgPlot({
               />
             ))}
 
-            {/* Plain or base curves */}
-            {bandPanel.curves.map((curve) => (
+            {/* Batched plain or base band curves */}
+            {bandPanel.batchedCurves.map((batch) => (
               <path
-                key={curve.id}
-                d={curve.d}
+                key={batch.id}
+                d={batch.d}
                 fill="none"
-                stroke={curve.stroke}
-                strokeWidth={curve.strokeWidth}
+                stroke={batch.stroke}
+                strokeWidth={batch.strokeWidth}
                 strokeLinejoin="round"
                 strokeLinecap="round"
-                strokeDasharray={curve.dashed ? '5 3' : undefined}
-                strokeOpacity={curve.opacity}
+                strokeDasharray={batch.dashed ? '5 3' : undefined}
+                strokeOpacity={batch.opacity}
               />
             ))}
 
-            {/* Colorline segments */}
-            {bandPanel.colorlineSegments.map((seg, idx) => (
-              <line
-                key={`cl-${seg.spin}-${seg.bandIndex}-${seg.kIndexStart}-${idx}`}
-                x1={seg.x1}
-                y1={seg.y1}
-                x2={seg.x2}
-                y2={seg.y2}
-                stroke={seg.color}
-                strokeWidth={seg.strokeWidth}
+            {/* Batched quantized Colorline paths (~100x fewer SVG nodes) */}
+            {bandPanel.batchedColorlinePaths.map((batch) => (
+              <path
+                key={batch.id}
+                d={batch.d}
+                fill="none"
+                stroke={batch.stroke}
+                strokeWidth={batch.strokeWidth}
+                strokeLinejoin="round"
                 strokeLinecap="round"
-                strokeDasharray={seg.dashed ? '5 3' : undefined}
+                strokeDasharray={batch.dashed ? '5 3' : undefined}
+                strokeOpacity={batch.opacity}
               />
             ))}
 
@@ -302,7 +281,7 @@ function ElectronicSvgPlot({
                   stroke={colors.gapAccent}
                   strokeWidth={1.4}
                   strokeDasharray="4 3"
-                  markerEnd="url(#cs-live-gap-arrow)"
+                  markerEnd={`url(#${gapArrowId})`}
                 />
                 <circle
                   cx={bandPanel.gapAnnotation.vbm.x}
@@ -435,7 +414,7 @@ function ElectronicSvgPlot({
       {/* DOS Panel */}
       {dosPanel && (
         <g data-panel="dos">
-          <g clipPath={`url(#${dosPanel.clipId})`}>
+          <g clipPath={`url(#${dosClipId})`}>
             {/* Mirror zero axis for ISPIN=2 */}
             {dosPanel.isSpinPolarizedMirrored && (
               <line
@@ -782,59 +761,335 @@ function ElectronicSvgPlot({
           })}
         </g>
       )}
+    </>
+  );
+});
 
-      {/* Interactive Crosshair Overlay */}
-      {crosshair && (
-        <g data-panel="crosshair" pointerEvents="none">
-          {crosshair.kind === 'band' && bandPanel && (
-            <>
-              <line
-                x1={crosshair.svgX}
-                y1={bandPanel.frame.y}
-                x2={crosshair.svgX}
-                y2={bandPanel.frame.y + bandPanel.frame.height}
-                stroke={colors.gapAccent}
-                strokeWidth={1}
-                strokeDasharray="3 3"
-                strokeOpacity={0.85}
-              />
-              <line
-                x1={bandPanel.frame.x}
-                y1={crosshair.svgY}
-                x2={bandPanel.frame.x + bandPanel.frame.width}
-                y2={crosshair.svgY}
-                stroke={colors.gapAccent}
-                strokeWidth={1}
-                strokeDasharray="3 3"
-                strokeOpacity={0.85}
-              />
-              {dosPanel && dosPanel.orientation === 'vertical' && (
+interface ElectronicSvgPlotProps {
+  readonly layout: PlotLayoutResult;
+  readonly crosshair: PlotCrosshairHit | null;
+  readonly ariaLabel: string;
+  readonly loupeAriaLabel: string;
+  readonly onPointerSvgMove: (svgX: number, svgY: number) => void;
+  readonly onPointerSvgLeave: () => void;
+  readonly onLoupeActiveChange: (active: boolean) => void;
+}
+
+const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
+  layout,
+  crosshair,
+  ariaLabel,
+  loupeAriaLabel,
+  onPointerSvgMove,
+  onPointerSvgLeave,
+  onLoupeActiveChange,
+}: ElectronicSvgPlotProps) {
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const [loupe, setLoupe] = useState<LoupeRenderState | null>(null);
+
+  const activeTouchPointerRef = useRef<number | null>(null);
+  const touchStartClientRef = useRef<{ readonly x: number; readonly y: number } | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const touchLoupeActiveRef = useRef<boolean>(false);
+  const lastMouseClientRef = useRef<{ readonly x: number; readonly y: number } | null>(null);
+  const shiftHeldRef = useRef<boolean>(false);
+
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
+
+  const clearLongPressTimer = useCallback(() => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  }, []);
+
+  const dismissLoupe = useCallback(() => {
+    touchLoupeActiveRef.current = false;
+    setLoupe((prev) => (prev === null ? prev : null));
+  }, []);
+
+  useEffect(() => {
+    onLoupeActiveChange(loupe !== null);
+  }, [loupe, onLoupeActiveChange]);
+
+  useEffect(() => {
+    return () => {
+      clearLongPressTimer();
+      onLoupeActiveChange(false);
+    };
+  }, [clearLongPressTimer, onLoupeActiveChange]);
+
+  const computeLoupeFromClient = useCallback(
+    (clientX: number, clientY: number, isTouch: boolean): LoupeRenderState | null => {
+      const svg = svgRef.current;
+      const stage = stageRef.current;
+      const currentLayout = layoutRef.current;
+      if (!svg || !stage) return null;
+
+      const svgCoords = clientToSvgCoords(
+        svg,
+        clientX,
+        clientY,
+        currentLayout.viewBox.width,
+        currentLayout.viewBox.height,
+      );
+      if (!svgCoords || !isPointInActivePlotFrame(svgCoords.x, svgCoords.y, currentLayout)) {
+        return null;
+      }
+
+      const stageRect = stage.getBoundingClientRect();
+      const svgRect = svg.getBoundingClientRect();
+      if (
+        stageRect.width <= 0 ||
+        stageRect.height <= 0 ||
+        svgRect.width <= 0 ||
+        svgRect.height <= 0
+      ) {
+        return null;
+      }
+
+      return {
+        svgX: svgCoords.x,
+        svgY: svgCoords.y,
+        stageX: clientX - stageRect.left,
+        stageY: clientY - stageRect.top,
+        stageWidth: stageRect.width,
+        stageHeight: stageRect.height,
+        svgWidth: svgRect.width,
+        svgHeight: svgRect.height,
+        isTouch,
+      };
+    },
+    [],
+  );
+
+  // Desktop Shift-hold listener (instant activation while hovering inside plot frame)
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Shift') return;
+      shiftHeldRef.current = true;
+      const last = lastMouseClientRef.current;
+      if (!last) return;
+      const nextLoupe = computeLoupeFromClient(last.x, last.y, false);
+      if (nextLoupe) {
+        onPointerSvgLeave();
+        setLoupe(nextLoupe);
+      }
+    };
+
+    const handleKeyUp = (event: KeyboardEvent) => {
+      if (event.key !== 'Shift') return;
+      shiftHeldRef.current = false;
+      setLoupe((prev) => (prev && !prev.isTouch ? null : prev));
+    };
+
+    const handleBlur = () => {
+      shiftHeldRef.current = false;
+      clearLongPressTimer();
+      dismissLoupe();
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', handleBlur);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', handleBlur);
+    };
+  }, [clearLongPressTimer, computeLoupeFromClient, dismissLoupe, onPointerSvgLeave]);
+
+  const emitCrosshairFromClient = useCallback(
+    (clientX: number, clientY: number) => {
+      const svg = svgRef.current;
+      if (!svg) return;
+      const coords = clientToSvgCoords(
+        svg,
+        clientX,
+        clientY,
+        layout.viewBox.width,
+        layout.viewBox.height,
+      );
+      if (coords) {
+        onPointerSvgMove(coords.x, coords.y);
+      }
+    },
+    [layout.viewBox.height, layout.viewBox.width, onPointerSvgMove],
+  );
+
+  const handlePointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (event.pointerType === 'touch' || event.pointerType === 'pen') {
+      activeTouchPointerRef.current = event.pointerId;
+      touchStartClientRef.current = { x: event.clientX, y: event.clientY };
+      touchLoupeActiveRef.current = false;
+      clearLongPressTimer();
+
+      try {
+        event.currentTarget.setPointerCapture(event.pointerId);
+      } catch {
+        // Ignore capture failure on synthetic events
+      }
+
+      const startX = event.clientX;
+      const startY = event.clientY;
+      longPressTimerRef.current = window.setTimeout(() => {
+        longPressTimerRef.current = null;
+        if (activeTouchPointerRef.current !== event.pointerId) return;
+        const nextLoupe = computeLoupeFromClient(startX, startY, true);
+        if (nextLoupe) {
+          touchLoupeActiveRef.current = true;
+          onPointerSvgLeave();
+          setLoupe(nextLoupe);
+        }
+      }, LONG_PRESS_DELAY_MS);
+
+      emitCrosshairFromClient(event.clientX, event.clientY);
+    }
+  };
+
+  const handlePointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (event.pointerType === 'mouse') {
+      lastMouseClientRef.current = { x: event.clientX, y: event.clientY };
+      shiftHeldRef.current = event.shiftKey;
+
+      if (event.shiftKey) {
+        const nextLoupe = computeLoupeFromClient(event.clientX, event.clientY, false);
+        if (nextLoupe) {
+          onPointerSvgLeave();
+          setLoupe(nextLoupe);
+        } else {
+          setLoupe((prev) => (prev && !prev.isTouch ? null : prev));
+        }
+        return;
+      }
+
+      if (loupe && !loupe.isTouch) {
+        setLoupe(null);
+      }
+      emitCrosshairFromClient(event.clientX, event.clientY);
+      return;
+    }
+
+    if (activeTouchPointerRef.current === event.pointerId) {
+      if (touchLoupeActiveRef.current) {
+        const nextLoupe = computeLoupeFromClient(event.clientX, event.clientY, true);
+        if (nextLoupe) {
+          setLoupe(nextLoupe);
+        }
+        return;
+      }
+
+      const start = touchStartClientRef.current;
+      if (start && longPressTimerRef.current !== null) {
+        const dist = Math.hypot(event.clientX - start.x, event.clientY - start.y);
+        if (dist > LONG_PRESS_MOVE_TOLERANCE_PX) {
+          clearLongPressTimer();
+        }
+      }
+      emitCrosshairFromClient(event.clientX, event.clientY);
+    }
+  };
+
+  const handlePointerUpOrCancel = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (activeTouchPointerRef.current === event.pointerId) {
+      activeTouchPointerRef.current = null;
+      touchStartClientRef.current = null;
+      clearLongPressTimer();
+      if (touchLoupeActiveRef.current) {
+        dismissLoupe();
+      }
+      try {
+        if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+          event.currentTarget.releasePointerCapture(event.pointerId);
+        }
+      } catch {
+        // Ignore capture release failure
+      }
+    }
+  };
+
+  const { viewBox, colors, bandPanel, dosPanel } = layout;
+
+  const loupeMetrics = useMemo(() => {
+    if (!loupe) return null;
+    const diameter = loupe.isTouch ? MOBILE_LOUPE_DIAMETER : DESKTOP_LOUPE_DIAMETER;
+    const magVb = computeMagnifierViewBox(
+      loupe.svgX,
+      loupe.svgY,
+      viewBox,
+      loupe.svgWidth,
+      loupe.svgHeight,
+      diameter,
+      LOUPE_ZOOM,
+    );
+    const screenPos = computeMagnifierScreenPosition(
+      loupe.stageX,
+      loupe.stageY,
+      loupe.stageWidth,
+      loupe.stageHeight,
+      diameter,
+      loupe.isTouch ? MOBILE_LOUPE_OFFSET_Y : 0,
+      8,
+    );
+    return { diameter, magVb, screenPos };
+  }, [loupe, viewBox]);
+
+  return (
+    <div
+      ref={stageRef}
+      onContextMenu={(e) => e.preventDefault()}
+      className="relative flex h-full w-full select-none items-center justify-center [-webkit-touch-callout:none]"
+    >
+      <svg
+        ref={svgRef}
+        viewBox={`0 0 ${viewBox.width} ${viewBox.height}`}
+        role="img"
+        aria-label={ariaLabel}
+        data-testid="electronic-plot-svg"
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUpOrCancel}
+        onPointerCancel={handlePointerUpOrCancel}
+        onPointerLeave={() => {
+          lastMouseClientRef.current = null;
+          activeTouchPointerRef.current = null;
+          clearLongPressTimer();
+          dismissLoupe();
+          onPointerSvgLeave();
+        }}
+        className="h-auto max-h-full w-full touch-none select-none [-webkit-touch-callout:none]"
+      >
+        {/* Memoized Pure Plot Scene (never re-renders on crosshair hover) */}
+        <ElectronicPlotScene layout={layout} clipPrefix="live" />
+
+        {/* Interactive Crosshair Overlay (hidden while magnifier loupe is active) */}
+        {crosshair && !loupe && (
+          <g data-panel="crosshair" pointerEvents="none">
+            {crosshair.kind === 'band' && bandPanel && (
+              <>
                 <line
-                  x1={dosPanel.frame.x}
+                  x1={crosshair.svgX}
+                  y1={bandPanel.frame.y}
+                  x2={crosshair.svgX}
+                  y2={bandPanel.frame.y + bandPanel.frame.height}
+                  stroke={colors.gapAccent}
+                  strokeWidth={1}
+                  strokeDasharray="3 3"
+                  strokeOpacity={0.85}
+                />
+                <line
+                  x1={bandPanel.frame.x}
                   y1={crosshair.svgY}
-                  x2={dosPanel.frame.x + dosPanel.frame.width}
+                  x2={bandPanel.frame.x + bandPanel.frame.width}
                   y2={crosshair.svgY}
                   stroke={colors.gapAccent}
                   strokeWidth={1}
                   strokeDasharray="3 3"
-                  strokeOpacity={0.55}
+                  strokeOpacity={0.85}
                 />
-              )}
-              <circle
-                cx={crosshair.svgX}
-                cy={crosshair.svgY}
-                r={4.5}
-                fill={colors.gapAccent}
-                stroke={colors.background ?? '#FFFFFF'}
-                strokeWidth={1.8}
-              />
-            </>
-          )}
-
-          {crosshair.kind === 'dos' && dosPanel && (
-            <>
-              {dosPanel.orientation === 'vertical' ? (
-                <>
+                {dosPanel && dosPanel.orientation === 'vertical' && (
                   <line
                     x1={dosPanel.frame.x}
                     y1={crosshair.svgY}
@@ -843,57 +1098,120 @@ function ElectronicSvgPlot({
                     stroke={colors.gapAccent}
                     strokeWidth={1}
                     strokeDasharray="3 3"
-                    strokeOpacity={0.85}
+                    strokeOpacity={0.55}
                   />
-                  {bandPanel && (
+                )}
+                <circle
+                  cx={crosshair.svgX}
+                  cy={crosshair.svgY}
+                  r={4.5}
+                  fill={colors.gapAccent}
+                  stroke={colors.background ?? '#FFFFFF'}
+                  strokeWidth={1.8}
+                />
+              </>
+            )}
+
+            {crosshair.kind === 'dos' && dosPanel && (
+              <>
+                {dosPanel.orientation === 'vertical' ? (
+                  <>
                     <line
-                      x1={bandPanel.frame.x}
+                      x1={dosPanel.frame.x}
                       y1={crosshair.svgY}
-                      x2={bandPanel.frame.x + bandPanel.frame.width}
+                      x2={dosPanel.frame.x + dosPanel.frame.width}
                       y2={crosshair.svgY}
                       stroke={colors.gapAccent}
                       strokeWidth={1}
                       strokeDasharray="3 3"
-                      strokeOpacity={0.55}
+                      strokeOpacity={0.85}
                     />
-                  )}
-                </>
-              ) : (
-                <line
-                  x1={crosshair.svgX}
-                  y1={dosPanel.frame.y}
-                  x2={crosshair.svgX}
-                  y2={dosPanel.frame.y + dosPanel.frame.height}
-                  stroke={colors.gapAccent}
-                  strokeWidth={1}
-                  strokeDasharray="3 3"
-                  strokeOpacity={0.85}
+                    {bandPanel && (
+                      <line
+                        x1={bandPanel.frame.x}
+                        y1={crosshair.svgY}
+                        x2={bandPanel.frame.x + bandPanel.frame.width}
+                        y2={crosshair.svgY}
+                        stroke={colors.gapAccent}
+                        strokeWidth={1}
+                        strokeDasharray="3 3"
+                        strokeOpacity={0.55}
+                      />
+                    )}
+                  </>
+                ) : (
+                  <line
+                    x1={crosshair.svgX}
+                    y1={dosPanel.frame.y}
+                    x2={crosshair.svgX}
+                    y2={dosPanel.frame.y + dosPanel.frame.height}
+                    stroke={colors.gapAccent}
+                    strokeWidth={1}
+                    strokeDasharray="3 3"
+                    strokeOpacity={0.85}
+                  />
+                )}
+                <circle
+                  cx={crosshair.svgX}
+                  cy={crosshair.svgY}
+                  r={4}
+                  fill={colors.gapAccent}
+                  stroke={colors.background ?? '#FFFFFF'}
+                  strokeWidth={1.6}
                 />
-              )}
-              <circle
-                cx={crosshair.svgX}
-                cy={crosshair.svgY}
-                r={4}
-                fill={colors.gapAccent}
-                stroke={colors.background ?? '#FFFFFF'}
-                strokeWidth={1.6}
-              />
-            </>
-          )}
-        </g>
+              </>
+            )}
+          </g>
+        )}
+      </svg>
+
+      {/* Circular 2.8x Lossless Vector Magnifier Loupe (Desktop Shift-hold / Mobile Long-press) */}
+      {loupeMetrics && (
+        <div
+          role="img"
+          aria-label={loupeAriaLabel}
+          data-testid="electronic-plot-loupe"
+          className="pointer-events-none absolute top-0 left-0 z-20 overflow-hidden rounded-full border-[1.5px] border-[var(--color-border-strong)] bg-[var(--color-canvas)] shadow-2xl ring-1 ring-[var(--color-accent)]/35"
+          style={{
+            width: loupeMetrics.diameter,
+            height: loupeMetrics.diameter,
+            transform: `translate3d(${loupeMetrics.screenPos.left}px, ${loupeMetrics.screenPos.top}px, 0)`,
+          }}
+        >
+          <svg
+            viewBox={loupeMetrics.magVb.viewBoxAttr}
+            width={loupeMetrics.diameter}
+            height={loupeMetrics.diameter}
+            aria-hidden="true"
+            className="block h-full w-full"
+          >
+            <ElectronicPlotScene layout={layout} clipPrefix="loupe" />
+          </svg>
+
+          {/* Subtle Center Precision Crosshair */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 flex items-center justify-center"
+          >
+            <div className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-[var(--color-accent)]/35" />
+            <div className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-[var(--color-accent)]/35" />
+            <div className="h-1.5 w-1.5 rounded-full border border-[var(--color-accent)]/80 bg-[var(--color-surface)]/80" />
+          </div>
+        </div>
       )}
-    </svg>
+    </div>
   );
-}
+});
 
 /**
- * Interactive Band Structure & Density of States plot canvas (M10 Phase 3).
+ * Interactive Band Structure & Density of States plot canvas (M10).
  *
- * Renders the headless SVG layout 1:1 with live desktop hover and mobile touch
- * crosshair snapping, top-3 orbital readouts, empty-state dual-track drop zone
+ * Renders the headless SVG layout 1:1 with 2-stage memoized data caching, batched
+ * SVG paths, live crosshair snapping, circular 2.8x vector magnifier loupe
+ * (desktop Shift-hold / mobile long-press), empty-state dual-track drop zone
  * (zero `accept=`), and non-blocking PROCAR stream progress.
  */
-export function ElectronicPlotCanvas({
+export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
   workspace,
   projectIndex,
   theme,
@@ -903,6 +1221,7 @@ export function ElectronicPlotCanvas({
   const { t } = useI18n();
   const [dragActive, setDragActive] = useState(false);
   const [crosshair, setCrosshair] = useState<PlotCrosshairHit | null>(null);
+  const [loupeActive, setLoupeActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const projectGroups = useMemo<readonly ProjectTreeNode[]>(() => {
@@ -921,11 +1240,59 @@ export function ElectronicPlotCanvas({
     }));
   }, [workspace.projectionChannels]);
 
+  // Stage A key ignores color hexes so dragging `<input type="color">` never re-runs Gaussian smearing
+  const channelTopologyKey = useMemo(
+    () =>
+      workspace.projectionChannels
+        .filter((ch) => ch.enabled)
+        .map((ch) => `${ch.species}:${ch.orbital}`)
+        .join('|'),
+    [workspace.projectionChannels],
+  );
+
+  const topologyChannels = useMemo(
+    () =>
+      channelTopologyKey
+        ? channelTopologyKey.split('|').map((entry) => {
+            const sep = entry.indexOf(':');
+            return {
+              species: sep > 0 ? entry.slice(0, sep) : entry,
+              orbital: sep > 0 ? entry.slice(sep + 1) : 'tot',
+              enabled: true,
+            };
+          })
+        : [],
+    [channelTopologyKey],
+  );
+
   const hasBand = workspace.bandData !== null;
   const hasDos = workspace.dosData !== null;
   const hasData = hasBand || hasDos;
   const isLoading = workspace.status === 'loading' || workspace.progress.active;
 
+  // Stage A (Heavy Data Cache): dataset energy bounds + Gaussian-smeared Total & PDOS arrays
+  const dataCache = useMemo(
+    () =>
+      hasData
+        ? prepareElectronicPlotDataCache({
+            bandData: workspace.bandData,
+            dosData: workspace.dosData,
+            eFermi: workspace.resolvedFermi.eFermi,
+            dosSmearing: workspace.plotSettings.dosSmearing,
+            channels: topologyChannels,
+          })
+        : null,
+    [
+      hasData,
+      workspace.bandData,
+      workspace.dosData,
+      workspace.resolvedFermi.eFermi,
+      workspace.plotSettings.dosSmearing,
+      topologyChannels,
+    ],
+  );
+
+  // Stage B (Lightweight Style & Geometry Layout): reuses Stage A smeared arrays on color drags
   const layout = useMemo<PlotLayoutResult | null>(() => {
     if (!hasData) return null;
     const { plotSettings } = workspace;
@@ -955,6 +1322,7 @@ export function ElectronicPlotCanvas({
         fontScale: plotSettings.fontScale,
         theme,
         channels: plotChannels,
+        dataCache,
         labels: {
           energyAxisTitle: t('electronic.energyAxisTitle'),
           dosAxisTitle: t('electronic.dosAxisTitle'),
@@ -967,6 +1335,7 @@ export function ElectronicPlotCanvas({
       },
     );
   }, [
+    dataCache,
     hasData,
     plotChannels,
     t,
@@ -994,10 +1363,12 @@ export function ElectronicPlotCanvas({
         channels: plotChannels,
         spinDisplay: workspace.plotSettings.spinDisplay,
         dosSmearing: workspace.plotSettings.dosSmearing,
+        dataCache,
       });
       setCrosshair(hit);
     },
     [
+      dataCache,
       layout,
       plotChannels,
       workspace.bandData,
@@ -1295,16 +1666,22 @@ export function ElectronicPlotCanvas({
                 layout={layout}
                 crosshair={crosshair}
                 ariaLabel={t('electronic.plotSvgAria')}
+                loupeAriaLabel={t('electronic.loupeAria')}
                 onPointerSvgMove={handlePointerSvgMove}
                 onPointerSvgLeave={handlePointerSvgLeave}
+                onLoupeActiveChange={setLoupeActive}
               />
             </div>
           </div>
 
-          {/* Docked Non-Occluding Crosshair Readout HUD */}
-          <PlotCrosshairHud hit={crosshair} isSpinPolarized={isSpinPolarized} />
+          {/* Docked Non-Occluding Crosshair Readout HUD (temporarily hidden while loupe is active) */}
+          <PlotCrosshairHud
+            hit={crosshair}
+            isSpinPolarized={isSpinPolarized}
+            hidden={loupeActive}
+          />
         </div>
       )}
     </section>
   );
-}
+});
