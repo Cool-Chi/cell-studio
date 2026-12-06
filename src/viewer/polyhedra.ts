@@ -1,25 +1,32 @@
 /**
  * Coordination polyhedra auto-detection and cross-PBC geometry construction.
  *
- * Uses M1 core `findNeighbors` to complete boundary polyhedra across periodic unit-cell
- * boundaries without clipping, and computes exact convex-hull volume and Baur bond-length
- * distortion index Δd.
+ * Uses multi-shell periodic neighbor search (`findAllPeriodicNeighbors`) to complete
+ * boundary polyhedra across periodic unit-cell boundaries without clipping, synchronizes
+ * cutoffs and boundary mode with M9.9 `bondSpecs` when active, and computes exact
+ * convex-hull volume and Baur bond-length distortion index delta_d.
  *
  * Architecture invariant: zero Three.js, React, DOM, Node.js, or WASM dependencies.
  */
 import {
   add3,
-  findNeighbors,
   getElement,
   norm3,
   sub3,
-  type NeighborResult,
   type StructureState,
   type Vec3,
 } from '../core';
+import {
+  DEFAULT_MIN_BOND_LENGTH,
+  findAllPeriodicNeighbors,
+  getSuggestedMaxLengthFromBondSpecs,
+  MAX_SHELL_HALF_WIDTH,
+  type PeriodicAtomNeighbor,
+} from './bondDetection';
 import { computeConvexHull3D } from './convexHull3d';
 import { getCovalentRadiusOrDefault, normalizeHexColor } from './cpkPalette';
 import type {
+  BondSpec,
   PolyhedronMetrics,
   PolyhedronRule,
   RenderAtomInstance,
@@ -29,6 +36,7 @@ import type {
 } from './types';
 
 const MIN_BOND_DISTANCE = 0.1;
+const CUTOFF_EPS = 1e-9;
 
 /** Group 1 alkali metals (excluded by default as polyhedron centers). */
 const ALKALI_METALS = new Set(['Li', 'Na', 'K', 'Rb', 'Cs', 'Fr']);
@@ -39,7 +47,7 @@ const ALKALINE_EARTH_METALS = new Set(['Be', 'Mg', 'Ca', 'Sr', 'Ba', 'Ra']);
 /** Non-metal ligand species recognized for automatic coordination polyhedra detection. */
 const LIGAND_NONMETALS = new Set(['F', 'Cl', 'Br', 'I', 'O', 'S', 'Se', 'Te', 'N', 'C']);
 
-/** Additional non-metals and noble gases excluded from auto-detected centers to avoid nonmetal–nonmetal pairs. */
+/** Additional non-metals and noble gases excluded from auto-detected centers to avoid nonmetal-nonmetal pairs. */
 const OTHER_NONMETALS = new Set([
   'H',
   'P',
@@ -70,11 +78,40 @@ function isEligibleAutoLigand(element: string): boolean {
   return LIGAND_NONMETALS.has(element);
 }
 
+function findMatchingBondSpec(
+  bondSpecs: readonly BondSpec[] | undefined,
+  center: string,
+  ligand: string,
+): BondSpec | undefined {
+  if (!bondSpecs || bondSpecs.length === 0) return undefined;
+  const targetId = canonicalPairKey(center, ligand);
+  let fallback: BondSpec | undefined;
+
+  for (const spec of bondSpecs) {
+    const specId = canonicalPairKey(spec.elementA, spec.elementB);
+    if (specId !== targetId && spec.id !== targetId) continue;
+    if (!Number.isFinite(spec.maxLength) || spec.maxLength <= 0) continue;
+    if (spec.enabled) {
+      return spec;
+    }
+    if (fallback === undefined) {
+      fallback = spec;
+    }
+  }
+
+  return fallback;
+}
+
 function resolveRuleCutoff(
   center: string,
   ligand: string,
-  settings: Pick<ViewerSettings, 'bondTolerance' | 'customCutoffs'>,
+  settings: Pick<ViewerSettings, 'bondTolerance' | 'customCutoffs' | 'bondSpecs'>,
 ): number {
+  const fromSpecs = getSuggestedMaxLengthFromBondSpecs(settings.bondSpecs, center, ligand);
+  if (fromSpecs !== undefined && Number.isFinite(fromSpecs) && fromSpecs > 0) {
+    return fromSpecs;
+  }
+
   const key = canonicalPairKey(center, ligand);
   const custom = settings.customCutoffs;
   if (Object.prototype.hasOwnProperty.call(custom, key)) {
@@ -95,14 +132,16 @@ function resolveRuleCutoff(
  * Automatically infer coordination polyhedron rules for a crystal structure.
  *
  * - Excludes Group 1 (alkali) and Group 2 (alkaline-earth) metals as centers.
- * - Excludes self-pairs (`center === ligand`) and nonmetal–nonmetal pairs (e.g. `S–S`, `P–S`).
+ * - Excludes self-pairs (`center === ligand`) and nonmetal-nonmetal pairs (e.g. `S-S`, `P-S`).
  * - Pairs remaining metal/metalloid centers with nonmetal ligands (`F, Cl, Br, I, O, S, Se, Te, N, C`).
- * - Honors `settings.customCutoffs` before falling back to `(r_cov(c) + r_cov(l)) * bondTolerance`.
+ * - Prioritizes active `settings.bondSpecs` cutoffs, then `settings.customCutoffs`, then
+ *   `(r_cov(c) + r_cov(l)) * bondTolerance`.
+ * - Uses multi-shell periodic neighbor search so thin/oblique/triclinic cells match bond rules.
  * - Retains only rules where at least one center atom actually achieves `CN >= 4`.
  */
 export function autoDetectPolyhedronRules(
   state: StructureState,
-  settings: Pick<ViewerSettings, 'bondTolerance' | 'customCutoffs'>,
+  settings: Pick<ViewerSettings, 'bondTolerance' | 'customCutoffs' | 'bondSpecs'>,
 ): PolyhedronRule[] {
   if (state.atoms.length < 2) return [];
 
@@ -124,7 +163,17 @@ export function autoDetectPolyhedronRules(
     list.push(i);
   }
 
-  const rules: PolyhedronRule[] = [];
+  interface CandidatePair {
+    readonly centerEl: string;
+    readonly ligandEl: string;
+    readonly minDistance: number;
+    readonly maxDistance: number;
+  }
+
+  const candidates: CandidatePair[] = [];
+  let globalMaxDistance = 0;
+  let globalMinDistance = Infinity;
+  const usesBondSpecs = settings.bondSpecs !== undefined;
 
   for (const centerEl of centers) {
     const centerIndices = indicesByElement.get(centerEl) ?? [];
@@ -134,35 +183,67 @@ export function autoDetectPolyhedronRules(
       if (centerEl === ligandEl) continue;
 
       const maxDistance = resolveRuleCutoff(centerEl, ligandEl, settings);
-      if (maxDistance <= MIN_BOND_DISTANCE) continue;
+      const spec = findMatchingBondSpec(settings.bondSpecs, centerEl, ligandEl);
+      const minDistance = usesBondSpecs
+        ? Math.max(
+            MIN_BOND_DISTANCE,
+            spec && Number.isFinite(spec.minLength) ? spec.minLength : DEFAULT_MIN_BOND_LENGTH,
+          )
+        : MIN_BOND_DISTANCE;
 
-      // Keep rule only if at least one center atom has >= 4 ligand neighbors within maxDistance.
-      let hasQualifiedCenter = false;
-      for (const atomIdx of centerIndices) {
-        const neighbors = findNeighbors(state, atomIdx, maxDistance);
-        let cn = 0;
-        for (const n of neighbors) {
-          if (n.element === ligandEl && n.distance > MIN_BOND_DISTANCE) {
-            cn += 1;
-            if (cn >= 4) {
-              hasQualifiedCenter = true;
-              break;
-            }
+      if (maxDistance <= minDistance) continue;
+
+      candidates.push({ centerEl, ligandEl, minDistance, maxDistance });
+      if (maxDistance > globalMaxDistance) globalMaxDistance = maxDistance;
+      if (minDistance < globalMinDistance) globalMinDistance = minDistance;
+    }
+  }
+
+  if (candidates.length === 0 || globalMaxDistance <= MIN_BOND_DISTANCE) {
+    return [];
+  }
+
+  const allNeighbors = findAllPeriodicNeighbors(
+    state,
+    globalMaxDistance,
+    Number.isFinite(globalMinDistance) ? globalMinDistance : MIN_BOND_DISTANCE,
+    MAX_SHELL_HALF_WIDTH,
+  );
+
+  const rules: PolyhedronRule[] = [];
+
+  for (const pair of candidates) {
+    const centerIndices = indicesByElement.get(pair.centerEl) ?? [];
+    let hasQualifiedCenter = false;
+
+    for (const atomIdx of centerIndices) {
+      const neighbors = allNeighbors[atomIdx] ?? [];
+      let cn = 0;
+      for (const n of neighbors) {
+        if (
+          n.element === pair.ligandEl &&
+          n.distance >= pair.minDistance - CUTOFF_EPS &&
+          n.distance <= pair.maxDistance + CUTOFF_EPS
+        ) {
+          cn += 1;
+          if (cn >= 4) {
+            hasQualifiedCenter = true;
+            break;
           }
         }
-        if (hasQualifiedCenter) break;
       }
+      if (hasQualifiedCenter) break;
+    }
 
-      if (hasQualifiedCenter) {
-        rules.push({
-          id: `${centerEl}-${ligandEl}`,
-          centerElement: centerEl,
-          ligandElement: ligandEl,
-          maxDistance,
-          minCoordination: 4,
-          enabled: true,
-        });
-      }
+    if (hasQualifiedCenter) {
+      rules.push({
+        id: `${pair.centerEl}-${pair.ligandEl}`,
+        centerElement: pair.centerEl,
+        ligandElement: pair.ligandEl,
+        maxDistance: pair.maxDistance,
+        minCoordination: 4,
+        enabled: true,
+      });
     }
   }
 
@@ -205,6 +286,14 @@ function computePolyhedronMetrics(
 /**
  * Build renderable coordination polyhedra for all visible center atom instances
  * matching enabled `settings.polyhedronRules`.
+ *
+ * When `settings.bondSpecs` is active:
+ * - Effective `[minDistance, maxDistance]` cutoffs synchronize with matching `BondSpec` entries.
+ * - Boundary completion aligns with `settings.completeBoundaryLigands` (Boundary Mode 2 vs Mode 1).
+ * - Multi-shell periodic neighbor search ensures polyhedron vertices coincide 1:1 with
+ *   boundary-completed ligand coordinates even in thin or oblique unit cells.
+ * When `settings.bondSpecs` is omitted, legacy `rule.maxDistance` and `completeBoundaryPolyhedra`
+ * behavior is preserved for full backward compatibility.
  */
 export function buildPolyhedra(
   state: StructureState,
@@ -215,49 +304,94 @@ export function buildPolyhedra(
     return { polyhedra: [] };
   }
 
-  const activeRules = (settings.polyhedronRules ?? []).filter(
-    (rule) =>
-      rule.enabled &&
-      Number.isFinite(rule.maxDistance) &&
-      rule.maxDistance > MIN_BOND_DISTANCE &&
-      rule.centerElement.length > 0 &&
-      rule.ligandElement.length > 0,
-  );
+  const usesBondSpecs = settings.bondSpecs !== undefined;
+  const completeBoundary = usesBondSpecs
+    ? (settings.completeBoundaryLigands ?? true)
+    : (settings.completeBoundaryPolyhedra ?? true);
 
-  if (activeRules.length === 0 || atomInstances.length === 0) {
+  interface ResolvedRule {
+    readonly rule: PolyhedronRule;
+    readonly minDistance: number;
+    readonly maxDistance: number;
+    readonly minCN: number;
+  }
+
+  const resolvedRules: ResolvedRule[] = [];
+  let globalMaxDistance = 0;
+  let globalMinDistance = Infinity;
+
+  for (const rule of settings.polyhedronRules ?? []) {
+    if (!rule.enabled || rule.centerElement.length === 0 || rule.ligandElement.length === 0) {
+      continue;
+    }
+
+    const matchingSpec = usesBondSpecs
+      ? findMatchingBondSpec(settings.bondSpecs, rule.centerElement, rule.ligandElement)
+      : undefined;
+
+    const maxDistance = matchingSpec ? matchingSpec.maxLength : rule.maxDistance;
+    const minDistance = matchingSpec
+      ? Math.max(
+          MIN_BOND_DISTANCE,
+          Number.isFinite(matchingSpec.minLength) ? matchingSpec.minLength : DEFAULT_MIN_BOND_LENGTH,
+        )
+      : usesBondSpecs
+        ? DEFAULT_MIN_BOND_LENGTH
+        : MIN_BOND_DISTANCE;
+
+    if (!Number.isFinite(maxDistance) || maxDistance <= minDistance) {
+      continue;
+    }
+
+    resolvedRules.push({
+      rule,
+      minDistance,
+      maxDistance,
+      minCN: Math.max(4, Math.floor(rule.minCoordination)),
+    });
+    if (maxDistance > globalMaxDistance) globalMaxDistance = maxDistance;
+    if (minDistance < globalMinDistance) globalMinDistance = minDistance;
+  }
+
+  if (resolvedRules.length === 0 || atomInstances.length === 0) {
     return { polyhedra: [] };
   }
 
-  const completeBoundary = settings.completeBoundaryPolyhedra ?? true;
+  const allPeriodicNeighbors: readonly (readonly PeriodicAtomNeighbor[])[] | null = completeBoundary
+    ? findAllPeriodicNeighbors(
+        state,
+        globalMaxDistance,
+        Number.isFinite(globalMinDistance) ? globalMinDistance : MIN_BOND_DISTANCE,
+        MAX_SHELL_HALF_WIDTH,
+      )
+    : null;
+
   const polyhedra: RenderPolyhedron[] = [];
 
-  for (const rule of activeRules) {
-    const minCN = Math.max(4, Math.floor(rule.minCoordination));
-    // Cache M1 findNeighbors results by physical atomIndex for this rule.
-    const neighborCache = new Map<number, readonly NeighborResult[]>();
+  for (const resolved of resolvedRules) {
+    const { rule, minDistance, maxDistance, minCN } = resolved;
+    const maxDistSq = (maxDistance + CUTOFF_EPS) * (maxDistance + CUTOFF_EPS);
 
     for (const center of atomInstances) {
+      if (center.isBoundaryCompleted) continue;
       if (center.element !== rule.centerElement) continue;
 
       const ligandPoints: Vec3[] = [];
       const bondLengths: number[] = [];
 
-      if (completeBoundary) {
-        let filteredNeighbors = neighborCache.get(center.atomIndex);
-        if (filteredNeighbors === undefined) {
-          const rawNeighbors = findNeighbors(state, center.atomIndex, rule.maxDistance);
-          filteredNeighbors = rawNeighbors.filter(
-            (n) => n.element === rule.ligandElement && n.distance > MIN_BOND_DISTANCE,
-          );
-          neighborCache.set(center.atomIndex, filteredNeighbors);
-        }
-
-        for (const n of filteredNeighbors) {
-          ligandPoints.push(add3(center.cart, n.deltaCart));
-          bondLengths.push(n.distance);
+      if (completeBoundary && allPeriodicNeighbors) {
+        const rawNeighbors = allPeriodicNeighbors[center.atomIndex] ?? [];
+        for (const n of rawNeighbors) {
+          if (
+            n.element === rule.ligandElement &&
+            n.distance >= minDistance - CUTOFF_EPS &&
+            n.distance <= maxDistance + CUTOFF_EPS
+          ) {
+            ligandPoints.push(add3(center.cart, n.deltaCart));
+            bondLengths.push(n.distance);
+          }
         }
       } else {
-        const maxDistSq = rule.maxDistance * rule.maxDistance;
         for (const cand of atomInstances) {
           if (cand.element !== rule.ligandElement) continue;
           if (cand.instanceKey === center.instanceKey) continue;
@@ -265,7 +399,7 @@ export function buildPolyhedra(
           const distSq = delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2];
           if (distSq > maxDistSq) continue;
           const dist = norm3(delta);
-          if (dist <= MIN_BOND_DISTANCE || dist > rule.maxDistance) continue;
+          if (dist < minDistance - CUTOFF_EPS || dist > maxDistance + CUTOFF_EPS) continue;
           ligandPoints.push(cand.cart);
           bondLengths.push(dist);
         }

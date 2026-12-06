@@ -5,7 +5,9 @@ import {
   autoDetectPolyhedronRules,
   buildPolyhedra,
   buildRenderScene,
+  detectBondSpecs,
   loadSampleStructure,
+  type BondSpec,
   type ViewerSettings,
 } from '../../src/viewer';
 import { deepFreeze, expectClose, makeState } from '../core/helpers';
@@ -177,5 +179,167 @@ describe('buildPolyhedra & buildRenderScene integration', () => {
     expect(oct.metrics.minBondLength).toBeLessThan(oct.metrics.avgBondLength);
     expect(oct.metrics.maxBondLength).toBeGreaterThan(oct.metrics.avgBondLength);
     expect(oct.metrics.volume).toBeGreaterThan(0);
+  });
+
+  it('synchronizes polyhedra cutoffs and Boundary Mode 2 external ligands with active bondSpecs', () => {
+    // Stretched corner-Pb perovskite with Pb-Br = 3.20 A (above legacy 1.15x = 3.059 A, within M9.9 ECoN)
+    const lattice: Mat3 = [
+      [6.4, 0, 0],
+      [0, 6.4, 0],
+      [0, 0, 6.4],
+    ];
+    const stretchedCornerPb = deepFreeze(
+      makeState(lattice, [
+        ['Pb', [0, 0, 0]],
+        ['Br', [0.5, 0, 0]],
+        ['Br', [0, 0.5, 0]],
+        ['Br', [0, 0, 0.5]],
+      ]),
+    );
+
+    const bondSpecs = detectBondSpecs(stretchedCornerPb);
+    const pbBrSpec = bondSpecs.find((s) => s.id === 'Br-Pb');
+    expect(pbBrSpec).toBeDefined();
+    expect(pbBrSpec!.enabled).toBe(true);
+    expect(pbBrSpec!.maxLength).toBeGreaterThan(3.2);
+
+    // autoDetectPolyhedronRules honors bondSpecs cutoff where legacy 1.15x would miss
+    const legacyRules = autoDetectPolyhedronRules(stretchedCornerPb, {
+      bondTolerance: 1.15,
+      customCutoffs: {},
+    });
+    expect(legacyRules).toHaveLength(0);
+
+    const syncedRules = autoDetectPolyhedronRules(stretchedCornerPb, {
+      bondTolerance: 1.15,
+      customCutoffs: {},
+      bondSpecs,
+    });
+    expect(syncedRules).toHaveLength(1);
+    expectClose(syncedRules[0]!.maxDistance, pbBrSpec!.maxLength, 1e-12);
+
+    // Boundary Mode 2 (completeBoundaryLigands: true): all 8 corner octahedra align 1:1 with rendered ligands
+    const sceneMode2 = buildRenderScene(stretchedCornerPb, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      showBoundaryAtoms: true,
+      bondSpecs,
+      completeBoundaryLigands: true,
+      showPolyhedra: true,
+      polyhedronRules: syncedRules,
+    });
+    expect(sceneMode2.polyhedra.polyhedra).toHaveLength(8);
+    expect(sceneMode2.atoms.some((a) => a.isBoundaryCompleted === true)).toBe(true);
+
+    for (const poly of sceneMode2.polyhedra.polyhedra) {
+      expect(poly.metrics.coordinationNumber).toBe(6);
+      expectClose(poly.metrics.avgBondLength, 3.2, 1e-6);
+      // Every polyhedron vertex must coincide with an actual rendered Br atom (primary or boundary-completed)
+      for (const vertex of poly.vertices) {
+        const matched = sceneMode2.atoms.some(
+          (a) =>
+            a.element === 'Br' &&
+            Math.hypot(
+              a.cart[0] - vertex[0],
+              a.cart[1] - vertex[1],
+              a.cart[2] - vertex[2],
+            ) < 1e-6,
+        );
+        expect(matched).toBe(true);
+      }
+    }
+
+    // Even when a rule carries an older tighter maxDistance, buildPolyhedra syncs with bondSpecs
+    const tighterLegacyRule = [{ ...syncedRules[0]!, maxDistance: 3.0 }];
+    const sceneResynced = buildRenderScene(stretchedCornerPb, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      showBoundaryAtoms: true,
+      bondSpecs,
+      completeBoundaryLigands: true,
+      showPolyhedra: true,
+      polyhedronRules: tighterLegacyRule,
+    });
+    expect(sceneResynced.polyhedra.polyhedra).toHaveLength(8);
+
+    // Boundary Mode 1 (completeBoundaryLigands: false): polyhedra clip with bonds (zero floating vertices)
+    const sceneMode1 = buildRenderScene(stretchedCornerPb, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      showBoundaryAtoms: true,
+      bondSpecs,
+      completeBoundaryLigands: false,
+      showPolyhedra: true,
+      polyhedronRules: syncedRules,
+    });
+    expect(sceneMode1.atoms.some((a) => a.isBoundaryCompleted === true)).toBe(false);
+    expect(sceneMode1.polyhedra.polyhedra).toHaveLength(0);
+
+    // Passing full scene.atoms (including external ligands) never spawns stray external polyhedra
+    const directPoly = buildPolyhedra(stretchedCornerPb, sceneMode2.atoms, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      bondSpecs,
+      completeBoundaryLigands: true,
+      showPolyhedra: true,
+      polyhedronRules: syncedRules,
+    });
+    expect(directPoly.polyhedra).toHaveLength(8);
+  });
+
+  it('uses multi-shell periodic search in buildPolyhedra for oblique cells beyond 1-cell MIC', () => {
+    // Heavily sheared oblique cell (a2 = 4*a1 + 4.5*y) where +-2.0 A along y requires |imageShift[0]| = 2
+    const lattice: Mat3 = [
+      [4.5, 0, 0],
+      [18.0, 4.5, 0],
+      [0, 0, 6.0],
+    ];
+    // Convert Cartesian offset (rx, ry, rz) relative to Ti at (0.5, 0.5, 0.5) into fractional coords:
+    // r = f * A => f1 = ry / 4.5, f0 = (rx - 4 * ry) / 4.5, f2 = rz / 6.0
+    const toFrac = (rx: number, ry: number, rz: number): [number, number, number] => {
+      const f1 = ry / 4.5;
+      const f0 = (rx - 4 * ry) / 4.5;
+      const f2 = rz / 6.0;
+      return [0.5 + f0, 0.5 + f1, 0.5 + f2];
+    };
+    // Offset (0, +-2.0, 0) yields f0 = -/+1.7778, requiring imageShift[0] = -/+2 after wrapping
+    const obliqueState = deepFreeze(
+      makeState(lattice, [
+        ['Ti', [0.5, 0.5, 0.5]],
+        ['O', toFrac(2.0, 0, 0)],
+        ['O', toFrac(-2.0, 0, 0)],
+        ['O', toFrac(0, 2.0, 0)],
+        ['O', toFrac(0, -2.0, 0)],
+        ['O', toFrac(0, 0, 2.0)],
+        ['O', toFrac(0, 0, -2.0)],
+      ]),
+    );
+    const customSpecs: BondSpec[] = [
+      {
+        id: 'O-Ti',
+        elementA: 'Ti',
+        elementB: 'O',
+        minLength: 0.4,
+        maxLength: 2.2,
+        enabled: true,
+        style: 'solid',
+      },
+    ];
+    const rules = autoDetectPolyhedronRules(obliqueState, {
+      bondTolerance: 1.15,
+      customCutoffs: {},
+      bondSpecs: customSpecs,
+    });
+    expect(rules).toHaveLength(1);
+
+    const scene = buildRenderScene(obliqueState, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      showBoundaryAtoms: false,
+      bondSpecs: customSpecs,
+      completeBoundaryLigands: true,
+      showPolyhedra: true,
+      polyhedronRules: rules,
+    });
+    expect(scene.polyhedra.polyhedra).toHaveLength(1);
+    const oct = scene.polyhedra.polyhedra[0]!;
+    expect(oct.metrics.coordinationNumber).toBe(6);
+    expectClose(oct.metrics.avgBondLength, 2.0, 1e-6);
+    expectClose(oct.metrics.volume, (4 / 3) * Math.pow(2.0, 3), 1e-5);
   });
 });

@@ -1,13 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import type { RenderAtomInstance } from '../../src/viewer';
+import type { RenderAtomInstance, RenderBondHalf } from '../../src/viewer';
 import {
+  buildHitCandidateFromAtom,
   buildToonGradientBytes,
+  computeBondOutlineScale,
+  computeDashedTotalSegmentCount,
   computeDepthCueingFogRange,
   computeSnapshotResolutionScale,
   computeWorldOutlineDelta,
   DARK_CELL_EDGE_COLOR,
   DARK_CELL_EDGE_OPACITY,
   DARK_VIEWPORT_BG,
+  DASHED_BOND_DUTY_CYCLE,
+  DASHED_BOND_RADIUS_RATIO,
+  DASHED_OUTLINE_AXIAL_GAP_RATIO,
+  expandBondHalvesToCylinders,
   getOutlineThemeColors,
   getShadingOpticalProfile,
   getUnitCellEdgeStyle,
@@ -38,6 +45,7 @@ function makeAtom(overrides: Partial<RenderAtomInstance> & { instanceKey: string
     radius: overrides.radius ?? 0.72,
     colorHex: overrides.colorHex ?? '#575961',
     isBoundaryImage: overrides.isBoundaryImage ?? false,
+    isBoundaryCompleted: overrides.isBoundaryCompleted,
     isSelected: overrides.isSelected ?? false,
     isFixed: overrides.isFixed ?? false,
   };
@@ -308,5 +316,186 @@ describe('renderingMath', () => {
     expect(matteFallback.hemiIntensity).toBeGreaterThan(matteEnv.hemiIntensity);
     // Matte has significantly stronger hemisphere fill than high-contrast standard
     expect(matteEnv.hemiIntensity).toBeGreaterThan(stdWithEnv.hemiIntensity * 2);
+  });
+
+  it('expands solid and dashed bond halves into single-batch cylinders with even midpoint gap and 0.85x radius', () => {
+    // Short dashed bond (2.4 A < 3.0 A -> 6 total dashes = 3 per half)
+    const shortHalfA: RenderBondHalf = {
+      from: [0, 0, 0],
+      to: [1.2, 0, 0],
+      radius: 0.09,
+      colorHex: '#ef4444',
+      fromInstanceKey: '0:0,0,0',
+      toInstanceKey: '1:0,0,0',
+      bondLength: 2.4,
+      style: 'dashed',
+      specId: 'H-O',
+    };
+    const shortHalfB: RenderBondHalf = {
+      from: [2.4, 0, 0],
+      to: [1.2, 0, 0],
+      radius: 0.09,
+      colorHex: '#f8fafc',
+      fromInstanceKey: '1:0,0,0',
+      toInstanceKey: '0:0,0,0',
+      bondLength: 2.4,
+      style: 'dashed',
+      specId: 'H-O',
+    };
+
+    expect(computeDashedTotalSegmentCount(2.4)).toBe(6);
+    const shortSegs = expandBondHalvesToCylinders([shortHalfA, shortHalfB]);
+    expect(shortSegs).toHaveLength(6);
+
+    const pitchShort = 2.4 / 6;
+    const expectedDashLen = pitchShort * DASHED_BOND_DUTY_CYCLE;
+    const expectedGap = pitchShort * (1 - DASHED_BOND_DUTY_CYCLE);
+
+    const leftSegs = shortSegs.slice(0, 3);
+    const rightSegs = shortSegs.slice(3, 6);
+    for (const seg of leftSegs) {
+      expect(seg.isDashed).toBe(true);
+      expect(seg.colorHex).toBe('#ef4444');
+      expect(seg.radius).toBeCloseTo(0.09 * DASHED_BOND_RADIUS_RATIO, 8);
+      expect(seg.length).toBeCloseTo(expectedDashLen, 8);
+      expect(seg.gapWidth).toBeCloseTo(expectedGap, 8);
+      expect(seg.center[0]).toBeLessThan(1.2);
+    }
+    for (const seg of rightSegs) {
+      expect(seg.isDashed).toBe(true);
+      expect(seg.colorHex).toBe('#f8fafc');
+      expect(seg.center[0]).toBeGreaterThan(1.2);
+    }
+
+    // Verify exact symmetric gap across the midpoint (1.2, 0, 0) equals every interior gap
+    const leftInnerEnd = leftSegs[2]!.center[0] + leftSegs[2]!.length * 0.5;
+    const rightInnerStart = rightSegs[2]!.center[0] - rightSegs[2]!.length * 0.5;
+    expect(rightInnerStart - leftInnerEnd).toBeCloseTo(expectedGap, 8);
+    expect((leftInnerEnd + rightInnerStart) * 0.5).toBeCloseTo(1.2, 8);
+
+    // Long dashed bond (4.0 A >= 3.0 A -> 8 total dashes = 4 per half) mixed with solid bond
+    const longDashedHalfA: RenderBondHalf = {
+      from: [0, 0, 0],
+      to: [0, 2.0, 0],
+      radius: 0.1,
+      colorHex: '#57178f',
+      fromInstanceKey: '2:0,0,0',
+      toInstanceKey: '3:0,0,0',
+      bondLength: 4.0,
+      style: 'dashed',
+      specId: 'Br-Cs',
+    };
+    const solidHalf: RenderBondHalf = {
+      from: [0, 0, 0],
+      to: [0, 0, 1.5],
+      radius: 0.09,
+      colorHex: '#575961',
+      fromInstanceKey: '4:0,0,0',
+      toInstanceKey: '5:0,0,0',
+      bondLength: 3.0,
+      style: 'solid',
+      specId: 'Br-Pb',
+    };
+    const degenerateHalf: RenderBondHalf = {
+      from: [1, 1, 1],
+      to: [1, 1, 1],
+      radius: 0.09,
+      colorHex: '#ffffff',
+      fromInstanceKey: '6:0,0,0',
+      toInstanceKey: '7:0,0,0',
+      bondLength: 0,
+      style: 'dashed',
+    };
+
+    expect(computeDashedTotalSegmentCount(4.0)).toBe(8);
+    const mixed = expandBondHalvesToCylinders([longDashedHalfA, solidHalf, degenerateHalf]);
+    // 4 dashed segments + 1 solid cylinder + 0 degenerate
+    expect(mixed).toHaveLength(5);
+    expect(mixed.filter((s) => s.isDashed)).toHaveLength(4);
+    const solidOut = mixed.find((s) => !s.isDashed)!;
+    expect(solidOut.length).toBeCloseTo(1.5, 8);
+    expect(solidOut.radius).toBeCloseTo(0.09, 8);
+    expect(solidOut.gapWidth).toBe(0);
+    expect(solidOut.center).toEqual([0, 0, 0.75]);
+  });
+
+  it('scales bond silhouette outlines radially for solid bonds and gap-safely axially for dashed bonds', () => {
+    const solidScale = computeBondOutlineScale(
+      { radius: 0.09, length: 1.45, isDashed: false, gapWidth: 0 },
+      0.03,
+    );
+    expect(solidScale.radius).toBeCloseTo(0.12, 8);
+    // Solid half-bonds do not expand axially so midpoint seam has zero cap z-fighting
+    expect(solidScale.length).toBeCloseTo(1.45, 8);
+
+    // Small outline delta expands both dash end caps by delta
+    const dashedSmall = computeBondOutlineScale(
+      { radius: 0.0765, length: 0.275, isDashed: true, gapWidth: 0.225 },
+      0.02,
+    );
+    expect(dashedSmall.radius).toBeCloseTo(0.0965, 8);
+    expect(dashedSmall.length).toBeCloseTo(0.275 + 0.04, 8);
+
+    // Huge outline delta is strictly clamped so neighboring dash outlines never fuse across the gap
+    const gapWidth = 0.2;
+    const dashedLarge = computeBondOutlineScale(
+      { radius: 0.0765, length: 0.25, isDashed: true, gapWidth },
+      0.5,
+    );
+    const maxAxialAdd = 2 * gapWidth * DASHED_OUTLINE_AXIAL_GAP_RATIO;
+    expect(dashedLarge.length).toBeCloseTo(0.25 + maxAxialAdd, 8);
+    expect(dashedLarge.length - 0.25).toBeLessThan(gapWidth);
+  });
+
+  it('maps boundary-completed atoms safely to source atom picking candidates and Plan A highlight outlines', () => {
+    const primaryPb = makeAtom({
+      instanceKey: '0:0,0,0',
+      atomIndex: 0,
+      atomId: 'atom-pb-0',
+      element: 'Pb',
+      cart: [0, 0, 0],
+      isSelected: false,
+    });
+    const externalBrSelected = makeAtom({
+      instanceKey: '2:-1,0,0',
+      atomIndex: 2,
+      atomId: 'atom-br-2',
+      element: 'Br',
+      rawLabel: 'Br',
+      frac: [-0.5, 0, 0],
+      cart: [-2.935, 0, 0],
+      imageShift: [-1, 0, 0],
+      isBoundaryImage: true,
+      isBoundaryCompleted: true,
+      isSelected: true,
+    });
+    const externalBrMeasured = makeAtom({
+      instanceKey: '3:0,-1,0',
+      atomIndex: 3,
+      atomId: 'atom-br-3',
+      element: 'Br',
+      rawLabel: 'Br',
+      frac: [0, -0.5, 0],
+      cart: [0, -2.935, 0],
+      imageShift: [0, -1, 0],
+      isBoundaryImage: true,
+      isBoundaryCompleted: true,
+      isSelected: true,
+    });
+
+    const hit = buildHitCandidateFromAtom(externalBrSelected, 12.4);
+    expect(hit.atomId).toBe('atom-br-2');
+    expect(hit.atomIndex).toBe(2);
+    expect(hit.instanceKey).toBe('2:-1,0,0');
+    expect(hit.imageShift).toEqual([-1, 0, 0]);
+    expect(hit.isBoundaryCompleted).toBe(true);
+    expect(hit.cameraDistance).toBeCloseTo(12.4, 8);
+
+    const { selectedOnly, measured } = partitionHighlightAtoms(
+      [primaryPb, externalBrSelected, externalBrMeasured],
+      [externalBrMeasured],
+    );
+    expect(selectedOnly.map((a) => a.instanceKey)).toEqual(['2:-1,0,0']);
+    expect(measured.map((a) => a.instanceKey)).toEqual(['3:0,-1,0']);
   });
 });

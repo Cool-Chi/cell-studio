@@ -8,7 +8,7 @@
  * - Procedural 4-step toon gradient ramp data
  * - Selection vs measurement outline deduplication (measurement takes priority)
  */
-import type { RenderAtomInstance, ShadingStyle, ThemeMode } from '../viewer';
+import type { RenderAtomInstance, RenderBondHalf, ShadingStyle, ThemeMode } from '../viewer';
 
 export const DARK_VIEWPORT_BG = 0x0b0d10;
 export const LIGHT_VIEWPORT_BG = 0xf5f7fa;
@@ -417,4 +417,187 @@ export function partitionHighlightAtoms(
   }
 
   return { selectedOnly, measured };
+}
+
+/** Dashed bond cylinder visual calibration constants (M9.9 Phase 2). */
+export const DASHED_BOND_RADIUS_RATIO = 0.85;
+export const DASHED_BOND_DUTY_CYCLE = 0.55;
+export const DASHED_BOND_LONG_THRESHOLD_ANGSTROM = 3.0;
+export const DASHED_OUTLINE_AXIAL_GAP_RATIO = 0.35;
+
+export interface BondCylinderSegment {
+  readonly center: readonly [number, number, number];
+  readonly direction: readonly [number, number, number];
+  readonly length: number;
+  readonly radius: number;
+  readonly colorHex: string;
+  readonly isDashed: boolean;
+  readonly gapWidth: number;
+}
+
+export interface BondOutlineScale {
+  readonly radius: number;
+  readonly length: number;
+}
+
+/**
+ * Returns the even total segment count for a full dashed bond (6 for shorter bonds
+ * under 3.0 A, 8 for longer bonds at or above 3.0 A). An even total guarantees an
+ * open gap symmetrically centered at the bond midpoint so each mini-cylinder carries
+ * a single pure atom color with zero mid-dash color seam.
+ */
+export function computeDashedTotalSegmentCount(bondLength: number): number {
+  if (!Number.isFinite(bondLength) || bondLength < DASHED_BOND_LONG_THRESHOLD_ANGSTROM) {
+    return 6;
+  }
+  return 8;
+}
+
+/**
+ * Expands a single `RenderBondHalf` into either 1 solid cylinder or `N/2` evenly spaced
+ * 3D mini-cylinders (`style === 'dashed'`) inheriting the owning atom's element color.
+ *
+ * Each half-bond of length `halfLength` is partitioned into `k = N/2` equal slots of width
+ * `pitch = halfLength / k`. Placing each dash of length `0.55 * pitch` at the slot center
+ * leaves `0.225 * pitch` open before the midpoint on each half, forming an exact `0.45 * pitch`
+ * gap across the bond midpoint identical to every interior gap.
+ */
+export function expandBondHalfToCylinders(
+  half: RenderBondHalf,
+  out: BondCylinderSegment[] = [],
+): BondCylinderSegment[] {
+  const dx = half.to[0] - half.from[0];
+  const dy = half.to[1] - half.from[1];
+  const dz = half.to[2] - half.from[2];
+  const halfLength = Math.hypot(dx, dy, dz);
+
+  if (
+    !Number.isFinite(halfLength) ||
+    halfLength < 1e-8 ||
+    !Number.isFinite(half.radius) ||
+    half.radius <= 0
+  ) {
+    return out;
+  }
+
+  const invLen = 1 / halfLength;
+  const dir: readonly [number, number, number] = [dx * invLen, dy * invLen, dz * invLen];
+
+  if (half.style !== 'dashed') {
+    out.push({
+      center: [
+        (half.from[0] + half.to[0]) * 0.5,
+        (half.from[1] + half.to[1]) * 0.5,
+        (half.from[2] + half.to[2]) * 0.5,
+      ],
+      direction: dir,
+      length: halfLength,
+      radius: half.radius,
+      colorHex: half.colorHex,
+      isDashed: false,
+      gapWidth: 0,
+    });
+    return out;
+  }
+
+  const fullBondLength =
+    Number.isFinite(half.bondLength) && half.bondLength > 0 ? half.bondLength : halfLength * 2;
+  const totalSegments = computeDashedTotalSegmentCount(fullBondLength);
+  const halfSegments = totalSegments / 2;
+  const pitch = halfLength / halfSegments;
+  const dashLength = pitch * DASHED_BOND_DUTY_CYCLE;
+  const gapWidth = pitch * (1 - DASHED_BOND_DUTY_CYCLE);
+  const dashRadius = half.radius * DASHED_BOND_RADIUS_RATIO;
+
+  for (let i = 0; i < halfSegments; i += 1) {
+    const offset = (i + 0.5) * pitch;
+    out.push({
+      center: [
+        half.from[0] + dir[0] * offset,
+        half.from[1] + dir[1] * offset,
+        half.from[2] + dir[2] * offset,
+      ],
+      direction: dir,
+      length: dashLength,
+      radius: dashRadius,
+      colorHex: half.colorHex,
+      isDashed: true,
+      gapWidth,
+    });
+  }
+
+  return out;
+}
+
+/**
+ * Expands all `RenderBondHalf` entries in a scene into a flat cylinder list ready for
+ * single-batch `InstancedMesh` rendering (zero extra draw calls for dashed bonds).
+ */
+export function expandBondHalvesToCylinders(
+  bondHalves: readonly RenderBondHalf[],
+): BondCylinderSegment[] {
+  const result: BondCylinderSegment[] = [];
+  for (let i = 0; i < bondHalves.length; i += 1) {
+    expandBondHalfToCylinders(bondHalves[i]!, result);
+  }
+  return result;
+}
+
+/**
+ * Computes silhouette outline dimensions for a bond cylinder segment.
+ * - Solid half-bonds expand radially only so paired halves meet cleanly at the midpoint
+ *   without back-face cap z-fighting.
+ * - Dashed mini-cylinders expand radially plus a gap-safe axial margin on both end caps
+ *   (capped at `gapWidth * 0.35` per end) so floating dashes stay crisply outlined without
+ *   bridging across adjacent gaps.
+ */
+export function computeBondOutlineScale(
+  segment: Pick<BondCylinderSegment, 'radius' | 'length' | 'isDashed' | 'gapWidth'>,
+  radialDelta: number,
+): BondOutlineScale {
+  const safeDelta = Number.isFinite(radialDelta) ? Math.max(0, radialDelta) : 0;
+  const outRadius = Math.max(0, segment.radius) + safeDelta;
+  if (!segment.isDashed) {
+    return {
+      radius: outRadius,
+      length: Math.max(0, segment.length),
+    };
+  }
+  const maxAxialPerEnd = Math.max(0, segment.gapWidth * DASHED_OUTLINE_AXIAL_GAP_RATIO);
+  const axialPerEnd = Math.min(safeDelta, maxAxialPerEnd);
+  return {
+    radius: outRadius,
+    length: Math.max(0, segment.length) + 2 * axialPerEnd,
+  };
+}
+
+/**
+ * Maps a rendered atom instance (primary, boundary image, or Boundary Mode 2 completed atom)
+ * back to its canonical picking `HitCandidate` referencing the underlying structure atom.
+ */
+export function buildHitCandidateFromAtom(
+  atom: RenderAtomInstance,
+  cameraDistance: number,
+): {
+  readonly instanceKey: string;
+  readonly atomIndex: number;
+  readonly atomId: string;
+  readonly element: string;
+  readonly rawLabel: string;
+  readonly frac: RenderAtomInstance['frac'];
+  readonly imageShift: RenderAtomInstance['imageShift'];
+  readonly cameraDistance: number;
+  readonly isBoundaryCompleted: boolean;
+} {
+  return {
+    instanceKey: atom.instanceKey,
+    atomIndex: atom.atomIndex,
+    atomId: atom.atomId,
+    element: atom.element,
+    rawLabel: atom.rawLabel,
+    frac: atom.frac,
+    imageShift: atom.imageShift,
+    cameraDistance,
+    isBoundaryCompleted: atom.isBoundaryCompleted === true,
+  };
 }
