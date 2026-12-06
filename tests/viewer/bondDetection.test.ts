@@ -218,13 +218,79 @@ describe('bondDetection periodic neighbor scanner and 3-tier hybrid engine', () 
     // Also test triclinic CaTiO3 fixture and sample
     const triclinicFixture = parsePoscar(loadFixture('triclinic_perovskite.vasp'));
     const triSpecs = detectBondSpecs(triclinicFixture);
-    expect(triSpecs.find((s) => s.id === 'O-Ti')?.enabled).toBe(true);
+    const triOTi = triSpecs.find((s) => s.id === 'O-Ti');
+    expect(triOTi?.enabled).toBe(true);
     expect(triSpecs.find((s) => s.id === 'O-O')).toBeUndefined();
 
+    // Verify Boundary Mode 2 matches every periodic O neighbor of Ti within [minLength, maxLength] on triclinic_perovskite.vasp
+    const triTiIndex = triclinicFixture.atoms.findIndex((a) => a.element === 'Ti');
+    const expectedTriTiNeighbors = findAllPeriodicNeighbors(
+      triclinicFixture,
+      triOTi!.maxLength,
+      triOTi!.minLength,
+    )[triTiIndex]!.filter((n) => n.element === 'O');
+    const triSceneMode2 = buildRenderScene(triclinicFixture, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      showBoundaryAtoms: false,
+      bondSpecs: triSpecs,
+      completeBoundaryLigands: true,
+    });
+    const triSceneMode1 = buildRenderScene(triclinicFixture, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      showBoundaryAtoms: false,
+      bondSpecs: triSpecs,
+      completeBoundaryLigands: false,
+    });
+    const triTiInst = triSceneMode2.atoms.find(
+      (a) => a.element === 'Ti' && !a.isBoundaryCompleted,
+    )!;
+    const triTiMode2Bonds = triSceneMode2.bondHalves.filter(
+      (h) => h.fromInstanceKey === triTiInst.instanceKey,
+    );
+    expect(triTiMode2Bonds).toHaveLength(expectedTriTiNeighbors.length);
+    expect(triSceneMode2.bondHalves.length).toBeGreaterThan(triSceneMode1.bondHalves.length);
+    expect(
+      triSceneMode2.atoms.filter((a) => a.isBoundaryCompleted).every((a) => a.element === 'O'),
+    ).toBe(true);
+
+    // On full-scale triclinic CaTiO3 sample, Mode 2 completes all 6 octahedral Ti-O bonds across skewed boundaries
     const triclinicSample = loadSampleStructure('catio3-triclinic');
     const sampleSpecs = detectBondSpecs(triclinicSample);
     expect(sampleSpecs.find((s) => s.id === 'O-Ti')?.enabled).toBe(true);
     expect(sampleSpecs.find((s) => s.id === 'Ca-O')?.enabled).toBe(false);
+    const sampleSceneMode1 = buildRenderScene(triclinicSample, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      showBoundaryAtoms: false,
+      bondSpecs: sampleSpecs,
+      completeBoundaryLigands: false,
+    });
+    const sampleSceneMode2 = buildRenderScene(triclinicSample, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      showBoundaryAtoms: false,
+      bondSpecs: sampleSpecs,
+      completeBoundaryLigands: true,
+    });
+    const sampleTiInst = sampleSceneMode2.atoms.find(
+      (a) => a.element === 'Ti' && !a.isBoundaryCompleted,
+    )!;
+    const sampleAtomByKeyM1 = new Map(sampleSceneMode1.atoms.map((a) => [a.instanceKey, a]));
+    const sampleAtomByKeyM2 = new Map(sampleSceneMode2.atoms.map((a) => [a.instanceKey, a]));
+    const sampleTiOBondsM1 = sampleSceneMode1.bondHalves.filter(
+      (h) =>
+        h.fromInstanceKey === sampleTiInst.instanceKey &&
+        sampleAtomByKeyM1.get(h.toInstanceKey)?.element === 'O',
+    );
+    const sampleTiOBondsM2 = sampleSceneMode2.bondHalves.filter(
+      (h) =>
+        h.fromInstanceKey === sampleTiInst.instanceKey &&
+        sampleAtomByKeyM2.get(h.toInstanceKey)?.element === 'O',
+    );
+    expect(sampleTiOBondsM1).toHaveLength(3);
+    expect(sampleTiOBondsM2).toHaveLength(6);
+    const sampleBoundaryO = sampleSceneMode2.atoms.filter(
+      (a) => a.isBoundaryCompleted && a.element === 'O',
+    );
+    expect(sampleBoundaryO).toHaveLength(3);
   });
 
   it('enables primary A-X bonds for binary ionic salts (NaCl) while suppressing same-sign pairs', () => {
@@ -442,5 +508,116 @@ describe('bondDetection periodic neighbor scanner and 3-tier hybrid engine', () 
     const externalAtoms = scene.atoms.filter((a) => a.isBoundaryCompleted);
     expect(externalAtoms.length).toBeGreaterThan(0);
     expect(externalAtoms.every((a) => a.element === 'Te')).toBe(true);
+  });
+
+  it('handles hybrid organic-inorganic perovskite (C, N, H, Pb, I) without false Pb-H bonds and enforces H CN <= 1', () => {
+    const a = 6.3;
+    const f = (x: number, y: number, z: number): [number, number, number] => [x / a, y / a, z / a];
+    // Cubic PbI3 framework with an organic CH3NH3+ cation inside the cage.
+    // One N-H hydrogen is placed intentionally compressed at (1.20, 1.20, 1.20) A -> 2.08 A from Pb (within 2.12 A H-Pb sum).
+    const mapi = makeState(
+      [
+        [a, 0, 0],
+        [0, a, 0],
+        [0, 0, a],
+      ],
+      [
+        ['Pb', [0, 0, 0]],
+        ['I', [0.5, 0, 0]],
+        ['I', [0, 0.5, 0]],
+        ['I', [0, 0, 0.5]],
+        ['N', f(1.9, 1.9, 1.9)],
+        ['C', f(3.38, 2.05, 2.05)],
+        ['H', f(1.2, 1.2, 1.2)],
+        ['H', f(1.9, 2.93, 1.9)],
+        ['H', f(1.9, 1.9, 2.93)],
+        ['H', f(4.47, 2.05, 2.05)],
+        ['H', f(3.38, 3.14, 2.05)],
+        ['H', f(3.38, 2.05, 3.14)],
+      ],
+    );
+
+    const specs = detectBondSpecs(mapi);
+    expect(specs.find((s) => s.id === 'I-Pb')?.enabled).toBe(true);
+    expect(specs.find((s) => s.id === 'C-N')?.enabled).toBe(true);
+    expect(specs.find((s) => s.id === 'C-H')?.enabled).toBe(true);
+    expect(specs.find((s) => s.id === 'H-N')?.enabled).toBe(true);
+    // Compressed H near Pb must not produce or enable a false Pb-H bond rule
+    expect(specs.find((s) => s.id === 'H-Pb')).toBeUndefined();
+
+    const scene = buildRenderScene(mapi, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      bondSpecs: specs,
+      completeBoundaryLigands: true,
+    });
+
+    const hInstances = scene.atoms.filter((atom) => atom.element === 'H');
+    expect(hInstances.length).toBeGreaterThanOrEqual(6);
+    for (const h of hInstances) {
+      const hBonds = scene.bondHalves.filter((half) => half.fromInstanceKey === h.instanceKey);
+      expect(hBonds.length).toBeLessThanOrEqual(1);
+    }
+    expect(scene.bondHalves.some((half) => half.specId === 'H-Pb')).toBe(false);
+    expect(scene.bondHalves.some((half) => half.specId === 'I-Pb')).toBe(true);
+    expect(scene.bondHalves.some((half) => half.specId === 'C-N')).toBe(true);
+  });
+
+  it('applies explicit homonuclear anion covalent caps for peroxide O-O, disulfide S-S, and molecular I-I', () => {
+    const box: Mat3 = [
+      [8, 0, 0],
+      [0, 8, 0],
+      [0, 0, 8],
+    ];
+
+    // Peroxide O-O: 1.50 A passes (<= 1.65 A), 1.75 A rejected
+    const peroxidePass = makeState(box, [
+      ['Na', [0.1, 0.1, 0.1]],
+      ['O', [0.5, 0.5, 0.5]],
+      ['O', [0.5 + 1.5 / 8, 0.5, 0.5]],
+    ]);
+    const peroxideFail = makeState(box, [
+      ['Na', [0.1, 0.1, 0.1]],
+      ['O', [0.5, 0.5, 0.5]],
+      ['O', [0.5 + 1.75 / 8, 0.5, 0.5]],
+    ]);
+    const ooPass = detectBondSpecs(peroxidePass).find((s) => s.id === 'O-O');
+    expect(ooPass?.enabled).toBe(true);
+    expect(ooPass!.maxLength).toBeGreaterThanOrEqual(1.5);
+    expect(ooPass!.maxLength).toBeLessThanOrEqual(1.65);
+    expect(detectBondSpecs(peroxideFail).find((s) => s.id === 'O-O')).toBeUndefined();
+
+    // Disulfide S-S: 2.10 A passes (<= 2.30 A), 2.50 A rejected
+    const disulfidePass = makeState(box, [
+      ['Fe', [0.1, 0.1, 0.1]],
+      ['S', [0.5, 0.5, 0.5]],
+      ['S', [0.5 + 2.1 / 8, 0.5, 0.5]],
+    ]);
+    const disulfideFail = makeState(box, [
+      ['Fe', [0.1, 0.1, 0.1]],
+      ['S', [0.5, 0.5, 0.5]],
+      ['S', [0.5 + 2.5 / 8, 0.5, 0.5]],
+    ]);
+    const ssPass = detectBondSpecs(disulfidePass).find((s) => s.id === 'S-S');
+    expect(ssPass?.enabled).toBe(true);
+    expect(ssPass!.maxLength).toBeGreaterThanOrEqual(2.1);
+    expect(ssPass!.maxLength).toBeLessThanOrEqual(2.3);
+    expect(detectBondSpecs(disulfideFail).find((s) => s.id === 'S-S')).toBeUndefined();
+
+    // Molecular I-I: 2.70 A passes (<= 2.90 A), 3.05 A rejected
+    const iodinePass = makeState(box, [
+      ['Cs', [0.1, 0.1, 0.1]],
+      ['I', [0.5, 0.5, 0.5]],
+      ['I', [0.5 + 2.7 / 8, 0.5, 0.5]],
+    ]);
+    const iodineFail = makeState(box, [
+      ['Cs', [0.1, 0.1, 0.1]],
+      ['I', [0.5, 0.5, 0.5]],
+      ['I', [0.5 + 3.05 / 8, 0.5, 0.5]],
+    ]);
+    const iiPass = detectBondSpecs(iodinePass).find((s) => s.id === 'I-I');
+    expect(iiPass?.enabled).toBe(true);
+    expect(iiPass!.maxLength).toBeGreaterThanOrEqual(2.7);
+    expect(iiPass!.maxLength).toBeLessThanOrEqual(2.9);
+    expect(detectBondSpecs(iodineFail).find((s) => s.id === 'I-I')).toBeUndefined();
   });
 });
