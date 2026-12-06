@@ -101,7 +101,10 @@ export interface UseEditorSessionParams {
     readonly resetAxisPreset?: boolean;
     readonly clearLastPicked?: boolean;
   }) => void;
-  readonly onNewStructureViewportReset: (isLarge: boolean) => void;
+  readonly onNewStructureViewportReset: (
+    isLarge: boolean,
+    nextStructure?: StructureState,
+  ) => void;
   readonly onProjectArchiveViewportRestore: (archive: ProjectArchiveV1) => void;
   readonly onLargeEditViewportGuard: (options: {
     readonly exceedsLimit: boolean;
@@ -352,7 +355,7 @@ export function useEditorSession({
       onResetSymmetryForLoad();
 
       const isLarge = next.atoms.length > LARGE_STRUCTURE_ATOM_THRESHOLD;
-      onNewStructureViewportReset(isLarge);
+      onNewStructureViewportReset(isLarge, next);
       onInfoNotice(
         isLarge
           ? `Large structure (${next.atoms.length} atoms): bonds and polyhedra disabled automatically for smooth rendering. You can re-enable them in the Display tab.`

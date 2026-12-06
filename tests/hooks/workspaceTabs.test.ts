@@ -551,5 +551,72 @@ describe('workspaceTabs VS Code-style preview tabs (M9.7 Phase 2)', () => {
     }
     expect(pinnedOverflow.state).toBe(state);
   });
+
+  it('auto-populates bondSpecs per tab, deep-clones on duplicate, and unconditionally resets bondSpecs on openPreviewTab overwrite (Refinement 5)', () => {
+    const initial = createInitialWorkspaceTabsState(
+      createDefaultWorkspaceTab({ id: 'tab-default' }),
+    );
+    const defaultTab = getActiveWorkspaceTab(initial);
+    expect(defaultTab.settings.bondSpecs?.some((s) => s.id === 'Br-Pb' && s.enabled)).toBe(true);
+    expect(defaultTab.settings.bondRulesMode).toBe('auto');
+
+    // Open a project preview tab for CsPbBr3 and customize its bondSpecs to custom mode
+    const preview1 = openPreviewTab(initial, {
+      sourceLabel: 'CsPbBr3/CONTCAR',
+      editor: createEditorState(loadSampleStructure('cspbbr3')),
+      projectNodeId: 'CsPbBr3',
+      projectFilePath: 'CsPbBr3/CONTCAR',
+    });
+    if (!preview1.ok) throw new Error('expected ok');
+
+    const customizedPreview = updateTabSnapshot(preview1.state, preview1.tab.id, {
+      settings: {
+        ...preview1.tab.settings,
+        colorPalette: 'vesta',
+        bondRulesMode: 'custom',
+        bondSpecs: [
+          {
+            id: 'Br-Cs',
+            elementA: 'Cs',
+            elementB: 'Br',
+            minLength: 0.4,
+            maxLength: 4.5,
+            enabled: true,
+            style: 'dashed',
+          },
+        ],
+      },
+    });
+
+    // Duplicating a tab deep-clones bondSpecs independently
+    const dup = duplicateWorkspaceTab(customizedPreview, preview1.tab.id);
+    if (!dup.ok) throw new Error('expected ok');
+    expect(dup.tab.settings.bondSpecs).toEqual(
+      customizedPreview.tabs[0]!.settings.bondSpecs,
+    );
+    expect(dup.tab.settings.bondSpecs).not.toBe(
+      customizedPreview.tabs[0]!.settings.bondSpecs,
+    );
+    expect(dup.tab.settings.bondSpecs![0]).not.toBe(
+      customizedPreview.tabs[0]!.settings.bondSpecs![0],
+    );
+
+    // Refinement 5: Overwriting the customized preview tab with a DIFFERENT structure
+    // unconditionally recomputes bondSpecs for the new structure and resets bondRulesMode to 'auto',
+    // while keeping display preferences like colorPalette.
+    const preview2 = openPreviewTab(customizedPreview, {
+      sourceLabel: 'CaTiO3/CONTCAR',
+      editor: createEditorState(loadSampleStructure('catio3-triclinic')),
+      projectNodeId: 'CaTiO3',
+      projectFilePath: 'CaTiO3/CONTCAR',
+    });
+    if (!preview2.ok) throw new Error('expected ok');
+    expect(preview2.outcome).toBe('replaced-preview');
+    expect(preview2.tab.settings.colorPalette).toBe('vesta');
+    expect(preview2.tab.settings.bondRulesMode).toBe('auto');
+    expect(preview2.tab.settings.bondSpecs?.some((s) => s.id === 'O-Ti' && s.enabled)).toBe(true);
+    expect(preview2.tab.settings.bondSpecs?.some((s) => s.id === 'Br-Cs')).toBe(false);
+  });
 });
+
 

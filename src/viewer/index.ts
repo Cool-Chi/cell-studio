@@ -1,4 +1,6 @@
 export * from './types';
+export * from './bondChemistry';
+export * from './bondDetection';
 export * from './cpkPalette';
 export * from './convexHull3d';
 export * from './polyhedra';

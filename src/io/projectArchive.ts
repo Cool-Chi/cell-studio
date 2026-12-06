@@ -4,11 +4,18 @@
 import { det3, norm3 } from '../core';
 import type { AtomSite, Mat3, ParseWarning, SelectiveDynamicsFlags, StructureState, Vec3 } from '../core';
 import {
+  DEFAULT_MIN_BOND_LENGTH,
   DEFAULT_VECTOR_OVERLAY_SETTINGS,
   DEFAULT_VIEWER_SETTINGS,
+  detectBondSpecs,
+  makePairKey,
   normalizeElementOverrides,
+  orderBondPairElements,
 } from '../viewer';
 import type {
+  BondRulesMode,
+  BondSpec,
+  BondStyle,
   ColorPaletteId,
   DisplayStyle,
   LatticePlaneRule,
@@ -54,6 +61,8 @@ const VALID_PROJECTIONS = new Set<ProjectionMode>(['orthographic', 'perspective'
 const VALID_THEMES = new Set<ThemeMode>(['dark', 'light']);
 const VALID_VECTOR_ORIGINS = new Set<VectorOriginMode>(['atom', 'centered']);
 const VALID_VECTOR_COLORS = new Set<VectorColorMode>(['uniform', 'magnitude', 'sign-z']);
+const VALID_BOND_STYLES = new Set<BondStyle>(['solid', 'dashed']);
+const VALID_BOND_RULES_MODES = new Set<BondRulesMode>(['auto', 'custom']);
 const VALID_WARNING_CODES = new Set<ParseWarning['code']>([
   'VASP4_NO_SPECIES',
   'LEFT_HANDED_LATTICE',
@@ -232,6 +241,97 @@ function parseCustomCutoffs(raw: unknown): Record<string, number> {
   return out;
 }
 
+function parseBondSpecs(raw: unknown): BondSpec[] | undefined {
+  if (!Array.isArray(raw)) {
+    return undefined;
+  }
+  const seenIds = new Set<string>();
+  const specs: BondSpec[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const item = raw[i];
+    if (!isRecord(item)) continue;
+    const rawA = typeof item.elementA === 'string' ? item.elementA.trim() : '';
+    const rawB = typeof item.elementB === 'string' ? item.elementB.trim() : '';
+    if (rawA.length === 0 || rawB.length === 0) continue;
+
+    const minLength =
+      isFiniteNumber(item.minLength) && item.minLength >= 0 && item.minLength < 20
+        ? item.minLength
+        : DEFAULT_MIN_BOND_LENGTH;
+    if (!isFiniteNumber(item.maxLength) || item.maxLength <= minLength || item.maxLength > 20) {
+      continue;
+    }
+
+    const [elementA, elementB] = orderBondPairElements(rawA, rawB);
+    const id = makePairKey(elementA, elementB);
+    if (seenIds.has(id)) continue;
+    seenIds.add(id);
+
+    const enabled = typeof item.enabled === 'boolean' ? item.enabled : true;
+    const style: BondStyle =
+      typeof item.style === 'string' && VALID_BOND_STYLES.has(item.style as BondStyle)
+        ? (item.style as BondStyle)
+        : 'solid';
+
+    specs.push({
+      id,
+      elementA,
+      elementB,
+      minLength,
+      maxLength: item.maxLength,
+      enabled,
+      style,
+    });
+  }
+  return specs;
+}
+
+function migrateLegacyBondSpecs(
+  currentStructure: StructureState,
+  customCutoffs: Readonly<Record<string, number>>,
+): { readonly bondSpecs: BondSpec[]; readonly bondRulesMode: BondRulesMode } {
+  const detected = detectBondSpecs(currentStructure).map((spec) => ({ ...spec }));
+  const entries = Object.entries(customCutoffs);
+  if (entries.length === 0) {
+    return { bondSpecs: detected, bondRulesMode: 'auto' };
+  }
+
+  let appliedCustom = false;
+  for (const [pairKey, cutoff] of entries) {
+    const parts = pairKey.split('-').map((p) => p.trim()).filter(Boolean);
+    if (parts.length !== 2) continue;
+    const [rawA, rawB] = parts as [string, string];
+    const [elementA, elementB] = orderBondPairElements(rawA, rawB);
+    const id = makePairKey(elementA, elementB);
+    const existingIndex = detected.findIndex((s) => s.id === id);
+    if (existingIndex >= 0) {
+      const existing = detected[existingIndex]!;
+      detected[existingIndex] = {
+        ...existing,
+        minLength: Math.min(existing.minLength, Math.max(0, cutoff - 0.01)),
+        maxLength: cutoff,
+        enabled: true,
+      };
+    } else {
+      detected.push({
+        id,
+        elementA,
+        elementB,
+        minLength: Math.min(DEFAULT_MIN_BOND_LENGTH, Math.max(0, cutoff - 0.01)),
+        maxLength: cutoff,
+        enabled: true,
+        style: 'solid',
+      });
+    }
+    appliedCustom = true;
+  }
+
+  return {
+    bondSpecs: detected,
+    bondRulesMode: appliedCustom ? 'custom' : 'auto',
+  };
+}
+
 function parsePolyhedronRules(raw: unknown): PolyhedronRule[] {
   if (!Array.isArray(raw)) {
     return [];
@@ -367,17 +467,40 @@ function parseVectorField(raw: unknown): VectorFieldData | null {
   };
 }
 
-function mergeViewerSettings(raw: unknown): ViewerSettings {
+function mergeViewerSettings(raw: unknown, currentStructure: StructureState): ViewerSettings {
   const defaults = DEFAULT_VIEWER_SETTINGS;
   if (!isRecord(raw)) {
     return {
       ...defaults,
       customCutoffs: {},
+      bondSpecs: detectBondSpecs(currentStructure),
+      bondRulesMode: 'auto',
+      completeBoundaryLigands: defaults.completeBoundaryLigands,
       polyhedronRules: [],
       latticePlanes: [],
       vectorOverlay: { ...DEFAULT_VECTOR_OVERLAY_SETTINGS },
       elementColorOverrides: {},
     };
+  }
+
+  const customCutoffs = parseCustomCutoffs(raw.customCutoffs);
+  const parsedBondSpecs = parseBondSpecs(raw.bondSpecs);
+  let bondSpecs: BondSpec[];
+  let bondRulesMode: BondRulesMode;
+
+  if (parsedBondSpecs !== undefined) {
+    bondSpecs = parsedBondSpecs;
+    bondRulesMode =
+      typeof raw.bondRulesMode === 'string' &&
+      VALID_BOND_RULES_MODES.has(raw.bondRulesMode as BondRulesMode)
+        ? (raw.bondRulesMode as BondRulesMode)
+        : 'custom';
+  } else {
+    // Legacy pre-M9.9 archive: recompute via detectBondSpecs, silently ignore legacy
+    // bondTolerance, and overlay only explicitly stored customCutoffs.
+    const migrated = migrateLegacyBondSpecs(currentStructure, customCutoffs);
+    bondSpecs = migrated.bondSpecs;
+    bondRulesMode = migrated.bondRulesMode;
   }
 
   return {
@@ -399,7 +522,13 @@ function mergeViewerSettings(raw: unknown): ViewerSettings {
     bondTolerance: parseNumberInRange(raw.bondTolerance, defaults.bondTolerance, 0.5, 2.5),
     atomRadiusScale: parseNumberInRange(raw.atomRadiusScale, defaults.atomRadiusScale, 0.1, 1.5),
     bondRadius: parseNumberInRange(raw.bondRadius, defaults.bondRadius, 0.02, 0.5),
-    customCutoffs: parseCustomCutoffs(raw.customCutoffs),
+    customCutoffs,
+    bondSpecs,
+    bondRulesMode,
+    completeBoundaryLigands:
+      typeof raw.completeBoundaryLigands === 'boolean'
+        ? raw.completeBoundaryLigands
+        : defaults.completeBoundaryLigands,
     projection:
       typeof raw.projection === 'string' &&
       VALID_PROJECTIONS.has(raw.projection as ProjectionMode)
@@ -559,7 +688,7 @@ export function deserializeProjectArchive(jsonString: string): ProjectArchiveDes
   }
 
   const baseStructure = parseStructureState(parsed.structure.base) ?? currentStructure;
-  const viewerSettings = mergeViewerSettings(parsed.viewerSettings);
+  const viewerSettings = mergeViewerSettings(parsed.viewerSettings, currentStructure);
   const cameraState = parseCameraState(parsed.cameraState);
 
   let symprec = 1e-3;

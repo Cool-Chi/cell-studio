@@ -20,11 +20,13 @@ import {
   SAMPLE_STRUCTURES,
   SPACE_FILLING_RADIUS_FACTOR,
   buildRenderScene,
+  detectBondSpecs,
   getDisplayRadius,
   getElementColor,
   listElementPairs,
   loadSampleStructure,
   makePairKey,
+  type BondSpec,
   type RenderAtomInstance,
   type ViewerSettings,
 } from '../../src/viewer';
@@ -583,5 +585,101 @@ describe('buildRenderScene M9.5 color inheritance and polyhedral display mode', 
     expect(noPolyEmpty.bondHalves).toHaveLength(baseline.bondHalves.length);
   });
 });
+
+describe('buildRenderScene M9.9 bondSpecs and VESTA Boundary Mode 2', () => {
+  it('propagates bond style and specId, respects enabled toggle, and completes external inorganic ligands in Mode 2 vs Mode 1', () => {
+    // Place Pb at corner (0,0,0) with Br at (0.5,0,0), (0,0.5,0), (0,0,0.5) so boundary Pb atoms need external Br ligands
+    const cornerPerovskite = makeState(
+      [
+        [5.87, 0, 0],
+        [0, 5.87, 0],
+        [0, 0, 5.87],
+      ],
+      [
+        ['Pb', [0, 0, 0]],
+        ['Cs', [0.5, 0.5, 0.5]],
+        ['Br', [0.5, 0, 0]],
+        ['Br', [0, 0.5, 0]],
+        ['Br', [0, 0, 0.5]],
+      ],
+    );
+    const detected = detectBondSpecs(cornerPerovskite);
+    const pbBrSpec: BondSpec = {
+      ...detected.find((s) => s.id === 'Br-Pb')!,
+      style: 'dashed',
+    };
+
+    const mode2 = buildRenderScene(cornerPerovskite, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      bondSpecs: [pbBrSpec],
+      completeBoundaryLigands: true,
+    });
+    const mode1 = buildRenderScene(cornerPerovskite, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      bondSpecs: [pbBrSpec],
+      completeBoundaryLigands: false,
+    });
+
+    // Mode 2 completes all 8 corner Pb atoms to full 6-coordinate octahedra by adding external Br ligands
+    const externalBrs = mode2.atoms.filter((a) => a.isBoundaryCompleted);
+    expect(externalBrs.length).toBeGreaterThan(0);
+    expect(externalBrs.every((a) => a.element === 'Br')).toBe(true);
+    expect(mode1.atoms.filter((a) => a.isBoundaryCompleted)).toHaveLength(0);
+
+    const pbInstances = mode2.atoms.filter((a) => a.element === 'Pb');
+    expect(pbInstances).toHaveLength(8);
+    for (const pb of pbInstances) {
+      const halves = mode2.bondHalves.filter((h) => h.fromInstanceKey === pb.instanceKey);
+      expect(halves).toHaveLength(6);
+    }
+
+    // Style and specId propagate to all emitted bond halves
+    expect(mode2.bondHalves.length).toBeGreaterThan(mode1.bondHalves.length);
+    expect(mode2.bondHalves.every((h) => h.style === 'dashed' && h.specId === 'Br-Pb')).toBe(true);
+
+    // Disabling the spec removes bonds and external completed atoms
+    const disabled = buildRenderScene(cornerPerovskite, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      bondSpecs: [{ ...pbBrSpec, enabled: false }],
+      completeBoundaryLigands: true,
+    });
+    expect(disabled.bondHalves).toHaveLength(0);
+    expect(disabled.atoms.filter((a) => a.isBoundaryCompleted)).toHaveLength(0);
+  });
+
+  it('completes boundary-crossing H2O molecules via bounded molecular BFS in Mode 2', () => {
+    const waterCell = makeState(
+      [
+        [8, 0, 0],
+        [0, 8, 0],
+        [0, 0, 8],
+      ],
+      [
+        // O sits near x = 0.02, while one H wraps to x = 0.92 (outside [0,1) across -a boundary)
+        ['O', [0.02, 0.5, 0.5]],
+        ['H', [0.92, 0.5, 0.5]],
+        ['H', [0.06, 0.61, 0.5]],
+      ],
+    );
+    const specs = detectBondSpecs(waterCell);
+    const mode2 = buildRenderScene(waterCell, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      showBoundaryAtoms: false,
+      bondSpecs: specs,
+      completeBoundaryLigands: true,
+    });
+    const mode1 = buildRenderScene(waterCell, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      showBoundaryAtoms: false,
+      bondSpecs: specs,
+      completeBoundaryLigands: false,
+    });
+
+    // Mode 1 misses the periodic-boundary O-H bond; Mode 2 completes both molecules cleanly
+    expect(mode2.bondHalves.length).toBeGreaterThan(mode1.bondHalves.length);
+    expect(mode2.atoms.some((a) => a.isBoundaryCompleted)).toBe(true);
+  });
+});
+
 
 

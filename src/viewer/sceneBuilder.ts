@@ -2,8 +2,12 @@
  * Pure projection from core `StructureState` + `ViewerSettings` to `RenderSceneData`.
  *
  * Implements:
- * 1. Periodic boundary condition (PBC) boundary atom expansion with exact integer imageShift tracking.
- * 2. Cross-PBC two-color half-bond generation accelerated by a 3D spatial cell list.
+ * 1. Periodic boundary condition (PBC) primary atom expansion with exact integer imageShift tracking.
+ * 2. M9.9 BondSpec-driven bonding with VESTA Boundary Mode 2:
+ *    - Unidirectional 1-hop inorganic ligand completion (`elementA` in primaryAtoms -> external `elementB`).
+ *    - Bounded BFS (max 64 atoms per molecule) strictly for pure molecular nonmetal pairs ({H, C, N, O, S, P}).
+ *    - Hydrogen maximum coordination number (CN = 1) pruning to nearest valid bonded partner.
+ *    - Legacy fallback to `bondTolerance` + `customCutoffs` when `settings.bondSpecs` is omitted.
  * 3. Unit cell 12 edges, RGB primary axes, lattice parameter summary, center, and bounding radius.
  *
  * Architecture invariant: zero Three.js, React, DOM, or Node.js dependencies.
@@ -21,6 +25,16 @@ import {
   type Vec3,
 } from '../core';
 import {
+  isPureMolecularBfsElement,
+  isPureMolecularBfsPair,
+  normalizeChemistrySymbol,
+} from './bondChemistry';
+import {
+  MAX_SHELL_HALF_WIDTH,
+  findAllPeriodicNeighbors,
+  type PeriodicAtomNeighbor,
+} from './bondDetection';
+import {
   getCovalentRadiusOrDefault,
   getDisplayRadius,
   resolveElementColor,
@@ -29,6 +43,7 @@ import { buildLatticePlanes } from './latticePlane';
 import { buildPolyhedra } from './polyhedra';
 import { buildVectorField } from './vectorField';
 import type {
+  BondSpec,
   LatticeSummary,
   RenderAtomInstance,
   RenderBondHalf,
@@ -39,7 +54,8 @@ import type {
   ViewerSettings,
 } from './types';
 
-const MIN_BOND_DISTANCE = 0.1;
+const LEGACY_MIN_BOND_DISTANCE = 0.1;
+const MOLECULAR_BFS_MAX_ATOMS = 64;
 
 const AXIS_COLORS = {
   a: '#ef4444',
@@ -51,6 +67,14 @@ const noNegZero = (x: number): number => (x === 0 ? 0 : x);
 
 function cleanVec3(v: Vec3): Vec3 {
   return [noNegZero(v[0]), noNegZero(v[1]), noNegZero(v[2])];
+}
+
+function makeInstanceKey(atomIndex: number, nx: number, ny: number, nz: number): string {
+  return `${atomIndex}:${noNegZero(nx)},${noNegZero(ny)},${noNegZero(nz)}`;
+}
+
+function isHydrogenElement(element: string): boolean {
+  return normalizeChemistrySymbol(element) === 'H';
 }
 
 /**
@@ -78,9 +102,9 @@ export function listElementPairs(state: StructureState): string[] {
 }
 
 /**
- * Resolve effective bond cutoff (Å) for a pair of elements.
+ * Resolve effective legacy bond cutoff (Å) for a pair of elements when `bondSpecs` is omitted.
  */
-function resolvePairCutoff(elA: string, elB: string, settings: ViewerSettings): number {
+function resolveLegacyPairCutoff(elA: string, elB: string, settings: ViewerSettings): number {
   const key = makePairKey(elA, elB);
   const custom = settings.customCutoffs;
   if (Object.prototype.hasOwnProperty.call(custom, key)) {
@@ -97,20 +121,85 @@ function resolvePairCutoff(elA: string, elB: string, settings: ViewerSettings): 
   return Number.isFinite(cutoff) && cutoff > 0 ? cutoff : 0;
 }
 
-/**
- * Expand atoms into visible `RenderAtomInstance[]`, optionally replicating atoms
- * near unit-cell faces/edges/corners across periodic boundaries.
- */
-function expandAtomInstances(
+interface AtomVisualPrototype {
+  readonly radius: number;
+  readonly colorHex: string;
+  readonly isSelected: boolean;
+  readonly isFixed: boolean;
+}
+
+function buildAtomVisualPrototypes(
   state: StructureState,
   settings: ViewerSettings,
   selectedAtomIds?: ReadonlySet<string>,
   globalElementColors?: Readonly<Record<string, string>>,
-): RenderAtomInstance[] {
-  const { atoms, lattice } = state;
-  const tol = Math.max(0, settings.boundaryTolerance);
+): readonly AtomVisualPrototype[] {
   const paletteId = settings.colorPalette ?? 'cpk';
   const tabColorOverrides = settings.elementColorOverrides;
+  return state.atoms.map((atom) => ({
+    radius: getDisplayRadius(atom.element, settings),
+    colorHex: resolveElementColor(
+      atom.element,
+      paletteId,
+      globalElementColors,
+      tabColorOverrides,
+    ),
+    isSelected: selectedAtomIds ? selectedAtomIds.has(atom.id) : false,
+    isFixed:
+      atom.selectiveDynamics !== undefined &&
+      (!atom.selectiveDynamics.x || !atom.selectiveDynamics.y || !atom.selectiveDynamics.z),
+  }));
+}
+
+function createAtomInstance(
+  state: StructureState,
+  prototypes: readonly AtomVisualPrototype[],
+  atomIndex: number,
+  shift: Vec3,
+  isBoundaryImage: boolean,
+  isBoundaryCompleted: boolean,
+): RenderAtomInstance {
+  const atom = state.atoms[atomIndex]!;
+  const proto = prototypes[atomIndex]!;
+  const nx = noNegZero(shift[0]);
+  const ny = noNegZero(shift[1]);
+  const nz = noNegZero(shift[2]);
+  const frac: Vec3 = cleanVec3([
+    atom.frac[0] + nx,
+    atom.frac[1] + ny,
+    atom.frac[2] + nz,
+  ]);
+  const cart: Vec3 = cleanVec3(fracToCart(frac, state.lattice));
+
+  return {
+    instanceKey: makeInstanceKey(atomIndex, nx, ny, nz),
+    atomIndex,
+    atomId: atom.id,
+    element: atom.element,
+    rawLabel: atom.rawLabel,
+    frac,
+    cart,
+    imageShift: [nx, ny, nz],
+    isBoundaryImage,
+    isBoundaryCompleted,
+    radius: proto.radius,
+    colorHex: proto.colorHex,
+    isSelected: proto.isSelected,
+    isFixed: proto.isFixed,
+  };
+}
+
+/**
+ * Expand atoms into primary visible `RenderAtomInstance[]`, optionally replicating atoms
+ * near unit-cell faces/edges/corners across periodic boundaries.
+ */
+function expandPrimaryAtomInstances(
+  state: StructureState,
+  settings: ViewerSettings,
+  prototypes: readonly AtomVisualPrototype[],
+): RenderAtomInstance[] {
+  const { atoms } = state;
+  const tol = Math.max(0, settings.boundaryTolerance);
   const instances: RenderAtomInstance[] = [];
   const seenKeys = new Set<string>();
 
@@ -132,50 +221,26 @@ function expandAtomInstances(
       }
     }
 
-    const radius = getDisplayRadius(atom.element, settings);
-    const colorHex = resolveElementColor(
-      atom.element,
-      paletteId,
-      globalElementColors,
-      tabColorOverrides,
-    );
-    const isSelected = selectedAtomIds ? selectedAtomIds.has(atom.id) : false;
-    const isFixed =
-      atom.selectiveDynamics !== undefined &&
-      (!atom.selectiveDynamics.x || !atom.selectiveDynamics.y || !atom.selectiveDynamics.z);
-
     for (const dx of axisDeltas[0]) {
       for (const dy of axisDeltas[1]) {
         for (const dz of axisDeltas[2]) {
           const nx = noNegZero(baseShift[0] + dx);
           const ny = noNegZero(baseShift[1] + dy);
           const nz = noNegZero(baseShift[2] + dz);
-          const instanceKey = `${atomIndex}:${nx},${ny},${nz}`;
+          const instanceKey = makeInstanceKey(atomIndex, nx, ny, nz);
           if (seenKeys.has(instanceKey)) continue;
           seenKeys.add(instanceKey);
 
-          const frac: Vec3 = cleanVec3([
-            atom.frac[0] + nx,
-            atom.frac[1] + ny,
-            atom.frac[2] + nz,
-          ]);
-          const cart: Vec3 = cleanVec3(fracToCart(frac, lattice));
-
-          instances.push({
-            instanceKey,
-            atomIndex,
-            atomId: atom.id,
-            element: atom.element,
-            rawLabel: atom.rawLabel,
-            frac,
-            cart,
-            imageShift: [nx, ny, nz],
-            isBoundaryImage: dx !== 0 || dy !== 0 || dz !== 0,
-            radius,
-            colorHex,
-            isSelected,
-            isFixed,
-          });
+          instances.push(
+            createAtomInstance(
+              state,
+              prototypes,
+              atomIndex,
+              [nx, ny, nz],
+              dx !== 0 || dy !== 0 || dz !== 0,
+              false,
+            ),
+          );
         }
       }
     }
@@ -185,10 +250,10 @@ function expandAtomInstances(
 }
 
 /**
- * Generate deduplicated two-color half-bonds among visible atom instances using a
- * 3D spatial hash grid (Cell List) with cell edge length equal to the maximum cutoff.
+ * Legacy fallback bond generator using `bondTolerance` + `customCutoffs` when
+ * `settings.bondSpecs` is omitted.
  */
-function buildBondHalves(
+function buildLegacyBondHalves(
   atoms: readonly RenderAtomInstance[],
   settings: ViewerSettings,
 ): RenderBondHalf[] {
@@ -205,7 +270,7 @@ function buildBondHalves(
     for (let j = i; j < uniqueElements.length; j++) {
       const elB = uniqueElements[j]!;
       const key = makePairKey(elA, elB);
-      const cutoff = resolvePairCutoff(elA, elB, settings);
+      const cutoff = resolveLegacyPairCutoff(elA, elB, settings);
       pairCutoffs.set(key, cutoff);
       if (cutoff > maxCutoff) {
         maxCutoff = cutoff;
@@ -213,7 +278,7 @@ function buildBondHalves(
     }
   }
 
-  if (maxCutoff <= MIN_BOND_DISTANCE) {
+  if (maxCutoff <= LEGACY_MIN_BOND_DISTANCE) {
     return [];
   }
 
@@ -261,12 +326,12 @@ function buildBondHalves(
 
             for (let bIdx = 0; bIdx < neighborIndices.length; bIdx++) {
               const j = neighborIndices[bIdx]!;
-              // Strict ordering guarantees each undirected pair {i, j} is tested exactly once.
               if (j <= i) continue;
 
               const atomB = atoms[j]!;
-              const cutoff = pairCutoffs.get(makePairKey(atomA.element, atomB.element)) ?? 0;
-              if (cutoff <= MIN_BOND_DISTANCE) continue;
+              const pairKey = makePairKey(atomA.element, atomB.element);
+              const cutoff = pairCutoffs.get(pairKey) ?? 0;
+              if (cutoff <= LEGACY_MIN_BOND_DISTANCE) continue;
 
               const ddx = atomB.cart[0] - atomA.cart[0];
               const ddy = atomB.cart[1] - atomA.cart[1];
@@ -275,7 +340,7 @@ function buildBondHalves(
               if (distSq > cutoff * cutoff) continue;
 
               const dist = Math.sqrt(distSq);
-              if (dist <= MIN_BOND_DISTANCE || dist > cutoff) continue;
+              if (dist <= LEGACY_MIN_BOND_DISTANCE || dist > cutoff) continue;
 
               const mid: Vec3 = cleanVec3([
                 (atomA.cart[0] + atomB.cart[0]) * 0.5,
@@ -292,6 +357,8 @@ function buildBondHalves(
                   fromInstanceKey: atomA.instanceKey,
                   toInstanceKey: atomB.instanceKey,
                   bondLength: dist,
+                  style: 'solid',
+                  specId: pairKey,
                 },
                 {
                   from: atomB.cart,
@@ -301,6 +368,8 @@ function buildBondHalves(
                   fromInstanceKey: atomB.instanceKey,
                   toInstanceKey: atomA.instanceKey,
                   bondLength: dist,
+                  style: 'solid',
+                  specId: pairKey,
                 },
               );
             }
@@ -311,6 +380,378 @@ function buildBondHalves(
   }
 
   return bondHalves;
+}
+
+interface CandidateBond {
+  readonly pairKey: string;
+  readonly keyA: string;
+  readonly keyB: string;
+  readonly distance: number;
+  readonly spec: BondSpec;
+}
+
+function makeUndirectedInstancePairKey(key1: string, key2: string): string {
+  return key1 < key2 ? `${key1}|${key2}` : `${key2}|${key1}`;
+}
+
+function findMatchingSpec(
+  specsByPair: ReadonlyMap<string, readonly BondSpec[]>,
+  el1: string,
+  el2: string,
+  distance: number,
+): BondSpec | undefined {
+  const list = specsByPair.get(makePairKey(el1, el2));
+  if (!list) return undefined;
+  for (let i = 0; i < list.length; i++) {
+    const spec = list[i]!;
+    if (distance >= spec.minLength && distance <= spec.maxLength) {
+      return spec;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * M9.9 BondSpec-driven bond construction with VESTA Boundary Mode 2:
+ * - Mode 1 (`completeBoundaryLigands === false`): bonds strictly among `primaryAtoms`.
+ * - Mode 2 (`completeBoundaryLigands !== false`):
+ *   1. Unidirectional inorganic 1-hop completion from `elementA` in `primaryAtoms` to external `elementB`.
+ *      (Never pulls external cations from boundary anions; homonuclear metallic bonds never grow 1-hop.)
+ *   2. Bounded BFS (max 64 atoms per molecule) strictly for pure molecular nonmetal pairs ({H, C, N, O, S, P}).
+ * - Enforces hydrogen maximum coordination number (CN = 1) by keeping only the single shortest bond per H instance.
+ */
+function buildBondSpecsScene(
+  state: StructureState,
+  primaryAtoms: readonly RenderAtomInstance[],
+  prototypes: readonly AtomVisualPrototype[],
+  settings: ViewerSettings,
+  bondSpecs: readonly BondSpec[],
+): { readonly atoms: RenderAtomInstance[]; readonly bondHalves: RenderBondHalf[] } {
+  const atomsOut = [...primaryAtoms];
+  if (!settings.showBonds || settings.style === 'space-filling' || primaryAtoms.length === 0) {
+    return { atoms: atomsOut, bondHalves: [] };
+  }
+
+  const activeSpecs = bondSpecs.filter(
+    (s) =>
+      s.enabled &&
+      Number.isFinite(s.minLength) &&
+      Number.isFinite(s.maxLength) &&
+      s.minLength >= 0 &&
+      s.maxLength > s.minLength &&
+      s.elementA.length > 0 &&
+      s.elementB.length > 0,
+  );
+
+  if (activeSpecs.length === 0) {
+    return { atoms: atomsOut, bondHalves: [] };
+  }
+
+  let globalMaxCutoff = 0;
+  let globalMinLength = Infinity;
+  const specsByPair = new Map<string, BondSpec[]>();
+  const bfsSpecsByPair = new Map<string, BondSpec[]>();
+  const inorganicOneHopSpecsByCenter = new Map<string, BondSpec[]>();
+
+  for (const spec of activeSpecs) {
+    if (spec.maxLength > globalMaxCutoff) globalMaxCutoff = spec.maxLength;
+    if (spec.minLength < globalMinLength) globalMinLength = spec.minLength;
+
+    const pKey = makePairKey(spec.elementA, spec.elementB);
+    const list = specsByPair.get(pKey) ?? [];
+    list.push(spec);
+    specsByPair.set(pKey, list);
+
+    if (isPureMolecularBfsPair(spec.elementA, spec.elementB)) {
+      const bfsList = bfsSpecsByPair.get(pKey) ?? [];
+      bfsList.push(spec);
+      bfsSpecsByPair.set(pKey, bfsList);
+    } else if (spec.elementA !== spec.elementB) {
+      // Unidirectional 1-hop completion strictly from elementA (lower electronegativity center)
+      // to external elementB (higher electronegativity ligand); homonuclear metallic pairs excluded.
+      const centerList = inorganicOneHopSpecsByCenter.get(spec.elementA) ?? [];
+      centerList.push(spec);
+      inorganicOneHopSpecsByCenter.set(spec.elementA, centerList);
+    }
+  }
+
+  if (globalMaxCutoff <= 0) {
+    return { atoms: atomsOut, bondHalves: [] };
+  }
+
+  const neighborLists = findAllPeriodicNeighbors(
+    state,
+    globalMaxCutoff,
+    Number.isFinite(globalMinLength) ? globalMinLength : 0,
+    MAX_SHELL_HALF_WIDTH,
+  );
+
+  const atomsByKey = new Map<string, RenderAtomInstance>();
+  const primaryKeySet = new Set<string>();
+  for (const atom of primaryAtoms) {
+    atomsByKey.set(atom.instanceKey, atom);
+    primaryKeySet.add(atom.instanceKey);
+  }
+
+  const ensureExternalAtom = (
+    atomIndex: number,
+    shift: Vec3,
+  ): RenderAtomInstance => {
+    const key = makeInstanceKey(atomIndex, shift[0], shift[1], shift[2]);
+    const existing = atomsByKey.get(key);
+    if (existing !== undefined) {
+      return existing;
+    }
+    const created = createAtomInstance(state, prototypes, atomIndex, shift, true, true);
+    atomsByKey.set(created.instanceKey, created);
+    return created;
+  };
+
+  const bondsByPairKey = new Map<string, CandidateBond>();
+
+  const recordBond = (
+    inst1: RenderAtomInstance,
+    inst2: RenderAtomInstance,
+    distance: number,
+    spec: BondSpec,
+  ): void => {
+    if (inst1.instanceKey === inst2.instanceKey) return;
+    const pairKey = makeUndirectedInstancePairKey(inst1.instanceKey, inst2.instanceKey);
+    if (bondsByPairKey.has(pairKey)) return;
+    bondsByPairKey.set(pairKey, {
+      pairKey,
+      keyA: inst1.instanceKey,
+      keyB: inst2.instanceKey,
+      distance,
+      spec,
+    });
+  };
+
+  // Step A: Intra-primary bonds (VESTA Boundary Mode 1 baseline)
+  for (let i = 0; i < primaryAtoms.length; i++) {
+    const inst = primaryAtoms[i]!;
+    const neighbors = neighborLists[inst.atomIndex]!;
+    for (let k = 0; k < neighbors.length; k++) {
+      const n = neighbors[k]!;
+      const targetShift: Vec3 = [
+        noNegZero(inst.imageShift[0] + n.imageShift[0]),
+        noNegZero(inst.imageShift[1] + n.imageShift[1]),
+        noNegZero(inst.imageShift[2] + n.imageShift[2]),
+      ];
+      const targetKey = makeInstanceKey(n.atomIndex, targetShift[0], targetShift[1], targetShift[2]);
+      if (!primaryKeySet.has(targetKey)) continue;
+      const spec = findMatchingSpec(specsByPair, inst.element, n.element, n.distance);
+      if (!spec) continue;
+      const targetInst = atomsByKey.get(targetKey);
+      if (targetInst) {
+        recordBond(inst, targetInst, n.distance, spec);
+      }
+    }
+  }
+
+  // Step B & C: VESTA Boundary Mode 2 completion
+  if (settings.completeBoundaryLigands !== false) {
+    // Step B: Unidirectional inorganic 1-hop completion (elementA in primaryAtoms -> external elementB)
+    if (inorganicOneHopSpecsByCenter.size > 0) {
+      for (let i = 0; i < primaryAtoms.length; i++) {
+        const center = primaryAtoms[i]!;
+        const centerSpecs = inorganicOneHopSpecsByCenter.get(center.element);
+        if (!centerSpecs || centerSpecs.length === 0) continue;
+
+        const neighbors = neighborLists[center.atomIndex]!;
+        for (let k = 0; k < neighbors.length; k++) {
+          const n = neighbors[k]!;
+          let matchedSpec: BondSpec | undefined;
+          for (let s = 0; s < centerSpecs.length; s++) {
+            const cand = centerSpecs[s]!;
+            if (
+              cand.elementB === n.element &&
+              n.distance >= cand.minLength &&
+              n.distance <= cand.maxLength
+            ) {
+              matchedSpec = cand;
+              break;
+            }
+          }
+          if (!matchedSpec) continue;
+
+          const targetShift: Vec3 = [
+            noNegZero(center.imageShift[0] + n.imageShift[0]),
+            noNegZero(center.imageShift[1] + n.imageShift[1]),
+            noNegZero(center.imageShift[2] + n.imageShift[2]),
+          ];
+          const ligandInst = ensureExternalAtom(n.atomIndex, targetShift);
+          recordBond(center, ligandInst, n.distance, matchedSpec);
+        }
+      }
+    }
+
+    // Step C: Bounded molecular BFS (<= 64 atoms/molecule) strictly for {H, C, N, O, S, P} pairs
+    if (bfsSpecsByPair.size > 0) {
+      const globalVisitedBfs = new Set<string>();
+
+      for (let i = 0; i < primaryAtoms.length; i++) {
+        const seed = primaryAtoms[i]!;
+        if (!isPureMolecularBfsElement(seed.element)) continue;
+        if (globalVisitedBfs.has(seed.instanceKey)) continue;
+
+        const queue: RenderAtomInstance[] = [seed];
+        const componentKeys = new Set<string>([seed.instanceKey]);
+        globalVisitedBfs.add(seed.instanceKey);
+
+        while (queue.length > 0) {
+          const curr = queue.shift()!;
+          const neighbors = neighborLists[curr.atomIndex]!;
+          const matchingNeighbors: { readonly n: PeriodicAtomNeighbor; readonly spec: BondSpec }[] =
+            [];
+
+          for (let k = 0; k < neighbors.length; k++) {
+            const n = neighbors[k]!;
+            if (!isPureMolecularBfsElement(n.element)) continue;
+            const spec = findMatchingSpec(bfsSpecsByPair, curr.element, n.element, n.distance);
+            if (!spec) continue;
+            matchingNeighbors.push({ n, spec });
+          }
+
+          // Respect H max coordination = 1 during BFS traversal so H never bridges molecules
+          const limit = isHydrogenElement(curr.element)
+            ? Math.min(1, matchingNeighbors.length)
+            : matchingNeighbors.length;
+
+          for (let m = 0; m < limit; m++) {
+            const { n, spec } = matchingNeighbors[m]!;
+            const targetShift: Vec3 = [
+              noNegZero(curr.imageShift[0] + n.imageShift[0]),
+              noNegZero(curr.imageShift[1] + n.imageShift[1]),
+              noNegZero(curr.imageShift[2] + n.imageShift[2]),
+            ];
+            const targetKey = makeInstanceKey(
+              n.atomIndex,
+              targetShift[0],
+              targetShift[1],
+              targetShift[2],
+            );
+
+            const existing = atomsByKey.get(targetKey);
+            if (existing !== undefined) {
+              recordBond(curr, existing, n.distance, spec);
+              if (
+                !componentKeys.has(targetKey) &&
+                componentKeys.size < MOLECULAR_BFS_MAX_ATOMS
+              ) {
+                componentKeys.add(targetKey);
+                globalVisitedBfs.add(targetKey);
+                queue.push(existing);
+              }
+            } else if (componentKeys.size < MOLECULAR_BFS_MAX_ATOMS) {
+              const created = ensureExternalAtom(n.atomIndex, targetShift);
+              recordBond(curr, created, n.distance, spec);
+              componentKeys.add(created.instanceKey);
+              globalVisitedBfs.add(created.instanceKey);
+              queue.push(created);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Step D: Hydrogen maximum coordination number (CN = 1) pruning
+  const incidentByHydrogenKey = new Map<string, CandidateBond[]>();
+  for (const bond of bondsByPairKey.values()) {
+    const atomA = atomsByKey.get(bond.keyA);
+    const atomB = atomsByKey.get(bond.keyB);
+    if (atomA && isHydrogenElement(atomA.element)) {
+      const list = incidentByHydrogenKey.get(bond.keyA) ?? [];
+      list.push(bond);
+      incidentByHydrogenKey.set(bond.keyA, list);
+    }
+    if (atomB && isHydrogenElement(atomB.element)) {
+      const list = incidentByHydrogenKey.get(bond.keyB) ?? [];
+      list.push(bond);
+      incidentByHydrogenKey.set(bond.keyB, list);
+    }
+  }
+
+  const prunedBondKeys = new Set<string>();
+  for (const [hKey, bonds] of incidentByHydrogenKey.entries()) {
+    if (bonds.length <= 1) continue;
+    bonds.sort((a, b) => {
+      if (Math.abs(a.distance - b.distance) > 1e-12) {
+        return a.distance - b.distance;
+      }
+      const partnerA = a.keyA === hKey ? a.keyB : a.keyA;
+      const partnerB = b.keyA === hKey ? b.keyB : b.keyA;
+      return partnerA.localeCompare(partnerB);
+    });
+    for (let k = 1; k < bonds.length; k++) {
+      prunedBondKeys.add(bonds[k]!.pairKey);
+    }
+  }
+
+  for (const key of prunedBondKeys) {
+    bondsByPairKey.delete(key);
+  }
+
+  // Prune any boundary-completed atom left with zero bonds after H CN=1 pruning
+  if (prunedBondKeys.size > 0) {
+    const bondedKeys = new Set<string>();
+    for (const bond of bondsByPairKey.values()) {
+      bondedKeys.add(bond.keyA);
+      bondedKeys.add(bond.keyB);
+    }
+    for (const [key, inst] of atomsByKey.entries()) {
+      if (inst.isBoundaryCompleted && !bondedKeys.has(key)) {
+        atomsByKey.delete(key);
+      }
+    }
+  }
+
+  // Step E: Emit deduplicated two-color bond halves
+  const bondRadius = settings.bondRadius;
+  const bondHalves: RenderBondHalf[] = [];
+
+  for (const bond of bondsByPairKey.values()) {
+    const atomA = atomsByKey.get(bond.keyA);
+    const atomB = atomsByKey.get(bond.keyB);
+    if (!atomA || !atomB) continue;
+
+    const mid: Vec3 = cleanVec3([
+      (atomA.cart[0] + atomB.cart[0]) * 0.5,
+      (atomA.cart[1] + atomB.cart[1]) * 0.5,
+      (atomA.cart[2] + atomB.cart[2]) * 0.5,
+    ]);
+
+    bondHalves.push(
+      {
+        from: atomA.cart,
+        to: mid,
+        radius: bondRadius,
+        colorHex: atomA.colorHex,
+        fromInstanceKey: atomA.instanceKey,
+        toInstanceKey: atomB.instanceKey,
+        bondLength: bond.distance,
+        style: bond.spec.style,
+        specId: bond.spec.id,
+      },
+      {
+        from: atomB.cart,
+        to: mid,
+        radius: bondRadius,
+        colorHex: atomB.colorHex,
+        fromInstanceKey: atomB.instanceKey,
+        toInstanceKey: atomA.instanceKey,
+        bondLength: bond.distance,
+        style: bond.spec.style,
+        specId: bond.spec.id,
+      },
+    );
+  }
+
+  return {
+    atoms: Array.from(atomsByKey.values()),
+    bondHalves,
+  };
 }
 
 function buildUnitCellGeometry(lattice: Mat3): {
@@ -410,9 +851,33 @@ export function buildRenderScene(
   vectorFieldData?: VectorFieldData | null,
   globalElementColors?: Readonly<Record<string, string>>,
 ): RenderSceneData {
-  const fullAtoms = expandAtomInstances(state, settings, selectedAtomIds, globalElementColors);
-  const fullBondHalves = buildBondHalves(fullAtoms, settings);
-  const polyhedra = buildPolyhedra(state, fullAtoms, settings);
+  const prototypes = buildAtomVisualPrototypes(
+    state,
+    settings,
+    selectedAtomIds,
+    globalElementColors,
+  );
+  const primaryAtoms = expandPrimaryAtomInstances(state, settings, prototypes);
+
+  let fullAtoms: RenderAtomInstance[];
+  let fullBondHalves: RenderBondHalf[];
+
+  if (settings.bondSpecs !== undefined) {
+    const built = buildBondSpecsScene(
+      state,
+      primaryAtoms,
+      prototypes,
+      settings,
+      settings.bondSpecs,
+    );
+    fullAtoms = built.atoms;
+    fullBondHalves = built.bondHalves;
+  } else {
+    fullAtoms = primaryAtoms;
+    fullBondHalves = buildLegacyBondHalves(primaryAtoms, settings);
+  }
+
+  const polyhedra = buildPolyhedra(state, primaryAtoms, settings);
   const latticePlanes = buildLatticePlanes(state.lattice, settings.latticePlanes);
   const vectorField = buildVectorField(fullAtoms, vectorFieldData, settings.vectorOverlay);
   const { vertices, edges, axes } = buildUnitCellGeometry(state.lattice);
