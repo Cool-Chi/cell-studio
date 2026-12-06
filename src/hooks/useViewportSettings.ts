@@ -719,6 +719,9 @@ export function useViewportSettings({
     setSettings((prev) => {
       const base = prev.bondSpecs ?? detectBondSpecs(structureRef.current);
       const nextSpecs = applyUpdateBondSpec(base, id, patch);
+      if (nextSpecs === base) {
+        return prev;
+      }
       return {
         ...prev,
         bondSpecs: nextSpecs,
@@ -752,6 +755,9 @@ export function useViewportSettings({
     setSettings((prev) => {
       const base = prev.bondSpecs ?? detectBondSpecs(structureRef.current);
       const nextSpecs = applyRemoveBondSpec(base, id);
+      if (nextSpecs === base) {
+        return prev;
+      }
       return {
         ...prev,
         bondSpecs: nextSpecs,

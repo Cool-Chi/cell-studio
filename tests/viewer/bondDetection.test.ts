@@ -400,4 +400,47 @@ describe('bondDetection periodic neighbor scanner and 3-tier hybrid engine', () 
     expect(customCsBr.maxLength).toBeGreaterThanOrEqual(4.0);
     expect(customCsBr.style).toBe('solid');
   });
+
+  it('orders heavy metal tellurides (PbTe, AuTe2, PtTe2) with metal as elementA and Te as elementB', () => {
+    expect(orderBondPairElements('Pb', 'Te')).toEqual(['Pb', 'Te']);
+    expect(orderBondPairElements('Te', 'Pb')).toEqual(['Pb', 'Te']);
+    expect(orderBondPairElements('Au', 'Te')).toEqual(['Au', 'Te']);
+    expect(orderBondPairElements('Te', 'Au')).toEqual(['Au', 'Te']);
+    expect(orderBondPairElements('Pt', 'Te')).toEqual(['Pt', 'Te']);
+    expect(orderBondPairElements('Te', 'Pt')).toEqual(['Pt', 'Te']);
+
+    // Rock-salt PbTe (a = 6.46 A, d(Pb-Te) = 3.23 A): Boundary Mode 2 completes Te around Pb, never pulling external Pb
+    const pbTe = makeState(
+      [
+        [6.46, 0, 0],
+        [0, 6.46, 0],
+        [0, 0, 6.46],
+      ],
+      [
+        ['Pb', [0, 0, 0]],
+        ['Pb', [0.5, 0.5, 0]],
+        ['Pb', [0.5, 0, 0.5]],
+        ['Pb', [0, 0.5, 0.5]],
+        ['Te', [0.5, 0, 0]],
+        ['Te', [0, 0.5, 0]],
+        ['Te', [0, 0, 0.5]],
+        ['Te', [0.5, 0.5, 0.5]],
+      ],
+    );
+    const specs = detectBondSpecs(pbTe);
+    const pbTeSpec = specs.find((s) => s.id === 'Pb-Te');
+    expect(pbTeSpec).toBeDefined();
+    expect(pbTeSpec?.elementA).toBe('Pb');
+    expect(pbTeSpec?.elementB).toBe('Te');
+    expect(pbTeSpec?.enabled).toBe(true);
+
+    const scene = buildRenderScene(pbTe, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      bondSpecs: specs,
+      completeBoundaryLigands: true,
+    });
+    const externalAtoms = scene.atoms.filter((a) => a.isBoundaryCompleted);
+    expect(externalAtoms.length).toBeGreaterThan(0);
+    expect(externalAtoms.every((a) => a.element === 'Te')).toBe(true);
+  });
 });

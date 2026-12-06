@@ -217,6 +217,16 @@ describe('useViewportSettings M9.9 bondSpecs reconciliation and mutations', () =
     const removed = applyRemoveBondSpec(addedBounded, 'Br-Cs');
     expect(removed.find((s) => s.id === 'Br-Cs')).toBeUndefined();
     expect(applyRemoveBondSpec(removed, 'Non-Existent')).toBe(removed);
+
+    const pbBr = specs.find((s) => s.id === 'Br-Pb')!;
+    expect(
+      applyUpdateBondSpec(specs, 'Br-Pb', {
+        minLength: pbBr.minLength,
+        maxLength: pbBr.maxLength,
+        enabled: pbBr.enabled,
+        style: pbBr.style,
+      }),
+    ).toBe(specs);
   });
 });
 

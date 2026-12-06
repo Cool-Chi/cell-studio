@@ -679,6 +679,64 @@ describe('buildRenderScene M9.9 bondSpecs and VESTA Boundary Mode 2', () => {
     expect(mode2.bondHalves.length).toBeGreaterThan(mode1.bondHalves.length);
     expect(mode2.atoms.some((a) => a.isBoundaryCompleted)).toBe(true);
   });
+
+  it('prunes disconnected external fragments after Step D hydrogen CN=1 pruning', () => {
+    // 10 A cubic box:
+    // primary O at x = 0.60 A, primary N at x = 8.50 A, primary H at x = 9.45 A (d(H,N)=0.95 A).
+    // Across -a boundary: ext H at x = -0.55 A (d(O,ext H)=1.15 A) and ext N at x = -1.50 A (d(ext H,ext N)=0.95 A).
+    // Step C BFS from primary O visits ext H -> ext N, then Step D prunes the longer O-ext H bond (1.15 > 0.95).
+    // Reachability cleanup must remove the detached external H-N fragment and its bond completely.
+    const cell = makeState(
+      [
+        [10, 0, 0],
+        [0, 10, 0],
+        [0, 0, 10],
+      ],
+      [
+        ['O', [0.06, 0.5, 0.5]],
+        ['H', [0.945, 0.5, 0.5]],
+        ['N', [0.85, 0.5, 0.5]],
+      ],
+    );
+    const specs: BondSpec[] = [
+      {
+        id: 'H-O',
+        elementA: 'H',
+        elementB: 'O',
+        minLength: 0.4,
+        maxLength: 1.3,
+        enabled: true,
+        style: 'solid',
+      },
+      {
+        id: 'H-N',
+        elementA: 'H',
+        elementB: 'N',
+        minLength: 0.4,
+        maxLength: 1.2,
+        enabled: true,
+        style: 'solid',
+      },
+    ];
+
+    const scene = buildRenderScene(cell, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      showBoundaryAtoms: false,
+      bondSpecs: specs,
+      completeBoundaryLigands: true,
+    });
+
+    // No external boundary-completed atoms should remain floating disconnected from primary atoms
+    expect(scene.atoms.filter((a) => a.isBoundaryCompleted)).toHaveLength(0);
+    // Only the primary H-N bond inside the cell remains (2 bond halves)
+    expect(scene.bondHalves).toHaveLength(2);
+    const atomKeys = new Set(scene.atoms.map((a) => a.instanceKey));
+    expect(
+      scene.bondHalves.every(
+        (h) => atomKeys.has(h.fromInstanceKey) && atomKeys.has(h.toInstanceKey),
+      ),
+    ).toBe(true);
+  });
 });
 
 

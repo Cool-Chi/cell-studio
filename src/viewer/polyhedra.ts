@@ -329,8 +329,11 @@ export function buildPolyhedra(
       ? findMatchingBondSpec(settings.bondSpecs, rule.centerElement, rule.ligandElement)
       : undefined;
 
-    const maxDistance = matchingSpec ? matchingSpec.maxLength : rule.maxDistance;
-    const minDistance = matchingSpec
+    const maxDistance =
+      Number.isFinite(rule.maxDistance) && rule.maxDistance > 0
+        ? rule.maxDistance
+        : (matchingSpec?.maxLength ?? rule.maxDistance);
+    const minDistance = matchingSpec?.enabled
       ? Math.max(
           MIN_BOND_DISTANCE,
           Number.isFinite(matchingSpec.minLength) ? matchingSpec.minLength : DEFAULT_MIN_BOND_LENGTH,

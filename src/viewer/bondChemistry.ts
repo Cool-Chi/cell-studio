@@ -475,9 +475,10 @@ export function getMaxCovalentCoordination(element: string): number | undefined 
 
 /**
  * Order a heteronuclear element pair directionally:
- * - `elementA`: lower Pauling electronegativity center/cation (e.g. "Pb", "Ti", "Na", "Si", "H")
- * - `elementB`: higher Pauling electronegativity ligand/anion (e.g. "Br", "O", "Cl")
- * Ties break alphabetically.
+ * - For metal + anion-like pairs (including Te in PbTe/AuTe2/PtTe2), places the metal as
+ *   `elementA` (center/cation) and the anion-like element as `elementB` (ligand/anion).
+ * - Otherwise uses Pauling electronegativity (`elementA` lower, `elementB` higher).
+ * - Ties break alphabetically.
  */
 export function orderBondPairElements(
   el1: string,
@@ -485,6 +486,16 @@ export function orderBondPairElements(
 ): readonly [string, string] {
   if (el1 === el2) {
     return [el1, el2];
+  }
+  const isMetal1 = isMetallicCategory(getElementChemicalCategory(el1));
+  const isMetal2 = isMetallicCategory(getElementChemicalCategory(el2));
+  const isAnion1 = isAnionLikeElement(el1);
+  const isAnion2 = isAnionLikeElement(el2);
+  if (isMetal1 && !isMetal2 && isAnion2) {
+    return [el1, el2];
+  }
+  if (isMetal2 && !isMetal1 && isAnion1) {
+    return [el2, el1];
   }
   const chi1 = getPaulingElectronegativity(el1);
   const chi2 = getPaulingElectronegativity(el2);
