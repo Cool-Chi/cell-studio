@@ -8,12 +8,16 @@ import {
   parseProcarStream,
   resolveReferenceFermi,
   type BandGapResult,
+  type BandProjectionStyle,
   type BandStructureData,
   type DosData,
+  type DosOrientation,
   type ElectronicStructureContext,
   type KpointsLineModeData,
+  type PlotLayoutMode,
   type ProjectedBandData,
   type ResolvedFermiResult,
+  type SpinDisplayFilter,
 } from '../analysis/electronic';
 import { parsePoscar, type StructureState } from '../core';
 import { detectImportFormat, parseCif, parseXyz } from '../io';
@@ -73,6 +77,39 @@ export interface ElectronicProjectionChannel {
 export interface ResolvedElectronicProjectionChannel extends ElectronicProjectionChannel {
   readonly resolvedColor: string;
 }
+
+export interface ElectronicPlotSettings {
+  readonly layoutMode: PlotLayoutMode;
+  readonly dosOrientation: DosOrientation;
+  /** Explicit [eMin, eMax] relative to E_F (eV), or null for smart default [-4, 4] with auto-fit fallback. */
+  readonly energyWindow: readonly [number, number] | null;
+  readonly dosMax: number | null;
+  readonly dosSmearing: number;
+  readonly dosFillOpacity: number;
+  readonly projectionStyle: BandProjectionStyle;
+  readonly fatbandScale: number;
+  readonly lineWidth: number;
+  readonly spinDisplay: SpinDisplayFilter;
+  readonly showGapMarkers: boolean;
+  readonly showLegend: boolean;
+  readonly fontScale: number;
+}
+
+export const DEFAULT_ELECTRONIC_PLOT_SETTINGS: ElectronicPlotSettings = {
+  layoutMode: 'auto',
+  dosOrientation: 'horizontal',
+  energyWindow: null,
+  dosMax: null,
+  dosSmearing: 0.05,
+  dosFillOpacity: 0.22,
+  projectionStyle: 'colorline',
+  fatbandScale: 1.0,
+  lineWidth: 1.7,
+  spinDisplay: 'both',
+  showGapMarkers: true,
+  showLegend: true,
+  fontScale: 1.0,
+};
 
 export interface UseElectronicWorkspaceOptions {
   readonly projectIndex: ProjectIndex | null;
@@ -136,6 +173,9 @@ export interface UseElectronicWorkspaceReturn {
   ) => void;
   readonly resetProjectionChannelColors: () => void;
   readonly applyProjectionPreset: (preset: 'by-element' | 'by-shell') => void;
+  readonly plotSettings: ElectronicPlotSettings;
+  readonly updatePlotSettings: (patch: Partial<ElectronicPlotSettings>) => void;
+  readonly resetPlotSettings: () => void;
 }
 
 interface ElectronicRawStash {
@@ -411,6 +451,9 @@ export function useElectronicWorkspace(
   const [channelsState, setChannelsState] = useState<
     readonly ElectronicProjectionChannel[]
   >([]);
+  const [plotSettings, setPlotSettings] = useState<ElectronicPlotSettings>(
+    DEFAULT_ELECTRONIC_PLOT_SETTINGS,
+  );
 
   const stashRef = useRef<ElectronicRawStash>(createEmptyStash());
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -1271,6 +1314,14 @@ export function useElectronicWorkspace(
     [availableOrbitals, availableSpecies],
   );
 
+  const updatePlotSettings = useCallback((patch: Partial<ElectronicPlotSettings>) => {
+    setPlotSettings((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const resetPlotSettings = useCallback(() => {
+    setPlotSettings(DEFAULT_ELECTRONIC_PLOT_SETTINGS);
+  }, []);
+
   return {
     status,
     sourceMode,
@@ -1304,5 +1355,8 @@ export function useElectronicWorkspace(
     setProjectionChannelColor,
     resetProjectionChannelColors,
     applyProjectionPreset,
+    plotSettings,
+    updatePlotSettings,
+    resetPlotSettings,
   };
 }

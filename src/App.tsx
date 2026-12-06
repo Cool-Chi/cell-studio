@@ -30,7 +30,7 @@ import {
   BatchSelectModal,
   CameraControlBar,
   ElectronicControlSkeleton,
-  ElectronicWorkspaceSkeleton,
+  ElectronicPlotCanvas,
   ExportModal,
   HitDisambiguationMenu,
   ImportModal,
@@ -1149,9 +1149,10 @@ export function App() {
           </div>
 
           {mainView === 'electronic' && (
-            <ElectronicWorkspaceSkeleton
+            <ElectronicPlotCanvas
               workspace={electronicWorkspace}
               projectIndex={projectWorkspace.projectIndex}
+              theme={settings.theme}
               onSelectProjectGroup={handlePlotElectronicNode}
             />
           )}
