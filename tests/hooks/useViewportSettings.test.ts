@@ -198,7 +198,23 @@ describe('useViewportSettings M9.9 bondSpecs reconciliation and mutations', () =
     const clampedCsBr = clamped.find((s) => s.id === 'Br-Cs')!;
     expect(clampedCsBr.minLength).toBeLessThan(clampedCsBr.maxLength);
 
-    const removed = applyRemoveBondSpec(clamped, 'Br-Cs');
+    const upperClamped = applyUpdateBondSpec(clamped, 'Br-Cs', {
+      minLength: -1.5,
+      maxLength: 14.2,
+    });
+    const boundedCsBr = upperClamped.find((s) => s.id === 'Br-Cs')!;
+    expect(boundedCsBr.minLength).toBe(0);
+    expect(boundedCsBr.maxLength).toBe(10);
+
+    const addedBounded = applyAddBondSpec(cspbbr3, upperClamped, 'Pb', 'Cs', {
+      minLength: -0.5,
+      maxLength: 18,
+    });
+    const csPb = addedBounded.find((s) => s.id === 'Cs-Pb')!;
+    expect(csPb.minLength).toBe(0);
+    expect(csPb.maxLength).toBe(10);
+
+    const removed = applyRemoveBondSpec(addedBounded, 'Br-Cs');
     expect(removed.find((s) => s.id === 'Br-Cs')).toBeUndefined();
     expect(applyRemoveBondSpec(removed, 'Non-Existent')).toBe(removed);
   });

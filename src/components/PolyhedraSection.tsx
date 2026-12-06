@@ -1,11 +1,12 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { Plus, Sparkles, Trash2 } from 'lucide-react';
+import { Link2, Plus, Sparkles, Trash2 } from 'lucide-react';
 import type { StructureState } from '../core';
 import { useI18n } from '../i18n';
 import {
   autoDetectPolyhedronRules,
   getCovalentRadiusOrDefault,
   getElementColor,
+  getSuggestedMaxLengthFromBondSpecs,
   makePairKey,
   type PolyhedronRule,
   type ViewerSettings,
@@ -23,8 +24,12 @@ export interface PolyhedraSectionProps {
 function defaultMaxDistance(
   center: string,
   ligand: string,
-  settings: Pick<ViewerSettings, 'bondTolerance' | 'customCutoffs'>,
+  settings: Pick<ViewerSettings, 'bondSpecs' | 'bondTolerance' | 'customCutoffs'>,
 ): number {
+  const suggested = getSuggestedMaxLengthFromBondSpecs(settings.bondSpecs, center, ligand);
+  if (suggested !== undefined && Number.isFinite(suggested) && suggested > 0) {
+    return Number(suggested.toFixed(2));
+  }
   const key = makePairKey(center, ligand);
   const override = settings.customCutoffs[key];
   if (override !== undefined && Number.isFinite(override) && override > 0) {
@@ -47,7 +52,6 @@ export function PolyhedraSection({
   const showPolyhedra = settings.showPolyhedra ?? false;
   const polyhedronOpacity = settings.polyhedronOpacity ?? 0.42;
   const showPolyhedronEdges = settings.showPolyhedronEdges ?? true;
-  const completeBoundaryPolyhedra = settings.completeBoundaryPolyhedra ?? true;
   const rules = settings.polyhedronRules ?? [];
 
   const uniqueElements = useMemo(() => {
@@ -86,6 +90,7 @@ export function PolyhedraSection({
     setDetectHint(null);
     if (checked && rules.length === 0) {
       const detected = autoDetectPolyhedronRules(structure, {
+        bondSpecs: settings.bondSpecs,
         bondTolerance: settings.bondTolerance,
         customCutoffs: settings.customCutoffs,
       });
@@ -100,6 +105,7 @@ export function PolyhedraSection({
 
   const handleAutoDetect = () => {
     const detected = autoDetectPolyhedronRules(structure, {
+      bondSpecs: settings.bondSpecs,
       bondTolerance: settings.bondTolerance,
       customCutoffs: settings.customCutoffs,
     });
@@ -305,19 +311,50 @@ export function PolyhedraSection({
             </label>
           </div>
 
-          <div className="flex items-center justify-end gap-1.5 pt-0.5">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setAddOpen(false)}
-              className="min-h-7! px-2.5!"
-            >
-              {t('common.cancel')}
-            </Button>
-            <Button type="submit" variant="primary" size="sm" className="min-h-7! px-3!">
-              {t('polyhedra.addRule')}
-            </Button>
-          </div>
+          {(() => {
+            const suggestedNew = getSuggestedMaxLengthFromBondSpecs(
+              settings.bondSpecs,
+              newCenter,
+              newLigand,
+            );
+            const parsedDraft = Number(newMaxDist);
+            const isSynced =
+              suggestedNew !== undefined &&
+              Number.isFinite(parsedDraft) &&
+              Math.abs(parsedDraft - suggestedNew) < 0.005;
+
+            return (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                {suggestedNew !== undefined ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={isSynced}
+                    onClick={() => setNewMaxDist(suggestedNew.toFixed(2))}
+                    className="min-h-7! px-2! text-[var(--color-text-muted)]"
+                  >
+                    <Link2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>{t('polyhedra.syncBondCutoff')}</span>
+                  </Button>
+                ) : (
+                  <span />
+                )}
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setAddOpen(false)}
+                    className="min-h-7! px-2.5!"
+                  >
+                    {t('common.cancel')}
+                  </Button>
+                  <Button type="submit" variant="primary" size="sm" className="min-h-7! px-3!">
+                    {t('polyhedra.addRule')}
+                  </Button>
+                </div>
+              </div>
+            );
+          })()}
         </form>
       )}
 
@@ -326,6 +363,15 @@ export function PolyhedraSection({
         <div className="divide-y divide-[var(--color-border)] border-y border-[var(--color-border)]">
           {rules.map((rule) => {
             const swatchColor = rule.colorHex ?? resolveElementColor(rule.centerElement);
+            const suggestedBondCutoff = getSuggestedMaxLengthFromBondSpecs(
+              settings.bondSpecs,
+              rule.centerElement,
+              rule.ligandElement,
+            );
+            const isCutoffSynced =
+              suggestedBondCutoff !== undefined &&
+              Math.abs(rule.maxDistance - suggestedBondCutoff) < 0.005;
+
             return (
               <div key={rule.id} className="space-y-2 py-2.5">
                 <div className="flex items-center justify-between gap-2">
@@ -354,23 +400,52 @@ export function PolyhedraSection({
                     </span>
                   </div>
 
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    iconOnly
-                    onClick={() => handleDeleteRule(rule.id)}
-                    aria-label={t('polyhedra.removeRuleAria', {
-                      center: rule.centerElement,
-                      ligand: rule.ligandElement,
-                    })}
-                    title={t('polyhedra.removeRuleAria', {
-                      center: rule.centerElement,
-                      ligand: rule.ligandElement,
-                    })}
-                    className="text-[var(--color-text-muted)] hover:bg-[var(--color-danger-subtle)] hover:text-[var(--color-danger)]"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  </Button>
+                  <div className="flex shrink-0 items-center gap-1">
+                    {suggestedBondCutoff !== undefined && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={isCutoffSynced}
+                        onClick={() =>
+                          handleRulePatch(rule.id, {
+                            maxDistance: Number(suggestedBondCutoff.toFixed(2)),
+                          })
+                        }
+                        aria-label={t('polyhedra.syncBondCutoffAria', {
+                          center: rule.centerElement,
+                          ligand: rule.ligandElement,
+                          cutoff: suggestedBondCutoff.toFixed(2),
+                        })}
+                        title={t('polyhedra.syncBondCutoffAria', {
+                          center: rule.centerElement,
+                          ligand: rule.ligandElement,
+                          cutoff: suggestedBondCutoff.toFixed(2),
+                        })}
+                        className="min-h-7! gap-1 px-2! text-[var(--color-text-muted)]"
+                      >
+                        <Link2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>{t('polyhedra.syncBondCutoff')}</span>
+                      </Button>
+                    )}
+
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      iconOnly
+                      onClick={() => handleDeleteRule(rule.id)}
+                      aria-label={t('polyhedra.removeRuleAria', {
+                        center: rule.centerElement,
+                        ligand: rule.ligandElement,
+                      })}
+                      title={t('polyhedra.removeRuleAria', {
+                        center: rule.centerElement,
+                        ligand: rule.ligandElement,
+                      })}
+                      className="text-[var(--color-text-muted)] hover:bg-[var(--color-danger-subtle)] hover:text-[var(--color-danger)]"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </Button>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">
@@ -425,7 +500,7 @@ export function PolyhedraSection({
         </div>
       )}
 
-      {/* Opacity, Edges & Boundary Completion */}
+      {/* Opacity, Edges & Boundary Sync Note */}
       {(showPolyhedra || rules.length > 0) && (
         <div className="space-y-3 pt-1">
           <SliderField
@@ -439,20 +514,16 @@ export function PolyhedraSection({
             onChange={(val) => onUpdateSettings({ polyhedronOpacity: val })}
           />
 
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             <Switch
               size="sm"
               label={t('polyhedra.showEdges')}
               checked={showPolyhedronEdges}
               onChange={(checked) => onUpdateSettings({ showPolyhedronEdges: checked })}
             />
-            <Switch
-              size="sm"
-              label={t('polyhedra.completeBoundary')}
-              title={t('polyhedra.completeBoundaryTitle')}
-              checked={completeBoundaryPolyhedra}
-              onChange={(checked) => onUpdateSettings({ completeBoundaryPolyhedra: checked })}
-            />
+            <p className="text-[length:var(--text-sm)] leading-[1.45] text-[var(--color-text-muted)]">
+              {t('polyhedra.boundarySyncNote')}
+            </p>
           </div>
         </div>
       )}

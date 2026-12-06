@@ -1,22 +1,21 @@
 import { useMemo, useState } from 'react';
-import { RotateCcw } from 'lucide-react';
 import type { StructureState } from '../core';
+import type { BondSpecPatch } from '../hooks/useViewportSettings';
 import { useI18n } from '../i18n';
 import {
-  getCovalentRadiusOrDefault,
   getElementColor,
-  listElementPairs,
   type ColorPaletteId,
   type DisplayStyle,
   type ShadingStyle,
   type VectorFieldData,
   type ViewerSettings,
 } from '../viewer';
+import { BondRulesSection } from './BondRulesSection';
 import { ElementColorSection } from './ElementColorSection';
 import { LatticePlaneSection } from './LatticePlaneSection';
 import { PolyhedraSection } from './PolyhedraSection';
 import { VectorOverlaySection } from './VectorOverlaySection';
-import { Button, CollapsibleSection, SliderField, Switch } from './ui';
+import { CollapsibleSection, SliderField, Switch } from './ui';
 
 export interface ControlPanelProps {
   readonly structure: StructureState;
@@ -30,6 +29,10 @@ export interface ControlPanelProps {
   readonly applyElementColorGlobally: boolean;
   readonly resolveElementColor?: (symbol: string) => string;
   readonly onUpdateSettings: (patch: Partial<ViewerSettings>) => void;
+  readonly onUpdateBondSpec: (id: string, patch: BondSpecPatch) => void;
+  readonly onAddBondSpec: (elementA: string, elementB: string, overrides?: BondSpecPatch) => void;
+  readonly onRemoveBondSpec: (id: string) => void;
+  readonly onResetBondSpecsAuto: () => void;
   readonly onChangeVectorField: (next: VectorFieldData | null) => void;
   readonly onSetApplyElementColorGlobally: (enabled: boolean) => void;
   readonly onSetElementColor: (symbol: string, hex: string, applyGlobally?: boolean) => void;
@@ -41,6 +44,7 @@ type DisplaySectionKey =
   | 'rendering'
   | 'elementColors'
   | 'geometry'
+  | 'bondRules'
   | 'polyhedra'
   | 'latticePlanes'
   | 'vectorField';
@@ -49,6 +53,7 @@ const DEFAULT_EXPANDED_SECTIONS: Record<DisplaySectionKey, boolean> = {
   rendering: true,
   elementColors: true,
   geometry: true,
+  bondRules: true,
   polyhedra: false,
   latticePlanes: false,
   vectorField: false,
@@ -69,6 +74,10 @@ export function ControlPanel({
   applyElementColorGlobally,
   resolveElementColor = getElementColor,
   onUpdateSettings,
+  onUpdateBondSpec,
+  onAddBondSpec,
+  onRemoveBondSpec,
+  onResetBondSpecsAuto,
   onChangeVectorField,
   onSetApplyElementColorGlobally,
   onSetElementColor,
@@ -79,7 +88,6 @@ export function ControlPanel({
   const [expanded, setExpanded] = useState<Record<DisplaySectionKey, boolean>>(
     DEFAULT_EXPANDED_SECTIONS,
   );
-  const [pairDrafts, setPairDrafts] = useState<Record<string, string>>({});
 
   const toggleSection = (key: DisplaySectionKey) => {
     setExpanded((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -105,11 +113,14 @@ export function ControlPanel({
     [t],
   );
 
-  const pairs = useMemo(() => listElementPairs(structure), [structure]);
-  const hasCustomCutoffs = Object.keys(settings.customCutoffs).length > 0;
   const activeShadingStyle: ShadingStyle = settings.shadingStyle ?? 'standard';
   const activeColorPalette: ColorPaletteId = settings.colorPalette ?? 'cpk';
   const tabElementColors = settings.elementColorOverrides ?? {};
+
+  const bondSpecs = settings.bondSpecs ?? [];
+  const enabledBondRuleCount = bondSpecs.filter((spec) => spec.enabled).length;
+  const bondRulesSummary =
+    bondSpecs.length > 0 ? `${enabledBondRuleCount} / ${bondSpecs.length}` : undefined;
 
   const polyhedraRules = settings.polyhedronRules ?? [];
   const activePolyhedraCount = settings.showPolyhedra
@@ -139,40 +150,6 @@ export function ControlPanel({
       : settings.style === 'stick'
         ? t('display.atomScaleStickHint')
         : undefined;
-
-  const commitPairCutoff = (pairKey: string, raw: string) => {
-    const trimmed = raw.trim();
-    if (trimmed === '') {
-      const next = { ...settings.customCutoffs };
-      delete next[pairKey];
-      onUpdateSettings({ customCutoffs: next });
-      return;
-    }
-    const parsed = Number(trimmed);
-    if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 12) return;
-    onUpdateSettings({
-      customCutoffs: {
-        ...settings.customCutoffs,
-        [pairKey]: Number(parsed.toFixed(3)),
-      },
-    });
-  };
-
-  const resetPairCutoff = (pairKey: string) => {
-    const next = { ...settings.customCutoffs };
-    delete next[pairKey];
-    onUpdateSettings({ customCutoffs: next });
-    setPairDrafts((prev) => {
-      const copy = { ...prev };
-      delete copy[pairKey];
-      return copy;
-    });
-  };
-
-  const resetAllCutoffs = () => {
-    onUpdateSettings({ customCutoffs: {} });
-    setPairDrafts({});
-  };
 
   return (
     <div className="text-[length:var(--text-body)]">
@@ -311,17 +288,6 @@ export function ControlPanel({
         {/* Geometry scales */}
         <div className="space-y-3 pt-1">
           <SliderField
-            id="bond-tolerance-slider"
-            label={t('display.bondCutoffFactor')}
-            formatValue={(v) => `${v.toFixed(2)}×`}
-            min={0.6}
-            max={1.6}
-            step={0.01}
-            value={settings.bondTolerance}
-            onChange={(next) => onUpdateSettings({ bondTolerance: next })}
-          />
-
-          <SliderField
             id="atom-radius-slider"
             label={t('display.atomSphereScale')}
             formatValue={(v) => `${v.toFixed(2)}×`}
@@ -370,109 +336,29 @@ export function ControlPanel({
             />
           </div>
         </div>
-
-        {/* Per-Element-Pair Custom Cutoffs */}
-        <div className="space-y-2.5 pt-1">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-              {t('display.pairCutoffsTitle')}
-            </span>
-            {hasCustomCutoffs && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={resetAllCutoffs}
-                className="min-h-7! px-2! text-[var(--color-text-muted)]"
-              >
-                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{t('display.resetAll')}</span>
-              </Button>
-            )}
-          </div>
-
-          {pairs.length === 0 ? (
-            <p className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
-              {t('display.noPairs')}
-            </p>
-          ) : (
-            <div className="divide-y divide-[var(--color-border)] border-y border-[var(--color-border)]">
-              {pairs.map((pairKey) => {
-                const [elA, elB] = pairKey.split('-') as [string, string];
-                const defaultCutoff =
-                  (getCovalentRadiusOrDefault(elA) + getCovalentRadiusOrDefault(elB)) *
-                  settings.bondTolerance;
-                const customVal = settings.customCutoffs[pairKey];
-                const isOverridden = customVal !== undefined;
-                const displayVal =
-                  pairDrafts[pairKey] ?? (isOverridden ? customVal.toFixed(2) : '');
-
-                return (
-                  <div key={pairKey} className="flex items-center justify-between gap-2 py-2">
-                    <div className="flex min-w-0 items-center gap-1.5 text-[length:var(--text-body)] font-medium">
-                      <span
-                        className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/20"
-                        style={{ backgroundColor: resolveElementColor(elA) }}
-                        aria-hidden="true"
-                      />
-                      <span className="truncate text-[var(--color-text)]">{elA}</span>
-                      <span className="text-[var(--color-text-muted)]">-</span>
-                      <span
-                        className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/20"
-                        style={{ backgroundColor: resolveElementColor(elB) }}
-                        aria-hidden="true"
-                      />
-                      <span className="truncate text-[var(--color-text)]">{elB}</span>
-                    </div>
-
-                    <div className="flex shrink-0 items-center gap-1">
-                      <input
-                        type="number"
-                        inputMode="decimal"
-                        step="0.05"
-                        min="0.1"
-                        max="12"
-                        aria-label={t('display.pairCutoffAria', { pair: pairKey })}
-                        placeholder={defaultCutoff.toFixed(2)}
-                        value={displayVal}
-                        onChange={(e) => {
-                          const v = e.target.value;
-                          setPairDrafts((prev) => ({ ...prev, [pairKey]: v }));
-                          commitPairCutoff(pairKey, v);
-                        }}
-                        onBlur={() => {
-                          setPairDrafts((prev) => {
-                            const copy = { ...prev };
-                            delete copy[pairKey];
-                            return copy;
-                          });
-                        }}
-                        className={`h-8 w-20 rounded-md border px-2 text-right text-[length:var(--text-sm)] tabular-nums transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)] ${
-                          isOverridden
-                            ? 'border-[var(--color-accent)] bg-[var(--color-accent-subtle)] text-[var(--color-text)]'
-                            : 'border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-[var(--color-text)] placeholder:text-[var(--color-text-muted)]'
-                        }`}
-                      />
-                      {isOverridden && (
-                        <button
-                          type="button"
-                          onClick={() => resetPairCutoff(pairKey)}
-                          aria-label={t('display.resetPairAria', { pair: pairKey })}
-                          title={t('display.resetPairAria', { pair: pairKey })}
-                          className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--color-text-muted)] transition-[background-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)]"
-                        >
-                          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
       </CollapsibleSection>
 
-      {/* 4. Coordination polyhedra (default collapsed) */}
+      {/* 4. Bond rules (default expanded) */}
+      <CollapsibleSection
+        testId="display-section-bond-rules"
+        title={t('display.sectionBondRules')}
+        summary={bondRulesSummary}
+        expanded={expanded.bondRules}
+        onToggle={() => toggleSection('bondRules')}
+      >
+        <BondRulesSection
+          structure={structure}
+          settings={settings}
+          resolveElementColor={resolveElementColor}
+          onUpdateSettings={onUpdateSettings}
+          onUpdateBondSpec={onUpdateBondSpec}
+          onAddBondSpec={onAddBondSpec}
+          onRemoveBondSpec={onRemoveBondSpec}
+          onResetBondSpecsAuto={onResetBondSpecsAuto}
+        />
+      </CollapsibleSection>
+
+      {/* 5. Coordination polyhedra (default collapsed) */}
       <CollapsibleSection
         testId="display-section-polyhedra"
         title={t('display.sectionPolyhedra')}
