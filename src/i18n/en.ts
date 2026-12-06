@@ -1102,4 +1102,10 @@ export const en = {
   'electronic.exportDownloadSvg': 'Download SVG',
   'electronic.exportDownloadPng': 'Download PNG',
   'electronic.exportFailedFallback': 'Figure export failed.',
+  'electronic.energyRangeReadout': '{min} to {max} eV',
+  'electronic.energyMinThumbAria': 'Lower energy window bound in eV',
+  'electronic.energyMaxThumbAria': 'Upper energy window bound in eV',
+  'electronic.dosMaxAutoReadout': 'Auto ({value})',
+  'electronic.loupeHint': 'Hold Shift (or long-press) to magnify 2.8×',
+  'electronic.loupeAria': '2.8x magnified electronic plot view',
 } as const;

@@ -1,9 +1,12 @@
+import { memo } from 'react';
 import type { PlotCrosshairHit } from '../../analysis/electronic';
 import { useI18n } from '../../i18n';
 
 export interface PlotCrosshairHudProps {
   readonly hit: PlotCrosshairHit | null;
   readonly isSpinPolarized: boolean;
+  /** Temporarily hides readout while the circular vector magnifier loupe is active without shifting plot layout. */
+  readonly hidden?: boolean;
 }
 
 function formatSignedEv(value: number): string {
@@ -15,19 +18,36 @@ function formatSignedEv(value: number): string {
  * Compact hairline-anchored crosshair readout strip displayed below the plot
  * frame so it never obscures band curves or DOS peaks on desktop or mobile.
  */
-export function PlotCrosshairHud({
+export const PlotCrosshairHud = memo(function PlotCrosshairHud({
   hit,
   isSpinPolarized,
+  hidden = false,
 }: PlotCrosshairHudProps) {
   const { t } = useI18n();
+
+  if (hidden) {
+    return (
+      <div
+        data-testid="plot-crosshair-hud"
+        data-hidden="true"
+        aria-hidden="true"
+        className="pointer-events-none flex min-h-10 select-none items-center border-t border-transparent bg-transparent px-3.5 py-2 text-[length:var(--text-sm)] leading-[1.4] opacity-0"
+      >
+        <span>&nbsp;</span>
+      </div>
+    );
+  }
 
   if (!hit) {
     return (
       <div
         data-testid="plot-crosshair-hud"
-        className="flex min-h-10 items-center border-t border-[var(--color-border)] bg-[var(--color-surface)] px-3.5 py-2 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]"
+        className="flex min-h-10 items-center justify-between gap-3 border-t border-[var(--color-border)] bg-[var(--color-surface)] px-3.5 py-2 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]"
       >
-        <span className="truncate">{t('electronic.crosshairHint')}</span>
+        <span className="min-w-0 truncate">{t('electronic.crosshairHint')}</span>
+        <span className="hidden shrink-0 text-[var(--color-text-muted)] sm:inline">
+          {t('electronic.loupeHint')}
+        </span>
       </div>
     );
   }
@@ -110,4 +130,4 @@ export function PlotCrosshairHud({
       )}
     </div>
   );
-}
+});

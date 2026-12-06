@@ -79,6 +79,23 @@ export interface ResolvedElectronicProjectionChannel extends ElectronicProjectio
   readonly resolvedColor: string;
 }
 
+/**
+ * Two-tier custom color override registry persisted across projection preset switches.
+ * Resolution priority:
+ * 1. `channels["species:orbital"]` (orbital-specific override)
+ * 2. `species["species"]` (element-level override inherited by untouched sub-orbitals)
+ * 3. Live M9.5 element palette (`resolveEffectiveElementColor`)
+ */
+export interface ElectronicColorOverrides {
+  readonly species: Readonly<Record<string, string>>;
+  readonly channels: Readonly<Record<string, string>>;
+}
+
+export const EMPTY_ELECTRONIC_COLOR_OVERRIDES: ElectronicColorOverrides = {
+  species: {},
+  channels: {},
+};
+
 export interface ElectronicPlotSettings {
   readonly layoutMode: PlotLayoutMode;
   readonly dosOrientation: DosOrientation;
@@ -404,6 +421,98 @@ function getFallbackChannelColor(index: number): string {
 }
 
 /**
+ * Return the active custom color override for a `(species, orbital)` pair, or `null`
+ * if the channel should inherit dynamically from the M9.5 element palette.
+ */
+export function resolveElectronicChannelCustomOverride(
+  species: string,
+  orbital: string,
+  overrides: ElectronicColorOverrides,
+): string | null {
+  const cleanSpecies = species.trim();
+  const cleanOrbital = orbital.trim() || 'tot';
+  if (cleanOrbital !== 'tot') {
+    const channelOverride = overrides.channels[buildChannelId(cleanSpecies, cleanOrbital)];
+    if (channelOverride) {
+      return channelOverride;
+    }
+  }
+  const speciesOverride = overrides.species[cleanSpecies];
+  if (speciesOverride) {
+    return speciesOverride;
+  }
+  return null;
+}
+
+/**
+ * Resolve the effective display hex color for a projection channel using two-tier
+ * override precedence: `species:orbital` > `species` > live M9.5 element palette.
+ */
+export function resolveElectronicChannelColor(
+  species: string,
+  orbital: string,
+  overrides: ElectronicColorOverrides,
+  resolvePaletteColor: (symbol: string) => string,
+  fallbackIndex = 0,
+): string {
+  const custom = resolveElectronicChannelCustomOverride(species, orbital, overrides);
+  if (custom) {
+    return custom;
+  }
+  const cleanSpecies = species.trim();
+  if (cleanSpecies && cleanSpecies !== 'All') {
+    return resolvePaletteColor(cleanSpecies);
+  }
+  return getFallbackChannelColor(fallbackIndex);
+}
+
+/**
+ * Pure immutable updater for two-tier custom color overrides.
+ * Editing a `species:tot` channel updates the species-level override; editing any
+ * orbital/shell channel (`species:s`, `species:p`, ...) updates the orbital-specific override.
+ */
+export function applyElectronicChannelColorOverride(
+  overrides: ElectronicColorOverrides,
+  channelId: string,
+  color: string | null,
+): ElectronicColorOverrides {
+  const sepIdx = channelId.indexOf(':');
+  if (sepIdx <= 0) {
+    return overrides;
+  }
+  const species = channelId.slice(0, sepIdx).trim();
+  const orbital = channelId.slice(sepIdx + 1).trim() || 'tot';
+  if (!species) {
+    return overrides;
+  }
+
+  if (orbital === 'tot') {
+    const nextSpecies = { ...overrides.species };
+    if (color === null) {
+      delete nextSpecies[species];
+    } else {
+      nextSpecies[species] = color;
+    }
+    return {
+      species: nextSpecies,
+      channels: overrides.channels,
+    };
+  }
+
+  const key = buildChannelId(species, orbital);
+  const nextChannels = { ...overrides.channels };
+  if (color === null) {
+    delete nextChannels[key];
+  } else {
+    nextChannels[key] = color;
+  }
+  return {
+    species: overrides.species,
+    channels: nextChannels,
+  };
+}
+
+/**
  * Dual-track electronic structure workspace hook (M10 Phase 2).
  *
  * - Track 1: Project tree cross-directory automatic pairing + on-demand streaming.
@@ -456,6 +565,9 @@ export function useElectronicWorkspace(
   const [channelsState, setChannelsState] = useState<
     readonly ElectronicProjectionChannel[]
   >([]);
+  const [colorOverrides, setColorOverrides] = useState<ElectronicColorOverrides>(
+    EMPTY_ELECTRONIC_COLOR_OVERRIDES,
+  );
   const [plotSettings, setPlotSettings] = useState<ElectronicPlotSettings>(
     DEFAULT_ELECTRONIC_PLOT_SETTINGS,
   );
@@ -535,22 +647,28 @@ export function useElectronicWorkspace(
     return computeBandGap(bandData, resolvedFermi.eFermi);
   }, [bandData, resolvedFermi.eFermi]);
 
-  // Live M9.5 palette linkage: recomputes whenever palette or overrides change
+  // Live M9.5 palette linkage + two-tier custom override resolution
   const projectionChannels = useMemo<readonly ResolvedElectronicProjectionChannel[]>(() => {
     return channelsState.map((ch, idx) => {
-      let resolvedColor = ch.customColor;
-      if (!resolvedColor) {
-        resolvedColor =
-          ch.species && ch.species !== 'All'
-            ? resolveEffectiveElementColor(ch.species)
-            : getFallbackChannelColor(idx);
-      }
+      const effectiveCustom = resolveElectronicChannelCustomOverride(
+        ch.species,
+        ch.orbital,
+        colorOverrides,
+      );
+      const resolvedColor = resolveElectronicChannelColor(
+        ch.species,
+        ch.orbital,
+        colorOverrides,
+        resolveEffectiveElementColor,
+        idx,
+      );
       return {
         ...ch,
+        customColor: effectiveCustom,
         resolvedColor,
       };
     });
-  }, [channelsState, resolveEffectiveElementColor]);
+  }, [channelsState, colorOverrides, resolveEffectiveElementColor]);
 
   const syncChannelsForSpecies = useCallback((speciesNames: readonly string[]) => {
     if (speciesNames.length === 0) {
@@ -1217,6 +1335,7 @@ export function useElectronicWorkspace(
       localOutcar: null,
     });
     setChannelsState([]);
+    setColorOverrides(EMPTY_ELECTRONIC_COLOR_OVERRIDES);
   }, []);
 
   const toggleProjectionChannel = useCallback((channelId: string) => {
@@ -1231,6 +1350,9 @@ export function useElectronicWorkspace(
       const cleanOrbital = orbital.trim() || 'tot';
       if (!cleanSpecies) return;
       const id = buildChannelId(cleanSpecies, cleanOrbital);
+      if (customColor !== null) {
+        setColorOverrides((prev) => applyElectronicChannelColorOverride(prev, id, customColor));
+      }
       setChannelsState((prev) => {
         if (prev.some((ch) => ch.id === id)) {
           return prev.map((ch) =>
@@ -1265,6 +1387,7 @@ export function useElectronicWorkspace(
 
   const setProjectionChannelColor = useCallback(
     (channelId: string, color: string | null) => {
+      setColorOverrides((prev) => applyElectronicChannelColorOverride(prev, channelId, color));
       setChannelsState((prev) =>
         prev.map((ch) => (ch.id === channelId ? { ...ch, customColor: color } : ch)),
       );
@@ -1273,6 +1396,7 @@ export function useElectronicWorkspace(
   );
 
   const resetProjectionChannelColors = useCallback(() => {
+    setColorOverrides(EMPTY_ELECTRONIC_COLOR_OVERRIDES);
     setChannelsState((prev) =>
       prev.map((ch) => (ch.customColor === null ? ch : { ...ch, customColor: null })),
     );

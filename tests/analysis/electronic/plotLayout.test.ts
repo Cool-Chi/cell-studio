@@ -1,13 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildStandaloneSvgString,
+  clampDualRange,
+  computeAutoDosMax,
   computeBandGap,
+  computeElectronicDataBounds,
   computeElectronicPlotLayout,
+  computeMagnifierScreenPosition,
+  computeMagnifierViewBox,
   createOrbitalBasis,
   evaluatePlotCrosshair,
   getBandValueIndex,
   getPartialDosIndex,
   getProjectedWeightIndex,
+  prepareElectronicPlotDataCache,
   type BandStructureData,
   type DosData,
   type PlotProjectionChannel,
@@ -489,5 +495,143 @@ describe('plotLayout (headless SVG geometry, projection & XML serializer)', () =
       },
     );
     expect(compactSingle.viewBox).toEqual({ width: 700, height: 525 });
+  });
+
+  it('batches plain curves and quantized Colorline segments into significantly fewer compound SVG paths', () => {
+    const bandData = createSyntheticBandData({ nBands: 8 });
+    const projectedBand = createSyntheticProjectedBand(bandData);
+
+    const plainLayout = computeElectronicPlotLayout(
+      { bandData, projectedBand: null, dosData: null, bandGap: null, eFermi: 2.0 },
+      { layoutMode: 'band', energyWindow: [-10, 10], projectionStyle: 'plain' },
+    );
+    expect(plainLayout.bandPanel!.curves.length).toBe(8);
+    // All 8 same-style Spin-Up plain curves collapse into 1 compound <path>
+    expect(plainLayout.bandPanel!.batchedCurves.length).toBe(1);
+
+    const colorlineLayout = computeElectronicPlotLayout(
+      { bandData, projectedBand, dosData: null, bandGap: null, eFermi: 2.0 },
+      {
+        layoutMode: 'band',
+        energyWindow: [-10, 10],
+        projectionStyle: 'colorline',
+        channels: TEST_CHANNELS,
+      },
+    );
+    const bp = colorlineLayout.bandPanel!;
+    expect(bp.colorlineSegments.length).toBeGreaterThan(20);
+    // Quantized Colorline batches collapse dozens of segments into only a handful of <path> nodes
+    expect(bp.batchedColorlinePaths.length).toBeLessThan(bp.colorlineSegments.length / 4);
+
+    // Standalone XML SVG uses batched <path> nodes instead of per-segment <line> nodes
+    const svgXml = buildStandaloneSvgString(colorlineLayout);
+    expect(svgXml).toContain('<path d="M ');
+    expect(svgXml).not.toContain('stroke-linecap="round" /><line');
+  });
+
+  it('reuses Stage A smeared DOS cache cleanly across channel color changes', () => {
+    const bandData = createSyntheticBandData({ nBands: 4 });
+    const dosData = createSyntheticDosData(1);
+
+    const cache = prepareElectronicPlotDataCache({
+      bandData,
+      dosData,
+      eFermi: 2.0,
+      dosSmearing: 0.08,
+      channels: TEST_CHANNELS,
+    });
+    expect(cache.totalUpSmeared).not.toBeNull();
+    expect(cache.pdosByKey.has('pb:p')).toBe(true);
+    expect(cache.pdosByKey.has('br:p')).toBe(true);
+
+    const layoutUncached = computeElectronicPlotLayout(
+      { bandData, projectedBand: null, dosData, bandGap: null, eFermi: 2.0 },
+      {
+        layoutMode: 'linked',
+        dosSmearing: 0.08,
+        channels: TEST_CHANNELS,
+      },
+    );
+    const layoutCached = computeElectronicPlotLayout(
+      { bandData, projectedBand: null, dosData, bandGap: null, eFermi: 2.0 },
+      {
+        layoutMode: 'linked',
+        dosSmearing: 0.08,
+        channels: TEST_CHANNELS,
+        dataCache: cache,
+      },
+    );
+
+    expect(layoutCached.dosPanel!.series).toEqual(layoutUncached.dosPanel!.series);
+
+    // Changing only color hexes keeps exact geometry while updating stroke/fill colors
+    const recoloredChannels: readonly PlotProjectionChannel[] = [
+      { ...TEST_CHANNELS[0]!, color: '#10B981' },
+      { ...TEST_CHANNELS[1]!, color: '#F59E0B' },
+    ];
+    const layoutRecolored = computeElectronicPlotLayout(
+      { bandData, projectedBand: null, dosData, bandGap: null, eFermi: 2.0 },
+      {
+        layoutMode: 'linked',
+        dosSmearing: 0.08,
+        channels: recoloredChannels,
+        dataCache: cache,
+      },
+    );
+    const pbSeries = layoutRecolored.dosPanel!.series.find((s) => s.label === 'Pb-p')!;
+    expect(pbSeries.stroke).toBe('#10B981');
+    expect(pbSeries.strokePath).toBe(
+      layoutCached.dosPanel!.series.find((s) => s.label === 'Pb-p')!.strokePath,
+    );
+
+    // Bounds and autoDosMax helpers remain finite and consistent
+    const bounds = computeElectronicDataBounds(bandData, dosData, 2.0);
+    expect(bounds.energyBounds[0]).toBeLessThan(bounds.energyBounds[1]);
+    const autoMax = computeAutoDosMax(dosData, 2.0, [-4, 4], 'both', 0.08, cache);
+    expect(autoMax).toBeGreaterThan(0);
+  });
+
+  it('clamps dual-range slider bounds without thumb crossover', () => {
+    // Normal valid range
+    expect(clampDualRange(-4, 4, -10, 10, 0.5)).toEqual([-4, 4]);
+
+    // Lower thumb dragged past upper thumb stops at upper - minGap
+    expect(clampDualRange(5, 3, -10, 10, 0.5, 'min')).toEqual([2.5, 3]);
+
+    // Upper thumb dragged below lower thumb stops at lower + minGap
+    expect(clampDualRange(-2, -4, -10, 10, 0.5, 'max')).toEqual([-2, -1.5]);
+
+    // Out-of-bounds values clamp cleanly within [boundMin, boundMax]
+    expect(clampDualRange(-25, 30, -10, 10, 0.5)).toEqual([-10, 10]);
+  });
+
+  it('computes 2.8x vector magnifier viewBox and clamped mobile/desktop screen positions', () => {
+    const vb = computeMagnifierViewBox(
+      480,
+      280,
+      { width: 960, height: 560 },
+      960,
+      560,
+      176,
+      2.8,
+    );
+    // At 1:1 rendered scale with 2.8x zoom, 176px lens covers 176 / 2.8 = ~62.857 SVG units
+    expect(vb.width).toBeCloseTo(176 / 2.8, 2);
+    expect(vb.height).toBeCloseTo(176 / 2.8, 2);
+    expect(vb.x + vb.width / 2).toBeCloseTo(480, 2);
+    expect(vb.y + vb.height / 2).toBeCloseTo(280, 2);
+
+    // Desktop position centered at pointer inside container
+    const desktopPos = computeMagnifierScreenPosition(300, 250, 960, 560, 176, 0, 8);
+    expect(desktopPos.left).toBeCloseTo(300 - 88, 1);
+    expect(desktopPos.top).toBeCloseTo(250 - 88, 1);
+
+    // Mobile position shifted 84px upward to avoid finger occlusion, clamped near top edge
+    const mobileMid = computeMagnifierScreenPosition(200, 300, 390, 500, 156, -84, 8);
+    expect(mobileMid.top).toBeCloseTo(300 - 84 - 78, 1);
+
+    const mobileTopEdge = computeMagnifierScreenPosition(20, 40, 390, 500, 156, -84, 8);
+    expect(mobileTopEdge.left).toBe(8);
+    expect(mobileTopEdge.top).toBe(8);
   });
 });

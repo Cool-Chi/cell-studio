@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useId, type ReactNode } from 'react';
 
 export interface SliderFieldProps {
   readonly label: string;
@@ -8,6 +8,7 @@ export interface SliderFieldProps {
   readonly step: number;
   readonly onChange: (value: number) => void;
   readonly formatValue?: (value: number) => string;
+  readonly resetAction?: ReactNode;
   readonly ticks?: readonly string[];
   readonly disabled?: boolean;
   readonly disabledReason?: string;
@@ -25,6 +26,7 @@ export function SliderField({
   step,
   onChange,
   formatValue,
+  resetAction,
   ticks,
   disabled = false,
   disabledReason,
@@ -42,7 +44,7 @@ export function SliderField({
 
   return (
     <div className={`space-y-2 ${className}`.trim()}>
-      <div className="flex items-baseline justify-between gap-3">
+      <div className="flex items-center justify-between gap-2">
         <label
           htmlFor={inputId}
           className={`min-w-0 text-[length:var(--text-body)] font-medium leading-[1.5] text-[var(--color-text)] ${
@@ -51,13 +53,16 @@ export function SliderField({
         >
           {label}
         </label>
-        <span
-          className={`shrink-0 tabular-nums text-[length:var(--text-sm)] font-semibold leading-[1.4] text-[var(--color-text)] ${
-            disabled ? 'opacity-60' : ''
-          }`.trim()}
-        >
-          {displayValue}
-        </span>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <span
+            className={`shrink-0 tabular-nums text-[length:var(--text-sm)] font-semibold leading-[1.4] text-[var(--color-text)] ${
+              disabled ? 'opacity-60' : ''
+            }`.trim()}
+          >
+            {displayValue}
+          </span>
+          {resetAction}
+        </div>
       </div>
 
       <input

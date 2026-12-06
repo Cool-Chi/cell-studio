@@ -880,6 +880,10 @@ export function App() {
     setImportOpen(true);
   }, [canAddTab]);
 
+  const handleOpenElectronicExportModal = useCallback(() => {
+    setElectronicExportOpen(true);
+  }, []);
+
   const anyModalOpen =
     importOpen ||
     batchSelectOpen ||
@@ -1158,7 +1162,7 @@ export function App() {
               projectIndex={projectWorkspace.projectIndex}
               theme={settings.theme}
               onSelectProjectGroup={handlePlotElectronicNode}
-              onOpenExportModal={() => setElectronicExportOpen(true)}
+              onOpenExportModal={handleOpenElectronicExportModal}
             />
           )}
         </div>
@@ -1272,7 +1276,7 @@ export function App() {
             onChangeMobileSheetSnap={setMobileSheetSnap}
             onMobileSheetVisualHeightChange={handleMobileSheetVisualHeightChange}
             sheetAnimateToRef={mobileSheetAnimateToRef}
-            onOpenExportModal={() => setElectronicExportOpen(true)}
+            onOpenExportModal={handleOpenElectronicExportModal}
           />
         )}
       </main>

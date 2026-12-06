@@ -1092,4 +1092,10 @@ export const zhTW = {
   'electronic.exportDownloadSvg': '下載 SVG',
   'electronic.exportDownloadPng': '下載 PNG',
   'electronic.exportFailedFallback': '圖表匯出失敗。',
+  'electronic.energyRangeReadout': '{min} 至 {max} eV',
+  'electronic.energyMinThumbAria': '能量視窗下限（eV）',
+  'electronic.energyMaxThumbAria': '能量視窗上限（eV）',
+  'electronic.dosMaxAutoReadout': '自動 ({value})',
+  'electronic.loupeHint': '按住 Shift（行動端長按）可 2.8× 局部放大',
+  'electronic.loupeAria': '2.8 倍局部放大能帶與態密度檢視',
 } satisfies Record<TranslationKey, string>;
