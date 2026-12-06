@@ -29,7 +29,8 @@ import {
   BatchAnalysisModal,
   BatchSelectModal,
   CameraControlBar,
-  ElectronicControlSkeleton,
+  ElectronicControlPanel,
+  ElectronicExportModal,
   ElectronicPlotCanvas,
   ExportModal,
   HitDisambiguationMenu,
@@ -160,6 +161,7 @@ export function App() {
   const [slabOpen, setSlabOpen] = useState<boolean>(false);
   const [exportOpen, setExportOpen] = useState<boolean>(false);
   const [snapshotOpen, setSnapshotOpen] = useState<boolean>(false);
+  const [electronicExportOpen, setElectronicExportOpen] = useState<boolean>(false);
   const [batchAnalysisOpen, setBatchAnalysisOpen] = useState<boolean>(false);
   const [batchAnalysisSource, setBatchAnalysisSource] =
     useState<BatchAnalysisSourceMode>('open-tabs');
@@ -846,6 +848,7 @@ export function App() {
   const slabPresent = useExitPresence(slabOpen);
   const exportPresent = useExitPresence(exportOpen);
   const snapshotPresent = useExitPresence(snapshotOpen);
+  const electronicExportPresent = useExitPresence(electronicExportOpen);
   const batchAnalysisPresent = useExitPresence(batchAnalysisOpen);
   const disambiguationPresent = useExitPresence(disambiguation !== null);
 
@@ -885,6 +888,7 @@ export function App() {
     slabOpen ||
     exportOpen ||
     snapshotOpen ||
+    electronicExportOpen ||
     batchAnalysisOpen ||
     mobileProjectDrawerOpen ||
     pendingLoad !== null ||
@@ -1154,6 +1158,7 @@ export function App() {
               projectIndex={projectWorkspace.projectIndex}
               theme={settings.theme}
               onSelectProjectGroup={handlePlotElectronicNode}
+              onOpenExportModal={() => setElectronicExportOpen(true)}
             />
           )}
         </div>
@@ -1258,7 +1263,7 @@ export function App() {
             onOpenBatchAnalysis={handleOpenBatchAnalysisFromAnalysis}
           />
         ) : (
-          <ElectronicControlSkeleton
+          <ElectronicControlPanel
             workspace={electronicWorkspace}
             desktopOpen={desktopInspectorOpen}
             mobileSheetSnap={mobileSheetSnap}
@@ -1267,6 +1272,7 @@ export function App() {
             onChangeMobileSheetSnap={setMobileSheetSnap}
             onMobileSheetVisualHeightChange={handleMobileSheetVisualHeightChange}
             sheetAnimateToRef={mobileSheetAnimateToRef}
+            onOpenExportModal={() => setElectronicExportOpen(true)}
           />
         )}
       </main>
@@ -1383,6 +1389,16 @@ export function App() {
           hasMeasurements={measurementAtoms.length > 0}
           onCapture={handleCaptureSnapshot}
           onClose={() => setSnapshotOpen(false)}
+        />
+      )}
+
+      {/* Electronic Band & DOS Publication Export Modal */}
+      {electronicExportPresent && (
+        <ElectronicExportModal
+          open={electronicExportOpen}
+          workspace={electronicWorkspace}
+          appTheme={settings.theme}
+          onClose={() => setElectronicExportOpen(false)}
         />
       )}
 

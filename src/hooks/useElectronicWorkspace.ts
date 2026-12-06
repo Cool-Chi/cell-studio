@@ -14,6 +14,7 @@ import {
   type DosOrientation,
   type ElectronicStructureContext,
   type KpointsLineModeData,
+  type PlotAspectRatioPreset,
   type PlotLayoutMode,
   type ProjectedBandData,
   type ResolvedFermiResult,
@@ -90,6 +91,8 @@ export interface ElectronicPlotSettings {
   readonly fatbandScale: number;
   readonly lineWidth: number;
   readonly spinDisplay: SpinDisplayFilter;
+  readonly spinDownDashed: boolean;
+  readonly aspectRatioPreset: PlotAspectRatioPreset;
   readonly showGapMarkers: boolean;
   readonly showLegend: boolean;
   readonly fontScale: number;
@@ -106,6 +109,8 @@ export const DEFAULT_ELECTRONIC_PLOT_SETTINGS: ElectronicPlotSettings = {
   fatbandScale: 1.0,
   lineWidth: 1.7,
   spinDisplay: 'both',
+  spinDownDashed: true,
+  aspectRatioPreset: 'standard',
   showGapMarkers: true,
   showLegend: true,
   fontScale: 1.0,
