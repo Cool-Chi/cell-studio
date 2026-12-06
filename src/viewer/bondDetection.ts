@@ -40,9 +40,16 @@ export const DEFAULT_MIN_BOND_LENGTH = 0.4;
 export const MAX_SHELL_HALF_WIDTH = 4;
 
 const DISTANCE_TOL = 1e-9;
-const ECON_WEIGHT_THRESHOLD = 0.08;
+const ECON_WEIGHT_THRESHOLD = 0.05;
 const ECON_MAX_ITERATIONS = 25;
 const ECON_CONVERGENCE_TOL = 1e-5;
+
+/** Explicit short homonuclear covalent distance ceilings (Angstroms) for anion species. */
+const HOMONUCLEAR_ANION_COVALENT_CAPS: Readonly<Record<string, number>> = Object.freeze({
+  O: 1.65,
+  S: 2.3,
+  I: 2.9,
+});
 
 const noNegZero = (x: number): number => (x === 0 ? 0 : x);
 
@@ -302,6 +309,7 @@ interface CompositionContext {
   readonly hasFrameworkCenter: boolean;
   readonly hasAnion: boolean;
   readonly hasCovalentNonmetal: boolean;
+  readonly hasNonHNonmetalOrAnion: boolean;
   readonly isMultinaryFramework: boolean;
 }
 
@@ -315,6 +323,11 @@ function analyzeComposition(structure: StructureState): CompositionContext {
   const hasFrameworkCenter = categories.some(isFrameworkCenterCategory);
   const hasAnion = uniqueElements.some((el) => isAnionLikeElement(el));
   const hasCovalentNonmetal = categories.some((c) => c === 'nonmetal-covalent');
+  const hasNonHNonmetalOrAnion =
+    hasAnion ||
+    uniqueElements.some(
+      (el) => !isHydrogen(el) && getElementChemicalCategory(el) === 'nonmetal-covalent',
+    );
 
   const isMultinaryFramework =
     uniqueElements.length >= 3 && hasASite && (hasFrameworkCenter || hasCovalentNonmetal) && hasAnion;
@@ -327,6 +340,7 @@ function analyzeComposition(structure: StructureState): CompositionContext {
     hasFrameworkCenter,
     hasAnion,
     hasCovalentNonmetal,
+    hasNonHNonmetalOrAnion,
     isMultinaryFramework,
   };
 }
@@ -399,7 +413,14 @@ function classifyElementPair(
 
     // In multi-element ionic/covalent crystals, suppress spurious homonuclear contacts
     // (Br-Br, O-O, Pb-Pb, Cs-Cs, Na-Na, H-H in H2O) unless a genuine short covalent bond exists.
-    const shortCap = isHydrogen(elementA) ? 0.85 : 1.12 * rCovSum;
+    // Explicit ceilings apply to peroxide O-O (<= 1.65 A), disulfide S-S (<= 2.30 A), and molecular I-I (<= 2.90 A).
+    const explicitAnionCap = HOMONUCLEAR_ANION_COVALENT_CAPS[normalizeChemistrySymbol(elementA)];
+    const shortCap =
+      explicitAnionCap !== undefined
+        ? explicitAnionCap
+        : isHydrogen(elementA)
+          ? 0.85
+          : 1.12 * rCovSum;
     return {
       include: true,
       defaultEnabled: true,
@@ -422,6 +443,17 @@ function classifyElementPair(
         include: true,
         defaultEnabled: true,
         rMaxPhys: hMaxPhys,
+        requireShortCovalent: false,
+        shortCovalentCap: 0,
+      };
+    }
+    // Explicitly suppress H-metal bonds in hybrid organic-inorganic or hydrated ionic crystals
+    // (even when no alkali/alkaline-earth A-site is present, e.g. compressed MAPbI3).
+    if (ctx.hasNonHNonmetalOrAnion && isMetallicCategory(otherCat)) {
+      return {
+        include: false,
+        defaultEnabled: false,
+        rMaxPhys: 0,
         requireShortCovalent: false,
         shortCovalentCap: 0,
       };
