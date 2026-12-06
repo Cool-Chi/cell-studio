@@ -27,20 +27,20 @@ export type DosOrientation = 'horizontal' | 'vertical';
 export type BandProjectionStyle = 'plain' | 'colorline' | 'fatband';
 export type SpinDisplayFilter = 'both' | 'up' | 'down';
 export type PlotThemeMode = 'light' | 'dark' | 'publication-light' | 'transparent';
-export type PlotAspectRatioPreset = 'standard' | 'wide' | 'compact';
+export type PlotAspectRatioPreset = '16:9' | '4:3' | '1:1';
 
 export function resolvePlotDimensions(
   resolvedLayout: ResolvedPlotLayoutMode,
-  preset: PlotAspectRatioPreset = 'standard',
+  preset: PlotAspectRatioPreset = '16:9',
 ): { readonly width: number; readonly height: number } {
   if (resolvedLayout === 'linked') {
-    if (preset === 'wide') return { width: 1040, height: 540 };
-    if (preset === 'compact') return { width: 840, height: 600 };
-    return { width: 960, height: 560 };
+    if (preset === '4:3') return { width: 880, height: 660 };
+    if (preset === '1:1') return { width: 720, height: 720 };
+    return { width: 960, height: 540 };
   }
-  if (preset === 'wide') return { width: 880, height: 495 };
-  if (preset === 'compact') return { width: 700, height: 525 };
-  return { width: 760, height: 540 };
+  if (preset === '4:3') return { width: 760, height: 570 };
+  if (preset === '1:1') return { width: 640, height: 640 };
+  return { width: 880, height: 495 };
 }
 
 export interface PlotProjectionChannel {
@@ -1106,6 +1106,77 @@ export function computeMagnifierScreenPosition(
   };
 }
 
+export interface MobilePlotStageTransform {
+  readonly active: boolean;
+  readonly shiftY: number;
+  readonly scale: number;
+  readonly hudShiftY: number;
+  readonly plotTransformCss: string;
+  readonly hudTransformCss: string;
+}
+
+/**
+ * Compute GPU-composited upward translation (`translate3d`) and scale-to-fit
+ * (`scale`) for the electronic plot stage and bottom-edge floating HUD when the
+ * portrait mobile bottom sheet expands toward `half` state.
+ */
+export function computeMobilePlotStageTransform(input: {
+  readonly isPortraitMobile: boolean;
+  readonly sheetInsetPx: number;
+  readonly stageWidthPx: number;
+  readonly stageHeightPx: number;
+  readonly viewBox: { readonly width: number; readonly height: number };
+  readonly hudReservedPx?: number;
+}): MobilePlotStageTransform {
+  if (
+    !input.isPortraitMobile ||
+    !Number.isFinite(input.sheetInsetPx) ||
+    input.sheetInsetPx <= 0.5
+  ) {
+    return {
+      active: false,
+      shiftY: 0,
+      scale: 1,
+      hudShiftY: 0,
+      plotTransformCss: 'translate3d(0px, 0px, 0) scale(1)',
+      hudTransformCss: 'translate3d(0px, 0px, 0)',
+    };
+  }
+
+  const hudReserved = Math.max(0, input.hudReservedPx ?? 44);
+  const stageW = Math.max(220, input.stageWidthPx > 0 ? input.stageWidthPx : 374);
+  const stageH = Math.max(240, input.stageHeightPx > 0 ? input.stageHeightPx : 640);
+  const basePlotH = Math.max(140, stageH - hudReserved);
+
+  const maxInset = Math.max(0, basePlotH - 110);
+  const effectiveInset = clamp(input.sheetInsetPx, 0, maxInset);
+  const availPlotH = Math.max(104, basePlotH - effectiveInset);
+
+  const vbW = Math.max(1, input.viewBox.width);
+  const vbH = Math.max(1, input.viewBox.height);
+  const baseScale = Math.min(stageW / vbW, basePlotH / vbH);
+  const naturalPlotH = Math.max(1, vbH * baseScale);
+
+  const targetH = Math.max(96, availPlotH - 8);
+  const fitScale = targetH / naturalPlotH;
+  const comfortScale =
+    1 - Math.min(0.12, (effectiveInset / Math.max(1, basePlotH)) * 0.18);
+  const rawScale = Math.min(comfortScale, fitScale);
+  const scale = Math.round(clamp(rawScale, 0.52, 1) * 10000) / 10000;
+
+  const shiftY = round2(-effectiveInset * 0.5);
+  const hudShiftY = round2(-effectiveInset);
+
+  return {
+    active: true,
+    shiftY,
+    scale,
+    hudShiftY,
+    plotTransformCss: `translate3d(0px, ${fmt2(shiftY)}px, 0) scale(${scale})`,
+    hudTransformCss: `translate3d(0px, ${fmt2(hudShiftY)}px, 0)`,
+  };
+}
+
 function buildPolylinePath(points: readonly (readonly [number, number])[]): string {
   if (points.length === 0) return '';
   let d = `M ${fmt2(points[0]![0])} ${fmt2(points[0]![1])}`;
@@ -1197,7 +1268,7 @@ export function computeElectronicPlotLayout(
 
   const defaultDims = resolvePlotDimensions(
     resolvedLayout,
-    options.aspectRatioPreset ?? 'standard',
+    options.aspectRatioPreset ?? '16:9',
   );
   const width = Math.max(420, Math.round(options.width ?? defaultDims.width));
   const height = Math.max(320, Math.round(options.height ?? defaultDims.height));
@@ -1915,7 +1986,13 @@ export function computeElectronicPlotLayout(
       0 >= eMin - 1e-9 && 0 <= eMax + 1e-9 ? round2(energyToDosCoord(0)) : null;
 
     const energyTicks = generateNiceAxisTicks(eMin, eMax, 6, energyToDosCoord);
-    const dosTickTarget = isVertical ? (isMirrored ? 4 : 3) : 5;
+    const dosTickTarget = isVertical
+      ? dosFrame.width < 185
+        ? 3
+        : isMirrored
+          ? 4
+          : 3
+      : 5;
     const dosTicks = generateNiceAxisTicks(dosMinVal, dosMaxVal, dosTickTarget, dosToCoord, {
       absLabels: true,
     });

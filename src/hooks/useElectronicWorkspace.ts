@@ -127,7 +127,7 @@ export const DEFAULT_ELECTRONIC_PLOT_SETTINGS: ElectronicPlotSettings = {
   lineWidth: 1.7,
   spinDisplay: 'both',
   spinDownDashed: true,
-  aspectRatioPreset: 'standard',
+  aspectRatioPreset: '16:9',
   showGapMarkers: true,
   showLegend: true,
   fontScale: 1.0,

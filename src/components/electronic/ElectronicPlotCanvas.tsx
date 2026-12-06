@@ -22,6 +22,7 @@ import {
   computeElectronicPlotLayout,
   computeMagnifierScreenPosition,
   computeMagnifierViewBox,
+  computeMobilePlotStageTransform,
   evaluatePlotCrosshair,
   prepareElectronicPlotDataCache,
   type BandProjectionStyle,
@@ -34,6 +35,7 @@ import {
 import type { UseElectronicWorkspaceReturn } from '../../hooks';
 import { useI18n } from '../../i18n';
 import { collectElectronicGroups, type ProjectIndex, type ProjectTreeNode } from '../../project';
+import type { MobileSheetSnap } from '../InspectorPanel';
 import { Button, SegmentedControl, type SegmentedControlOption } from '../ui';
 import { PlotCrosshairHud } from './PlotCrosshairHud';
 
@@ -43,6 +45,13 @@ export interface ElectronicPlotCanvasProps {
   readonly theme: 'light' | 'dark';
   readonly onSelectProjectGroup: (node: ProjectTreeNode) => void;
   readonly onOpenExportModal?: () => void;
+  readonly onResetWindowDrag?: () => void;
+  readonly mobileSheetSnap?: MobileSheetSnap;
+  readonly isPortraitMobileSheet?: boolean;
+  readonly getInitialBottomInset?: () => number;
+  readonly registerBottomInsetListener?: (
+    listener: ((insetPx: number) => void) | null,
+  ) => void;
 }
 
 const MAJOR_TICK_LEN = 6;
@@ -770,6 +779,9 @@ interface ElectronicSvgPlotProps {
   readonly crosshair: PlotCrosshairHit | null;
   readonly ariaLabel: string;
   readonly loupeAriaLabel: string;
+  readonly plotSvgRef?: React.MutableRefObject<SVGSVGElement | null>;
+  readonly initialPlotTransformCss?: string;
+  readonly isMobileReframed?: boolean;
   readonly onPointerSvgMove: (svgX: number, svgY: number) => void;
   readonly onPointerSvgLeave: () => void;
   readonly onLoupeActiveChange: (active: boolean) => void;
@@ -780,6 +792,9 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
   crosshair,
   ariaLabel,
   loupeAriaLabel,
+  plotSvgRef,
+  initialPlotTransformCss,
+  isMobileReframed = false,
   onPointerSvgMove,
   onPointerSvgLeave,
   onLoupeActiveChange,
@@ -787,6 +802,16 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
   const stageRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [loupe, setLoupe] = useState<LoupeRenderState | null>(null);
+
+  const setSvgElementRef = useCallback(
+    (node: SVGSVGElement | null) => {
+      svgRef.current = node;
+      if (plotSvgRef) {
+        plotSvgRef.current = node;
+      }
+    },
+    [plotSvgRef],
+  );
 
   const activeTouchPointerRef = useRef<number | null>(null);
   const touchStartClientRef = useRef<{ readonly x: number; readonly y: number } | null>(null);
@@ -1043,11 +1068,12 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
       className="relative flex h-full w-full select-none items-center justify-center [-webkit-touch-callout:none]"
     >
       <svg
-        ref={svgRef}
+        ref={setSvgElementRef}
         viewBox={`0 0 ${viewBox.width} ${viewBox.height}`}
         role="img"
         aria-label={ariaLabel}
         data-testid="electronic-plot-svg"
+        data-mobile-reframed={isMobileReframed ? 'true' : 'false'}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUpOrCancel}
@@ -1059,7 +1085,11 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
           dismissLoupe();
           onPointerSvgLeave();
         }}
-        className="h-auto max-h-full w-full touch-none select-none [-webkit-touch-callout:none]"
+        style={{
+          transform: initialPlotTransformCss,
+          transformOrigin: 'center center',
+        }}
+        className="h-auto max-h-full w-full touch-none select-none transition-transform [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] motion-reduce:transition-none [-webkit-touch-callout:none]"
       >
         {/* Memoized Pure Plot Scene (never re-renders on crosshair hover) */}
         <ElectronicPlotScene layout={layout} clipPrefix="live" />
@@ -1217,12 +1247,33 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
   theme,
   onSelectProjectGroup,
   onOpenExportModal,
+  onResetWindowDrag,
+  mobileSheetSnap = 'collapsed',
+  isPortraitMobileSheet = false,
+  getInitialBottomInset,
+  registerBottomInsetListener,
 }: ElectronicPlotCanvasProps) {
   const { t } = useI18n();
   const [dragActive, setDragActive] = useState(false);
   const [crosshair, setCrosshair] = useState<PlotCrosshairHit | null>(null);
   const [loupeActive, setLoupeActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const dragCounterRef = useRef<number>(0);
+
+  // Refs for zero-re-render mobile half-sheet reframing & scale-to-fit
+  const plotStageHostRef = useRef<HTMLDivElement | null>(null);
+  const plotSvgRef = useRef<SVGSVGElement | null>(null);
+  const hudFloatingWrapperRef = useRef<HTMLDivElement | null>(null);
+  const liveBottomInsetPxRef = useRef<number>(getInitialBottomInset?.() ?? 0);
+  const stageSizeRef = useRef<{ width: number; height: number }>({
+    width: 374,
+    height: 640,
+  });
+
+  const resetLocalDragState = useCallback(() => {
+    dragCounterRef.current = 0;
+    setDragActive(false);
+  }, []);
 
   const projectGroups = useMemo<readonly ProjectTreeNode[]>(() => {
     if (!projectIndex) return [];
@@ -1353,6 +1404,159 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     setCrosshair(null);
   }, [workspace.groupId, workspace.bandData, workspace.dosData, layout?.resolvedLayout]);
 
+  // Clear local drag ring whenever workspace finishes loading or files change
+  useEffect(() => {
+    resetLocalDragState();
+  }, [workspace.status, workspace.loadedFiles, resetLocalDragState]);
+
+  // Global capture-phase safety listeners so dragActive never gets stuck
+  useEffect(() => {
+    const handleGlobalReset = () => {
+      if (dragCounterRef.current !== 0) {
+        dragCounterRef.current = 0;
+      }
+      setDragActive(false);
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') handleGlobalReset();
+    };
+    window.addEventListener('drop', handleGlobalReset, true);
+    window.addEventListener('dragend', handleGlobalReset, true);
+    window.addEventListener('blur', handleGlobalReset);
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      window.removeEventListener('drop', handleGlobalReset, true);
+      window.removeEventListener('dragend', handleGlobalReset, true);
+      window.removeEventListener('blur', handleGlobalReset);
+      window.removeEventListener('keydown', handleKeyDown, true);
+    };
+  }, []);
+
+  // Resolve effective bottom sheet inset (live rAF value or fallback when snap !== 'collapsed')
+  const resolveEffectiveSheetInsetPx = useCallback(
+    (explicitInsetPx?: number): number => {
+      if (!isPortraitMobileSheet) return 0;
+      const candidate =
+        explicitInsetPx !== undefined ? explicitInsetPx : liveBottomInsetPxRef.current;
+      if (candidate > 0.5) return candidate;
+      if (mobileSheetSnap !== 'collapsed') {
+        const stageH = stageSizeRef.current.height > 0 ? stageSizeRef.current.height : 640;
+        return Math.round(stageH * 0.42);
+      }
+      return 0;
+    },
+    [isPortraitMobileSheet, mobileSheetSnap],
+  );
+
+  const applyMobileStageTransformToDom = useCallback(
+    (explicitInsetPx?: number, isContinuousDrag = false) => {
+      const vb = layout?.viewBox ?? { width: 960, height: 540 };
+      const host = plotStageHostRef.current;
+      if (host) {
+        const rect = host.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          stageSizeRef.current = { width: rect.width, height: rect.height };
+        }
+      }
+      const insetPx = resolveEffectiveSheetInsetPx(explicitInsetPx);
+      const transformResult = computeMobilePlotStageTransform({
+        isPortraitMobile: isPortraitMobileSheet,
+        sheetInsetPx: insetPx,
+        stageWidthPx: stageSizeRef.current.width,
+        stageHeightPx: stageSizeRef.current.height,
+        viewBox: vb,
+      });
+
+      const svgEl = plotSvgRef.current;
+      if (svgEl) {
+        if (isContinuousDrag) {
+          svgEl.style.transitionDuration = '0ms';
+        } else {
+          svgEl.style.removeProperty('transition-duration');
+        }
+        svgEl.style.transform = transformResult.plotTransformCss;
+        svgEl.setAttribute(
+          'data-mobile-reframed',
+          transformResult.active ? 'true' : 'false',
+        );
+      }
+
+      const hudEl = hudFloatingWrapperRef.current;
+      if (hudEl) {
+        if (isContinuousDrag) {
+          hudEl.style.transitionDuration = '0ms';
+        } else {
+          hudEl.style.removeProperty('transition-duration');
+        }
+        hudEl.style.transform = transformResult.hudTransformCss;
+      }
+    },
+    [isPortraitMobileSheet, layout?.viewBox, resolveEffectiveSheetInsetPx],
+  );
+
+  // Subscribe to 60fps magnetic sheet visual height updates (zero React re-renders)
+  useEffect(() => {
+    if (!registerBottomInsetListener) return;
+    registerBottomInsetListener((insetPx: number) => {
+      liveBottomInsetPxRef.current = insetPx;
+      applyMobileStageTransformToDom(insetPx, true);
+    });
+    return () => {
+      registerBottomInsetListener(null);
+    };
+  }, [registerBottomInsetListener, applyMobileStageTransformToDom]);
+
+  // Re-apply transform when snap state, portrait mode, or viewBox dimensions change
+  useEffect(() => {
+    if (!isPortraitMobileSheet || mobileSheetSnap === 'collapsed') {
+      liveBottomInsetPxRef.current = 0;
+    } else if (getInitialBottomInset) {
+      const initial = getInitialBottomInset();
+      if (initial > 0) {
+        liveBottomInsetPxRef.current = initial;
+      }
+    }
+    applyMobileStageTransformToDom(undefined, false);
+  }, [
+    isPortraitMobileSheet,
+    mobileSheetSnap,
+    layout?.viewBox.width,
+    layout?.viewBox.height,
+    getInitialBottomInset,
+    applyMobileStageTransformToDom,
+  ]);
+
+  // Track stage container resize for accurate scale-to-fit calculation
+  useEffect(() => {
+    const host = plotStageHostRef.current;
+    if (!host || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      const { width, height } = entry.contentRect;
+      if (width > 0 && height > 0) {
+        stageSizeRef.current = { width, height };
+        applyMobileStageTransformToDom(undefined, true);
+      }
+    });
+    observer.observe(host);
+    return () => {
+      observer.disconnect();
+    };
+  }, [hasData, applyMobileStageTransformToDom]);
+
+  const initialStageTransform = useMemo(() => {
+    const vb = layout?.viewBox ?? { width: 960, height: 540 };
+    const insetPx = resolveEffectiveSheetInsetPx();
+    return computeMobilePlotStageTransform({
+      isPortraitMobile: isPortraitMobileSheet,
+      sheetInsetPx: insetPx,
+      stageWidthPx: stageSizeRef.current.width,
+      stageHeightPx: stageSizeRef.current.height,
+      viewBox: vb,
+    });
+  }, [isPortraitMobileSheet, layout?.viewBox, resolveEffectiveSheetInsetPx]);
+
   const handlePointerSvgMove = useCallback(
     (svgX: number, svgY: number) => {
       if (!layout) return;
@@ -1384,6 +1588,8 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
   }, []);
 
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
+    resetLocalDragState();
+    onResetWindowDrag?.();
     const files = event.target.files;
     if (files && files.length > 0) {
       void workspace.loadStandaloneElectronicFiles(files);
@@ -1391,24 +1597,39 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     event.target.value = '';
   };
 
-  const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
+  const handleDragEnter = (event: DragEvent<HTMLElement>) => {
+    if (event.dataTransfer && !event.dataTransfer.types.includes('Files')) return;
+    event.preventDefault();
+    dragCounterRef.current += 1;
+    if (!dragActive) setDragActive(true);
+  };
+
+  const handleDragOver = (event: DragEvent<HTMLElement>) => {
+    if (event.dataTransfer && !event.dataTransfer.types.includes('Files')) return;
     event.preventDefault();
     event.stopPropagation();
     if (!dragActive) setDragActive(true);
   };
 
-  const handleDragLeave = (event: DragEvent<HTMLDivElement>) => {
+  const handleDragLeave = (event: DragEvent<HTMLElement>) => {
     event.preventDefault();
     event.stopPropagation();
-    if (event.currentTarget === event.target) {
-      setDragActive(false);
+    dragCounterRef.current = Math.max(0, dragCounterRef.current - 1);
+    const related = event.relatedTarget as Node | null;
+    if (
+      dragCounterRef.current === 0 ||
+      related === null ||
+      !event.currentTarget.contains(related)
+    ) {
+      resetLocalDragState();
     }
   };
 
-  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+  const handleDrop = (event: DragEvent<HTMLElement>) => {
     event.preventDefault();
     event.stopPropagation();
-    setDragActive(false);
+    resetLocalDragState();
+    onResetWindowDrag?.();
     const files = event.dataTransfer.files;
     if (files && files.length > 0) {
       void workspace.loadStandaloneElectronicFiles(files);
@@ -1440,6 +1661,7 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     <section
       aria-label={t('electronic.canvasAria')}
       data-testid="electronic-workspace-canvas"
+      onDragEnter={handleDragEnter}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
@@ -1659,27 +1881,43 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
             </div>
           )}
 
-          {/* Central Publication SVG Stage */}
-          <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto px-2 py-2.5 md:px-6 md:py-4">
+          {/* Central Publication SVG Stage + Bottom-Edge Floating Crosshair Overlay (Zero Layout Shift) */}
+          <div
+            ref={plotStageHostRef}
+            data-testid="electronic-plot-stage"
+            className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden px-2 pt-2 pb-12 md:px-6 md:pt-3 md:pb-13"
+          >
             <div className="flex h-full max-h-[680px] w-full max-w-[1080px] items-center justify-center">
               <ElectronicSvgPlot
                 layout={layout}
                 crosshair={crosshair}
                 ariaLabel={t('electronic.plotSvgAria')}
                 loupeAriaLabel={t('electronic.loupeAria')}
+                plotSvgRef={plotSvgRef}
+                initialPlotTransformCss={initialStageTransform.plotTransformCss}
+                isMobileReframed={initialStageTransform.active}
                 onPointerSvgMove={handlePointerSvgMove}
                 onPointerSvgLeave={handlePointerSvgLeave}
                 onLoupeActiveChange={setLoupeActive}
               />
             </div>
-          </div>
 
-          {/* Docked Non-Occluding Crosshair Readout HUD (temporarily hidden while loupe is active) */}
-          <PlotCrosshairHud
-            hit={crosshair}
-            isSpinPolarized={isSpinPolarized}
-            hidden={loupeActive}
-          />
+            {/* Bottom-Edge Floating Crosshair Readout Overlay (position: absolute -> Zero Layout Shift) */}
+            <div
+              ref={hudFloatingWrapperRef}
+              data-testid="electronic-plot-hud-overlay"
+              style={{
+                transform: initialStageTransform.hudTransformCss,
+              }}
+              className="pointer-events-none absolute inset-x-2 bottom-2 z-10 flex justify-center transition-transform [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] motion-reduce:transition-none md:inset-x-6"
+            >
+              <PlotCrosshairHud
+                hit={crosshair}
+                isSpinPolarized={isSpinPolarized}
+                hidden={loupeActive}
+              />
+            </div>
+          </div>
         </div>
       )}
     </section>

@@ -3,6 +3,7 @@ import { AlertCircle, Download, Loader2 } from 'lucide-react';
 import {
   buildStandaloneSvgString,
   computeElectronicPlotLayout,
+  type PlotAspectRatioPreset,
   type PlotLayoutResult,
   type PlotProjectionChannel,
   type PlotThemeMode,
@@ -272,6 +273,17 @@ export function ElectronicExportModal({
     [t],
   );
 
+  const aspectRatioOptions = useMemo<
+    readonly SegmentedControlOption<PlotAspectRatioPreset>[]
+  >(
+    () => [
+      { value: '16:9', label: t('electronic.aspect16x9') },
+      { value: '4:3', label: t('electronic.aspect4x3') },
+      { value: '1:1', label: t('electronic.aspect1x1') },
+    ],
+    [t],
+  );
+
   const handleDownload = async () => {
     if (!svgString || !exportLayout) return;
     setErrorMessage(null);
@@ -350,8 +362,8 @@ export function ElectronicExportModal({
       }
       bodyClassName="space-y-4"
     >
-      {/* Format & Resolution */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      {/* Format, Aspect Ratio & Background */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <section className="space-y-2">
           <SectionHeader divider={false} title={t('electronic.exportFormatTitle')} />
           <SegmentedControl
@@ -359,6 +371,18 @@ export function ElectronicExportModal({
             value={format}
             onChange={setFormat}
             ariaLabel={t('electronic.exportFormatAria')}
+            size="sm"
+            fullWidth
+          />
+        </section>
+
+        <section className="space-y-2">
+          <SectionHeader divider={false} title={t('electronic.aspectRatioLabel')} />
+          <SegmentedControl
+            options={aspectRatioOptions}
+            value={workspace.plotSettings.aspectRatioPreset}
+            onChange={(next) => workspace.updatePlotSettings({ aspectRatioPreset: next })}
+            ariaLabel={t('electronic.aspectRatioAria')}
             size="sm"
             fullWidth
           />
