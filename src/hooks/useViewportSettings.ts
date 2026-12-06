@@ -17,7 +17,6 @@ import {
 } from '../editor';
 import type { PickScreenPoint } from '../renderer';
 import {
-  DEFAULT_MIN_BOND_LENGTH,
   DEFAULT_VECTOR_OVERLAY_SETTINGS,
   DEFAULT_VIEWER_SETTINGS,
   buildLatticePlanes,
@@ -25,7 +24,6 @@ import {
   buildVectorField,
   createDefaultBondSpecForPair,
   detectBondSpecs,
-  makePairKey,
   normalizeElementOverrides,
   resolveElementColor,
   type AxisPreset,
@@ -255,6 +253,9 @@ export function reconcileBondSpecsForStructure(
   return [...prevSpecs, ...additions];
 }
 
+const MAX_BOND_SPEC_LENGTH = 10;
+const MIN_BOND_SPEC_GAP = 0.01;
+
 export function applyUpdateBondSpec(
   specs: readonly BondSpec[],
   id: string,
@@ -265,14 +266,15 @@ export function applyUpdateBondSpec(
     if (spec.id !== id) return spec;
     const rawMin =
       patch.minLength !== undefined && Number.isFinite(patch.minLength)
-        ? Math.max(0, Math.min(19.99, patch.minLength))
+        ? Math.max(0, Math.min(MAX_BOND_SPEC_LENGTH - MIN_BOND_SPEC_GAP, patch.minLength))
         : spec.minLength;
     const rawMax =
       patch.maxLength !== undefined && Number.isFinite(patch.maxLength)
-        ? Math.max(0.01, Math.min(20, patch.maxLength))
+        ? Math.max(MIN_BOND_SPEC_GAP, Math.min(MAX_BOND_SPEC_LENGTH, patch.maxLength))
         : spec.maxLength;
-    const safeMin = rawMin < rawMax ? rawMin : Math.max(0, rawMax - 0.01);
-    const safeMax = rawMax > safeMin ? rawMax : Math.min(20, safeMin + 0.01);
+    const safeMin = rawMin < rawMax ? rawMin : Math.max(0, rawMax - MIN_BOND_SPEC_GAP);
+    const safeMax =
+      rawMax > safeMin ? rawMax : Math.min(MAX_BOND_SPEC_LENGTH, safeMin + MIN_BOND_SPEC_GAP);
     const nextEnabled = patch.enabled !== undefined ? patch.enabled : spec.enabled;
     const nextStyle = patch.style !== undefined ? patch.style : spec.style;
     if (
@@ -286,8 +288,8 @@ export function applyUpdateBondSpec(
     changed = true;
     return {
       ...spec,
-      minLength: safeMin,
-      maxLength: safeMax,
+      minLength: Number(safeMin.toFixed(3)),
+      maxLength: Number(safeMax.toFixed(3)),
       enabled: nextEnabled,
       style: nextStyle,
     };
@@ -305,18 +307,19 @@ export function applyAddBondSpec(
   const created = createDefaultBondSpecForPair(structure, elementA, elementB);
   const rawMin =
     overrides?.minLength !== undefined && Number.isFinite(overrides.minLength)
-      ? Math.max(0, Math.min(19.99, overrides.minLength))
-      : created.minLength;
+      ? Math.max(0, Math.min(MAX_BOND_SPEC_LENGTH - MIN_BOND_SPEC_GAP, overrides.minLength))
+      : Math.max(0, Math.min(MAX_BOND_SPEC_LENGTH - MIN_BOND_SPEC_GAP, created.minLength));
   const rawMax =
     overrides?.maxLength !== undefined && Number.isFinite(overrides.maxLength)
-      ? Math.max(0.01, Math.min(20, overrides.maxLength))
-      : created.maxLength;
-  const safeMin = rawMin < rawMax ? rawMin : Math.max(0, rawMax - 0.01);
-  const safeMax = rawMax > safeMin ? rawMax : Math.min(20, safeMin + 0.01);
+      ? Math.max(MIN_BOND_SPEC_GAP, Math.min(MAX_BOND_SPEC_LENGTH, overrides.maxLength))
+      : Math.max(MIN_BOND_SPEC_GAP, Math.min(MAX_BOND_SPEC_LENGTH, created.maxLength));
+  const safeMin = rawMin < rawMax ? rawMin : Math.max(0, rawMax - MIN_BOND_SPEC_GAP);
+  const safeMax =
+    rawMax > safeMin ? rawMax : Math.min(MAX_BOND_SPEC_LENGTH, safeMin + MIN_BOND_SPEC_GAP);
   const resolved: BondSpec = {
     ...created,
-    minLength: safeMin,
-    maxLength: safeMax,
+    minLength: Number(safeMin.toFixed(3)),
+    maxLength: Number(safeMax.toFixed(3)),
     enabled: overrides?.enabled ?? true,
     style: overrides?.style ?? created.style,
   };
@@ -333,50 +336,6 @@ export function applyRemoveBondSpec(
 ): readonly BondSpec[] {
   const next = specs.filter((spec) => spec.id !== id);
   return next.length === specs.length ? specs : next;
-}
-
-function syncCustomCutoffIntoBondSpecs(
-  structure: StructureState,
-  specs: readonly BondSpec[] | undefined,
-  pairKey: string,
-  value: number | undefined,
-): readonly BondSpec[] | undefined {
-  if (!specs) return specs;
-  const parts = pairKey.split('-').map((p) => p.trim()).filter(Boolean);
-  if (parts.length !== 2) return specs;
-  const [elA, elB] = parts as [string, string];
-  const canonicalId = makePairKey(elA, elB);
-
-  if (value !== undefined && Number.isFinite(value) && value > 0) {
-    const clampedMax = Math.min(20, Math.max(0.05, value));
-    const existing = specs.find((s) => s.id === canonicalId);
-    if (existing) {
-      return applyUpdateBondSpec(specs, canonicalId, {
-        minLength: Math.min(existing.minLength, Math.max(0, clampedMax - 0.01)),
-        maxLength: clampedMax,
-        enabled: true,
-      });
-    }
-    return applyAddBondSpec(structure, specs, elA, elB, {
-      minLength: Math.min(DEFAULT_MIN_BOND_LENGTH, Math.max(0, clampedMax - 0.01)),
-      maxLength: clampedMax,
-      enabled: true,
-    });
-  }
-
-  const autoMatch = detectBondSpecs(structure).find((s) => s.id === canonicalId);
-  if (autoMatch) {
-    return applyUpdateBondSpec(specs, canonicalId, {
-      minLength: autoMatch.minLength,
-      maxLength: autoMatch.maxLength,
-      enabled: autoMatch.enabled,
-    });
-  }
-  const fallback = createDefaultBondSpecForPair(structure, elA, elB);
-  return applyUpdateBondSpec(specs, canonicalId, {
-    minLength: fallback.minLength,
-    maxLength: fallback.maxLength,
-  });
 }
 
 export type BaseAxis = 'a' | 'b' | 'c' | 'a*' | 'b*' | 'c*';
@@ -438,8 +397,6 @@ export interface UseViewportSettingsReturn {
   readonly hydrateViewportSession: (snapshot: HydrateViewportSessionInput) => void;
   readonly markBondSpecsHydrated: (targetStructure: StructureState) => void;
   readonly handleUpdateSettings: (patch: Partial<ViewerSettings>) => void;
-  readonly handleSetCustomCutoff: (pairKey: string, value: number | undefined) => void;
-  readonly handleClearCustomCutoffs: () => void;
   readonly handleUpdateBondSpec: (id: string, patch: BondSpecPatch) => void;
   readonly handleAddBondSpec: (
     elementA: string,
@@ -758,38 +715,6 @@ export function useViewportSettings({
     });
   }, []);
 
-  const handleSetCustomCutoff = useCallback((pairKey: string, value: number | undefined) => {
-    setSettings((prev) => {
-      const nextCutoffs: Record<string, number> = { ...prev.customCutoffs };
-      if (value === undefined) {
-        delete nextCutoffs[pairKey];
-      } else {
-        nextCutoffs[pairKey] = value;
-      }
-      const nextBondSpecs = syncCustomCutoffIntoBondSpecs(
-        structureRef.current,
-        prev.bondSpecs,
-        pairKey,
-        value,
-      );
-      return {
-        ...prev,
-        customCutoffs: nextCutoffs,
-        ...(nextBondSpecs !== undefined ? { bondSpecs: nextBondSpecs } : {}),
-        ...(value !== undefined ? { bondRulesMode: 'custom' as const } : {}),
-      };
-    });
-  }, []);
-
-  const handleClearCustomCutoffs = useCallback(() => {
-    setSettings((prev) => ({
-      ...prev,
-      customCutoffs: {},
-      bondSpecs: detectBondSpecs(structureRef.current),
-      bondRulesMode: 'auto',
-    }));
-  }, []);
-
   const handleUpdateBondSpec = useCallback((id: string, patch: BondSpecPatch) => {
     setSettings((prev) => {
       const base = prev.bondSpecs ?? detectBondSpecs(structureRef.current);
@@ -1037,8 +962,6 @@ export function useViewportSettings({
     hydrateViewportSession,
     markBondSpecsHydrated,
     handleUpdateSettings,
-    handleSetCustomCutoff,
-    handleClearCustomCutoffs,
     handleUpdateBondSpec,
     handleAddBondSpec,
     handleRemoveBondSpec,

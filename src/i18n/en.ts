@@ -192,6 +192,7 @@ export const en = {
   'display.sectionRendering': 'Rendering & effects',
   'display.sectionElementColors': 'Element colors',
   'display.sectionGeometry': 'Display & scales',
+  'display.sectionBondRules': 'Bond rules',
   'display.sectionPolyhedra': 'Coordination polyhedra',
   'display.sectionLatticePlanes': 'Lattice planes',
   'display.sectionVectorField': 'Vector field',
@@ -220,15 +221,31 @@ export const en = {
   'display.showBonds': 'Show bonds',
   'display.showSelectiveDynamics': 'Selective dynamics markers',
   'display.geometryScalesTitle': 'Geometry scales',
-  'display.bondCutoffFactor': 'Bond cutoff factor',
   'display.atomSphereScale': 'Atom sphere scale',
   'display.atomScaleSpaceFillHint': 'Space-fill uses fixed 1.45× covalent radius.',
   'display.atomScaleStickHint': 'Stick mode matches atom joints to bond radius.',
-  'display.pairCutoffsTitle': 'Pair cutoffs (Å)',
-  'display.resetAll': 'Reset all',
-  'display.noPairs': 'No element pairs in structure.',
-  'display.pairCutoffAria': 'Bond cutoff for {pair} in Angstroms',
-  'display.resetPairAria': 'Reset {pair} cutoff',
+
+  // Bond Rules Section
+  'bondRules.completeBoundary': 'Complete boundary ligands',
+  'bondRules.completeBoundaryTitle':
+    'Complete partial coordination shells and molecular groups across periodic cell boundaries',
+  'bondRules.autoDetect': 'Auto-detect',
+  'bondRules.bondsHiddenHint': 'Bonds are currently hidden in Display & scales.',
+  'bondRules.emptyList': 'No bond rules configured. Click Auto-detect or add an element pair below.',
+  'bondRules.toggleRuleAria': 'Enable {pair} bond rule',
+  'bondRules.toggleStyleAria': 'Switch {pair} bonds to {style}',
+  'bondRules.styleSolid': 'Solid',
+  'bondRules.styleDashed': 'Dashed',
+  'bondRules.removeRuleAria': 'Remove {pair} bond rule',
+  'bondRules.minLabel': 'Min (Å)',
+  'bondRules.maxLabel': 'Max (Å)',
+  'bondRules.minAria': 'Minimum bond length for {pair} in Angstroms',
+  'bondRules.maxAria': 'Maximum bond length for {pair} in Angstroms',
+  'bondRules.elementAAria': 'First element for new bond rule',
+  'bondRules.elementBAria': 'Second element for new bond rule',
+  'bondRules.addPair': 'Add',
+  'bondRules.hintEnabledExisting': 'Enabled existing {pair} rule.',
+  'bondRules.hintAlreadyExists': 'Rule {pair} already exists.',
 
   // Element Color Section
   'elementColor.paletteTitle': 'Color palette',
@@ -314,9 +331,10 @@ export const en = {
   'polyhedra.minCnAria': 'Minimum coordination number for {center}-{ligand}',
   'polyhedra.faceOpacity': 'Face opacity',
   'polyhedra.showEdges': 'Show edges',
-  'polyhedra.completeBoundary': 'Complete boundary polyhedra',
-  'polyhedra.completeBoundaryTitle':
-    'Complete partial coordination shells across periodic cell boundaries',
+  'polyhedra.syncBondCutoff': 'Sync cutoff',
+  'polyhedra.syncBondCutoffAria': 'Sync {center}-{ligand} cutoff to bond rule ({cutoff} Å)',
+  'polyhedra.boundarySyncNote':
+    'Boundary completion follows Complete boundary ligands in Bond rules.',
 
   // Lattice Plane Section
   'planes.title': 'Lattice planes (hkl)',

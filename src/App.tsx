@@ -383,6 +383,10 @@ export function App() {
     hydrateViewportSession,
     markBondSpecsHydrated,
     handleUpdateSettings,
+    handleUpdateBondSpec,
+    handleAddBondSpec,
+    handleRemoveBondSpec,
+    resetBondSpecsAuto,
     handleSetApplyElementColorGlobally,
     handleSetElementColor,
     handleResetElementColor,
@@ -1140,6 +1144,10 @@ export function App() {
           applyElementColorGlobally={applyElementColorGlobally}
           resolveElementColor={resolveEffectiveElementColor}
           onUpdateSettings={handleUpdateSettingsWithThemeSync}
+          onUpdateBondSpec={handleUpdateBondSpec}
+          onAddBondSpec={handleAddBondSpec}
+          onRemoveBondSpec={handleRemoveBondSpec}
+          onResetBondSpecsAuto={resetBondSpecsAuto}
           onChangeVectorField={setVectorField}
           onSetApplyElementColorGlobally={handleSetApplyElementColorGlobally}
           onSetElementColor={handleSetElementColor}

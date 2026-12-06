@@ -24,6 +24,7 @@ import type {
   SiblingPoscarCandidate,
   WorkspaceTabAnalysisSource,
 } from '../hooks/useStructureAnalysis';
+import type { BondSpecPatch } from '../hooks/useViewportSettings';
 import { useI18n } from '../i18n';
 import {
   useLiquidIndicator,
@@ -84,6 +85,10 @@ export interface InspectorPanelProps {
   readonly applyElementColorGlobally: boolean;
   readonly resolveElementColor?: (symbol: string) => string;
   readonly onUpdateSettings: (patch: Partial<ViewerSettings>) => void;
+  readonly onUpdateBondSpec: (id: string, patch: BondSpecPatch) => void;
+  readonly onAddBondSpec: (elementA: string, elementB: string, overrides?: BondSpecPatch) => void;
+  readonly onRemoveBondSpec: (id: string) => void;
+  readonly onResetBondSpecsAuto: () => void;
   readonly onChangeVectorField: (next: VectorFieldData | null) => void;
   readonly onSetApplyElementColorGlobally: (enabled: boolean) => void;
   readonly onSetElementColor: (symbol: string, hex: string, applyGlobally?: boolean) => void;
@@ -252,6 +257,10 @@ export function InspectorPanel({
   applyElementColorGlobally,
   resolveElementColor = getElementColor,
   onUpdateSettings,
+  onUpdateBondSpec,
+  onAddBondSpec,
+  onRemoveBondSpec,
+  onResetBondSpecsAuto,
   onChangeVectorField,
   onSetApplyElementColorGlobally,
   onSetElementColor,
@@ -400,6 +409,10 @@ export function InspectorPanel({
             applyElementColorGlobally={applyElementColorGlobally}
             resolveElementColor={resolveElementColor}
             onUpdateSettings={onUpdateSettings}
+            onUpdateBondSpec={onUpdateBondSpec}
+            onAddBondSpec={onAddBondSpec}
+            onRemoveBondSpec={onRemoveBondSpec}
+            onResetBondSpecsAuto={onResetBondSpecsAuto}
             onChangeVectorField={onChangeVectorField}
             onSetApplyElementColorGlobally={onSetApplyElementColorGlobally}
             onSetElementColor={onSetElementColor}

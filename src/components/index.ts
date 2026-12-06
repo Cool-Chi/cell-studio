@@ -4,6 +4,7 @@ export * from './AppHeader';
 export * from './AtomEditSection';
 export * from './BatchAnalysisModal';
 export * from './BatchSelectModal';
+export * from './BondRulesSection';
 export * from './CameraControlBar';
 export * from './ControlPanel';
 export * from './EditorToolbar';
