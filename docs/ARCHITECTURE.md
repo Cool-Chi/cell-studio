@@ -4,15 +4,16 @@
 
 ## 1. 單向資料流與架構總覽
 ```text
-ProjectIndex / IndexedDB Cache (src/project) ──► useProjectWorkspace
-                                                        │
+ProjectIndex / IndexedDB Cache (src/project) ──► useProjectWorkspace ──► useElectronicWorkspace
+                                                        │                          │
 EditorState (src/editor) ─▶ StructureState (src/core) ─▶ RenderSceneData (src/viewer) ─▶ CrystalViewport (src/renderer)
         ▲                              │                                                          │
-        │                              └─▶ StructureAnalysisReport (src/analysis/structure)       │
-        └──────── React Hooks (src/hooks: useProjectWorkspace / useWorkspaceTabs / useEditorSession / useViewportSettings / useSymmetryState / useStructureAnalysis / useKeyboardShortcuts)
+        │                              ├─▶ StructureAnalysisReport (src/analysis/structure)       │
+        │                              └─▶ Band / DOS / PlotLayout (src/analysis/electronic) ────▶ ElectronicPlotCanvas / SVG & PNG Export
+        └──────── React Hooks (src/hooks: useProjectWorkspace / useElectronicWorkspace / useWorkspaceTabs / useEditorSession / useViewportSettings / useSymmetryState / useStructureAnalysis / useKeyboardShortcuts)
 ```
-- `src/App.tsx` 為純組合殼層：掛載 `I18nProvider`（`src/main.tsx`）、七個自訂 Hooks、`AppHeader`、`WorkspaceTabBar`、`ProjectTreeSidebar`（桌面左側邊欄／行動端滑出抽屜）、`CameraControlBar`、`EditorToolbar`、`ViewportCanvas`、`InspectorPanel` 與 8 個對話框。
-- 禁止以 Three.js Mesh 狀態取代底層 `StructureState`；所有結構編輯函式（`src/core/operations.ts`）、歷史狀態機（`src/editor/history.ts`）、定量結構分析函式（`src/analysis/structure/`）與專案目錄掃描／ZIP 讀取（`src/project/` 核心）皆為純函式或無頭模組，嚴禁就地突變（Mutate）參數。
+- `src/App.tsx` 為純組合殼層：掛載 `I18nProvider`（`src/main.tsx`）、八個自訂 Hooks、`AppHeader`（含主畫布 `3D / Band & DOS` 切換）、`WorkspaceTabBar`、`ProjectTreeSidebar`（桌面左側邊欄／行動端滑出抽屜）、`CameraControlBar`、`EditorToolbar`、`ViewportCanvas`（常駐單一 WebGL Context）、`ElectronicPlotCanvas`、`InspectorPanel` / `ElectronicControlPanel` 與 9 個對話框。
+- 禁止以 Three.js Mesh 狀態取代底層 `StructureState`；所有結構編輯函式（`src/core/operations.ts`）、歷史狀態機（`src/editor/history.ts`）、定量結構分析函式（`src/analysis/structure/`）、電子結構解析與 SVG 版面幾何（`src/analysis/electronic/`）與專案目錄掃描／ZIP 讀取（`src/project/` 核心）皆為純函式或無頭模組，嚴禁就地突變（Mutate）參數。
 
 ## 2. 分層依賴隔離矩陣
 
@@ -23,12 +24,13 @@ EditorState (src/editor) ─▶ StructureState (src/core) ─▶ RenderSceneData
 | `src/io/` | 格式自動偵測、CIF/XYZ 讀寫、`.cellstudio.json` | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 純 TS 無頭序列化／解析 |
 | `src/viewer/` | M9.9 三層混合化學鍵引擎、Boundary Mode 2 邊界補齊、三套色盤與三層配色、多面體優先篩選、凸包、多面體、`(hkl)`、向量場 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 純 TS 視覺投影資料建構 |
 | `src/analysis/structure/` | M9 定量結構分析（Periodic Image Shell Search、$t/\mu$、鍵長、$D/\sigma^2/\phi$、MD/CSV） | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 純 TS 無頭分析，僅唯讀引用 `src/core/{types,math,elements}`，嚴禁引用 `i18n` |
-| `src/project/` | M9.7 無頭專案掃描、零依賴惰性 ZIP（`zipReader.ts`）與輕量 IndexedDB 快取（`projectStorage.ts`） | 嚴禁 | 嚴禁 | 僅 `projectStorage.ts` 允許 `indexedDB` | 嚴禁 | 嚴禁 | 核心掃描與 ZIP 讀取零 DOM/React/Three.js；非結構檔僅存 metadata |
+| `src/analysis/electronic/` | M10 VASP 電子結構解析（`EIGENVAL`/`PROCAR` 串流/`DOSCAR`/`KPOINTS`/`OUTCAR` 尾端 $E_F$）、帶隙計算與無頭 SVG 版面幾何（`plotLayout.ts`） | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 純 TS 無頭引擎，零外部繪圖套件；`PROCAR` 投影權重壓縮為扁平 `Float32Array` |
+| `src/project/` | M9.7/M10 無頭專案掃描、跨目錄電子檔配對（`electronicPairing.ts`）、惰性串流 ZIP（`zipReader.ts`）與三層級 IndexedDB 快取（`projectStorage.ts`） | 嚴禁 | 嚴禁 | 僅 `projectStorage.ts` 允許 `indexedDB` | 嚴禁 | 嚴禁 | 嚴禁將 `PROCAR`/`OUTCAR` 寫入 IndexedDB；`KPOINTS`/`EIGENVAL`/`DOSCAR` 單檔 `<= 4 MB` 始允許快取 |
 | `src/symmetry/` | `@spglib/moyo-wasm` v0.22.3 適配與標準化晶胞 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | **唯一允許** | 嚴禁在其他層直接匯入 `moyo-wasm` |
 | `src/renderer/` | `CrystalViewport`、`AxisGizmo`、實線／分段虛線單批次化學鍵、四種統一著色與方案 A 純輪廓圖層協調 | 嚴禁 | 允許 | 允許 | 嚴禁 | 嚴禁 | 僅負責 WebGL 渲染、拾取與截圖合成 |
-| `src/hooks/` | 狀態機、專案樹與快取、多晶體與預覽分頁、鍵結規則自動協調、三層元素色、三層 `useMemo`、結構分析、對稱快取、快捷鍵 | 允許 | 嚴禁 | `window`/theme | 嚴禁 | 嚴禁 | 不含 JSX |
+| `src/hooks/` | 狀態機、專案樹與快取、電子結構雙軌工作區（`useElectronicWorkspace`）、多晶體與預覽分頁、鍵結規則自動協調、三層元素色、三層 `useMemo`、結構分析、對稱快取、快捷鍵 | 允許 | 嚴禁 | `window`/theme | 嚴禁 | 嚴禁 | 不含 JSX |
 | `src/motion/` | 二階阻尼彈簧、觸控滑出、液態切換、主題擴散、IME／磁吸抽屜 | 允許 | 嚴禁 | `RAF`/View Transitions | 嚴禁 | 嚴禁 | 純 DOM `ref` 直寫，動畫期零 `setState` |
-| `src/components/` | UI 原語（`ui/`）、工作區面板、化學鍵規則表、專案檔案樹側欄／抽屜與 Modals | 允許 | 嚴禁 | 允許 | 嚴禁 | 嚴禁 | 視覺投影外殼，遵循 `DESIGN_SYSTEM.md` |
+| `src/components/` | UI 原語（`ui/`）、工作區面板、電子結構互動圖表／控制面板／出版匯出（`electronic/`）、化學鍵規則表、專案檔案樹側欄／抽屜與 Modals | 允許 | 嚴禁 | 允許 | 嚴禁 | 嚴禁 | 視覺投影外殼，遵循 `DESIGN_SYSTEM.md` |
 | `src/i18n/` | 零依賴強型別雙語系統（`en` / `zh-TW`） | `Context` | 嚴禁 | `localStorage`/`html` | 嚴禁 | 嚴禁 | 鍵值與 `{param}` 佔位符須 100% 對齊 |
 
 ## 3. 核心數學與雙重選取語意
@@ -77,3 +79,7 @@ EditorState (src/editor) ─▶ StructureState (src/core) ─▶ RenderSceneData
    - 依晶面間距 $h_i = V / \|\mathbf{a}_j \times \mathbf{a}_k\|$ 動態計算週期掃描格層，透過三層混合演算法（化學極性與多元骨架過濾 → 物理半徑護欄＋Hoppe ECoN 首殼層識別 → 次殼層中點上限夾限）產生方向性 `BondSpec[]`。
    - `sceneBuilder.ts` 於 `completeBoundaryLigands: true` 時以 VESTA Boundary Mode 2 僅自 `primaryAtoms` 中心原子單向補齊外部配體與純非金屬有機分子（上限 64 顆，排除類金屬與金屬鍵），補齊原子標記 `isBoundaryCompleted: true` 且仍保有真實 `atomId` 與 `imageShift` 供拾取／量測／選取高光使用。
    - `polyhedra.ts` 同步讀取 `bondSpecs` 截斷上限與 `completeBoundaryLigands` 邊界補齊模式，跳過 `isBoundaryCompleted` 作為多面體中心，並於 `PolyhedraSection` 提供一鍵同步鍵結上限操作。
+6. **M10 電子結構串流解析、雙視圖共用單一 WebGL Context 與同源 SVG 出圖契約（`src/analysis/electronic/`、`src/hooks/useElectronicWorkspace.ts`、`src/components/electronic/`）**：
+   - 切換主畫布 `3D` 與 `Band & DOS` 時，`ViewportCanvas` 以 CSS 隱藏常駐 DOM 掛載（保留單一 `WebGLRenderer` 與相機狀態，絕不卸載重建），右側控制欄無縫切換為 `ElectronicControlPanel`。
+   - 大型 `PROCAR` 透過 `extractZipEntryStream` / `File.stream()` 逐塊串流解析並壓縮為扁平 `Float32Array`（支援 `AbortSignal` 取消與分批進度回報）；`OUTCAR` 僅透過 `extractZipEntryTailText` 或 `File.slice` 讀取最後 `256 KB` 提取最後一筆 `E-fermi`；IndexedDB 嚴格禁止寫入 `PROCAR`/`OUTCAR`，僅於 `50 MB` 預算內快取單檔 `<= 4 MB` 之 `KPOINTS`/`EIGENVAL`/`DOSCAR`。
+   - `plotLayout.ts` 以純無頭 TS 同時驅動 `ElectronicPlotCanvas` 即時互動渲染與 `ElectronicExportModal` 離線 SVG / 300–600 DPI PNG 匯出（含能量視窗自動剔除、`ISPIN=2` 鏡像 DOS、M9.5 三層元素色盤即時連動與 Publication Light 強制純白出版模式）。
