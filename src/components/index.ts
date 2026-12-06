@@ -22,6 +22,7 @@ export * from './SupercellModal';
 export * from './SymmetryPanel';
 export * from './VectorOverlaySection';
 export type { ViewportCanvasHandle, ViewportCanvasProps } from './ViewportCanvas';
+export * from './electronic';
 export * from './WarningBanner';
 export * from './WorkspaceTabBar';
 

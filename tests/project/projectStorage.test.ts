@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  MAX_CACHED_ELECTRONIC_FILE_BYTES,
   MAX_CACHED_FILE_BYTES,
   MAX_PROJECT_CACHE_BYTES,
   clearPersistedProject,
   createMemoryProjectStorage,
   findProjectNodeById,
+  isCacheableElectronicFileName,
   loadCachedProjectFile,
   loadPersistedProject,
   planStructureCacheSelection,
@@ -84,9 +86,18 @@ function createFakeIndexedDbBackend(options?: {
 }
 
 describe('projectStorage lightweight IndexedDB cache', () => {
-  it('persists metadata and lightweight structure files while excluding non-structure files from the files store', async () => {
+  it('persists structure files and lightweight electronic files (KPOINTS/EIGENVAL/DOSCAR) while strictly excluding PROCAR/OUTCAR/INCAR', async () => {
     expect(MAX_CACHED_FILE_BYTES).toBe(2 * 1024 * 1024);
+    expect(MAX_CACHED_ELECTRONIC_FILE_BYTES).toBe(4 * 1024 * 1024);
     expect(MAX_PROJECT_CACHE_BYTES).toBe(50 * 1024 * 1024);
+
+    expect(isCacheableElectronicFileName('KPOINTS')).toBe(true);
+    expect(isCacheableElectronicFileName('EIGENVAL')).toBe(true);
+    expect(isCacheableElectronicFileName('DOSCAR')).toBe(true);
+    expect(isCacheableElectronicFileName('PROCAR')).toBe(false);
+    expect(isCacheableElectronicFileName('OUTCAR')).toBe(false);
+    expect(isCacheableElectronicFileName('INCAR')).toBe(false);
+    expect(isCacheableElectronicFileName('POTCAR')).toBe(false);
 
     const index = scanProjectFiles(
       [
@@ -94,6 +105,9 @@ describe('projectStorage lightweight IndexedDB cache', () => {
         { path: 'Perovskite/Vanilla/relax/POSCAR', size: 110 },
         { path: 'Perovskite/Vanilla/relax/INCAR', size: 64 },
         { path: 'Perovskite/Vanilla/relax/OUTCAR', size: 50_000 },
+        { path: 'Perovskite/Vanilla/band/KPOINTS', size: 320 },
+        { path: 'Perovskite/Vanilla/band/EIGENVAL', size: 42_000 },
+        { path: 'Perovskite/Vanilla/band/PROCAR', size: 900 },
         { path: 'Perovskite/Vanilla/dos/DOSCAR', size: 80_000 },
       ],
       { projectName: 'Perovskite', sourceType: 'zip' },
@@ -107,7 +121,10 @@ describe('projectStorage lightweight IndexedDB cache', () => {
       ['Vanilla/relax/POSCAR', 'POSCAR_TEXT'],
       ['Vanilla/relax/INCAR', 'ENCUT = 500'],
       ['Vanilla/relax/OUTCAR', 'energy without entropy'],
-      ['Vanilla/dos/DOSCAR', 'dos table'],
+      ['Vanilla/band/KPOINTS', 'K-Points\n20\nLine-mode\n'],
+      ['Vanilla/band/EIGENVAL', 'EIGENVAL_TEXT'],
+      ['Vanilla/band/PROCAR', 'PROCAR_SHOULD_NEVER_PERSIST'],
+      ['Vanilla/dos/DOSCAR', 'DOSCAR_TEXT'],
     ]);
 
     const initialState: PersistedProjectState = {
@@ -124,17 +141,22 @@ describe('projectStorage lightweight IndexedDB cache', () => {
 
     expect(saved.persisted).toBe(true);
     expect(saved.storageMode).toBe('indexeddb');
-    expect(saved.cachedFileCount).toBe(2);
+    expect(saved.cachedFileCount).toBe(5);
     expect(saved.warnings).toEqual([]);
 
-    // Non-structure files are never written into the `files` store
+    // Structure files + lightweight electronic files (KPOINTS/EIGENVAL/DOSCAR) are cached
     expect(fakeDb.storedFiles.has('Vanilla/relax/CONTCAR')).toBe(true);
     expect(fakeDb.storedFiles.has('Vanilla/relax/POSCAR')).toBe(true);
-    expect(fakeDb.storedFiles.has('Vanilla/relax/INCAR')).toBe(false);
-    expect(fakeDb.storedFiles.has('Vanilla/relax/OUTCAR')).toBe(false);
-    expect(fakeDb.storedFiles.has('Vanilla/dos/DOSCAR')).toBe(false);
+    expect(fakeDb.storedFiles.has('Vanilla/band/KPOINTS')).toBe(true);
+    expect(fakeDb.storedFiles.has('Vanilla/band/EIGENVAL')).toBe(true);
+    expect(fakeDb.storedFiles.has('Vanilla/dos/DOSCAR')).toBe(true);
 
-    // Reload metadata + cached structure texts cleanly
+    // PROCAR, OUTCAR, INCAR are strictly never persisted into IndexedDB
+    expect(fakeDb.storedFiles.has('Vanilla/band/PROCAR')).toBe(false);
+    expect(fakeDb.storedFiles.has('Vanilla/relax/OUTCAR')).toBe(false);
+    expect(fakeDb.storedFiles.has('Vanilla/relax/INCAR')).toBe(false);
+
+    // Reload metadata + cached texts cleanly
     const loaded = await loadPersistedProject({
       backend: fakeDb.backend,
       fallbackBackend: fallback,
@@ -145,8 +167,10 @@ describe('projectStorage lightweight IndexedDB cache', () => {
     expect(loaded.state?.expandedNodeIds).toEqual(['Vanilla']);
     expect(loaded.state?.activeNodeId).toBe('Vanilla/relax');
 
-    // Non-structure metadata stays intact inside `meta`, while structure entries have `cached: true`
+    // Non-cached metadata stays intact inside `meta`, while cached flags match stored records
     const relaxNode = findProjectNodeById(loaded.state!.index.rootNodes, 'Vanilla/relax');
+    const bandNode = findProjectNodeById(loaded.state!.index.rootNodes, 'Vanilla/band');
+    const dosNode = findProjectNodeById(loaded.state!.index.rootNodes, 'Vanilla/dos');
     expect(relaxNode?.calculation?.roleFlags.hasEnergy).toBe(true);
     expect(relaxNode?.calculation?.roleFlags.hasConfig).toBe(true);
     expect(
@@ -155,12 +179,26 @@ describe('projectStorage lightweight IndexedDB cache', () => {
     expect(
       relaxNode?.calculation?.files.find((f) => f.name === 'OUTCAR')?.cached,
     ).toBe(false);
+    expect(
+      bandNode?.calculation?.files.find((f) => f.name === 'EIGENVAL')?.cached,
+    ).toBe(true);
+    expect(
+      bandNode?.calculation?.files.find((f) => f.name === 'PROCAR')?.cached,
+    ).toBe(false);
+    expect(
+      dosNode?.calculation?.files.find((f) => f.name === 'DOSCAR')?.cached,
+    ).toBe(true);
 
     const contcarText = await loadCachedProjectFile('Vanilla/relax/CONTCAR', {
       backend: fakeDb.backend,
       fallbackBackend: fallback,
     });
+    const doscarText = await loadCachedProjectFile('Vanilla/dos/DOSCAR', {
+      backend: fakeDb.backend,
+      fallbackBackend: fallback,
+    });
     expect(contcarText).toBe('CONTCAR_TEXT');
+    expect(doscarText).toBe('DOSCAR_TEXT');
   });
 
   it('skips structure files exceeding the 2 MB per-file cap and marks them cached: false', async () => {
@@ -398,5 +436,40 @@ describe('projectStorage lightweight IndexedDB cache', () => {
         fallbackBackend: fallback,
       }),
     ).toBeNull();
+  });
+
+  it('skips electronic files above 4 MB and prioritizes structures before Tier 3 electronic files under the shared budget', async () => {
+    const index = scanProjectFiles(
+      [
+        { path: 'Study/Mat/relax/CONTCAR', size: 40 },
+        { path: 'Study/Mat/relax/POSCAR', size: 40 },
+        { path: 'Study/Mat/band/KPOINTS', size: 30 },
+        { path: 'Study/Mat/band/EIGENVAL', size: 50 },
+        { path: 'Study/Mat/band/PROCAR', size: 10 },
+        { path: 'Study/Mat/dos/DOSCAR', size: MAX_CACHED_ELECTRONIC_FILE_BYTES + 128 },
+      ],
+      { projectName: 'Study', sourceType: 'zip' },
+    );
+
+    // Budget = 115 bytes fits Tier 1 CONTCAR (40) + Tier 2 POSCAR (40) + Tier 3 KPOINTS (30) = 110 bytes,
+    // skips EIGENVAL (50, budget), skips huge DOSCAR (> 4 MB), and completely ignores PROCAR
+    const plan = planStructureCacheSelection(index, {
+      maxFileBytes: MAX_CACHED_FILE_BYTES,
+      maxElectronicFileBytes: MAX_CACHED_ELECTRONIC_FILE_BYTES,
+      maxTotalBytes: 115,
+    });
+
+    expect(plan.selected.map((item) => item.entry.relativePath)).toEqual([
+      'Mat/relax/CONTCAR',
+      'Mat/relax/POSCAR',
+      'Mat/band/KPOINTS',
+    ]);
+    expect(plan.selected.map((item) => item.tier)).toEqual([
+      'primary-structure',
+      'secondary-structure',
+      'electronic',
+    ]);
+    expect(plan.skippedOversizeCount).toBe(1);
+    expect(plan.skippedBudgetCount).toBe(1);
   });
 });

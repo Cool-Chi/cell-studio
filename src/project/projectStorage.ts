@@ -22,8 +22,21 @@ export const PROJECT_CACHE_META_KEY = 'active';
 /** Maximum cached size for a single structure file (2 MB). */
 export const MAX_CACHED_FILE_BYTES = 2 * 1024 * 1024;
 
-/** Maximum cumulative cached structure bytes per project (50 MB). */
+/** Maximum cached size for a single lightweight electronic file (KPOINTS / EIGENVAL / DOSCAR, 4 MB). */
+export const MAX_CACHED_ELECTRONIC_FILE_BYTES = 4 * 1024 * 1024;
+
+/** Maximum cumulative cached bytes per project (50 MB). */
 export const MAX_PROJECT_CACHE_BYTES = 50 * 1024 * 1024;
+
+const CACHEABLE_LIGHT_ELECTRONIC_NAMES = new Set(['kpoints', 'eigenval', 'doscar']);
+
+/**
+ * Returns `true` only for lightweight electronic text files allowed in IndexedDB
+ * (`KPOINTS`, `EIGENVAL`, `DOSCAR`). Strictly excludes `PROCAR` and `OUTCAR`.
+ */
+export function isCacheableElectronicFileName(fileName: string): boolean {
+  return CACHEABLE_LIGHT_ELECTRONIC_NAMES.has(fileName.trim().toLowerCase());
+}
 
 export type ProjectStorageMode = 'indexeddb' | 'memory';
 
@@ -52,10 +65,13 @@ export interface CachedProjectFileRecord {
   readonly size: number;
 }
 
+export type CachePlanTier = 'primary-structure' | 'secondary-structure' | 'electronic';
+
 export interface StructureCachePlanItem {
   readonly nodeId: string;
   readonly entry: ProjectFileEntry;
   readonly isPrimary: boolean;
+  readonly tier: CachePlanTier;
 }
 
 export interface StructureCachePlan {
@@ -80,6 +96,7 @@ export interface ProjectStorageBackend {
 
 export interface ProjectStorageLimits {
   readonly maxFileBytes?: number;
+  readonly maxElectronicFileBytes?: number;
   readonly maxTotalBytes?: number;
 }
 
@@ -129,23 +146,28 @@ export function isQuotaExceededError(err: unknown): boolean {
 }
 
 /**
- * Plan which structure files should be cached for a project, enforcing:
- * 1. Only `role === 'structure'` files with `0 < size <= maxFileBytes` (default 2 MB).
- * 2. Primary representative structures (`primaryStructurePath`) prioritized first,
- *    followed by secondary structure files (Q3).
- * 3. Total cumulative bytes capped at `maxTotalBytes` (default 50 MB).
+ * Plan which project files should be cached in IndexedDB, enforcing:
+ * 1. Tier 1: Primary representative structures (`0 < size <= maxFileBytes`, default 2 MB).
+ * 2. Tier 2: Secondary structure files (`0 < size <= maxFileBytes`, default 2 MB).
+ * 3. Tier 3: Lightweight electronic text files (`KPOINTS`, `EIGENVAL`, `DOSCAR` with
+ *    `0 < size <= maxElectronicFileBytes`, default 4 MB).
+ * 4. Strictly excludes `PROCAR`, `OUTCAR`, `INCAR`, `POTCAR`, and all other large files.
+ * 5. Total cumulative bytes capped at `maxTotalBytes` (default 50 MB).
  */
 export function planStructureCacheSelection(
   index: ProjectIndex,
   limits?: ProjectStorageLimits,
 ): StructureCachePlan {
   const maxFileBytes = limits?.maxFileBytes ?? MAX_CACHED_FILE_BYTES;
+  const maxElectronicFileBytes =
+    limits?.maxElectronicFileBytes ?? MAX_CACHED_ELECTRONIC_FILE_BYTES;
   const maxTotalBytes = limits?.maxTotalBytes ?? MAX_PROJECT_CACHE_BYTES;
 
   const calculationNodes = collectCalculationNodes(index.rootNodes);
   const seenPaths = new Set<string>();
   const primaryTier: StructureCachePlanItem[] = [];
   const secondaryTier: StructureCachePlanItem[] = [];
+  const electronicTier: StructureCachePlanItem[] = [];
   let skippedOversizeCount = 0;
 
   for (const node of calculationNodes) {
@@ -153,31 +175,48 @@ export function planStructureCacheSelection(
     if (!bundle) continue;
 
     for (const file of bundle.files) {
-      if (file.role !== 'structure') continue;
+      const isStructure = file.role === 'structure';
+      const isLightElectronic = !isStructure && isCacheableElectronicFileName(file.name);
+      if (!isStructure && !isLightElectronic) continue;
+
       if (seenPaths.has(file.relativePath)) continue;
       seenPaths.add(file.relativePath);
 
       if (file.size <= 0) continue;
-      if (file.size > maxFileBytes) {
-        skippedOversizeCount += 1;
-        continue;
-      }
 
-      const isPrimary = bundle.primaryStructurePath === file.relativePath;
-      const item: StructureCachePlanItem = {
-        nodeId: node.id,
-        entry: file,
-        isPrimary,
-      };
-      if (isPrimary) {
-        primaryTier.push(item);
+      if (isStructure) {
+        if (file.size > maxFileBytes) {
+          skippedOversizeCount += 1;
+          continue;
+        }
+        const isPrimary = bundle.primaryStructurePath === file.relativePath;
+        const item: StructureCachePlanItem = {
+          nodeId: node.id,
+          entry: file,
+          isPrimary,
+          tier: isPrimary ? 'primary-structure' : 'secondary-structure',
+        };
+        if (isPrimary) {
+          primaryTier.push(item);
+        } else {
+          secondaryTier.push(item);
+        }
       } else {
-        secondaryTier.push(item);
+        if (file.size > maxElectronicFileBytes) {
+          skippedOversizeCount += 1;
+          continue;
+        }
+        electronicTier.push({
+          nodeId: node.id,
+          entry: file,
+          isPrimary: false,
+          tier: 'electronic',
+        });
       }
     }
   }
 
-  const orderedCandidates = [...primaryTier, ...secondaryTier];
+  const orderedCandidates = [...primaryTier, ...secondaryTier, ...electronicTier];
   const selected: StructureCachePlanItem[] = [];
   const selectedPaths = new Set<string>();
   let plannedBytes = 0;
@@ -555,11 +594,14 @@ export async function savePersistedProject(
   options?: ProjectStorageOptions,
 ): Promise<SavePersistedProjectResult> {
   const maxFileBytes = options?.maxFileBytes ?? MAX_CACHED_FILE_BYTES;
+  const maxElectronicFileBytes =
+    options?.maxElectronicFileBytes ?? MAX_CACHED_ELECTRONIC_FILE_BYTES;
   const maxTotalBytes = options?.maxTotalBytes ?? MAX_PROJECT_CACHE_BYTES;
 
   const fileTextMap = normalizeInputFilesMap(files);
   const plan = planStructureCacheSelection(state.index, {
     maxFileBytes,
+    maxElectronicFileBytes,
     maxTotalBytes,
   });
 
@@ -574,7 +616,9 @@ export async function savePersistedProject(
     if (typeof text !== 'string') continue;
     const actualBytes = measureUtf8Bytes(text);
     if (actualBytes <= 0) continue;
-    if (actualBytes > maxFileBytes) {
+    const itemCap =
+      item.tier === 'electronic' ? maxElectronicFileBytes : maxFileBytes;
+    if (actualBytes > itemCap) {
       skippedOversizeCount += 1;
       continue;
     }

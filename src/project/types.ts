@@ -19,6 +19,7 @@ export interface ZipBlobLike {
   readonly size: number;
   slice(start?: number, end?: number): {
     arrayBuffer(): Promise<ArrayBuffer>;
+    stream?: () => ReadableStream<Uint8Array>;
   };
 }
 

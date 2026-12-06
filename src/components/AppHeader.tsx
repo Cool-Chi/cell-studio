@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Activity,
+  Box,
   Camera,
   Download,
   FolderOpen,
@@ -24,15 +26,19 @@ import {
 import type { ThemeMode } from '../viewer';
 import { Button, SegmentedControl, type SegmentedControlOption } from './ui';
 
+export type MainCanvasView = '3d' | 'electronic';
+
 export interface AppHeaderProps {
   readonly formula: string;
   readonly sourceLabel: string;
   readonly isDirty: boolean;
+  readonly mainView: MainCanvasView;
   readonly interactionMode: InteractionMode;
   readonly theme: ThemeMode;
   readonly desktopInspectorOpen: boolean;
   readonly projectTreeOpen: boolean;
   readonly hasActiveProject: boolean;
+  readonly onChangeMainView: (view: MainCanvasView) => void;
   readonly onToggleMode: (mode: InteractionMode) => void;
   readonly onToggleProjectTree: () => void;
   readonly onOpenImport: () => void;
@@ -49,11 +55,13 @@ export function AppHeader({
   formula,
   sourceLabel,
   isDirty,
+  mainView,
   interactionMode,
   theme,
   desktopInspectorOpen,
   projectTreeOpen,
   hasActiveProject,
+  onChangeMainView,
   onToggleMode,
   onToggleProjectTree,
   onOpenImport,
@@ -95,6 +103,32 @@ export function AppHeader({
     };
   }, [moreMenuOpen]);
 
+  const viewOptions: readonly SegmentedControlOption<MainCanvasView>[] = [
+    {
+      value: '3d',
+      ariaLabel: t('header.view3d'),
+      title: t('header.view3d'),
+      label: (
+        <span className="inline-flex items-center gap-1">
+          <Box className="hidden h-3.5 w-3.5 shrink-0 sm:inline" aria-hidden="true" />
+          <span>{t('header.view3d')}</span>
+        </span>
+      ),
+    },
+    {
+      value: 'electronic',
+      ariaLabel: t('header.viewElectronic'),
+      title: t('header.viewElectronic'),
+      label: (
+        <span className="inline-flex items-center gap-1">
+          <Activity className="hidden h-3.5 w-3.5 shrink-0 sm:inline" aria-hidden="true" />
+          <span className="sm:hidden">{t('header.viewElectronicShort')}</span>
+          <span className="hidden sm:inline">{t('header.viewElectronic')}</span>
+        </span>
+      ),
+    },
+  ];
+
   const modeOptions: readonly SegmentedControlOption<InteractionMode>[] = [
     {
       value: 'inspect',
@@ -129,8 +163,8 @@ export function AppHeader({
     theme === 'dark' ? t('header.switchToLightAria') : t('header.switchToDarkAria');
 
   return (
-    <header className="relative z-40 flex h-13 shrink-0 items-center justify-between gap-1.5 border-b border-[var(--color-border)] bg-[var(--color-surface)] px-2 sm:gap-3 sm:px-4">
-      {/* Left: Project Tree toggle + Brand wordmark + plain typographic structure & source (>= sm) */}
+    <header className="relative z-40 flex h-13 shrink-0 items-center justify-between gap-1.5 border-b border-[var(--color-border)] bg-[var(--color-surface)] px-2 sm:gap-2.5 sm:px-4">
+      {/* Left: Project Tree toggle + Brand wordmark + plain typographic structure & source (>= lg) */}
       <div className="flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-2.5">
         <Button
           variant="ghost"
@@ -160,14 +194,14 @@ export function AppHeader({
           CellStudio
         </span>
 
-        <div className="hidden min-w-0 items-center gap-1.5 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] sm:flex">
-          <span className="max-w-[140px] truncate font-medium text-[var(--color-text)] tabular-nums">
+        <div className="hidden min-w-0 items-center gap-1.5 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] lg:flex">
+          <span className="max-w-[130px] truncate font-medium text-[var(--color-text)] tabular-nums">
             {formula}
           </span>
-          <span aria-hidden="true" className="hidden lg:inline">
+          <span aria-hidden="true" className="hidden xl:inline">
             ·
           </span>
-          <span title={sourceLabel} className="hidden max-w-[160px] truncate lg:inline">
+          <span title={sourceLabel} className="hidden max-w-[150px] truncate xl:inline">
             {sourceLabel}
           </span>
         </div>
@@ -175,23 +209,36 @@ export function AppHeader({
         {isDirty && (
           <span
             data-testid="modified-badge"
-            className="hidden shrink-0 whitespace-nowrap text-[length:var(--text-sm)] font-semibold leading-[1.4] text-[var(--color-warning)] sm:inline"
+            className="hidden shrink-0 whitespace-nowrap text-[length:var(--text-sm)] font-semibold leading-[1.4] text-[var(--color-warning)] lg:inline"
           >
             {t('header.modified')}
           </span>
         )}
       </div>
 
-      {/* Center: Inspect / Measure segmented switcher (>= 36px touch targets on < sm) */}
-      <div className="shrink-0">
+      {/* Center: Main View switcher (3D / Band & DOS) + 3D Inspect / Measure (>= sm) */}
+      <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
         <SegmentedControl
-          options={modeOptions}
-          value={interactionMode}
-          onChange={onToggleMode}
-          ariaLabel={t('header.interactionModeAria')}
+          options={viewOptions}
+          value={mainView}
+          onChange={onChangeMainView}
+          ariaLabel={t('header.viewSwitchAria')}
           size="sm"
-          className="[&>button]:min-h-9! [&>button]:min-w-9! [&>button]:px-2.5! sm:[&>button]:min-h-7! sm:[&>button]:min-w-0! sm:[&>button]:px-2.5!"
+          className="[&>button]:min-h-9! [&>button]:min-w-9! [&>button]:px-2! sm:[&>button]:min-h-7! sm:[&>button]:min-w-0! sm:[&>button]:px-2.5!"
         />
+
+        {mainView === '3d' && (
+          <div className="hidden shrink-0 sm:block">
+            <SegmentedControl
+              options={modeOptions}
+              value={interactionMode}
+              onChange={onToggleMode}
+              ariaLabel={t('header.interactionModeAria')}
+              size="sm"
+              className="[&>button]:min-h-7! [&>button]:px-2.5!"
+            />
+          </div>
+        )}
       </div>
 
       {/* Right: Secondary utilities + single Primary Export CTA + desktop toggles / mobile More menu */}
@@ -208,19 +255,21 @@ export function AppHeader({
           <span className="hidden sm:inline">{t('header.import')}</span>
         </Button>
 
-        <div className="hidden shrink-0 sm:flex">
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={onOpenSnapshot}
-            aria-label={t('header.snapshotAria')}
-            title={t('header.snapshotAria')}
-            className="w-8! px-0! lg:w-auto! lg:px-3!"
-          >
-            <Camera className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span className="hidden lg:inline">{t('header.snapshot')}</span>
-          </Button>
-        </div>
+        {mainView === '3d' && (
+          <div className="hidden shrink-0 sm:flex">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={onOpenSnapshot}
+              aria-label={t('header.snapshotAria')}
+              title={t('header.snapshotAria')}
+              className="w-8! px-0! lg:w-auto! lg:px-3!"
+            >
+              <Camera className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="hidden lg:inline">{t('header.snapshot')}</span>
+            </Button>
+          </div>
+        )}
 
         <Button
           variant="primary"
@@ -291,18 +340,49 @@ export function AppHeader({
                 moreMenuOpen ? '' : 'pointer-events-none'
               }`.trim()}
             >
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setMoreMenuOpen(false);
-                  onOpenSnapshot();
-                }}
-                className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[length:var(--text-body)] font-medium leading-[1.4] text-[var(--color-text)] transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]"
-              >
-                <Camera className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]" aria-hidden="true" />
-                <span>{t('header.snapshot')}</span>
-              </button>
+              {mainView === '3d' && (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      onToggleMode(interactionMode === 'measure' ? 'inspect' : 'measure');
+                    }}
+                    className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[length:var(--text-body)] font-medium leading-[1.4] text-[var(--color-text)] transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]"
+                  >
+                    {interactionMode === 'measure' ? (
+                      <MousePointerClick
+                        className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <Ruler
+                        className="h-4 w-4 shrink-0 text-[var(--color-warning)]"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span>
+                      {interactionMode === 'measure'
+                        ? t('header.inspect')
+                        : t('header.measure')}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      onOpenSnapshot();
+                    }}
+                    className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[length:var(--text-body)] font-medium leading-[1.4] text-[var(--color-text)] transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]"
+                  >
+                    <Camera className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]" aria-hidden="true" />
+                    <span>{t('header.snapshot')}</span>
+                  </button>
+                </>
+              )}
 
               <button
                 type="button"

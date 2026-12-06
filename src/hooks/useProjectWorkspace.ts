@@ -10,6 +10,8 @@ import {
   ZipReaderError,
   clearPersistedProject,
   collectCalculationNodesByFolderName,
+  extractZipEntryStream,
+  extractZipEntryTailText,
   extractZipEntryText,
   filterProjectTree,
   findProjectNodeById,
@@ -95,6 +97,20 @@ export type ReadNodeFileTextResult =
       readonly message: string;
     };
 
+export type OpenProjectFileStreamResult =
+  | {
+      readonly ok: true;
+      readonly stream: AsyncIterable<Uint8Array>;
+      readonly totalBytes: number;
+      readonly node: ProjectTreeNode;
+      readonly fileEntry: ProjectFileEntry;
+    }
+  | {
+      readonly ok: false;
+      readonly code: LoadNodeStructureErrorCode;
+      readonly message: string;
+    };
+
 export type LoadNodeStructureResult =
   | {
       readonly ok: true;
@@ -150,6 +166,15 @@ export interface UseProjectWorkspaceReturn {
     nodeId: string,
     overrideFilePath?: string,
   ) => Promise<ReadNodeFileTextResult>;
+  readonly readProjectFileTailText: (
+    nodeId: string,
+    fileRelativePath: string,
+    tailBytes?: number,
+  ) => Promise<ReadNodeFileTextResult>;
+  readonly openProjectFileStream: (
+    nodeId: string,
+    fileRelativePath: string,
+  ) => Promise<OpenProjectFileStreamResult>;
   readonly loadNodeStructure: (
     nodeId: string,
     overrideFilePath?: string,
@@ -954,6 +979,242 @@ export function useProjectWorkspace(
     [],
   );
 
+  const readProjectFileTailText = useCallback(
+    async (
+      nodeId: string,
+      fileRelativePath: string,
+      tailBytes: number = 256 * 1024,
+    ): Promise<ReadNodeFileTextResult> => {
+      const index = projectIndexRef.current;
+      if (!index) {
+        return {
+          ok: false,
+          code: 'no-project',
+          message: 'No active project is loaded.',
+        };
+      }
+
+      const node = findProjectNodeById(index.rootNodes, nodeId);
+      if (!node || !node.calculation) {
+        return {
+          ok: false,
+          code: 'node-not-found',
+          message: `Calculation node "${nodeId}" was not found.`,
+        };
+      }
+
+      const fileEntry =
+        node.calculation.files.find((f) => f.relativePath === fileRelativePath) ?? null;
+      if (!fileEntry) {
+        return {
+          ok: false,
+          code: 'file-not-found',
+          message: `File "${fileRelativePath}" was not found in "${node.name}".`,
+        };
+      }
+
+      // 1. Check in-memory text cache (for already-loaded small files)
+      const fromMemory = memoryTextCacheRef.current.get(fileEntry.relativePath);
+      if (fromMemory !== undefined) {
+        const tail =
+          fromMemory.length > tailBytes
+            ? fromMemory.slice(fromMemory.length - tailBytes)
+            : fromMemory;
+        return { ok: true, text: tail, node, fileEntry };
+      }
+
+      // 2. Session folder handle: slice only the final `tailBytes` directly
+      const sessionFolderFile = folderFilesBySourcePathRef.current.get(
+        fileEntry.sourcePath,
+      );
+      if (sessionFolderFile) {
+        try {
+          const start = Math.max(0, sessionFolderFile.size - tailBytes);
+          const rawText = await sessionFolderFile
+            .slice(start, sessionFolderFile.size)
+            .text();
+          return { ok: true, text: stripUtf8Bom(rawText), node, fileEntry };
+        } catch (err) {
+          return {
+            ok: false,
+            code: 'read-failed',
+            message:
+              err instanceof Error
+                ? err.message
+                : `Failed to read tail of "${fileEntry.name}".`,
+          };
+        }
+      }
+
+      // 3. Session ZIP handle: streaming 256 KB sliding tail window
+      const zipSession = activeZipSessionRef.current;
+      if (zipSession) {
+        const zipEntry = zipSession.entryBySourcePath.get(fileEntry.sourcePath);
+        if (zipEntry) {
+          try {
+            const text = await extractZipEntryTailText(
+              zipSession.file,
+              zipEntry,
+              tailBytes,
+            );
+            return { ok: true, text, node, fileEntry };
+          } catch (err) {
+            return {
+              ok: false,
+              code: 'read-failed',
+              message:
+                err instanceof Error
+                  ? err.message
+                  : `Failed to extract tail of "${fileEntry.name}" from ZIP archive.`,
+            };
+          }
+        }
+      }
+
+      // 4. Fallback to IndexedDB cache if present
+      const fromDb = await loadCachedProjectFile(
+        fileEntry.relativePath,
+        storageOptionsRef.current,
+      );
+      if (fromDb !== null) {
+        const tail =
+          fromDb.length > tailBytes ? fromDb.slice(fromDb.length - tailBytes) : fromDb;
+        return { ok: true, text: tail, node, fileEntry };
+      }
+
+      return {
+        ok: false,
+        code: 'uncached-after-reload',
+        message: `File "${fileEntry.relativePath}" was not cached locally. Re-import the project or drop the file directly.`,
+      };
+    },
+    [],
+  );
+
+  const openProjectFileStream = useCallback(
+    async (
+      nodeId: string,
+      fileRelativePath: string,
+    ): Promise<OpenProjectFileStreamResult> => {
+      const index = projectIndexRef.current;
+      if (!index) {
+        return {
+          ok: false,
+          code: 'no-project',
+          message: 'No active project is loaded.',
+        };
+      }
+
+      const node = findProjectNodeById(index.rootNodes, nodeId);
+      if (!node || !node.calculation) {
+        return {
+          ok: false,
+          code: 'node-not-found',
+          message: `Calculation node "${nodeId}" was not found.`,
+        };
+      }
+
+      const fileEntry =
+        node.calculation.files.find((f) => f.relativePath === fileRelativePath) ?? null;
+      if (!fileEntry) {
+        return {
+          ok: false,
+          code: 'file-not-found',
+          message: `File "${fileRelativePath}" was not found in "${node.name}".`,
+        };
+      }
+
+      // 1. Session folder File stream
+      const sessionFolderFile = folderFilesBySourcePathRef.current.get(
+        fileEntry.sourcePath,
+      );
+      if (sessionFolderFile) {
+        const fileStream: AsyncIterable<Uint8Array> = (async function* () {
+          if (typeof sessionFolderFile.stream === 'function') {
+            const reader = sessionFolderFile.stream().getReader();
+            try {
+              while (true) {
+                const { value, done } = await reader.read();
+                if (done) break;
+                if (value && value.byteLength > 0) {
+                  yield value;
+                }
+              }
+            } finally {
+              try {
+                await reader.cancel();
+              } catch {
+                // Ignore secondary cancel error
+              }
+              reader.releaseLock();
+            }
+          } else {
+            const chunkSize = 256 * 1024;
+            for (let offset = 0; offset < sessionFolderFile.size; offset += chunkSize) {
+              const buf = await sessionFolderFile
+                .slice(offset, Math.min(sessionFolderFile.size, offset + chunkSize))
+                .arrayBuffer();
+              if (buf.byteLength > 0) {
+                yield new Uint8Array(buf);
+              }
+            }
+          }
+        })();
+
+        return {
+          ok: true,
+          stream: fileStream,
+          totalBytes: sessionFolderFile.size,
+          node,
+          fileEntry,
+        };
+      }
+
+      // 2. Session ZIP stream
+      const zipSession = activeZipSessionRef.current;
+      if (zipSession) {
+        const zipEntry = zipSession.entryBySourcePath.get(fileEntry.sourcePath);
+        if (zipEntry) {
+          return {
+            ok: true,
+            stream: extractZipEntryStream(zipSession.file, zipEntry),
+            totalBytes: zipEntry.uncompressedSize,
+            node,
+            fileEntry,
+          };
+        }
+      }
+
+      // 3. Cached text fallback (in-memory or IndexedDB)
+      const cachedText =
+        memoryTextCacheRef.current.get(fileEntry.relativePath) ??
+        (await loadCachedProjectFile(
+          fileEntry.relativePath,
+          storageOptionsRef.current,
+        ));
+      if (cachedText !== null) {
+        const encoded = new TextEncoder().encode(cachedText);
+        const singleChunkStream: AsyncIterable<Uint8Array> = (async function* () {
+          yield encoded;
+        })();
+        return {
+          ok: true,
+          stream: singleChunkStream,
+          totalBytes: encoded.byteLength,
+          node,
+          fileEntry,
+        };
+      }
+
+      return {
+        ok: false,
+        code: 'uncached-after-reload',
+        message: `File "${fileEntry.relativePath}" was not cached locally. Re-import the project or drop the file directly.`,
+      };
+    },
+    [],
+  );
+
   const loadNodeStructure = useCallback(
     async (
       nodeId: string,
@@ -1029,6 +1290,8 @@ export function useProjectWorkspace(
     importProjectFromZip,
     clearProject,
     readNodeFileText,
+    readProjectFileTailText,
+    openProjectFileStream,
     loadNodeStructure,
   };
 }

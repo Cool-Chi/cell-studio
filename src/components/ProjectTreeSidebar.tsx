@@ -9,6 +9,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import {
+  Activity,
   AlertTriangle,
   Archive,
   CheckSquare,
@@ -31,12 +32,14 @@ import {
   useExitPresence,
   useReducedMotion,
 } from '../motion';
-import type {
-  ProjectCacheWarningCode,
-  ProjectFilterMode,
-  ProjectIndex,
-  ProjectTreeNode,
+import {
+  nodeHasElectronicData,
+  type ProjectCacheWarningCode,
+  type ProjectFilterMode,
+  type ProjectIndex,
+  type ProjectTreeNode,
 } from '../project';
+import type { MainCanvasView } from './AppHeader';
 import { Button, SegmentedControl, type SegmentedControlOption } from './ui';
 
 export interface ProjectTreeSidebarProps {
@@ -70,6 +73,10 @@ export interface ProjectTreeSidebarProps {
   readonly onImportFolderFiles: (files: FileList) => void;
   readonly onClearProject: () => void;
   readonly onOpenBatchAnalysis?: () => void;
+  readonly mainView?: MainCanvasView;
+  readonly activeElectronicGroupId?: string | null;
+  readonly activeElectronicNodeIds?: ReadonlySet<string>;
+  readonly onPlotElectronicNode?: (node: ProjectTreeNode) => void;
 }
 
 interface VisibleTreeRow {
@@ -149,6 +156,10 @@ export function ProjectTreeSidebar({
   onImportFolderFiles,
   onClearProject,
   onOpenBatchAnalysis,
+  mainView = '3d',
+  activeElectronicGroupId = null,
+  activeElectronicNodeIds,
+  onPlotElectronicNode,
 }: ProjectTreeSidebarProps) {
   const { t } = useI18n();
   const reducedMotion = useReducedMotion();
@@ -255,6 +266,16 @@ export function ProjectTreeSidebar({
         onToggleNodeSelected(row.node.id);
         return;
       }
+      const hasElectronic =
+        row.node.calculation !== null &&
+        (row.node.calculation.roleFlags.hasBand || row.node.calculation.roleFlags.hasDos);
+      if (mainView === 'electronic' && hasElectronic && onPlotElectronicNode) {
+        onPlotElectronicNode(row.node);
+        if (isMobileViewport) {
+          onCloseMobileDrawer();
+        }
+        return;
+      }
       onOpenNodePreview(row.node);
       if (isMobileViewport) {
         onCloseMobileDrawer();
@@ -263,8 +284,10 @@ export function ProjectTreeSidebar({
     [
       batchMode,
       isMobileViewport,
+      mainView,
       onCloseMobileDrawer,
       onOpenNodePreview,
+      onPlotElectronicNode,
       onToggleNodeExpanded,
       onToggleNodeSelected,
     ],
@@ -683,7 +706,15 @@ export function ProjectTreeSidebar({
                   focusedNodeId === node.id ||
                   (focusedNodeId === null && rowIndex === 0);
                 const bundle = node.calculation;
+                const rowHasElectronic = nodeHasElectronicData(node);
+                const isElectronicTarget =
+                  mainView === 'electronic' &&
+                  (node.id === activeElectronicGroupId ||
+                    Boolean(activeElectronicNodeIds?.has(node.id)));
+                const isRowHighlighted =
+                  mainView === 'electronic' ? isElectronicTarget : isActive;
                 const showStructureSwitcher =
+                  mainView === '3d' &&
                   isActive &&
                   bundle !== null &&
                   (bundle.structureFiles.length > 1 || bundle.emptyContcarFallback);
@@ -701,14 +732,14 @@ export function ProjectTreeSidebar({
                       role="treeitem"
                       tabIndex={isFocused ? 0 : -1}
                       aria-expanded={hasChildren ? isExpanded : undefined}
-                      aria-selected={batchMode ? isSelected : isActive}
+                      aria-selected={batchMode ? isSelected : isRowHighlighted}
                       onFocus={() => setFocusedNodeId(node.id)}
                       onKeyDown={(e) => handleRowKeyDown(e, rowIndex)}
                       onClick={() => handleNodePrimaryClick(row)}
                       onDoubleClick={() => handleNodeDoubleClick(row)}
                       style={{ paddingLeft: `${8 + depth * 14}px` }}
                       className={`group flex min-h-9 cursor-pointer items-center gap-1 pr-2 text-[length:var(--text-sm)] leading-[1.4] transition-[background-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${
-                        isActive
+                        isRowHighlighted
                           ? 'bg-[var(--color-accent-subtle)] text-[var(--color-text)]'
                           : 'text-[var(--color-text)] hover:bg-[var(--color-surface-hover)]'
                       }`}
@@ -781,11 +812,37 @@ export function ProjectTreeSidebar({
                         {node.name}
                       </span>
 
-                      {/* Group folder descendant calculation count */}
+                      {/* Group folder descendant calculation count + Plot Band/DOS shortcut */}
                       {!node.isCalculation && (
-                        <span className="shrink-0 text-[length:var(--text-sm)] text-[var(--color-text-muted)] tabular-nums">
-                          {node.descendantCalculationCount}
-                        </span>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <span className="shrink-0 text-[length:var(--text-sm)] text-[var(--color-text-muted)] tabular-nums">
+                            {node.descendantCalculationCount}
+                          </span>
+                          {rowHasElectronic && onPlotElectronicNode && (
+                            <button
+                              type="button"
+                              tabIndex={-1}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onPlotElectronicNode(node);
+                                if (isMobileViewport) {
+                                  onCloseMobileDrawer();
+                                }
+                              }}
+                              aria-label={t('projectTree.plotElectronicAria', {
+                                name: node.name,
+                              })}
+                              title={t('projectTree.plotElectronicTitle')}
+                              className={`inline-flex h-6 w-6 items-center justify-center rounded transition-[opacity,color,background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-accent)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] ${
+                                isElectronicTarget
+                                  ? 'text-[var(--color-accent)] opacity-100'
+                                  : 'text-[var(--color-text-muted)] opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100'
+                              }`}
+                            >
+                              <Activity className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
                       )}
 
                       {/* Calculation node right metadata: Ref marker, minimal plain-text role flags & quick actions */}
@@ -824,6 +881,33 @@ export function ProjectTreeSidebar({
                               <span title={t('projectTree.roleEnergyTitle')}>E</span>
                             )}
                           </span>
+
+                          {/* Plot Band / DOS quick action */}
+                          {(bundle.roleFlags.hasBand || bundle.roleFlags.hasDos) &&
+                            onPlotElectronicNode && (
+                              <button
+                                type="button"
+                                tabIndex={-1}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onPlotElectronicNode(node);
+                                  if (isMobileViewport) {
+                                    onCloseMobileDrawer();
+                                  }
+                                }}
+                                aria-label={t('projectTree.plotElectronicAria', {
+                                  name: node.name,
+                                })}
+                                title={t('projectTree.plotElectronicTitle')}
+                                className={`inline-flex h-6 w-6 items-center justify-center rounded transition-[opacity,color,background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-accent)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] ${
+                                  isElectronicTarget
+                                    ? 'text-[var(--color-accent)] opacity-100'
+                                    : 'text-[var(--color-text-muted)] opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100'
+                                }`}
+                              >
+                                <Activity className="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
+                            )}
 
                           {/* Pin reference button */}
                           <button

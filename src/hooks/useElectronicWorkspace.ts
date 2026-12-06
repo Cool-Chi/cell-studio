@@ -1,0 +1,1308 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  computeBandGap,
+  extractFermiFromOutcarText,
+  parseDoscar,
+  parseEigenval,
+  parseKpointsLineMode,
+  parseProcarStream,
+  resolveReferenceFermi,
+  type BandGapResult,
+  type BandStructureData,
+  type DosData,
+  type ElectronicStructureContext,
+  type KpointsLineModeData,
+  type ProjectedBandData,
+  type ResolvedFermiResult,
+} from '../analysis/electronic';
+import { parsePoscar, type StructureState } from '../core';
+import { detectImportFormat, parseCif, parseXyz } from '../io';
+import {
+  resolveElectronicBundle,
+  type ProjectIndex,
+  type ResolvedElectronicBundle,
+} from '../project';
+import type {
+  OpenProjectFileStreamResult,
+  ReadNodeFileTextResult,
+} from './useProjectWorkspace';
+
+const OUTCAR_TAIL_BYTES = 256 * 1024;
+const STANDALONE_FILE_CHUNK_BYTES = 256 * 1024;
+
+export type ElectronicWorkspaceStatus = 'idle' | 'loading' | 'ready' | 'error';
+export type ElectronicSourceMode = 'none' | 'project' | 'standalone';
+export type ElectronicFermiMode = 'auto' | 'vbm' | 'manual';
+export type ElectronicFileRoleKey =
+  | 'eigenval'
+  | 'procar'
+  | 'kpoints'
+  | 'doscar'
+  | 'structure'
+  | 'outcar';
+
+export interface ElectronicLoadedFileItem {
+  readonly role: ElectronicFileRoleKey;
+  readonly name: string;
+  readonly path: string;
+  readonly size: number;
+  readonly status: 'loaded' | 'uncached' | 'error';
+  readonly note?: string;
+}
+
+export interface ElectronicParseProgress {
+  readonly active: boolean;
+  readonly phase: 'pairing' | 'reading' | 'procar' | 'analyzing';
+  readonly fileName: string | null;
+  readonly bytesRead: number;
+  readonly totalBytes: number | null;
+  readonly percent: number | null;
+}
+
+export interface ElectronicProjectionChannel {
+  readonly id: string;
+  readonly species: string;
+  /** `'tot'` for full element total, `'s'|'p'|'d'|'f'` for shell, or specific lm label. */
+  readonly orbital: string;
+  readonly label: string;
+  readonly enabled: boolean;
+  /** `null` inherits dynamically from M9.5 `resolveElementColor`. */
+  readonly customColor: string | null;
+}
+
+export interface ResolvedElectronicProjectionChannel extends ElectronicProjectionChannel {
+  readonly resolvedColor: string;
+}
+
+export interface UseElectronicWorkspaceOptions {
+  readonly projectIndex: ProjectIndex | null;
+  readonly readNodeFileText: (
+    nodeId: string,
+    overrideFilePath?: string,
+  ) => Promise<ReadNodeFileTextResult>;
+  readonly readProjectFileTailText: (
+    nodeId: string,
+    fileRelativePath: string,
+    tailBytes?: number,
+  ) => Promise<ReadNodeFileTextResult>;
+  readonly openProjectFileStream: (
+    nodeId: string,
+    fileRelativePath: string,
+  ) => Promise<OpenProjectFileStreamResult>;
+  /** M9.5 live element color resolver (`resolveEffectiveElementColor`). */
+  readonly resolveEffectiveElementColor: (symbol: string) => string;
+}
+
+export interface UseElectronicWorkspaceReturn {
+  readonly status: ElectronicWorkspaceStatus;
+  readonly sourceMode: ElectronicSourceMode;
+  readonly groupId: string | null;
+  readonly groupName: string | null;
+  readonly activeBundle: ResolvedElectronicBundle | null;
+  readonly loadedFiles: readonly ElectronicLoadedFileItem[];
+  readonly uncachedFiles: readonly ElectronicLoadedFileItem[];
+  readonly progress: ElectronicParseProgress;
+  readonly errorMessage: string | null;
+  readonly warningMessages: readonly string[];
+  readonly bandData: BandStructureData | null;
+  readonly projectedBand: ProjectedBandData | null;
+  readonly dosData: DosData | null;
+  readonly bandGap: BandGapResult | null;
+  readonly fermiMode: ElectronicFermiMode;
+  readonly setFermiMode: (mode: ElectronicFermiMode) => void;
+  readonly manualEFermi: number | null;
+  readonly setManualEFermi: (value: number | null) => void;
+  readonly resolvedFermi: ResolvedFermiResult;
+  readonly availableSpecies: readonly string[];
+  readonly availableOrbitals: readonly string[];
+  readonly projectionChannels: readonly ResolvedElectronicProjectionChannel[];
+  readonly loadElectronicFromProjectNode: (nodeId: string) => Promise<boolean>;
+  readonly loadStandaloneElectronicFiles: (
+    files: FileList | readonly File[],
+    options?: { readonly replace?: boolean },
+  ) => Promise<boolean>;
+  readonly cancelElectronicLoad: () => void;
+  readonly clearElectronicWorkspace: () => void;
+  readonly toggleProjectionChannel: (channelId: string) => void;
+  readonly addProjectionChannel: (
+    species: string,
+    orbital: string,
+    customColor?: string | null,
+  ) => void;
+  readonly removeProjectionChannel: (channelId: string) => void;
+  readonly setProjectionChannelColor: (
+    channelId: string,
+    color: string | null,
+  ) => void;
+  readonly resetProjectionChannelColors: () => void;
+  readonly applyProjectionPreset: (preset: 'by-element' | 'by-shell') => void;
+}
+
+interface ElectronicRawStash {
+  eigenvalText: string | null;
+  eigenvalMeta: ElectronicLoadedFileItem | null;
+  kpointsText: string | null;
+  kpointsMeta: ElectronicLoadedFileItem | null;
+  doscarText: string | null;
+  doscarIsSibling: boolean;
+  doscarMeta: ElectronicLoadedFileItem | null;
+  outcarFermi: number | null;
+  outcarIsSibling: boolean;
+  outcarMeta: ElectronicLoadedFileItem | null;
+  structure: StructureState | null;
+  structureMeta: ElectronicLoadedFileItem | null;
+  procarFile: File | null;
+  procarProjectSource: { readonly nodeId: string; readonly relativePath: string } | null;
+  procarMeta: ElectronicLoadedFileItem | null;
+  procarProjected: ProjectedBandData | null;
+  procarBandStructure: BandStructureData | null;
+  /** Tracks whether PROCAR must be re-parsed (e.g. structure or KPOINTS changed). */
+  procarContextKey: string | null;
+}
+
+const IDLE_PROGRESS: ElectronicParseProgress = {
+  active: false,
+  phase: 'pairing',
+  fileName: null,
+  bytesRead: 0,
+  totalBytes: null,
+  percent: null,
+};
+
+const EMPTY_FERMI: ResolvedFermiResult = {
+  eFermi: null,
+  source: null,
+  sourceLabel: null,
+  nonScfWarning: false,
+};
+
+function createEmptyStash(): ElectronicRawStash {
+  return {
+    eigenvalText: null,
+    eigenvalMeta: null,
+    kpointsText: null,
+    kpointsMeta: null,
+    doscarText: null,
+    doscarIsSibling: false,
+    doscarMeta: null,
+    outcarFermi: null,
+    outcarIsSibling: false,
+    outcarMeta: null,
+    structure: null,
+    structureMeta: null,
+    procarFile: null,
+    procarProjectSource: null,
+    procarMeta: null,
+    procarProjected: null,
+    procarBandStructure: null,
+    procarContextKey: null,
+  };
+}
+
+function stripBom(text: string): string {
+  return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+}
+
+function isAbortError(err: unknown): boolean {
+  return (
+    err instanceof Error &&
+    (err.name === 'AbortError' || err.message.toLowerCase().includes('aborted'))
+  );
+}
+
+function classifyStandaloneFileRole(fileName: string): ElectronicFileRoleKey | null {
+  const lower = fileName.trim().toLowerCase();
+  if (!lower) return null;
+
+  if (
+    lower === 'eigenval' ||
+    lower.startsWith('eigenval.') ||
+    lower.startsWith('eigenval_') ||
+    lower.startsWith('eigenval-') ||
+    lower.endsWith('_eigenval') ||
+    lower.endsWith('-eigenval')
+  ) {
+    return 'eigenval';
+  }
+  if (
+    lower === 'procar' ||
+    lower.startsWith('procar.') ||
+    lower.startsWith('procar_') ||
+    lower.startsWith('procar-') ||
+    lower.endsWith('_procar') ||
+    lower.endsWith('-procar')
+  ) {
+    return 'procar';
+  }
+  if (
+    lower === 'doscar' ||
+    lower.startsWith('doscar.') ||
+    lower.startsWith('doscar_') ||
+    lower.startsWith('doscar-') ||
+    lower.endsWith('_doscar') ||
+    lower.endsWith('-doscar')
+  ) {
+    return 'doscar';
+  }
+  if (
+    lower === 'kpoints' ||
+    lower.startsWith('kpoints.') ||
+    lower.startsWith('kpoints_') ||
+    lower.startsWith('kpoints-') ||
+    lower.endsWith('_kpoints') ||
+    lower.endsWith('-kpoints')
+  ) {
+    return 'kpoints';
+  }
+  if (
+    lower === 'outcar' ||
+    lower.startsWith('outcar.') ||
+    lower.startsWith('outcar_') ||
+    lower.startsWith('outcar-') ||
+    lower.endsWith('_outcar') ||
+    lower.endsWith('-outcar')
+  ) {
+    return 'outcar';
+  }
+  if (
+    lower === 'poscar' ||
+    lower === 'contcar' ||
+    lower.startsWith('poscar') ||
+    lower.startsWith('contcar') ||
+    lower.endsWith('.vasp') ||
+    lower.endsWith('.cif') ||
+    lower.endsWith('.xyz') ||
+    lower.endsWith('.extxyz')
+  ) {
+    return 'structure';
+  }
+  return null;
+}
+
+function parseStructureTextSafe(text: string, fileName: string): StructureState | null {
+  try {
+    const format = detectImportFormat(text, fileName);
+    if (format === 'cif') return parseCif(text).structure;
+    if (format === 'xyz') return parseXyz(text, { vacuumPadding: 10 }).structure;
+    return parsePoscar(text);
+  } catch {
+    return null;
+  }
+}
+
+async function readBrowserFileTailText(
+  file: File,
+  tailBytes: number = OUTCAR_TAIL_BYTES,
+): Promise<string> {
+  const start = Math.max(0, file.size - tailBytes);
+  const raw = await file.slice(start, file.size).text();
+  return stripBom(raw);
+}
+
+function createBrowserFileStream(file: File): AsyncIterable<Uint8Array> {
+  return (async function* () {
+    if (typeof file.stream === 'function') {
+      const reader = file.stream().getReader();
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          if (value && value.byteLength > 0) {
+            yield value;
+          }
+        }
+      } finally {
+        try {
+          await reader.cancel();
+        } catch {
+          // Ignore secondary cancel failures
+        }
+        reader.releaseLock();
+      }
+      return;
+    }
+
+    for (let offset = 0; offset < file.size; offset += STANDALONE_FILE_CHUNK_BYTES) {
+      const end = Math.min(file.size, offset + STANDALONE_FILE_CHUNK_BYTES);
+      const buf = await file.slice(offset, end).arrayBuffer();
+      if (buf.byteLength > 0) {
+        yield new Uint8Array(buf);
+      }
+    }
+  })();
+}
+
+function buildChannelId(species: string, orbital: string): string {
+  return `${species}:${orbital}`;
+}
+
+function buildChannelLabel(species: string, orbital: string): string {
+  return orbital === 'tot' ? species : `${species}-${orbital}`;
+}
+
+function buildDefaultChannels(
+  speciesNames: readonly string[],
+): ElectronicProjectionChannel[] {
+  return speciesNames.map((species) => ({
+    id: buildChannelId(species, 'tot'),
+    species,
+    orbital: 'tot',
+    label: buildChannelLabel(species, 'tot'),
+    enabled: true,
+    customColor: null,
+  }));
+}
+
+function getFallbackChannelColor(index: number): string {
+  const palette = ['#2563EB', '#DC2626', '#059669', '#D97706', '#7C3AED', '#0891B2'];
+  return palette[index % palette.length]!;
+}
+
+/**
+ * Dual-track electronic structure workspace hook (M10 Phase 2).
+ *
+ * - Track 1: Project tree cross-directory automatic pairing + on-demand streaming.
+ * - Track 2: Standalone file drop / incremental supplement merging (zero `accept=`).
+ * - Live M9.5 palette linkage via `resolveEffectiveElementColor`.
+ */
+export function useElectronicWorkspace(
+  options: UseElectronicWorkspaceOptions,
+): UseElectronicWorkspaceReturn {
+  const {
+    projectIndex,
+    readNodeFileText,
+    readProjectFileTailText,
+    openProjectFileStream,
+    resolveEffectiveElementColor,
+  } = options;
+
+  const projectIndexRef = useRef<ProjectIndex | null>(projectIndex);
+  projectIndexRef.current = projectIndex;
+
+  const [status, setStatus] = useState<ElectronicWorkspaceStatus>('idle');
+  const [sourceMode, setSourceMode] = useState<ElectronicSourceMode>('none');
+  const [groupId, setGroupId] = useState<string | null>(null);
+  const [groupName, setGroupName] = useState<string | null>(null);
+  const [activeBundle, setActiveBundle] = useState<ResolvedElectronicBundle | null>(null);
+  const [loadedFiles, setLoadedFiles] = useState<readonly ElectronicLoadedFileItem[]>([]);
+  const [uncachedFiles, setUncachedFiles] = useState<readonly ElectronicLoadedFileItem[]>([]);
+  const [progress, setProgress] = useState<ElectronicParseProgress>(IDLE_PROGRESS);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [warningMessages, setWarningMessages] = useState<readonly string[]>([]);
+
+  const [bandData, setBandData] = useState<BandStructureData | null>(null);
+  const [projectedBand, setProjectedBand] = useState<ProjectedBandData | null>(null);
+  const [dosData, setDosData] = useState<DosData | null>(null);
+
+  const [fermiMode, setFermiMode] = useState<ElectronicFermiMode>('auto');
+  const [manualEFermi, setManualEFermi] = useState<number | null>(null);
+  const [rawFermiInputs, setRawFermiInputs] = useState<{
+    readonly siblingDoscar: { readonly eFermi: number; readonly label: string } | null;
+    readonly siblingOutcar: { readonly eFermi: number; readonly label: string } | null;
+    readonly localDoscar: { readonly eFermi: number; readonly label: string } | null;
+    readonly localOutcar: { readonly eFermi: number; readonly label: string } | null;
+  }>({
+    siblingDoscar: null,
+    siblingOutcar: null,
+    localDoscar: null,
+    localOutcar: null,
+  });
+
+  const [channelsState, setChannelsState] = useState<
+    readonly ElectronicProjectionChannel[]
+  >([]);
+
+  const stashRef = useRef<ElectronicRawStash>(createEmptyStash());
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const requestSeqRef = useRef<number>(0);
+
+  // Abort any in-flight stream parse on unmount
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
+
+  const availableSpecies = useMemo<readonly string[]>(() => {
+    if (projectedBand && projectedBand.speciesNames.length > 0) {
+      return projectedBand.speciesNames;
+    }
+    if (dosData && dosData.hasPartial && dosData.speciesNames.length > 0) {
+      return dosData.speciesNames;
+    }
+    return [];
+  }, [projectedBand, dosData]);
+
+  const availableOrbitals = useMemo<readonly string[]>(() => {
+    if (projectedBand && projectedBand.orbitalLabels.length > 0) {
+      return projectedBand.orbitalLabels;
+    }
+    if (dosData && dosData.hasPartial && dosData.orbitalLabels.length > 0) {
+      return dosData.orbitalLabels;
+    }
+    return [];
+  }, [projectedBand, dosData]);
+
+  // Compute preliminary band gap to obtain VBM energy when user selects `vbm` Fermi mode
+  const autoFermiForGap = useMemo<ResolvedFermiResult>(() => {
+    return resolveReferenceFermi({
+      siblingDoscar: rawFermiInputs.siblingDoscar,
+      siblingOutcar: rawFermiInputs.siblingOutcar,
+      localDoscar: rawFermiInputs.localDoscar,
+      localOutcar: rawFermiInputs.localOutcar,
+      preferredMode: 'auto',
+    });
+  }, [rawFermiInputs]);
+
+  const preliminaryBandGap = useMemo<BandGapResult | null>(() => {
+    if (!bandData) return null;
+    return computeBandGap(bandData, autoFermiForGap.eFermi);
+  }, [bandData, autoFermiForGap.eFermi]);
+
+  const resolvedFermi = useMemo<ResolvedFermiResult>(() => {
+    const vbmEnergy = preliminaryBandGap?.overall.vbm?.energy ?? null;
+    if (
+      !rawFermiInputs.siblingDoscar &&
+      !rawFermiInputs.siblingOutcar &&
+      !rawFermiInputs.localDoscar &&
+      !rawFermiInputs.localOutcar &&
+      vbmEnergy === null &&
+      manualEFermi === null
+    ) {
+      return EMPTY_FERMI;
+    }
+    return resolveReferenceFermi({
+      siblingDoscar: rawFermiInputs.siblingDoscar,
+      siblingOutcar: rawFermiInputs.siblingOutcar,
+      localDoscar: rawFermiInputs.localDoscar,
+      localOutcar: rawFermiInputs.localOutcar,
+      vbmEnergy,
+      manualEFermi,
+      preferredMode: fermiMode,
+    });
+  }, [rawFermiInputs, preliminaryBandGap, manualEFermi, fermiMode]);
+
+  const bandGap = useMemo<BandGapResult | null>(() => {
+    if (!bandData) return null;
+    return computeBandGap(bandData, resolvedFermi.eFermi);
+  }, [bandData, resolvedFermi.eFermi]);
+
+  // Live M9.5 palette linkage: recomputes whenever palette or overrides change
+  const projectionChannels = useMemo<readonly ResolvedElectronicProjectionChannel[]>(() => {
+    return channelsState.map((ch, idx) => {
+      let resolvedColor = ch.customColor;
+      if (!resolvedColor) {
+        resolvedColor =
+          ch.species && ch.species !== 'All'
+            ? resolveEffectiveElementColor(ch.species)
+            : getFallbackChannelColor(idx);
+      }
+      return {
+        ...ch,
+        resolvedColor,
+      };
+    });
+  }, [channelsState, resolveEffectiveElementColor]);
+
+  const syncChannelsForSpecies = useCallback((speciesNames: readonly string[]) => {
+    if (speciesNames.length === 0) {
+      setChannelsState([]);
+      return;
+    }
+    setChannelsState((prev) => {
+      const validSpecies = new Set(speciesNames);
+      const preserved = prev.filter((ch) => validSpecies.has(ch.species));
+      if (preserved.length > 0) {
+        // Append any newly discovered species not yet represented
+        const existingSpecies = new Set(preserved.map((ch) => ch.species));
+        const additions = speciesNames
+          .filter((sp) => !existingSpecies.has(sp))
+          .map((sp) => ({
+            id: buildChannelId(sp, 'tot'),
+            species: sp,
+            orbital: 'tot',
+            label: buildChannelLabel(sp, 'tot'),
+            enabled: true,
+            customColor: null,
+          }));
+        return [...preserved, ...additions];
+      }
+      return buildDefaultChannels(speciesNames);
+    });
+  }, []);
+
+  const rebuildFromStash = useCallback(
+    async (
+      reqSeq: number,
+      signal: AbortSignal,
+      extraUncached: readonly ElectronicLoadedFileItem[],
+      extraWarnings: readonly string[],
+    ): Promise<boolean> => {
+      const stash = stashRef.current;
+      const warnings: string[] = [...extraWarnings];
+      const loaded: ElectronicLoadedFileItem[] = [];
+      const uncached: ElectronicLoadedFileItem[] = [...extraUncached];
+
+      if (stash.structureMeta) loaded.push(stash.structureMeta);
+      if (stash.kpointsMeta) loaded.push(stash.kpointsMeta);
+      if (stash.eigenvalMeta) loaded.push(stash.eigenvalMeta);
+      if (stash.doscarMeta) loaded.push(stash.doscarMeta);
+      if (stash.outcarMeta) loaded.push(stash.outcarMeta);
+
+      // Parse KPOINTS (optional)
+      let parsedKpoints: KpointsLineModeData | null = null;
+      if (stash.kpointsText) {
+        try {
+          parsedKpoints = parseKpointsLineMode(stash.kpointsText);
+        } catch (err) {
+          warnings.push(
+            err instanceof Error
+              ? `KPOINTS: ${err.message}`
+              : 'Failed to parse KPOINTS line-mode file.',
+          );
+        }
+      }
+
+      const context: ElectronicStructureContext = {
+        structure: stash.structure,
+        kpoints: parsedKpoints,
+      };
+      const contextKey = `${stash.structureMeta?.path ?? 'none'}|${stash.kpointsMeta?.path ?? 'none'}`;
+
+      // Parse DOSCAR (optional)
+      let nextDos: DosData | null = null;
+      if (stash.doscarText) {
+        try {
+          nextDos = parseDoscar(stash.doscarText, context);
+        } catch (err) {
+          warnings.push(
+            err instanceof Error
+              ? `DOSCAR: ${err.message}`
+              : 'Failed to parse DOSCAR file.',
+          );
+        }
+      }
+
+      // Parse EIGENVAL (optional)
+      let nextBand: BandStructureData | null = null;
+      if (stash.eigenvalText) {
+        try {
+          nextBand = parseEigenval(stash.eigenvalText, context);
+        } catch (err) {
+          warnings.push(
+            err instanceof Error
+              ? `EIGENVAL: ${err.message}`
+              : 'Failed to parse EIGENVAL file.',
+          );
+        }
+      }
+
+      // Parse PROCAR stream if available and not yet parsed for current context
+      let nextProjected: ProjectedBandData | null = stash.procarProjected;
+      let nextProcarBand: BandStructureData | null = stash.procarBandStructure;
+
+      const needsProcarParse =
+        (stash.procarFile !== null || stash.procarProjectSource !== null) &&
+        (nextProjected === null || stash.procarContextKey !== contextKey);
+
+      if (needsProcarParse) {
+        let procarStream: AsyncIterable<Uint8Array> | null = null;
+        let totalBytes: number | null = null;
+        const procarName = stash.procarMeta?.name ?? 'PROCAR';
+
+        if (stash.procarFile) {
+          procarStream = createBrowserFileStream(stash.procarFile);
+          totalBytes = stash.procarFile.size;
+        } else if (stash.procarProjectSource) {
+          const opened = await openProjectFileStream(
+            stash.procarProjectSource.nodeId,
+            stash.procarProjectSource.relativePath,
+          );
+          if (reqSeq !== requestSeqRef.current || signal.aborted) return false;
+          if (opened.ok) {
+            procarStream = opened.stream;
+            totalBytes = opened.totalBytes;
+          } else if (opened.code === 'uncached-after-reload') {
+            if (stash.procarMeta) {
+              uncached.push({
+                ...stash.procarMeta,
+                status: 'uncached',
+                note: opened.message,
+              });
+            }
+          } else {
+            warnings.push(`PROCAR: ${opened.message}`);
+          }
+        }
+
+        if (procarStream) {
+          let lastProgressEmit = 0;
+          setProgress({
+            active: true,
+            phase: 'procar',
+            fileName: procarName,
+            bytesRead: 0,
+            totalBytes,
+            percent: totalBytes && totalBytes > 0 ? 0 : null,
+          });
+
+          try {
+            const parsedProcar = await parseProcarStream(procarStream, {
+              ...context,
+              totalBytes,
+              signal,
+              onProgress: (bytesRead, total) => {
+                const now = Date.now();
+                if (now - lastProgressEmit < 60 && (total === null || bytesRead < total)) {
+                  return;
+                }
+                lastProgressEmit = now;
+                const percent =
+                  total !== null && total > 0
+                    ? Math.min(100, Math.round((bytesRead / total) * 100))
+                    : null;
+                setProgress({
+                  active: true,
+                  phase: 'procar',
+                  fileName: procarName,
+                  bytesRead,
+                  totalBytes: total,
+                  percent,
+                });
+              },
+            });
+
+            if (reqSeq !== requestSeqRef.current || signal.aborted) return false;
+
+            nextProjected = parsedProcar.projected;
+            nextProcarBand = parsedProcar.bandStructure;
+            stash.procarProjected = nextProjected;
+            stash.procarBandStructure = nextProcarBand;
+            stash.procarContextKey = contextKey;
+          } catch (err) {
+            if (isAbortError(err) || signal.aborted) {
+              return false;
+            }
+            warnings.push(
+              err instanceof Error
+                ? `PROCAR: ${err.message}`
+                : 'Failed to parse PROCAR file.',
+            );
+          }
+        }
+      }
+
+      if (stash.procarMeta && nextProjected !== null) {
+        loaded.push(stash.procarMeta);
+      }
+
+      // Fall back to PROCAR-reconstructed BandStructureData when EIGENVAL is absent
+      if (nextBand === null && nextProcarBand !== null) {
+        nextBand = nextProcarBand;
+      }
+
+      if (reqSeq !== requestSeqRef.current || signal.aborted) return false;
+
+      if (nextBand === null && nextDos === null) {
+        setLoadedFiles(loaded);
+        setUncachedFiles(uncached);
+        setWarningMessages(warnings);
+        setProgress(IDLE_PROGRESS);
+        setStatus(uncached.length > 0 ? 'error' : 'error');
+        setErrorMessage(
+          warnings[0] ??
+            'No readable EIGENVAL, PROCAR, or DOSCAR electronic structure data was found.',
+        );
+        return false;
+      }
+
+      // Populate Fermi reference candidates for reactive resolution
+      const doscarLabel = stash.doscarMeta?.path ?? 'DOSCAR';
+      const outcarLabel = stash.outcarMeta?.path ?? 'OUTCAR';
+
+      const siblingDoscar =
+        nextDos && stash.doscarIsSibling
+          ? { eFermi: nextDos.eFermi, label: doscarLabel }
+          : null;
+      const localDoscar =
+        nextDos && !stash.doscarIsSibling
+          ? { eFermi: nextDos.eFermi, label: doscarLabel }
+          : null;
+      const siblingOutcar =
+        stash.outcarFermi !== null && stash.outcarIsSibling
+          ? { eFermi: stash.outcarFermi, label: outcarLabel }
+          : null;
+      const localOutcar =
+        stash.outcarFermi !== null && !stash.outcarIsSibling
+          ? { eFermi: stash.outcarFermi, label: outcarLabel }
+          : null;
+
+      setRawFermiInputs({
+        siblingDoscar,
+        siblingOutcar,
+        localDoscar,
+        localOutcar,
+      });
+
+      setBandData(nextBand);
+      setProjectedBand(nextProjected);
+      setDosData(nextDos);
+      setLoadedFiles(loaded);
+      setUncachedFiles(uncached);
+      setWarningMessages(warnings);
+      setErrorMessage(null);
+      setProgress(IDLE_PROGRESS);
+      setStatus('ready');
+
+      const speciesForChannels =
+        nextProjected && nextProjected.speciesNames.length > 0
+          ? nextProjected.speciesNames
+          : nextDos && nextDos.hasPartial && nextDos.speciesNames.length > 0
+            ? nextDos.speciesNames
+            : [];
+      syncChannelsForSpecies(speciesForChannels);
+
+      return true;
+    },
+    [openProjectFileStream, syncChannelsForSpecies],
+  );
+
+  const loadElectronicFromProjectNode = useCallback(
+    async (nodeId: string): Promise<boolean> => {
+      const index = projectIndexRef.current;
+      if (!index) {
+        setStatus('error');
+        setErrorMessage('No active project is loaded.');
+        return false;
+      }
+
+      const bundle = resolveElectronicBundle(index, nodeId);
+      if (!bundle || (!bundle.hasBand && !bundle.hasDos)) {
+        setStatus('error');
+        setErrorMessage('Selected folder does not contain readable Band or DOS files.');
+        return false;
+      }
+
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      const reqSeq = ++requestSeqRef.current;
+
+      setStatus('loading');
+      setSourceMode('project');
+      setGroupId(bundle.groupId);
+      setGroupName(bundle.groupName);
+      setActiveBundle(bundle);
+      setErrorMessage(null);
+      setWarningMessages([]);
+      setUncachedFiles([]);
+      setProgress({
+        active: true,
+        phase: 'reading',
+        fileName: bundle.groupName,
+        bytesRead: 0,
+        totalBytes: null,
+        percent: null,
+      });
+
+      const nextStash = createEmptyStash();
+      const uncached: ElectronicLoadedFileItem[] = [];
+      const warnings: string[] = [];
+
+      const recordUncached = (
+        role: ElectronicFileRoleKey,
+        entry: { readonly name: string; readonly relativePath: string; readonly size: number },
+        note: string,
+      ) => {
+        uncached.push({
+          role,
+          name: entry.name,
+          path: entry.relativePath,
+          size: entry.size,
+          status: 'uncached',
+          note,
+        });
+      };
+
+      // 1. Structure (for reciprocal lattice + species ordering)
+      const structSource = bundle.bandStructureFile ?? bundle.dosStructureFile;
+      if (structSource) {
+        const res = await readNodeFileText(
+          structSource.nodeId,
+          structSource.entry.relativePath,
+        );
+        if (reqSeq !== requestSeqRef.current || controller.signal.aborted) return false;
+        if (res.ok) {
+          const parsedStruct = parseStructureTextSafe(res.text, structSource.entry.name);
+          if (parsedStruct) {
+            nextStash.structure = parsedStruct;
+            nextStash.structureMeta = {
+              role: 'structure',
+              name: structSource.entry.name,
+              path: structSource.entry.relativePath,
+              size: structSource.entry.size,
+              status: 'loaded',
+            };
+          } else {
+            warnings.push(`Failed to parse structure ${structSource.entry.relativePath}.`);
+          }
+        } else if (res.code === 'uncached-after-reload') {
+          recordUncached('structure', structSource.entry, res.message);
+        }
+      }
+
+      // 2. KPOINTS (Line-mode)
+      if (bundle.kpoints) {
+        const res = await readNodeFileText(
+          bundle.kpoints.nodeId,
+          bundle.kpoints.entry.relativePath,
+        );
+        if (reqSeq !== requestSeqRef.current || controller.signal.aborted) return false;
+        if (res.ok) {
+          nextStash.kpointsText = res.text;
+          nextStash.kpointsMeta = {
+            role: 'kpoints',
+            name: bundle.kpoints.entry.name,
+            path: bundle.kpoints.entry.relativePath,
+            size: bundle.kpoints.entry.size,
+            status: 'loaded',
+          };
+        } else if (res.code === 'uncached-after-reload') {
+          recordUncached('kpoints', bundle.kpoints.entry, res.message);
+        }
+      }
+
+      // 3. DOSCAR
+      if (bundle.doscar) {
+        const res = await readNodeFileText(
+          bundle.doscar.nodeId,
+          bundle.doscar.entry.relativePath,
+        );
+        if (reqSeq !== requestSeqRef.current || controller.signal.aborted) return false;
+        if (res.ok) {
+          nextStash.doscarText = res.text;
+          nextStash.doscarIsSibling = bundle.doscar.isSibling || !bundle.hasBand;
+          nextStash.doscarMeta = {
+            role: 'doscar',
+            name: bundle.doscar.entry.name,
+            path: bundle.doscar.entry.relativePath,
+            size: bundle.doscar.entry.size,
+            status: 'loaded',
+          };
+        } else if (res.code === 'uncached-after-reload') {
+          recordUncached('doscar', bundle.doscar.entry, res.message);
+        }
+      }
+
+      // 4. EIGENVAL
+      if (bundle.eigenval) {
+        const res = await readNodeFileText(
+          bundle.eigenval.nodeId,
+          bundle.eigenval.entry.relativePath,
+        );
+        if (reqSeq !== requestSeqRef.current || controller.signal.aborted) return false;
+        if (res.ok) {
+          nextStash.eigenvalText = res.text;
+          nextStash.eigenvalMeta = {
+            role: 'eigenval',
+            name: bundle.eigenval.entry.name,
+            path: bundle.eigenval.entry.relativePath,
+            size: bundle.eigenval.entry.size,
+            status: 'loaded',
+          };
+        } else if (res.code === 'uncached-after-reload') {
+          recordUncached('eigenval', bundle.eigenval.entry, res.message);
+        }
+      }
+
+      // 5. OUTCAR tail (256 KB) for Fermi reference
+      const outcarCandidate = bundle.fermiCandidates.find((c) => c.kind === 'outcar') ?? null;
+      if (outcarCandidate) {
+        const res = await readProjectFileTailText(
+          outcarCandidate.source.nodeId,
+          outcarCandidate.source.entry.relativePath,
+          OUTCAR_TAIL_BYTES,
+        );
+        if (reqSeq !== requestSeqRef.current || controller.signal.aborted) return false;
+        if (res.ok) {
+          const ef = extractFermiFromOutcarText(res.text);
+          if (ef !== null) {
+            nextStash.outcarFermi = ef;
+            nextStash.outcarIsSibling = outcarCandidate.source.isSibling;
+            nextStash.outcarMeta = {
+              role: 'outcar',
+              name: outcarCandidate.source.entry.name,
+              path: outcarCandidate.source.entry.relativePath,
+              size: outcarCandidate.source.entry.size,
+              status: 'loaded',
+            };
+          }
+        } else if (res.code === 'uncached-after-reload') {
+          // Only warn about uncached OUTCAR if no sibling DOSCAR already supplied E_F
+          if (!nextStash.doscarText || !nextStash.doscarIsSibling) {
+            recordUncached('outcar', outcarCandidate.source.entry, res.message);
+          }
+        }
+      }
+
+      // 6. PROCAR stream source reference
+      if (bundle.procar) {
+        nextStash.procarProjectSource = {
+          nodeId: bundle.procar.nodeId,
+          relativePath: bundle.procar.entry.relativePath,
+        };
+        nextStash.procarMeta = {
+          role: 'procar',
+          name: bundle.procar.entry.name,
+          path: bundle.procar.entry.relativePath,
+          size: bundle.procar.entry.size,
+          status: 'loaded',
+        };
+      }
+
+      stashRef.current = nextStash;
+      return await rebuildFromStash(reqSeq, controller.signal, uncached, warnings);
+    },
+    [readNodeFileText, readProjectFileTailText, rebuildFromStash],
+  );
+
+  const loadStandaloneElectronicFiles = useCallback(
+    async (
+      filesInput: FileList | readonly File[],
+      opts?: { readonly replace?: boolean },
+    ): Promise<boolean> => {
+      const files = Array.from(filesInput);
+      if (files.length === 0) return false;
+
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      const reqSeq = ++requestSeqRef.current;
+
+      const shouldReplace = Boolean(opts?.replace);
+      const baseStash: ElectronicRawStash = shouldReplace
+        ? createEmptyStash()
+        : { ...stashRef.current };
+
+      if (shouldReplace) {
+        setActiveBundle(null);
+        setGroupId(null);
+      }
+
+      setStatus('loading');
+      if (shouldReplace || sourceMode === 'none') {
+        setSourceMode('standalone');
+        setGroupName(files.length === 1 ? files[0]!.name : 'Standalone Files');
+      }
+      setErrorMessage(null);
+      setProgress({
+        active: true,
+        phase: 'reading',
+        fileName: files[0]?.name ?? null,
+        bytesRead: 0,
+        totalBytes: null,
+        percent: null,
+      });
+
+      const warnings: string[] = [];
+      let matchedCount = 0;
+
+      for (const file of files) {
+        if (reqSeq !== requestSeqRef.current || controller.signal.aborted) return false;
+
+        const role = classifyStandaloneFileRole(file.name);
+        if (!role) {
+          warnings.push(`Skipped unrecognized file "${file.name}".`);
+          continue;
+        }
+        matchedCount += 1;
+
+        if (role === 'procar') {
+          baseStash.procarFile = file;
+          baseStash.procarProjectSource = null;
+          baseStash.procarProjected = null;
+          baseStash.procarBandStructure = null;
+          baseStash.procarContextKey = null;
+          baseStash.procarMeta = {
+            role: 'procar',
+            name: file.name,
+            path: file.name,
+            size: file.size,
+            status: 'loaded',
+          };
+          continue;
+        }
+
+        if (role === 'outcar') {
+          const tail = await readBrowserFileTailText(file, OUTCAR_TAIL_BYTES);
+          if (reqSeq !== requestSeqRef.current || controller.signal.aborted) return false;
+          const ef = extractFermiFromOutcarText(tail);
+          if (ef !== null) {
+            baseStash.outcarFermi = ef;
+            baseStash.outcarIsSibling = false;
+            baseStash.outcarMeta = {
+              role: 'outcar',
+              name: file.name,
+              path: file.name,
+              size: file.size,
+              status: 'loaded',
+            };
+          } else {
+            warnings.push(`No E-fermi line found in tail of "${file.name}".`);
+          }
+          continue;
+        }
+
+        const text = stripBom(await file.text());
+        if (reqSeq !== requestSeqRef.current || controller.signal.aborted) return false;
+
+        if (role === 'structure') {
+          const parsedStruct = parseStructureTextSafe(text, file.name);
+          if (parsedStruct) {
+            baseStash.structure = parsedStruct;
+            baseStash.structureMeta = {
+              role: 'structure',
+              name: file.name,
+              path: file.name,
+              size: file.size,
+              status: 'loaded',
+            };
+          } else {
+            warnings.push(`Failed to parse structure "${file.name}".`);
+          }
+        } else if (role === 'kpoints') {
+          baseStash.kpointsText = text;
+          baseStash.kpointsMeta = {
+            role: 'kpoints',
+            name: file.name,
+            path: file.name,
+            size: file.size,
+            status: 'loaded',
+          };
+        } else if (role === 'eigenval') {
+          baseStash.eigenvalText = text;
+          baseStash.eigenvalMeta = {
+            role: 'eigenval',
+            name: file.name,
+            path: file.name,
+            size: file.size,
+            status: 'loaded',
+          };
+        } else if (role === 'doscar') {
+          baseStash.doscarText = text;
+          baseStash.doscarIsSibling = false;
+          baseStash.doscarMeta = {
+            role: 'doscar',
+            name: file.name,
+            path: file.name,
+            size: file.size,
+            status: 'loaded',
+          };
+        }
+      }
+
+      if (matchedCount === 0) {
+        setProgress(IDLE_PROGRESS);
+        setStatus(bandData || dosData ? 'ready' : 'error');
+        setErrorMessage(
+          warnings[0] ??
+            'No recognized VASP electronic files (EIGENVAL, PROCAR, DOSCAR, KPOINTS, POSCAR, OUTCAR) were selected.',
+        );
+        return false;
+      }
+
+      stashRef.current = baseStash;
+
+      // Filter out any previously uncached roles that were just supplemented by standalone drop
+      const remainingUncached = uncachedFiles.filter((item) => {
+        if (item.role === 'procar' && baseStash.procarFile) return false;
+        if (item.role === 'outcar' && baseStash.outcarFermi !== null) return false;
+        if (item.role === 'doscar' && baseStash.doscarText !== null) return false;
+        if (item.role === 'eigenval' && baseStash.eigenvalText !== null) return false;
+        if (item.role === 'kpoints' && baseStash.kpointsText !== null) return false;
+        if (item.role === 'structure' && baseStash.structure !== null) return false;
+        return true;
+      });
+
+      return await rebuildFromStash(
+        reqSeq,
+        controller.signal,
+        shouldReplace ? [] : remainingUncached,
+        warnings,
+      );
+    },
+    [bandData, dosData, rebuildFromStash, sourceMode, uncachedFiles],
+  );
+
+  const cancelElectronicLoad = useCallback(() => {
+    requestSeqRef.current += 1;
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setProgress(IDLE_PROGRESS);
+    setStatus(bandData !== null || dosData !== null ? 'ready' : 'idle');
+  }, [bandData, dosData]);
+
+  const clearElectronicWorkspace = useCallback(() => {
+    requestSeqRef.current += 1;
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    stashRef.current = createEmptyStash();
+    setStatus('idle');
+    setSourceMode('none');
+    setGroupId(null);
+    setGroupName(null);
+    setActiveBundle(null);
+    setLoadedFiles([]);
+    setUncachedFiles([]);
+    setProgress(IDLE_PROGRESS);
+    setErrorMessage(null);
+    setWarningMessages([]);
+    setBandData(null);
+    setProjectedBand(null);
+    setDosData(null);
+    setFermiMode('auto');
+    setManualEFermi(null);
+    setRawFermiInputs({
+      siblingDoscar: null,
+      siblingOutcar: null,
+      localDoscar: null,
+      localOutcar: null,
+    });
+    setChannelsState([]);
+  }, []);
+
+  const toggleProjectionChannel = useCallback((channelId: string) => {
+    setChannelsState((prev) =>
+      prev.map((ch) => (ch.id === channelId ? { ...ch, enabled: !ch.enabled } : ch)),
+    );
+  }, []);
+
+  const addProjectionChannel = useCallback(
+    (species: string, orbital: string, customColor: string | null = null) => {
+      const cleanSpecies = species.trim();
+      const cleanOrbital = orbital.trim() || 'tot';
+      if (!cleanSpecies) return;
+      const id = buildChannelId(cleanSpecies, cleanOrbital);
+      setChannelsState((prev) => {
+        if (prev.some((ch) => ch.id === id)) {
+          return prev.map((ch) =>
+            ch.id === id
+              ? {
+                  ...ch,
+                  enabled: true,
+                  customColor: customColor !== null ? customColor : ch.customColor,
+                }
+              : ch,
+          );
+        }
+        return [
+          ...prev,
+          {
+            id,
+            species: cleanSpecies,
+            orbital: cleanOrbital,
+            label: buildChannelLabel(cleanSpecies, cleanOrbital),
+            enabled: true,
+            customColor,
+          },
+        ];
+      });
+    },
+    [],
+  );
+
+  const removeProjectionChannel = useCallback((channelId: string) => {
+    setChannelsState((prev) => prev.filter((ch) => ch.id !== channelId));
+  }, []);
+
+  const setProjectionChannelColor = useCallback(
+    (channelId: string, color: string | null) => {
+      setChannelsState((prev) =>
+        prev.map((ch) => (ch.id === channelId ? { ...ch, customColor: color } : ch)),
+      );
+    },
+    [],
+  );
+
+  const resetProjectionChannelColors = useCallback(() => {
+    setChannelsState((prev) =>
+      prev.map((ch) => (ch.customColor === null ? ch : { ...ch, customColor: null })),
+    );
+  }, []);
+
+  const applyProjectionPreset = useCallback(
+    (preset: 'by-element' | 'by-shell') => {
+      if (availableSpecies.length === 0) return;
+      if (preset === 'by-element') {
+        setChannelsState(buildDefaultChannels(availableSpecies));
+        return;
+      }
+
+      const shells: string[] = [];
+      const hasS = availableOrbitals.some((o) => o.startsWith('s'));
+      const hasP = availableOrbitals.some((o) => o.startsWith('p'));
+      const hasD = availableOrbitals.some((o) => o.startsWith('d'));
+      const hasF = availableOrbitals.some((o) => o.startsWith('f'));
+      if (hasS) shells.push('s');
+      if (hasP) shells.push('p');
+      if (hasD) shells.push('d');
+      if (hasF) shells.push('f');
+
+      if (shells.length === 0) {
+        setChannelsState(buildDefaultChannels(availableSpecies));
+        return;
+      }
+
+      const next: ElectronicProjectionChannel[] = [];
+      for (const sp of availableSpecies) {
+        for (const shell of shells) {
+          next.push({
+            id: buildChannelId(sp, shell),
+            species: sp,
+            orbital: shell,
+            label: buildChannelLabel(sp, shell),
+            enabled: true,
+            customColor: null,
+          });
+        }
+      }
+      setChannelsState(next);
+    },
+    [availableOrbitals, availableSpecies],
+  );
+
+  return {
+    status,
+    sourceMode,
+    groupId,
+    groupName,
+    activeBundle,
+    loadedFiles,
+    uncachedFiles,
+    progress,
+    errorMessage,
+    warningMessages,
+    bandData,
+    projectedBand,
+    dosData,
+    bandGap,
+    fermiMode,
+    setFermiMode,
+    manualEFermi,
+    setManualEFermi,
+    resolvedFermi,
+    availableSpecies,
+    availableOrbitals,
+    projectionChannels,
+    loadElectronicFromProjectNode,
+    loadStandaloneElectronicFiles,
+    cancelElectronicLoad,
+    clearElectronicWorkspace,
+    toggleProjectionChannel,
+    addProjectionChannel,
+    removeProjectionChannel,
+    setProjectionChannelColor,
+    resetProjectionChannelColors,
+    applyProjectionPreset,
+  };
+}

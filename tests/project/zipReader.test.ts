@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   ZipReaderError,
+  extractZipEntryStream,
+  extractZipEntryTailText,
   extractZipEntryText,
   isZipSignature,
   normalizeArchivePath,
@@ -353,5 +355,89 @@ describe('zipReader (zero-dependency lazy ZIP reader)', () => {
     const emptyIndex = await readZipIndex(new TrackingZipBlob(emptyZipBytes));
     expect(emptyIndex.entries).toEqual([]);
     expect(emptyIndex.totalEntryCount).toBe(0);
+  });
+
+  it('streams STORE and DEFLATE entries chunk-by-chunk via extractZipEntryStream', async () => {
+    const storeLines = Array.from({ length: 400 }, (_, i) => `STORE_LINE_${i.toString().padStart(4, '0')}\n`).join('');
+    const deflateLines = Array.from({ length: 240 }, (_, i) => `DEFLATE_LINE_${i.toString().padStart(4, '0')} 0.50000000-0.50000000\n`).join('');
+
+    const { bytes } = await buildTestZip([
+      { name: 'proj/band/PROCAR_STORE', content: storeLines, method: 0 },
+      { name: 'proj/band/PROCAR_DEFLATE', content: deflateLines, method: 8 },
+    ]);
+
+    const blob = new Blob([bytes.buffer as ArrayBuffer]);
+    const index = await readZipIndex(blob);
+    const storeEntry = index.entries.find((e) => e.path === 'proj/band/PROCAR_STORE')!;
+    const deflateEntry = index.entries.find((e) => e.path === 'proj/band/PROCAR_DEFLATE')!;
+
+    const decoder = new TextDecoder();
+
+    // 1024-byte chunkSize forces multi-chunk STORE streaming over ~6.4 KB payload
+    let storeChunks = 0;
+    let storeOut = '';
+    for await (const chunk of extractZipEntryStream(blob, storeEntry, 1024)) {
+      storeChunks++;
+      storeOut += decoder.decode(chunk, { stream: true });
+    }
+    storeOut += decoder.decode();
+    expect(storeChunks).toBeGreaterThan(2);
+    expect(storeOut).toBe(storeLines);
+
+    // DEFLATE streaming via DecompressionStream('deflate-raw')
+    let deflateOut = '';
+    for await (const chunk of extractZipEntryStream(blob, deflateEntry, 512)) {
+      deflateOut += decoder.decode(chunk, { stream: true });
+    }
+    deflateOut += decoder.decode();
+    expect(deflateOut).toBe(deflateLines);
+
+    // Also verify minimal ZipBlobLike without slice().stream() fallback works for DEFLATE
+    const minimalBlob = new TrackingZipBlob(bytes);
+    let fallbackOut = '';
+    for await (const chunk of extractZipEntryStream(minimalBlob, deflateEntry, 512)) {
+      fallbackOut += decoder.decode(chunk, { stream: true });
+    }
+    fallbackOut += decoder.decode();
+    expect(fallbackOut).toBe(deflateLines);
+  });
+
+  it('extracts tail text via direct slice for STORE and bounded sliding window for DEFLATE without touching front bytes on STORE', async () => {
+    const storePrefix = 'A'.repeat(200_000);
+    const storeTailMarker = '\n E-fermi :   3.4567     XC(G=0):  -5.1234\n';
+    const storeOutcar = storePrefix + storeTailMarker;
+
+    const deflatePrefix = '雜訊與前段迭代輸出_'.repeat(18_000);
+    const deflateTailMarker = '\n E-fermi :   4.8125     XC(G=0):  -4.9001\n';
+    const deflateOutcar = deflatePrefix + deflateTailMarker;
+
+    const { bytes, payloadRanges } = await buildTestZip([
+      { name: 'proj/scf/OUTCAR_STORE', content: storeOutcar, method: 0 },
+      { name: 'proj/scf/OUTCAR_DEFLATE', content: deflateOutcar, method: 8 },
+    ]);
+
+    const trackingBlob = new TrackingZipBlob(bytes);
+    const index = await readZipIndex(trackingBlob);
+    const storeEntry = index.entries.find((e) => e.path === 'proj/scf/OUTCAR_STORE')!;
+    const deflateEntry = index.entries.find((e) => e.path === 'proj/scf/OUTCAR_DEFLATE')!;
+
+    trackingBlob.slices.length = 0;
+    const storeRange = payloadRanges.get('proj/scf/OUTCAR_STORE')!;
+    const storeTail = await extractZipEntryTailText(trackingBlob, storeEntry, 1024);
+    expect(storeTail).toContain('E-fermi :   3.4567');
+    expect(storeTail.length).toBeLessThanOrEqual(1024);
+
+    // Verify STORE tail read never sliced the first 150 KB of the payload
+    for (const s of trackingBlob.slices) {
+      const touchesFront = s.start < storeRange.start + 150_000 && s.end > storeRange.start;
+      expect(touchesFront).toBe(false);
+    }
+
+    // Verify DEFLATE sliding window preserves UTF-8 validity and final E-fermi marker
+    const realBlob = new Blob([bytes.buffer as ArrayBuffer]);
+    const deflateTail = await extractZipEntryTailText(realBlob, deflateEntry, 2048);
+    expect(deflateTail).toContain('E-fermi :   4.8125');
+    expect(new TextEncoder().encode(deflateTail).byteLength).toBeLessThanOrEqual(2048);
+    expect(deflateTail.includes('\uFFFD')).toBe(false);
   });
 });
