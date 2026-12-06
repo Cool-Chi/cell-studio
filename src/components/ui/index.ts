@@ -14,3 +14,4 @@ export {
   type SectionHeaderProps,
 } from './SectionHeader';
 export { SliderField, type SliderFieldProps } from './SliderField';
+export { DualRangeSlider, type DualRangeSliderProps } from './DualRangeSlider';

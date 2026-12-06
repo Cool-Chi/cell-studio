@@ -405,14 +405,18 @@ async function inflateRawBytes(compressed: Uint8Array): Promise<Uint8Array> {
   return output;
 }
 
-/**
- * Extract raw decompressed bytes for a single indexed entry using only its Local File
- * Header and compressed byte range (`Blob.slice()`).
- */
-export async function extractZipEntryBytes(
+const DEFAULT_STREAM_CHUNK_BYTES = 256 * 1024;
+const DEFAULT_TAIL_TEXT_BYTES = 256 * 1024;
+
+interface LocalEntryDataRange {
+  readonly dataStart: number;
+  readonly dataEnd: number;
+}
+
+async function resolveLocalEntryDataRange(
   blob: ZipBlobLike,
   entry: ZipEntryRecord,
-): Promise<Uint8Array> {
+): Promise<LocalEntryDataRange> {
   if (!entry.readable) {
     if (entry.unreadableReason === 'encrypted') {
       throw new ZipReaderError(
@@ -471,6 +475,63 @@ export async function extractZipEntryBytes(
     );
   }
 
+  return { dataStart, dataEnd };
+}
+
+function createSliceReadableStream(
+  blob: ZipBlobLike,
+  dataStart: number,
+  dataEnd: number,
+  chunkSize: number,
+): ReadableStream<Uint8Array> {
+  const sliced = blob.slice(dataStart, dataEnd);
+  if (typeof sliced.stream === 'function') {
+    return sliced.stream();
+  }
+
+  let cursor = dataStart;
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (cursor >= dataEnd) {
+        controller.close();
+        return;
+      }
+      const next = Math.min(dataEnd, cursor + chunkSize);
+      const buf = await blob.slice(cursor, next).arrayBuffer();
+      cursor = next;
+      if (buf.byteLength > 0) {
+        controller.enqueue(new Uint8Array(buf));
+      }
+      if (cursor >= dataEnd) {
+        controller.close();
+      }
+    },
+  });
+}
+
+function decodeTailUtf8Bytes(bytes: Uint8Array, mayBeMidChar: boolean): string {
+  let startOffset = 0;
+  if (mayBeMidChar) {
+    // Skip any leading UTF-8 continuation bytes (10xxxxxx) created by a mid-character tail cut
+    while (startOffset < bytes.length && (bytes[startOffset]! & 0xc0) === 0x80) {
+      startOffset += 1;
+    }
+  }
+  const view = startOffset > 0 ? bytes.subarray(startOffset) : bytes;
+  const text = new TextDecoder('utf-8', { fatal: false }).decode(view);
+  return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+}
+
+/**
+ * Extract raw decompressed bytes for a single indexed entry using only its Local File
+ * Header and compressed byte range (`Blob.slice()`).
+ */
+export async function extractZipEntryBytes(
+  blob: ZipBlobLike,
+  entry: ZipEntryRecord,
+): Promise<Uint8Array> {
+  const { dataStart, dataEnd } = await resolveLocalEntryDataRange(blob, entry);
+
   if (entry.compressedSize === 0 && entry.uncompressedSize === 0) {
     return new Uint8Array(0);
   }
@@ -484,6 +545,158 @@ export async function extractZipEntryBytes(
 
   if (entry.compressionMethod === METHOD_DEFLATE) {
     return inflateRawBytes(compressedBytes);
+  }
+
+  throw new ZipReaderError(
+    'UNSUPPORTED_COMPRESSION',
+    `Entry "${entry.path}" uses unsupported compression method ${entry.compressionMethod}.`,
+  );
+}
+
+/**
+ * Extract a single ZIP entry as a low-memory async byte stream.
+ * - Method 0 (STORE): slices and yields `chunkSize` windows directly from `blob`.
+ * - Method 8 (DEFLATE): pipes `blob.slice().stream()` through native
+ *   `DecompressionStream('deflate-raw')` without buffering the whole entry in RAM.
+ */
+export async function* extractZipEntryStream(
+  blob: ZipBlobLike,
+  entry: ZipEntryRecord,
+  chunkSize: number = DEFAULT_STREAM_CHUNK_BYTES,
+): AsyncIterable<Uint8Array> {
+  const safeChunkSize = Math.max(1024, Math.floor(chunkSize));
+  const { dataStart, dataEnd } = await resolveLocalEntryDataRange(blob, entry);
+
+  if (entry.compressedSize === 0 && entry.uncompressedSize === 0) {
+    return;
+  }
+
+  if (entry.compressionMethod === METHOD_STORE) {
+    let cursor = dataStart;
+    while (cursor < dataEnd) {
+      const next = Math.min(dataEnd, cursor + safeChunkSize);
+      const buf = await blob.slice(cursor, next).arrayBuffer();
+      cursor = next;
+      if (buf.byteLength > 0) {
+        yield new Uint8Array(buf);
+      }
+    }
+    return;
+  }
+
+  if (entry.compressionMethod === METHOD_DEFLATE) {
+    if (typeof DecompressionStream !== 'function') {
+      throw new ZipReaderError(
+        'UNSUPPORTED_RUNTIME',
+        'Native DecompressionStream is not available in this environment.',
+      );
+    }
+
+    const compressedStream = createSliceReadableStream(blob, dataStart, dataEnd, safeChunkSize);
+    const decompressedStream = compressedStream.pipeThrough(
+      new DecompressionStream('deflate-raw') as unknown as TransformStream<Uint8Array, Uint8Array>,
+    );
+    const reader = decompressedStream.getReader();
+
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (value && value.byteLength > 0) {
+          yield value;
+        }
+      }
+    } catch (err) {
+      if (err instanceof ZipReaderError) throw err;
+      throw new ZipReaderError(
+        'CORRUPT_ARCHIVE',
+        `Failed to stream-decompress DEFLATE entry "${entry.path}": ${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      try {
+        await reader.cancel();
+      } catch {
+        // Ignore secondary cancel failures when stream already closed or errored
+      }
+      reader.releaseLock();
+    }
+    return;
+  }
+
+  throw new ZipReaderError(
+    'UNSUPPORTED_COMPRESSION',
+    `Entry "${entry.path}" uses unsupported compression method ${entry.compressionMethod}.`,
+  );
+}
+
+/**
+ * Extract only the trailing `tailBytes` (default 256 KB) of a ZIP entry as UTF-8 text.
+ * - Method 0 (STORE): slices only the tail byte range directly without reading earlier bytes.
+ * - Method 8 (DEFLATE): streams decompression through a bounded `tailBytes` sliding window
+ *   so arbitrarily large `OUTCAR` files never accumulate full text in memory.
+ */
+export async function extractZipEntryTailText(
+  blob: ZipBlobLike,
+  entry: ZipEntryRecord,
+  tailBytes: number = DEFAULT_TAIL_TEXT_BYTES,
+): Promise<string> {
+  const maxTail = Math.max(1, Math.floor(tailBytes));
+  const { dataStart, dataEnd } = await resolveLocalEntryDataRange(blob, entry);
+
+  if (entry.compressedSize === 0 && entry.uncompressedSize === 0) {
+    return '';
+  }
+
+  if (entry.compressionMethod === METHOD_STORE) {
+    const tailStart = Math.max(dataStart, dataEnd - maxTail);
+    const buf = await blob.slice(tailStart, dataEnd).arrayBuffer();
+    return decodeTailUtf8Bytes(new Uint8Array(buf), tailStart > dataStart);
+  }
+
+  if (entry.compressionMethod === METHOD_DEFLATE) {
+    const windowChunks: Uint8Array[] = [];
+    let windowLength = 0;
+    let truncated = false;
+
+    for await (const chunk of extractZipEntryStream(blob, entry)) {
+      if (chunk.byteLength === 0) continue;
+
+      if (chunk.byteLength >= maxTail) {
+        windowChunks.length = 0;
+        // Copy only the last `maxTail` bytes so the larger chunk can be GC'd
+        const slice = new Uint8Array(maxTail);
+        slice.set(chunk.subarray(chunk.byteLength - maxTail));
+        windowChunks.push(slice);
+        windowLength = maxTail;
+        truncated = true;
+        continue;
+      }
+
+      windowChunks.push(chunk);
+      windowLength += chunk.byteLength;
+
+      while (windowLength > maxTail && windowChunks.length > 0) {
+        truncated = true;
+        const overflow = windowLength - maxTail;
+        const head = windowChunks[0]!;
+        if (head.byteLength <= overflow) {
+          windowChunks.shift();
+          windowLength -= head.byteLength;
+        } else {
+          windowChunks[0] = head.subarray(overflow);
+          windowLength -= overflow;
+        }
+      }
+    }
+
+    if (windowLength === 0) return '';
+    const merged = new Uint8Array(windowLength);
+    let offset = 0;
+    for (const chunk of windowChunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return decodeTailUtf8Bytes(merged, truncated);
   }
 
   throw new ZipReaderError(

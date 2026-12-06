@@ -1,8 +1,8 @@
 # PROJECT_STATE.md — CellStudio
 
 - **專案名稱**：CellStudio（Repo：`cell-studio`）
-- **目前版本**：`v0.10.9`（`main` 先前已標記至 `v0.9.7`；M9、M9.5、M9.7 與 M9.9 Phase 1 至 Phase 3 已於 AI Studio 完成並通過全部檢查）
-- **當前階段**：M9.9（三層混合化學鍵判定引擎、VESTA Boundary Mode 2 邊界補齊、3D 實體分段虛線鍵結與 Display 面板鍵結規則表 UI）已正式結案
+- **目前版本**：`v0.11.0`（`main` 先前已標記至 `v0.9.7`；M9、M9.5、M9.7、M9.9 與 M10 Phase 1 至 Phase 4 已於 AI Studio 完成並通過全部檢查）
+- **當前階段**：M10（VASP 電子結構分析與出版級能帶／態密度繪圖工作區）已正式結案
 - **最後更新**：2026-12-06
 
 ---
@@ -112,6 +112,14 @@
 - [x] Phase 3（`src/components/BondRulesSection.tsx`、`src/components/ControlPanel.tsx`、`src/components/PolyhedraSection.tsx`、`src/components/InspectorPanel.tsx`、`src/App.tsx`、`src/hooks/useViewportSettings.ts`、`src/i18n/` + 4 份基準文檔同步）：於 `Display` 分頁移除舊版 `bondTolerance` 滑桿與 `Pair cutoffs` UI，新增預設展開之「化學鍵規則」雙列髮絲線規則表（邊界配體補齊開關、重新自動偵測、元素色點與 `Pb-Br` 標籤、`0 <= min < max <= 10` 防呆、實線／虛線切換、刪除與防重複新增元素對列），同步 `PolyhedraSection` 自動偵測／新增預填／一鍵同步鍵結上限並移除重複邊界開關，同步更新 `ARCHITECTURE.md`、`COMPONENTS.md`、`DECISIONS.md` 與 `PROJECT_STATE.md`
 - [x] `npm run check`（`tsc --noEmit && vitest run && vite build`）100% 通過（**38 個測試檔、329 項測試**全數通過，設計系統 6 項靜態掃描 0 命中）
 
+### M10：VASP 電子結構分析與出版級能帶／態密度繪圖工作區（Band Structure & DOS Workspace）`[已完成 · v0.11.0]`
+- 規格書：`docs/M10_SPEC.md`
+- [x] Phase 1（`src/analysis/electronic/` + `tests/analysis/electronic/`）：純 TS 無頭解析與計算引擎（倒晶格距離校正與 Line-mode `KPOINTS` 斷點偵測、`OUTCAR` 尾端 $E_F$ 提取與跨目錄優先序、`EIGENVAL` / 串流 `PROCAR`（扁平 `Float32Array`＋Fortran 負號防呆＋`AbortSignal`） / `DOSCAR`（總態密度＋分波 PDOS＋高斯展寬）與直接／間接帶隙及 `ISPIN=2` 雙自旋帶隙演算法），新增 5 個測試檔、20 項測試
+- [x] Phase 2（`src/project/` + `src/hooks/useElectronicWorkspace.ts` + `src/components/AppHeader.tsx` + `src/components/ProjectTreeSidebar.tsx` + `src/components/electronic/` + `src/App.tsx`）：惰性 ZIP 串流解壓（`extractZipEntryStream`）與 `256 KB` 滑動尾窗讀取（`extractZipEntryTailText`）、三層級 IndexedDB 快取（嚴禁 `PROCAR`/`OUTCAR`、單檔 `<= 4 MB` 輕量電子檔）、跨目錄自動配對（`electronicPairing.ts`）、雙軌工作區 Hook（專案樹／散檔增量補拖＋M9.5 色盤即時連動）、主畫布 `3D / Band & DOS` 切換（常駐單一 WebGL Context）與側欄一鍵繪圖入口
+- [x] Phase 3（`src/analysis/electronic/plotLayout.ts` + `src/components/electronic/ElectronicPlotCanvas.tsx` + `src/components/electronic/PlotCrosshairHud.tsx` + `tests/analysis/electronic/plotLayout.test.ts`）：零依賴無頭 SVG 期刊級版面引擎（並排聯圖 72%/28% 共 Y 軸／單能帶／單 DOS、能量視窗剔除、Colorline 漸層著色與 Fatband 粗細映射、`ISPIN=2` 鏡像 DOS 與實虛線區分、VBM/CBM 帶隙箭頭、強制字級 `>= 13` 與同源 XML 序列化）與桌機懸停／行動觸控十字游標前 3 大軌域權重 HUD
+- [x] Phase 4（`src/components/electronic/ElectronicControlPanel.tsx` + `src/components/electronic/ElectronicExportModal.tsx` + `src/App.tsx` + `src/i18n/` + 4 份基準文檔同步）：完整電子結構右側面板與行動端三段抽屜（資料來源與費米能階、帶隙摘要一鍵複製、版面與座標軸／高斯展寬／線寬／填充透明度／寬高比／字級、軌域與自旋樣式連動 M9.5 色盤）、出版級匯出對話框（預設 Publication Light 純白出版底色、無損 SVG 與 300/600 DPI 離屏 PNG、即時預覽），並同步更新 `ARCHITECTURE.md`、`COMPONENTS.md`、`DECISIONS.md` 與 `PROJECT_STATE.md`
+- [x] `npm run check`（`tsc --noEmit && vitest run && vite build`）100% 通過（**45 個測試檔、370 項測試**全數通過，設計系統 6 項靜態掃描 0 命中）
+
 ---
 
 ## 3. 目前檔案結構
@@ -139,6 +147,7 @@ cell-studio/
 │   ├── M9_SPEC.md
 │   ├── M9_5_SPEC.md
 │   ├── M9_7_SPEC.md
+│   ├── M10_SPEC.md
 │   ├── PLAYBOOKS.md
 │   ├── archive/    (M1_SPEC.md – M8_5_SPEC.md 歷史規格封存)
 │   ├── screenshots/ (M7 Phase 6 Desktop & Mobile visual verification)
@@ -150,34 +159,34 @@ cell-studio/
 │   ├── App.tsx
 │   ├── index.css
 │   ├── main.tsx
-│   ├── analysis/   (M9 純 TS 無頭定量結構分析引擎與 MD/CSV 報表格式化)
+│   ├── analysis/   (M9 定量結構分析 structure/ + M10 無頭 VASP 電子結構解析與 SVG 繪圖幾何 electronic/)
 │   ├── core/       (M1 無頭核心引擎，唯讀穩定)
 │   ├── editor/     (M3/M6 純 TS 編輯狀態、Undo/Redo、批次選取、輔助與 Slab Builder)
-│   ├── hooks/      (M7–M9.9 自 App.tsx 拆解之狀態、12 分頁與預覽分頁工作區、專案工作區、鍵結規則協調、三層配色、視口、對稱性、結構分析與快捷鍵 Hooks)
+│   ├── hooks/      (M7–M10 自 App.tsx 拆解之狀態、電子結構雙軌工作區、12 分頁與預覽分頁、專案工作區、鍵結規則協調、三層配色、視口、對稱性、結構分析與快捷鍵 Hooks)
 │   ├── i18n/       (零依賴 en / zh-TW 雙語字典與 I18nProvider)
 │   ├── io/         (M5/M6/M9.5/M9.9 純 TS 多格式 CIF/XYZ/.cellstudio.json 互通與專案存檔)
 │   ├── motion/     (M8.5 無頭物理彈簧引擎、滑出取消、液態切換、圓形主題擴散、IME 定錨與磁吸抽屜)
-│   ├── project/    (M9.7 零依賴惰性 ZIP 讀取器、無頭 VASP 專案目錄掃描器與 IndexedDB 輕量快取層)
+│   ├── project/    (M9.7/M10 惰性串流 ZIP 讀取器、跨目錄電子檔配對、無頭 VASP 專案掃描器與三層級 IndexedDB 快取)
 │   ├── symmetry/   (M4 @spglib/moyo-wasm 隔離適配與對稱操作)
 │   ├── viewer/     (M2–M9.9 純 TS 三層混合鍵結引擎、Boundary Mode 2 補齊、三套色盤、多面體優先篩選、3D 凸包、配位多面體、(hkl) 晶面與向量場)
 │   ├── renderer/   (M2–M9.9 Three.js 協調器、實線／分段虛線單批次鍵結、四種著色風格、方案 A 純輪廓、圖層、觸控拾取、Snapshot 與 AxisGizmo)
-│   └── components/ (M2–M9.9 跨平台響應式 React UI、BondRulesSection、ProjectTreeSidebar、ElementColorSection、7 區折疊顯示面板、AnalysisPanel、雙來源 BatchAnalysisModal 與 ui/ 原語)
+│   └── components/ (M2–M10 跨平台響應式 React UI、electronic/ 能帶與 DOS 互動畫布／控制面板／出版匯出、BondRulesSection、ProjectTreeSidebar、ElementColorSection、AnalysisPanel、BatchAnalysisModal 與 ui/ 原語)
 └── tests/
-    ├── analysis/   (3 test files, 14 tests: neighborSearch, perovskiteAnalysis, exportReport)
+    ├── analysis/   (9 test files, 41 tests: structure 3 files/14 tests + electronic 6 files/27 tests)
     ├── core/       (4 test files, 75 tests, 11 fixtures)
     ├── editor/     (4 test files, 28 tests)
     ├── hooks/      (3 test files, 29 tests: workspaceTabs, useStructureAnalysis, useViewportSettings)
     ├── i18n/       (1 test file, 7 tests)
     ├── io/         (4 test files, 25 tests, 8 fixtures)
     ├── motion/     (3 test files, 36 tests: spring, phase2, phase3)
-    ├── project/    (3 test files, 18 tests: zipReader, projectScanner, projectStorage)
+    ├── project/    (4 test files, 28 tests: zipReader, projectScanner, projectStorage, electronicPairing)
     ├── renderer/   (2 test files, 21 tests: AxisGizmo, renderingMath)
     ├── symmetry/   (2 test files, 6 tests)
-    └── viewer/     (9 test files, 70 tests: bondDetection, sceneBuilder, polyhedra, cpkPalette, convexHull3d, latticePlane, vectorField, measurement, cameraMath)
+    └── viewer/     (9 test files, 74 tests: bondDetection, sceneBuilder, polyhedra, cpkPalette, convexHull3d, latticePlane, vectorField, measurement, cameraMath)
 ```
 
 ---
 
 ## 4. 下一步行動（Next Actions）
-1. 完成本地白名單回流（`src/`、`tests/` 與已同步基準文檔）並於 `origin` 標記 M9.9（`v0.10.9`）發行版本。
+1. 完成本地白名單回流（`src/`、`tests/` 與已同步基準文檔）並於 `origin` 標記 M10（`v0.11.0`）發行版本。
 2. 視需要將 `src/hooks/` 動態通知與復原標籤納入 `src/i18n/`（i18n Phase 3 選做）。
