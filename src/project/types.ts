@@ -65,6 +65,11 @@ export interface ZipIndexResult {
 export interface RawProjectFileInput {
   readonly path: string;
   readonly size: number;
+  /**
+   * Whether `size` reflects a real probed byte count (`true` or omitted) or a `0`
+   * placeholder from a fast directory-handle scan that skipped `getFile()` (`false`).
+   */
+  readonly sizeKnown?: boolean;
   /** Optional file modification timestamp in milliseconds since Unix epoch. */
   readonly lastModified?: number;
   /** Optional hint indicating a `KPOINTS` file uses VASP Line-mode syntax. */
@@ -80,6 +85,11 @@ export interface ProjectFileEntry {
   /** Original normalized path prior to outer container unwrapping, for exact source lookup. */
   readonly sourcePath: string;
   readonly size: number;
+  /**
+   * `false` when produced by a fast directory-handle scan without `getFile()`.
+   * Omitted or `true` means `size` is known (ZIP, legacy folder, or probed handle).
+   */
+  readonly sizeKnown?: boolean;
   readonly role: VaspFileRole;
   /** Whether this file's text content has been persisted in local cache (Phase 2). */
   readonly cached: boolean;

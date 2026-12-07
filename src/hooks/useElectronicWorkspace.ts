@@ -60,6 +60,7 @@ export interface ElectronicLoadedFileItem {
   readonly name: string;
   readonly path: string;
   readonly size: number;
+  readonly sizeKnown?: boolean;
   readonly status: 'loaded' | 'uncached' | 'error';
   readonly note?: string;
 }
@@ -333,7 +334,15 @@ function buildLoadedFilesFromBundle(
   const seen = new Set<string>();
   const push = (
     role: ElectronicFileRoleKey,
-    entry: { readonly name: string; readonly relativePath: string; readonly size: number } | null | undefined,
+    entry:
+      | {
+          readonly name: string;
+          readonly relativePath: string;
+          readonly size: number;
+          readonly sizeKnown?: boolean;
+        }
+      | null
+      | undefined,
   ) => {
     if (!entry || seen.has(`${role}:${entry.relativePath}`)) return;
     seen.add(`${role}:${entry.relativePath}`);
@@ -342,6 +351,7 @@ function buildLoadedFilesFromBundle(
       name: entry.name,
       path: entry.relativePath,
       size: entry.size,
+      ...(entry.sizeKnown !== undefined ? { sizeKnown: entry.sizeKnown } : {}),
       status: 'loaded',
     });
   };
@@ -981,6 +991,13 @@ export function useElectronicWorkspace(
           if (opened.ok) {
             procarStream = opened.stream;
             totalBytes = opened.totalBytes;
+            if (stash.procarMeta && opened.totalBytes > 0) {
+              stash.procarMeta = {
+                ...stash.procarMeta,
+                size: opened.totalBytes,
+                sizeKnown: true,
+              };
+            }
           } else if (opened.code === 'uncached-after-reload') {
             if (stash.procarMeta) {
               uncached.push({
@@ -1267,7 +1284,12 @@ export function useElectronicWorkspace(
 
       const recordUncached = (
         role: ElectronicFileRoleKey,
-        entry: { readonly name: string; readonly relativePath: string; readonly size: number },
+        entry: {
+          readonly name: string;
+          readonly relativePath: string;
+          readonly size: number;
+          readonly sizeKnown?: boolean;
+        },
         note: string,
       ) => {
         uncached.push({
@@ -1275,6 +1297,7 @@ export function useElectronicWorkspace(
           name: entry.name,
           path: entry.relativePath,
           size: entry.size,
+          ...(entry.sizeKnown !== undefined ? { sizeKnown: entry.sizeKnown } : {}),
           status: 'uncached',
           note,
         });
@@ -1294,9 +1317,12 @@ export function useElectronicWorkspace(
             nextStash.structure = parsedStruct;
             nextStash.structureMeta = {
               role: 'structure',
-              name: structSource.entry.name,
-              path: structSource.entry.relativePath,
-              size: structSource.entry.size,
+              name: res.fileEntry.name,
+              path: res.fileEntry.relativePath,
+              size: res.fileEntry.size,
+              ...(res.fileEntry.sizeKnown !== undefined
+                ? { sizeKnown: res.fileEntry.sizeKnown }
+                : {}),
               status: 'loaded',
             };
           } else {
@@ -1318,9 +1344,12 @@ export function useElectronicWorkspace(
           nextStash.kpointsText = res.text;
           nextStash.kpointsMeta = {
             role: 'kpoints',
-            name: bundle.kpoints.entry.name,
-            path: bundle.kpoints.entry.relativePath,
-            size: bundle.kpoints.entry.size,
+            name: res.fileEntry.name,
+            path: res.fileEntry.relativePath,
+            size: res.fileEntry.size,
+            ...(res.fileEntry.sizeKnown !== undefined
+              ? { sizeKnown: res.fileEntry.sizeKnown }
+              : {}),
             status: 'loaded',
           };
         } else if (res.code === 'uncached-after-reload') {
@@ -1340,9 +1369,12 @@ export function useElectronicWorkspace(
           nextStash.doscarIsSibling = bundle.doscar.isSibling || !bundle.hasBand;
           nextStash.doscarMeta = {
             role: 'doscar',
-            name: bundle.doscar.entry.name,
-            path: bundle.doscar.entry.relativePath,
-            size: bundle.doscar.entry.size,
+            name: res.fileEntry.name,
+            path: res.fileEntry.relativePath,
+            size: res.fileEntry.size,
+            ...(res.fileEntry.sizeKnown !== undefined
+              ? { sizeKnown: res.fileEntry.sizeKnown }
+              : {}),
             status: 'loaded',
           };
         } else if (res.code === 'uncached-after-reload') {
@@ -1361,9 +1393,12 @@ export function useElectronicWorkspace(
           nextStash.eigenvalText = res.text;
           nextStash.eigenvalMeta = {
             role: 'eigenval',
-            name: bundle.eigenval.entry.name,
-            path: bundle.eigenval.entry.relativePath,
-            size: bundle.eigenval.entry.size,
+            name: res.fileEntry.name,
+            path: res.fileEntry.relativePath,
+            size: res.fileEntry.size,
+            ...(res.fileEntry.sizeKnown !== undefined
+              ? { sizeKnown: res.fileEntry.sizeKnown }
+              : {}),
             status: 'loaded',
           };
         } else if (res.code === 'uncached-after-reload') {
@@ -1387,9 +1422,12 @@ export function useElectronicWorkspace(
             nextStash.outcarIsSibling = outcarCandidate.source.isSibling;
             nextStash.outcarMeta = {
               role: 'outcar',
-              name: outcarCandidate.source.entry.name,
-              path: outcarCandidate.source.entry.relativePath,
-              size: outcarCandidate.source.entry.size,
+              name: res.fileEntry.name,
+              path: res.fileEntry.relativePath,
+              size: res.fileEntry.size,
+              ...(res.fileEntry.sizeKnown !== undefined
+                ? { sizeKnown: res.fileEntry.sizeKnown }
+                : {}),
               status: 'loaded',
             };
           }
@@ -1411,6 +1449,9 @@ export function useElectronicWorkspace(
           name: bundle.procar.entry.name,
           path: bundle.procar.entry.relativePath,
           size: bundle.procar.entry.size,
+          ...(bundle.procar.entry.sizeKnown !== undefined
+            ? { sizeKnown: bundle.procar.entry.sizeKnown }
+            : {}),
           status: 'loaded',
         };
       }

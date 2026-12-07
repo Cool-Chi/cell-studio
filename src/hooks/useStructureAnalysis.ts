@@ -12,6 +12,7 @@ import type { StructureState } from '../core';
 import {
   collectCalculationNodes,
   findProjectNodeById,
+  isPotentiallyNonEmptyFile,
   type ProjectIndex,
   type ProjectTreeNode,
 } from '../project';
@@ -223,7 +224,7 @@ export function findSiblingPoscarCandidate(
   const candidates = structureFiles.filter(
     (entry) =>
       entry.relativePath !== activeProjectFilePath &&
-      entry.size > 0 &&
+      isPotentiallyNonEmptyFile(entry) &&
       isPoscarName(entry.name),
   );
   if (candidates.length === 0) return null;

@@ -1063,9 +1063,11 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
                     >
                       {file.path}
                     </span>
-                    <span className="shrink-0 font-mono text-[var(--color-text-muted)] tabular-nums">
-                      {formatByteSize(file.size)}
-                    </span>
+                    {file.sizeKnown !== false && file.size > 0 && (
+                      <span className="shrink-0 font-mono text-[var(--color-text-muted)] tabular-nums">
+                        {formatByteSize(file.size)}
+                      </span>
+                    )}
                   </li>
                 ))}
               </ul>
