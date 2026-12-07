@@ -1,0 +1,904 @@
+/**
+ * Dual-engine live folder synchronization controller, pure snapshot differ, and
+ * non-disruptive active-resource staleness detector for CellStudio M10.5.
+ *
+ * - Engine A (`FileSystemObserver`, Desktop Chromium 133+): recursive directory watch,
+ *   path-segment blacklist filtering (`WAVECAR`, `CHGCAR`, `.git`, etc.), `400ms` debounce
+ *   coalescing, and automatic recovery rescan + fallback to Engine B on `errored`/`unknown`.
+ * - Engine B (Cross-platform foreground fallback, Chrome Android & others): `window.focus`
+ *   and `document.visibilitychange` listeners throttled to `3000ms` minimum interval,
+ *   performing content-free metadata rescans.
+ * - Universal manual `syncNow()` supporting both directory handles and mounted local `.zip`
+ *   handles (re-reading Central Directory only when `size`/`lastModified` changes).
+ * - Permission-loss guard: pauses watching and signals downgrade to `'prompt'` without
+ *   clearing the existing project tree.
+ *
+ * Architecture invariant: zero React, Three.js, DOM globals, Node.js, or WASM dependencies.
+ */
+import {
+  HandleStorageError,
+  queryHandlePermission,
+  type FileSystemDirectoryHandleLike,
+  type FileSystemFileHandleLike,
+  type FileSystemFileLike,
+} from './handleStorage';
+import {
+  collectCalculationNodes,
+  isBlacklistedDirSegment,
+  isIgnoredLargeVaspFile,
+  isIgnoredNoiseFile,
+  scanDirectoryHandle,
+  scanProjectFiles,
+  type ScanDirectoryHandleOptions,
+  type ScanDirectoryHandleResult,
+} from './projectScanner';
+import type {
+  ProjectIndex,
+  RawProjectFileInput,
+  ZipEntryRecord,
+  ZipIndexResult,
+} from './types';
+import { normalizeArchivePath, readZipIndex } from './zipReader';
+
+export const DEFAULT_OBSERVER_DEBOUNCE_MS = 400;
+export const DEFAULT_FOREGROUND_THROTTLE_MS = 3000;
+
+export type LiveSyncEngineMode = 'observer' | 'foreground' | 'manual' | 'inactive';
+
+export type LiveSyncTrigger =
+  | 'observer'
+  | 'observer-recovery'
+  | 'foreground'
+  | 'manual';
+
+export type StaleActiveResourceTarget = 'structure' | 'electronic';
+
+export interface ProjectFileFingerprint {
+  readonly relativePath: string;
+  readonly size: number;
+  readonly lastModified?: number;
+}
+
+export type ProjectSnapshotInput = readonly ProjectFileFingerprint[] | ProjectIndex;
+
+export interface ProjectSnapshotDiff {
+  readonly addedPaths: readonly string[];
+  readonly removedPaths: readonly string[];
+  readonly modifiedPaths: readonly string[];
+  readonly hasTreeStructuralChange: boolean;
+}
+
+export interface StaleActiveResource {
+  readonly target: StaleActiveResourceTarget;
+  readonly label: string;
+  readonly paths: readonly string[];
+  readonly isRemoved: boolean;
+}
+
+export interface ActiveResourceWatchContext {
+  readonly activeView?: StaleActiveResourceTarget;
+  readonly structureFilePath?: string | null;
+  readonly structureLabel?: string | null;
+  readonly electronicSourcePaths?: readonly string[];
+  readonly electronicLabel?: string | null;
+}
+
+export type FileSystemChangeType =
+  | 'appeared'
+  | 'disappeared'
+  | 'errored'
+  | 'modified'
+  | 'moved'
+  | 'unknown';
+
+export interface FileSystemChangeRecordLike {
+  readonly type: FileSystemChangeType | string;
+  readonly relativePathComponents?: readonly string[];
+  readonly relativePathMovedFrom?: readonly string[] | null;
+}
+
+export interface FileSystemObserverInstanceLike {
+  observe(
+    handle: FileSystemDirectoryHandleLike,
+    options?: { readonly recursive?: boolean },
+  ): Promise<void>;
+  disconnect(): void;
+}
+
+export type FileSystemObserverCallbackLike = (
+  records: readonly FileSystemChangeRecordLike[],
+  observer: FileSystemObserverInstanceLike,
+) => void;
+
+export type FileSystemObserverConstructorLike = new (
+  callback: FileSystemObserverCallbackLike,
+) => FileSystemObserverInstanceLike;
+
+export interface FileSystemObserverHostLike {
+  readonly FileSystemObserver?: FileSystemObserverConstructorLike;
+}
+
+export interface FocusEventTargetLike {
+  addEventListener(type: string, listener: () => void): void;
+  removeEventListener(type: string, listener: () => void): void;
+}
+
+export interface VisibilityEventTargetLike extends FocusEventTargetLike {
+  readonly visibilityState?: string;
+}
+
+export interface WatcherClockLike {
+  now(): number;
+  setTimeout(callback: () => void, ms: number): ReturnType<typeof setTimeout>;
+  clearTimeout(handle: ReturnType<typeof setTimeout>): void;
+}
+
+export type LiveFolderSource =
+  | {
+      readonly kind: 'directory';
+      readonly handle: FileSystemDirectoryHandleLike;
+    }
+  | {
+      readonly kind: 'zip-file';
+      readonly handle: FileSystemFileHandleLike;
+    };
+
+export interface ZipFileSignature {
+  readonly size: number;
+  readonly lastModified: number;
+}
+
+export interface LiveFolderSyncEvent {
+  readonly trigger: LiveSyncTrigger;
+  readonly nextIndex: ProjectIndex;
+  readonly diff: ProjectSnapshotDiff;
+  readonly hasChanges: boolean;
+  readonly syncedAt: number;
+  readonly skippedErrorCount: number;
+  readonly zipFile?: FileSystemFileLike;
+  readonly zipEntriesByPath?: ReadonlyMap<string, ZipEntryRecord>;
+}
+
+export interface ProjectFolderWatcherOptions {
+  readonly source: LiveFolderSource;
+  readonly projectName: string;
+  readonly projectId?: string;
+  readonly initialIndex: ProjectIndex | null;
+  readonly initialZipSignature?: ZipFileSignature | null;
+  readonly debounceMs?: number;
+  readonly foregroundThrottleMs?: number;
+  readonly observerHost?: FileSystemObserverHostLike | null;
+  readonly windowTarget?: FocusEventTargetLike | null;
+  readonly documentTarget?: VisibilityEventTargetLike | null;
+  readonly clock?: WatcherClockLike;
+  readonly scanDirectory?: (
+    dirHandle: FileSystemDirectoryHandleLike,
+    options?: ScanDirectoryHandleOptions,
+  ) => Promise<ScanDirectoryHandleResult>;
+  readonly readZip?: (file: FileSystemFileLike) => Promise<ZipIndexResult>;
+  readonly onSync: (event: LiveFolderSyncEvent) => void;
+  readonly onEngineModeChange?: (mode: LiveSyncEngineMode) => void;
+  readonly onPermissionLost?: (reason: 'not-allowed' | 'revoked') => void;
+  readonly onError?: (error: unknown) => void;
+}
+
+const DEFAULT_CLOCK: WatcherClockLike = {
+  now: () => Date.now(),
+  setTimeout: (cb, ms) => setTimeout(cb, ms),
+  clearTimeout: (handle) => clearTimeout(handle),
+};
+
+const EMPTY_DIFF: ProjectSnapshotDiff = {
+  addedPaths: [],
+  removedPaths: [],
+  modifiedPaths: [],
+  hasTreeStructuralChange: false,
+};
+
+function getDefaultObserverHost(): FileSystemObserverHostLike | null {
+  try {
+    if (typeof self !== 'undefined') {
+      return self as unknown as FileSystemObserverHostLike;
+    }
+    if (typeof globalThis !== 'undefined') {
+      return globalThis as unknown as FileSystemObserverHostLike;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function getDefaultWindowTarget(): FocusEventTargetLike | null {
+  try {
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      return window as unknown as FocusEventTargetLike;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function getDefaultDocumentTarget(): VisibilityEventTargetLike | null {
+  try {
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      return document as unknown as VisibilityEventTargetLike;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function stripZipExtension(name: string): string {
+  const cleaned = name.trim().replace(/\.zip$/i, '').trim();
+  return cleaned || 'Project';
+}
+
+/**
+ * Detect whether `FileSystemObserver` is available in the current runtime.
+ */
+export function supportsFileSystemObserver(
+  host?: FileSystemObserverHostLike | null,
+): boolean {
+  const target = host === undefined ? getDefaultObserverHost() : host;
+  return Boolean(
+    target &&
+      'FileSystemObserver' in target &&
+      typeof target.FileSystemObserver === 'function',
+  );
+}
+
+/**
+ * Detect permission-revocation errors thrown by File System Access API handles.
+ */
+export function isHandlePermissionError(err: unknown): boolean {
+  if (err instanceof HandleStorageError) {
+    return err.code === 'PERMISSION_DENIED';
+  }
+  if (!err || typeof err !== 'object') return false;
+  const name = (err as { name?: unknown }).name;
+  return name === 'NotAllowedError' || name === 'SecurityError';
+}
+
+function isIgnoredPathComponents(components: readonly string[] | null | undefined): boolean {
+  if (!components || components.length === 0) return false;
+  for (const segment of components) {
+    if (isBlacklistedDirSegment(segment)) {
+      return true;
+    }
+  }
+  const leaf = components[components.length - 1];
+  if (!leaf) return false;
+  return isIgnoredNoiseFile(leaf) || isIgnoredLargeVaspFile(leaf);
+}
+
+/**
+ * Return `true` when a `FileSystemObserver` change record refers exclusively to
+ * blacklisted directories (`.git`, `node_modules`, `__MACOSX`), OS noise, or giant
+ * VASP binary files (`WAVECAR`, `CHGCAR`, `AECCAR*`, etc.).
+ */
+export function isIgnoredObserverRecord(record: FileSystemChangeRecordLike): boolean {
+  if (record.type === 'errored' || record.type === 'unknown') {
+    return false;
+  }
+  const targetComponents = record.relativePathComponents;
+  if (!targetComponents || targetComponents.length === 0) {
+    return false;
+  }
+  const targetIgnored = isIgnoredPathComponents(targetComponents);
+  if (!targetIgnored) return false;
+
+  const movedFrom = record.relativePathMovedFrom;
+  if (movedFrom && movedFrom.length > 0) {
+    return isIgnoredPathComponents(movedFrom);
+  }
+  return true;
+}
+
+/**
+ * Extract flat `(relativePath, size, lastModified)` fingerprints from a `ProjectIndex`.
+ */
+export function collectProjectFileFingerprints(
+  index: ProjectIndex | null | undefined,
+): ProjectFileFingerprint[] {
+  if (!index) return [];
+  const fingerprints: ProjectFileFingerprint[] = [];
+  const seen = new Set<string>();
+  const calcNodes = collectCalculationNodes(index.rootNodes);
+
+  for (const node of calcNodes) {
+    const bundle = node.calculation;
+    if (!bundle) continue;
+    for (const file of bundle.files) {
+      if (seen.has(file.relativePath)) continue;
+      seen.add(file.relativePath);
+      fingerprints.push({
+        relativePath: file.relativePath,
+        size: file.size,
+        ...(file.lastModified !== undefined ? { lastModified: file.lastModified } : {}),
+      });
+    }
+  }
+
+  return fingerprints;
+}
+
+function toFingerprintMap(
+  input: ProjectSnapshotInput | null | undefined,
+): Map<string, ProjectFileFingerprint> {
+  const map = new Map<string, ProjectFileFingerprint>();
+  if (!input) return map;
+
+  const list: readonly ProjectFileFingerprint[] = Array.isArray(input)
+    ? input
+    : collectProjectFileFingerprints(input as ProjectIndex);
+
+  for (const item of list) {
+    const normalized = normalizeArchivePath(item.relativePath) ?? item.relativePath.trim();
+    if (!normalized) continue;
+    map.set(normalized, {
+      relativePath: normalized,
+      size: item.size,
+      ...(item.lastModified !== undefined ? { lastModified: item.lastModified } : {}),
+    });
+  }
+  return map;
+}
+
+/**
+ * Pure snapshot diff comparing two project file snapshots by `(relativePath, size, lastModified)`.
+ */
+export function diffProjectSnapshots(
+  prevFiles: ProjectSnapshotInput | null | undefined,
+  nextFiles: ProjectSnapshotInput | null | undefined,
+): ProjectSnapshotDiff {
+  const prevMap = toFingerprintMap(prevFiles);
+  const nextMap = toFingerprintMap(nextFiles);
+
+  const addedPaths: string[] = [];
+  const removedPaths: string[] = [];
+  const modifiedPaths: string[] = [];
+
+  for (const [path, nextEntry] of nextMap.entries()) {
+    const prevEntry = prevMap.get(path);
+    if (!prevEntry) {
+      addedPaths.push(path);
+      continue;
+    }
+    const sizeChanged = prevEntry.size !== nextEntry.size;
+    const mtimeChanged =
+      prevEntry.lastModified !== undefined &&
+      nextEntry.lastModified !== undefined &&
+      prevEntry.lastModified !== nextEntry.lastModified;
+    if (sizeChanged || mtimeChanged) {
+      modifiedPaths.push(path);
+    }
+  }
+
+  for (const path of prevMap.keys()) {
+    if (!nextMap.has(path)) {
+      removedPaths.push(path);
+    }
+  }
+
+  addedPaths.sort();
+  removedPaths.sort();
+  modifiedPaths.sort();
+
+  return {
+    addedPaths,
+    removedPaths,
+    modifiedPaths,
+    hasTreeStructuralChange: addedPaths.length > 0 || removedPaths.length > 0,
+  };
+}
+
+/**
+ * Return `true` if a `ProjectSnapshotDiff` contains any added, removed, or modified paths.
+ */
+export function hasSnapshotDiffChanges(diff: ProjectSnapshotDiff): boolean {
+  return (
+    diff.addedPaths.length > 0 ||
+    diff.removedPaths.length > 0 ||
+    diff.modifiedPaths.length > 0
+  );
+}
+
+/**
+ * Non-disruptive active-resource staleness detector.
+ *
+ * Matches `modifiedPaths` and `removedPaths` against the focused 3D structure tab file
+ * and the active electronic structure group's source paths. When both targets match
+ * simultaneously, prioritizes the currently active view (`electronic` when
+ * `activeView === 'electronic'`, otherwise `structure`).
+ */
+export function detectStaleActiveResource(
+  diff: ProjectSnapshotDiff,
+  context: ActiveResourceWatchContext,
+): StaleActiveResource | null {
+  if (diff.modifiedPaths.length === 0 && diff.removedPaths.length === 0) {
+    return null;
+  }
+
+  const removedSet = new Set<string>(diff.removedPaths);
+  const changedSet = new Set<string>([...diff.modifiedPaths, ...diff.removedPaths]);
+
+  let structureHit: StaleActiveResource | null = null;
+  if (context.structureFilePath) {
+    const normalized =
+      normalizeArchivePath(context.structureFilePath) ?? context.structureFilePath.trim();
+    if (normalized && changedSet.has(normalized)) {
+      structureHit = {
+        target: 'structure',
+        label:
+          context.structureLabel && context.structureLabel.trim().length > 0
+            ? context.structureLabel.trim()
+            : normalized,
+        paths: [normalized],
+        isRemoved: removedSet.has(normalized),
+      };
+    }
+  }
+
+  let electronicHit: StaleActiveResource | null = null;
+  if (context.electronicSourcePaths && context.electronicSourcePaths.length > 0) {
+    const hitPaths: string[] = [];
+    const seen = new Set<string>();
+    for (const rawPath of context.electronicSourcePaths) {
+      const normalized = normalizeArchivePath(rawPath) ?? rawPath.trim();
+      if (!normalized || seen.has(normalized)) continue;
+      seen.add(normalized);
+      if (changedSet.has(normalized)) {
+        hitPaths.push(normalized);
+      }
+    }
+    if (hitPaths.length > 0) {
+      hitPaths.sort();
+      electronicHit = {
+        target: 'electronic',
+        label:
+          context.electronicLabel && context.electronicLabel.trim().length > 0
+            ? context.electronicLabel.trim()
+            : hitPaths[0]!,
+        paths: hitPaths,
+        isRemoved: hitPaths.some((p) => removedSet.has(p)),
+      };
+    }
+  }
+
+  if (structureHit && electronicHit) {
+    return context.activeView === 'electronic' ? electronicHit : structureHit;
+  }
+  return structureHit ?? electronicHit ?? null;
+}
+
+/**
+ * Dual-engine live project synchronization controller (`FileSystemObserver` + foreground
+ * focus/visibility throttled fallback + manual `syncNow()`).
+ */
+export class ProjectFolderWatcher {
+  private readonly source: LiveFolderSource;
+  private readonly projectName: string;
+  private readonly projectId?: string;
+  private readonly debounceMs: number;
+  private readonly foregroundThrottleMs: number;
+  private readonly observerHost: FileSystemObserverHostLike | null;
+  private readonly windowTarget: FocusEventTargetLike | null;
+  private readonly documentTarget: VisibilityEventTargetLike | null;
+  private readonly clock: WatcherClockLike;
+  private readonly scanDirectoryFn: (
+    dirHandle: FileSystemDirectoryHandleLike,
+    options?: ScanDirectoryHandleOptions,
+  ) => Promise<ScanDirectoryHandleResult>;
+  private readonly readZipFn: (file: FileSystemFileLike) => Promise<ZipIndexResult>;
+  private readonly onSync: (event: LiveFolderSyncEvent) => void;
+  private readonly onEngineModeChange?: (mode: LiveSyncEngineMode) => void;
+  private readonly onPermissionLost?: (reason: 'not-allowed' | 'revoked') => void;
+  private readonly onError?: (error: unknown) => void;
+
+  private mode: LiveSyncEngineMode = 'inactive';
+  private started = false;
+  private stopped = false;
+  private currentIndex: ProjectIndex | null;
+  private lastZipSignature: ZipFileSignature | null;
+  private observer: FileSystemObserverInstanceLike | null = null;
+  private debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private foregroundListenersAttached = false;
+  private lastForegroundCheckAt: number | null = null;
+  private inFlightSync: Promise<LiveFolderSyncEvent | null> | null = null;
+  private pendingTrigger: LiveSyncTrigger | null = null;
+
+  private readonly boundFocusHandler: () => void;
+  private readonly boundVisibilityHandler: () => void;
+
+  constructor(options: ProjectFolderWatcherOptions) {
+    this.source = options.source;
+    this.projectName = options.projectName;
+    this.projectId = options.projectId;
+    this.currentIndex = options.initialIndex;
+    this.lastZipSignature = options.initialZipSignature ?? null;
+    this.debounceMs = Math.max(0, options.debounceMs ?? DEFAULT_OBSERVER_DEBOUNCE_MS);
+    this.foregroundThrottleMs = Math.max(
+      0,
+      options.foregroundThrottleMs ?? DEFAULT_FOREGROUND_THROTTLE_MS,
+    );
+    this.observerHost =
+      options.observerHost === undefined
+        ? getDefaultObserverHost()
+        : options.observerHost;
+    this.windowTarget =
+      options.windowTarget === undefined
+        ? getDefaultWindowTarget()
+        : options.windowTarget;
+    this.documentTarget =
+      options.documentTarget === undefined
+        ? getDefaultDocumentTarget()
+        : options.documentTarget;
+    this.clock = options.clock ?? DEFAULT_CLOCK;
+    this.scanDirectoryFn = options.scanDirectory ?? scanDirectoryHandle;
+    this.readZipFn = options.readZip ?? readZipIndex;
+    this.onSync = options.onSync;
+    this.onEngineModeChange = options.onEngineModeChange;
+    this.onPermissionLost = options.onPermissionLost;
+    this.onError = options.onError;
+
+    this.boundFocusHandler = () => {
+      this.handleForegroundTrigger();
+    };
+    this.boundVisibilityHandler = () => {
+      if (this.documentTarget?.visibilityState === 'visible') {
+        this.handleForegroundTrigger();
+      }
+    };
+  }
+
+  getMode(): LiveSyncEngineMode {
+    return this.mode;
+  }
+
+  isRunning(): boolean {
+    return this.started && !this.stopped && this.mode !== 'inactive';
+  }
+
+  updateBaseline(
+    index: ProjectIndex,
+    zipSignature?: ZipFileSignature | null,
+  ): void {
+    this.currentIndex = index;
+    if (zipSignature !== undefined) {
+      this.lastZipSignature = zipSignature;
+    }
+  }
+
+  private setMode(nextMode: LiveSyncEngineMode): void {
+    if (this.mode === nextMode) return;
+    this.mode = nextMode;
+    this.onEngineModeChange?.(nextMode);
+  }
+
+  private clearDebounceTimer(): void {
+    if (this.debounceTimer !== null) {
+      this.clock.clearTimeout(this.debounceTimer);
+      this.debounceTimer = null;
+    }
+  }
+
+  private disconnectObserver(): void {
+    if (this.observer) {
+      try {
+        this.observer.disconnect();
+      } catch {
+        // Ignore secondary disconnect failures
+      }
+      this.observer = null;
+    }
+  }
+
+  private attachForegroundListeners(): LiveSyncEngineMode {
+    if (!this.foregroundListenersAttached) {
+      if (this.windowTarget) {
+        this.windowTarget.addEventListener('focus', this.boundFocusHandler);
+      }
+      if (this.documentTarget) {
+        this.documentTarget.addEventListener(
+          'visibilitychange',
+          this.boundVisibilityHandler,
+        );
+      }
+      this.foregroundListenersAttached = Boolean(this.windowTarget || this.documentTarget);
+    }
+    const nextMode: LiveSyncEngineMode = this.foregroundListenersAttached
+      ? 'foreground'
+      : 'manual';
+    this.setMode(nextMode);
+    return nextMode;
+  }
+
+  private detachForegroundListeners(): void {
+    if (!this.foregroundListenersAttached) return;
+    if (this.windowTarget) {
+      this.windowTarget.removeEventListener('focus', this.boundFocusHandler);
+    }
+    if (this.documentTarget) {
+      this.documentTarget.removeEventListener(
+        'visibilitychange',
+        this.boundVisibilityHandler,
+      );
+    }
+    this.foregroundListenersAttached = false;
+  }
+
+  private pauseForPermissionLoss(reason: 'not-allowed' | 'revoked'): void {
+    this.stop();
+    this.onPermissionLost?.(reason);
+  }
+
+  private handleForegroundTrigger(): void {
+    if (!this.isRunning()) return;
+    const now = this.clock.now();
+    if (
+      this.lastForegroundCheckAt !== null &&
+      now - this.lastForegroundCheckAt < this.foregroundThrottleMs
+    ) {
+      return;
+    }
+    this.lastForegroundCheckAt = now;
+    void this.syncNow({ trigger: 'foreground' });
+  }
+
+  private handleObserverRecords(records: readonly FileSystemChangeRecordLike[]): void {
+    if (!this.isRunning() || records.length === 0) return;
+
+    const hasErrorOrUnknown = records.some(
+      (record) => record.type === 'errored' || record.type === 'unknown',
+    );
+    if (hasErrorOrUnknown) {
+      this.clearDebounceTimer();
+      this.disconnectObserver();
+      this.attachForegroundListeners();
+      void this.syncNow({ trigger: 'observer-recovery' });
+      return;
+    }
+
+    const hasRelevantChange = records.some(
+      (record) => !isIgnoredObserverRecord(record),
+    );
+    if (!hasRelevantChange) {
+      return;
+    }
+
+    this.clearDebounceTimer();
+    this.debounceTimer = this.clock.setTimeout(() => {
+      this.debounceTimer = null;
+      if (!this.isRunning()) return;
+      void this.syncNow({ trigger: 'observer' });
+    }, this.debounceMs);
+  }
+
+  /**
+   * Start watching using Engine A (`FileSystemObserver`) when available for granted
+   * directory handles, or Engine B (foreground `focus`/`visibilitychange` fallback).
+   */
+  async start(): Promise<LiveSyncEngineMode> {
+    if (this.started && !this.stopped) {
+      return this.mode;
+    }
+    this.started = true;
+    this.stopped = false;
+
+    const permission = await queryHandlePermission(this.source.handle);
+    if (this.stopped) return this.mode;
+    if (permission !== 'granted') {
+      this.pauseForPermissionLoss('revoked');
+      return this.mode;
+    }
+
+    if (
+      this.source.kind === 'directory' &&
+      supportsFileSystemObserver(this.observerHost)
+    ) {
+      const ObserverCtor = this.observerHost!.FileSystemObserver!;
+      try {
+        const instance = new ObserverCtor((records) => {
+          this.handleObserverRecords(records);
+        });
+        await instance.observe(this.source.handle, { recursive: true });
+        if (this.stopped) {
+          try {
+            instance.disconnect();
+          } catch {
+            // Ignore cleanup errors
+          }
+          return this.mode;
+        }
+        this.observer = instance;
+        this.setMode('observer');
+        return this.mode;
+      } catch (err) {
+        if (this.stopped) return this.mode;
+        if (isHandlePermissionError(err)) {
+          this.pauseForPermissionLoss('not-allowed');
+          return this.mode;
+        }
+        // Gracefully degrade to Engine B when observe() fails on unsupported filesystems
+        return this.attachForegroundListeners();
+      }
+    }
+
+    return this.attachForegroundListeners();
+  }
+
+  /**
+   * Stop all timers, observers, and foreground listeners cleanly.
+   */
+  stop(): void {
+    this.stopped = true;
+    this.started = false;
+    this.pendingTrigger = null;
+    this.clearDebounceTimer();
+    this.disconnectObserver();
+    this.detachForegroundListeners();
+    this.setMode('inactive');
+  }
+
+  /**
+   * Execute an immediate lightweight rescan and snapshot diff (works across all platforms
+   * and for both directory handles and mounted local `.zip` handles).
+   */
+  async syncNow(options?: {
+    readonly force?: boolean;
+    readonly trigger?: LiveSyncTrigger;
+  }): Promise<LiveFolderSyncEvent | null> {
+    const trigger: LiveSyncTrigger = options?.trigger ?? 'manual';
+
+    if (this.inFlightSync) {
+      this.pendingTrigger = trigger;
+      return this.inFlightSync;
+    }
+
+    const run = async (): Promise<LiveFolderSyncEvent | null> => {
+      try {
+        const event = await this.performSingleSync(trigger, Boolean(options?.force));
+        if (this.pendingTrigger !== null && !this.stopped) {
+          const nextTrigger = this.pendingTrigger;
+          this.pendingTrigger = null;
+          return await this.performSingleSync(nextTrigger, false);
+        }
+        return event;
+      } finally {
+        this.inFlightSync = null;
+      }
+    };
+
+    this.inFlightSync = run();
+    return this.inFlightSync;
+  }
+
+  private async performSingleSync(
+    trigger: LiveSyncTrigger,
+    force: boolean,
+  ): Promise<LiveFolderSyncEvent | null> {
+    const permission = await queryHandlePermission(this.source.handle);
+    if (this.stopped && trigger !== 'manual') {
+      return null;
+    }
+    if (permission !== 'granted') {
+      this.pauseForPermissionLoss('revoked');
+      return null;
+    }
+
+    const syncedAt = this.clock.now();
+
+    if (this.source.kind === 'directory') {
+      try {
+        const scanned = await this.scanDirectoryFn(this.source.handle, {
+          projectName: this.projectName || this.source.handle.name,
+          projectId: this.currentIndex?.id ?? this.projectId,
+          importedAt: this.currentIndex?.importedAt ?? syncedAt,
+        });
+        if (this.stopped && trigger !== 'manual') return null;
+
+        const diff = diffProjectSnapshots(this.currentIndex, scanned.index);
+        const hasChanges = hasSnapshotDiffChanges(diff);
+        this.currentIndex = scanned.index;
+
+        const event: LiveFolderSyncEvent = {
+          trigger,
+          nextIndex: scanned.index,
+          diff,
+          hasChanges,
+          syncedAt,
+          skippedErrorCount: scanned.skippedErrorCount,
+        };
+        this.onSync(event);
+        return event;
+      } catch (err) {
+        if (isHandlePermissionError(err)) {
+          this.pauseForPermissionLoss('not-allowed');
+          return null;
+        }
+        this.onError?.(err);
+        return null;
+      }
+    }
+
+    // Mounted local `.zip` file handle sync
+    try {
+      const file = await this.source.handle.getFile();
+      if (this.stopped && trigger !== 'manual') return null;
+
+      const nextSig: ZipFileSignature = {
+        size: file.size,
+        lastModified: file.lastModified,
+      };
+      const signatureUnchanged =
+        !force &&
+        this.currentIndex !== null &&
+        this.lastZipSignature !== null &&
+        this.lastZipSignature.size === nextSig.size &&
+        this.lastZipSignature.lastModified === nextSig.lastModified;
+
+      if (signatureUnchanged) {
+        const unchangedEvent: LiveFolderSyncEvent = {
+          trigger,
+          nextIndex: this.currentIndex!,
+          diff: EMPTY_DIFF,
+          hasChanges: false,
+          syncedAt,
+          skippedErrorCount: 0,
+          zipFile: file,
+        };
+        this.onSync(unchangedEvent);
+        return unchangedEvent;
+      }
+
+      const zipIndex = await this.readZipFn(file);
+      if (this.stopped && trigger !== 'manual') return null;
+
+      const entryBySourcePath = new Map<string, ZipEntryRecord>();
+      const rawInputs: RawProjectFileInput[] = [];
+      for (const entry of zipIndex.entries) {
+        entryBySourcePath.set(entry.path, entry);
+        rawInputs.push({
+          path: entry.path,
+          size: entry.uncompressedSize,
+          lastModified: nextSig.lastModified,
+        });
+      }
+
+      const nextIndex = scanProjectFiles(rawInputs, {
+        projectName: this.projectName || stripZipExtension(file.name),
+        sourceType: 'zip',
+        projectId: this.currentIndex?.id ?? this.projectId,
+        importedAt: this.currentIndex?.importedAt ?? syncedAt,
+      });
+
+      const diff = diffProjectSnapshots(this.currentIndex, nextIndex);
+      const hasChanges = hasSnapshotDiffChanges(diff);
+      this.currentIndex = nextIndex;
+      this.lastZipSignature = nextSig;
+
+      const event: LiveFolderSyncEvent = {
+        trigger,
+        nextIndex,
+        diff,
+        hasChanges,
+        syncedAt,
+        skippedErrorCount: zipIndex.skippedUnsafePathCount,
+        zipFile: file,
+        zipEntriesByPath: entryBySourcePath,
+      };
+      this.onSync(event);
+      return event;
+    } catch (err) {
+      if (isHandlePermissionError(err)) {
+        this.pauseForPermissionLoss('not-allowed');
+        return null;
+      }
+      this.onError?.(err);
+      return null;
+    }
+  }
+}

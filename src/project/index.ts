@@ -6,3 +6,4 @@ export * from './electronicPairing';
 export * from './electronicGrouping';
 export * from './electronicCacheCodec';
 export * from './handleStorage';
+export * from './liveFolderSync';
