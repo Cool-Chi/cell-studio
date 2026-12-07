@@ -13,6 +13,10 @@
  * Architecture invariant: zero React, Three.js, DOM, Node.js, or WASM dependencies.
  */
 import type {
+  FileSystemDirectoryHandleLike,
+  FileSystemFileHandleLike,
+} from './handleStorage';
+import type {
   CalculationBundle,
   CalculationRoleFlags,
   CommonSubfolderSummary,
@@ -559,4 +563,157 @@ export function findProjectNodeById(
     }
   }
   return null;
+}
+
+const MAX_KPOINTS_LINE_MODE_SNIFF_BYTES = 4096;
+const KPOINTS_HEADER_SLICE_BYTES = 512;
+
+/**
+ * Inspect the first 3 lines of a VASP `KPOINTS` file header to detect Line-mode syntax.
+ */
+export function detectKpointsLineModeHeader(text: string): boolean {
+  const cleaned = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  const lines = cleaned.split(/\r?\n/);
+  if (lines.length < 3) return false;
+  const modeLine = lines[2]!.trim();
+  return modeLine.length > 0 && (modeLine[0] === 'l' || modeLine[0] === 'L');
+}
+
+export interface ScanDirectoryHandleOptions {
+  readonly projectName?: string;
+  readonly projectId?: string;
+  readonly importedAt?: number;
+}
+
+export interface ScanDirectoryHandleResult {
+  readonly index: ProjectIndex;
+  readonly rawFiles: readonly RawProjectFileInput[];
+  readonly skippedErrorCount: number;
+  readonly ignoredLargeFileCount: number;
+}
+
+/**
+ * Recursively scan a native `FileSystemDirectoryHandle` into a normalized `ProjectIndex`.
+ *
+ * - Strictly short-circuits blacklisted directories (`.git`, `node_modules`, `__MACOSX`)
+ *   and blacklisted large VASP files (`WAVECAR`, `CHGCAR`, `AECCAR*`, etc.) without ever
+ *   calling `getFile()` on ignored files.
+ * - Records `{ path, size, lastModified }` and sniffs only the first 3 lines of `< 4 KB`
+ *   `KPOINTS` files to populate `kpointsLineMode`.
+ * - Non-blocking error handling: skips unreadable files/subdirectories and increments
+ *   `skippedErrorCount` instead of aborting the scan.
+ */
+export async function scanDirectoryHandle(
+  dirHandle: FileSystemDirectoryHandleLike,
+  options?: ScanDirectoryHandleOptions,
+): Promise<ScanDirectoryHandleResult> {
+  const rawFiles: RawProjectFileInput[] = [];
+  let ignoredLargeFileCount = 0;
+  let skippedErrorCount = 0;
+
+  const walkDirectory = async (
+    currentDir: FileSystemDirectoryHandleLike,
+    prefix: string,
+  ): Promise<void> => {
+    let iterator: AsyncIterator<[string, { readonly kind: 'file' | 'directory'; readonly name: string }]>;
+    try {
+      iterator = currentDir.entries()[Symbol.asyncIterator]();
+    } catch {
+      skippedErrorCount += 1;
+      return;
+    }
+
+    while (true) {
+      let step: IteratorResult<[string, { readonly kind: 'file' | 'directory'; readonly name: string }]>;
+      try {
+        step = await iterator.next();
+      } catch {
+        skippedErrorCount += 1;
+        break;
+      }
+      if (step.done) break;
+
+      const [entryName, handle] = step.value;
+      const name = entryName || handle.name;
+      if (!name) continue;
+
+      if (handle.kind === 'directory') {
+        if (isBlacklistedDirSegment(name)) {
+          continue;
+        }
+        const childPrefix = prefix ? `${prefix}/${name}` : name;
+        await walkDirectory(handle as FileSystemDirectoryHandleLike, childPrefix);
+        continue;
+      }
+
+      if (isIgnoredNoiseFile(name)) {
+        continue;
+      }
+      if (isIgnoredLargeVaspFile(name)) {
+        // Strictly never call `getFile()` on blacklisted giant VASP binaries
+        ignoredLargeFileCount += 1;
+        continue;
+      }
+
+      try {
+        const fileHandle = handle as FileSystemFileHandleLike;
+        const file = await fileHandle.getFile();
+        const relativePath = prefix ? `${prefix}/${name}` : name;
+        const safeSize = Number.isFinite(file.size) && file.size >= 0 ? file.size : 0;
+        const safeLastModified =
+          Number.isFinite(file.lastModified) && file.lastModified >= 0
+            ? file.lastModified
+            : undefined;
+
+        let kpointsLineMode: boolean | undefined;
+        if (
+          name.trim().toLowerCase() === 'kpoints' &&
+          safeSize > 0 &&
+          safeSize < MAX_KPOINTS_LINE_MODE_SNIFF_BYTES
+        ) {
+          try {
+            const slice = file.slice(0, Math.min(safeSize, KPOINTS_HEADER_SLICE_BYTES));
+            const headerBuf = await slice.arrayBuffer();
+            const headerText = new TextDecoder('utf-8', { fatal: false }).decode(headerBuf);
+            kpointsLineMode = detectKpointsLineModeHeader(headerText);
+          } catch {
+            // Non-fatal sniff error; leave kpointsLineMode undefined
+          }
+        }
+
+        rawFiles.push({
+          path: relativePath,
+          size: safeSize,
+          ...(safeLastModified !== undefined ? { lastModified: safeLastModified } : {}),
+          ...(kpointsLineMode !== undefined ? { kpointsLineMode } : {}),
+        });
+      } catch {
+        skippedErrorCount += 1;
+      }
+    }
+  };
+
+  await walkDirectory(dirHandle, '');
+
+  const scanned = scanProjectFiles(rawFiles, {
+    projectName: options?.projectName ?? dirHandle.name,
+    sourceType: 'folder',
+    projectId: options?.projectId,
+    importedAt: options?.importedAt,
+  });
+
+  const index: ProjectIndex =
+    ignoredLargeFileCount > 0
+      ? {
+          ...scanned,
+          ignoredLargeFileCount: scanned.ignoredLargeFileCount + ignoredLargeFileCount,
+        }
+      : scanned;
+
+  return {
+    index,
+    rawFiles,
+    skippedErrorCount,
+    ignoredLargeFileCount: index.ignoredLargeFileCount,
+  };
 }

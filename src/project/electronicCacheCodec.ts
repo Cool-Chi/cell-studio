@@ -1,0 +1,594 @@
+/**
+ * Structured binary cache codec for parsed VASP electronic structure results.
+ *
+ * Encodes and validates compact `BandStructureData`, `ProjectedBandData`, `DosData`,
+ * and scalar `ResolvedFermiResult` records for direct IndexedDB structured cloning,
+ * preserving native `Float64Array` / `Float32Array` buffers without JSON string bloat
+ * and without modifying `src/analysis/`.
+ *
+ * Architecture invariant: zero React, Three.js, DOM, Node.js, or WASM dependencies.
+ */
+import type {
+  BandStructureData,
+  DosData,
+  FermiSource,
+  KPathTick,
+  LorbitMode,
+  OrbitalBasis,
+  OrbitalShell,
+  ProjectedBandData,
+  ResolvedFermiResult,
+  SpinMode,
+} from '../analysis/electronic/types';
+
+export const ELECTRONIC_CACHE_CODEC_VERSION = 1;
+
+export interface ElectronicCacheInput {
+  readonly band: BandStructureData | null;
+  readonly projected: ProjectedBandData | null;
+  readonly dos: DosData | null;
+  readonly fermi: ResolvedFermiResult | null;
+  readonly savedAt?: number;
+}
+
+export interface SerializedOrbitalBasis {
+  readonly lorbit: LorbitMode;
+  readonly hasFOrbitals: boolean;
+  readonly labels: readonly string[];
+  readonly shellOf: Readonly<Record<string, OrbitalShell>>;
+}
+
+export interface SerializedBandStructure {
+  readonly spinMode: SpinMode;
+  readonly nKpoints: number;
+  readonly nBands: number;
+  readonly nElectrons: number | null;
+  readonly kPointsFrac: Float64Array;
+  readonly kDistances: Float64Array;
+  readonly segmentBreaks: readonly number[];
+  readonly ticks: readonly KPathTick[];
+  readonly energiesUp: Float64Array;
+  readonly energiesDown: Float64Array | null;
+  readonly occupationsUp: Float32Array | null;
+  readonly occupationsDown: Float32Array | null;
+  readonly reciprocalCorrected: boolean;
+}
+
+export interface SerializedProjectedBand {
+  readonly spinMode: SpinMode;
+  readonly nKpoints: number;
+  readonly nBands: number;
+  readonly speciesNames: readonly string[];
+  readonly orbitalLabels: readonly string[];
+  readonly orbitalBasis: SerializedOrbitalBasis;
+  readonly weightsUp: Float32Array;
+  readonly weightsDown: Float32Array | null;
+}
+
+export interface SerializedDos {
+  readonly spinMode: SpinMode;
+  readonly nGrid: number;
+  readonly eFermi: number;
+  readonly energies: Float64Array;
+  readonly totalUp: Float32Array;
+  readonly totalDown: Float32Array | null;
+  readonly hasPartial: boolean;
+  readonly speciesNames: readonly string[];
+  readonly orbitalLabels: readonly string[];
+  readonly orbitalBasis: SerializedOrbitalBasis | null;
+  readonly partialUp: Float32Array | null;
+  readonly partialDown: Float32Array | null;
+}
+
+export interface SerializedFermiResult {
+  readonly eFermi: number | null;
+  readonly source: FermiSource | null;
+  readonly sourceLabel: string | null;
+  readonly nonScfWarning: boolean;
+}
+
+export interface SerializedElectronicCachePayload {
+  readonly version: number;
+  readonly savedAt: number;
+  readonly band: SerializedBandStructure | null;
+  readonly projected: SerializedProjectedBand | null;
+  readonly dos: SerializedDos | null;
+  readonly fermi: SerializedFermiResult | null;
+}
+
+export interface DecodedElectronicCachePayload {
+  readonly version: number;
+  readonly savedAt: number;
+  readonly band: BandStructureData | null;
+  readonly projected: ProjectedBandData | null;
+  readonly dos: DosData | null;
+  readonly fermi: ResolvedFermiResult | null;
+}
+
+const VALID_FERMI_SOURCES = new Set<FermiSource>([
+  'sibling-doscar',
+  'sibling-outcar',
+  'local-doscar',
+  'local-outcar',
+  'vbm',
+  'manual',
+]);
+
+const VALID_ORBITAL_SHELLS = new Set<OrbitalShell>(['s', 'p', 'd', 'f', 'tot']);
+
+/**
+ * Construct a deterministic cache key for the `electronic_cache` IndexedDB store.
+ */
+export function buildElectronicCacheKey(groupId: string, signature: string): string {
+  return `${groupId}::${signature}`;
+}
+
+function cloneFloat64(arr: Float64Array): Float64Array {
+  return new Float64Array(arr);
+}
+
+function cloneFloat32(arr: Float32Array): Float32Array {
+  return new Float32Array(arr);
+}
+
+function cloneOrbitalBasis(basis: OrbitalBasis): SerializedOrbitalBasis {
+  const shellOf: Record<string, OrbitalShell> = {};
+  for (const [key, value] of Object.entries(basis.shellOf)) {
+    shellOf[key] = value;
+  }
+  return {
+    lorbit: basis.lorbit,
+    hasFOrbitals: basis.hasFOrbitals,
+    labels: [...basis.labels],
+    shellOf,
+  };
+}
+
+/**
+ * Encode parsed electronic structure data into a compact, immutable structured-clone
+ * payload preserving native `Float64Array` / `Float32Array` typed buffers.
+ */
+export function encodeElectronicCachePayload(
+  input: ElectronicCacheInput,
+): SerializedElectronicCachePayload {
+  const savedAt =
+    typeof input.savedAt === 'number' && Number.isFinite(input.savedAt)
+      ? input.savedAt
+      : Date.now();
+
+  const band: SerializedBandStructure | null = input.band
+    ? {
+        spinMode: input.band.spinMode,
+        nKpoints: input.band.nKpoints,
+        nBands: input.band.nBands,
+        nElectrons: input.band.nElectrons,
+        kPointsFrac: cloneFloat64(input.band.kPointsFrac),
+        kDistances: cloneFloat64(input.band.kDistances),
+        segmentBreaks: [...input.band.segmentBreaks],
+        ticks: input.band.ticks.map((tick) => ({
+          kDist: tick.kDist,
+          label: tick.label,
+          isDiscontinuity: tick.isDiscontinuity,
+        })),
+        energiesUp: cloneFloat64(input.band.energiesUp),
+        energiesDown: input.band.energiesDown ? cloneFloat64(input.band.energiesDown) : null,
+        occupationsUp: input.band.occupationsUp ? cloneFloat32(input.band.occupationsUp) : null,
+        occupationsDown: input.band.occupationsDown
+          ? cloneFloat32(input.band.occupationsDown)
+          : null,
+        reciprocalCorrected: input.band.reciprocalCorrected,
+      }
+    : null;
+
+  const projected: SerializedProjectedBand | null = input.projected
+    ? {
+        spinMode: input.projected.spinMode,
+        nKpoints: input.projected.nKpoints,
+        nBands: input.projected.nBands,
+        speciesNames: [...input.projected.speciesNames],
+        orbitalLabels: [...input.projected.orbitalLabels],
+        orbitalBasis: cloneOrbitalBasis(input.projected.orbitalBasis),
+        weightsUp: cloneFloat32(input.projected.weightsUp),
+        weightsDown: input.projected.weightsDown
+          ? cloneFloat32(input.projected.weightsDown)
+          : null,
+      }
+    : null;
+
+  const dos: SerializedDos | null = input.dos
+    ? {
+        spinMode: input.dos.spinMode,
+        nGrid: input.dos.nGrid,
+        eFermi: input.dos.eFermi,
+        energies: cloneFloat64(input.dos.energies),
+        totalUp: cloneFloat32(input.dos.totalUp),
+        totalDown: input.dos.totalDown ? cloneFloat32(input.dos.totalDown) : null,
+        hasPartial: input.dos.hasPartial,
+        speciesNames: [...input.dos.speciesNames],
+        orbitalLabels: [...input.dos.orbitalLabels],
+        orbitalBasis: input.dos.orbitalBasis ? cloneOrbitalBasis(input.dos.orbitalBasis) : null,
+        partialUp: input.dos.partialUp ? cloneFloat32(input.dos.partialUp) : null,
+        partialDown: input.dos.partialDown ? cloneFloat32(input.dos.partialDown) : null,
+      }
+    : null;
+
+  const fermi: SerializedFermiResult | null = input.fermi
+    ? {
+        eFermi:
+          typeof input.fermi.eFermi === 'number' && Number.isFinite(input.fermi.eFermi)
+            ? input.fermi.eFermi
+            : null,
+        source: input.fermi.source,
+        sourceLabel: input.fermi.sourceLabel,
+        nonScfWarning: Boolean(input.fermi.nonScfWarning),
+      }
+    : null;
+
+  return {
+    version: ELECTRONIC_CACHE_CODEC_VERSION,
+    savedAt,
+    band,
+    projected,
+    dos,
+    fermi,
+  };
+}
+
+function estimateStringArrayBytes(strings: readonly string[]): number {
+  let total = 32;
+  for (const s of strings) {
+    total += 16 + s.length * 2;
+  }
+  return total;
+}
+
+function estimateOrbitalBasisBytes(basis: OrbitalBasis | null): number {
+  if (!basis) return 0;
+  let total = 64 + estimateStringArrayBytes(basis.labels);
+  for (const [k, v] of Object.entries(basis.shellOf)) {
+    total += 16 + (k.length + v.length) * 2;
+  }
+  return total;
+}
+
+/**
+ * Estimate the approximate storage footprint in bytes of an encoded or raw
+ * electronic structure cache payload for quota and LRU eviction accounting.
+ */
+export function estimateElectronicCacheBytes(
+  payload: SerializedElectronicCachePayload | ElectronicCacheInput,
+): number {
+  let bytes = 256;
+
+  if (payload.band) {
+    bytes += 128;
+    bytes += payload.band.kPointsFrac.byteLength;
+    bytes += payload.band.kDistances.byteLength;
+    bytes += payload.band.energiesUp.byteLength;
+    bytes += payload.band.energiesDown?.byteLength ?? 0;
+    bytes += payload.band.occupationsUp?.byteLength ?? 0;
+    bytes += payload.band.occupationsDown?.byteLength ?? 0;
+    bytes += payload.band.segmentBreaks.length * 8;
+    for (const tick of payload.band.ticks) {
+      bytes += 32 + tick.label.length * 2;
+    }
+  }
+
+  if (payload.projected) {
+    bytes += 128;
+    bytes += payload.projected.weightsUp.byteLength;
+    bytes += payload.projected.weightsDown?.byteLength ?? 0;
+    bytes += estimateStringArrayBytes(payload.projected.speciesNames);
+    bytes += estimateStringArrayBytes(payload.projected.orbitalLabels);
+    bytes += estimateOrbitalBasisBytes(payload.projected.orbitalBasis);
+  }
+
+  if (payload.dos) {
+    bytes += 128;
+    bytes += payload.dos.energies.byteLength;
+    bytes += payload.dos.totalUp.byteLength;
+    bytes += payload.dos.totalDown?.byteLength ?? 0;
+    bytes += payload.dos.partialUp?.byteLength ?? 0;
+    bytes += payload.dos.partialDown?.byteLength ?? 0;
+    bytes += estimateStringArrayBytes(payload.dos.speciesNames);
+    bytes += estimateStringArrayBytes(payload.dos.orbitalLabels);
+    bytes += estimateOrbitalBasisBytes(payload.dos.orbitalBasis);
+  }
+
+  if (payload.fermi) {
+    bytes += 64 + (payload.fermi.sourceLabel?.length ?? 0) * 2;
+  }
+
+  return Math.max(256, Math.ceil(bytes));
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isSpinMode(value: unknown): value is SpinMode {
+  return value === 1 || value === 2;
+}
+
+function isNonNegativeInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+}
+
+function toFloat64Array(value: unknown, expectedLength: number): Float64Array | null {
+  if (value instanceof Float64Array) {
+    return value.length === expectedLength ? new Float64Array(value) : null;
+  }
+  if (
+    ArrayBuffer.isView(value) &&
+    Object.prototype.toString.call(value) === '[object Float64Array]'
+  ) {
+    const view = new Float64Array(
+      value.buffer,
+      value.byteOffset,
+      value.byteLength / Float64Array.BYTES_PER_ELEMENT,
+    );
+    return view.length === expectedLength ? new Float64Array(view) : null;
+  }
+  return null;
+}
+
+function toFloat32Array(value: unknown, expectedLength: number): Float32Array | null {
+  if (value instanceof Float32Array) {
+    return value.length === expectedLength ? new Float32Array(value) : null;
+  }
+  if (
+    ArrayBuffer.isView(value) &&
+    Object.prototype.toString.call(value) === '[object Float32Array]'
+  ) {
+    const view = new Float32Array(
+      value.buffer,
+      value.byteOffset,
+      value.byteLength / Float32Array.BYTES_PER_ELEMENT,
+    );
+    return view.length === expectedLength ? new Float32Array(view) : null;
+  }
+  return null;
+}
+
+function decodeStringArray(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null;
+  const result: string[] = [];
+  for (const item of value) {
+    if (typeof item !== 'string') return null;
+    result.push(item);
+  }
+  return result;
+}
+
+function decodeOrbitalBasis(value: unknown): OrbitalBasis | null {
+  if (!isRecord(value)) return null;
+  const lorbit = value.lorbit;
+  if (lorbit !== 10 && lorbit !== 11) return null;
+  if (typeof value.hasFOrbitals !== 'boolean') return null;
+  const labels = decodeStringArray(value.labels);
+  if (!labels) return null;
+  if (!isRecord(value.shellOf)) return null;
+  const shellOf: Record<string, OrbitalShell> = {};
+  for (const [key, shell] of Object.entries(value.shellOf)) {
+    if (typeof shell !== 'string' || !VALID_ORBITAL_SHELLS.has(shell as OrbitalShell)) {
+      return null;
+    }
+    shellOf[key] = shell as OrbitalShell;
+  }
+  return {
+    lorbit,
+    hasFOrbitals: value.hasFOrbitals,
+    labels,
+    shellOf,
+  };
+}
+
+function decodeBand(raw: unknown): BandStructureData | null {
+  if (!isRecord(raw)) return null;
+  if (!isSpinMode(raw.spinMode)) return null;
+  if (!isNonNegativeInt(raw.nKpoints) || !isNonNegativeInt(raw.nBands)) return null;
+  if (
+    raw.nElectrons !== null &&
+    (typeof raw.nElectrons !== 'number' || !Number.isFinite(raw.nElectrons))
+  ) {
+    return null;
+  }
+  if (typeof raw.reciprocalCorrected !== 'boolean') return null;
+
+  const totalSlots = raw.nKpoints * raw.nBands;
+  const kPointsFrac = toFloat64Array(raw.kPointsFrac, raw.nKpoints * 3);
+  const kDistances = toFloat64Array(raw.kDistances, raw.nKpoints);
+  const energiesUp = toFloat64Array(raw.energiesUp, totalSlots);
+  if (!kPointsFrac || !kDistances || !energiesUp) return null;
+
+  const energiesDown =
+    raw.energiesDown === null ? null : toFloat64Array(raw.energiesDown, totalSlots);
+  if (raw.energiesDown !== null && !energiesDown) return null;
+
+  const occupationsUp =
+    raw.occupationsUp === null ? null : toFloat32Array(raw.occupationsUp, totalSlots);
+  if (raw.occupationsUp !== null && !occupationsUp) return null;
+
+  const occupationsDown =
+    raw.occupationsDown === null ? null : toFloat32Array(raw.occupationsDown, totalSlots);
+  if (raw.occupationsDown !== null && !occupationsDown) return null;
+
+  if (!Array.isArray(raw.segmentBreaks)) return null;
+  const segmentBreaks: number[] = [];
+  for (const item of raw.segmentBreaks) {
+    if (!isNonNegativeInt(item)) return null;
+    segmentBreaks.push(item);
+  }
+
+  if (!Array.isArray(raw.ticks)) return null;
+  const ticks: KPathTick[] = [];
+  for (const item of raw.ticks) {
+    if (!isRecord(item)) return null;
+    if (
+      typeof item.kDist !== 'number' ||
+      !Number.isFinite(item.kDist) ||
+      typeof item.label !== 'string' ||
+      typeof item.isDiscontinuity !== 'boolean'
+    ) {
+      return null;
+    }
+    ticks.push({
+      kDist: item.kDist,
+      label: item.label,
+      isDiscontinuity: item.isDiscontinuity,
+    });
+  }
+
+  return {
+    spinMode: raw.spinMode,
+    nKpoints: raw.nKpoints,
+    nBands: raw.nBands,
+    nElectrons: raw.nElectrons,
+    kPointsFrac,
+    kDistances,
+    segmentBreaks,
+    ticks,
+    energiesUp,
+    energiesDown,
+    occupationsUp,
+    occupationsDown,
+    reciprocalCorrected: raw.reciprocalCorrected,
+  };
+}
+
+function decodeProjected(raw: unknown): ProjectedBandData | null {
+  if (!isRecord(raw)) return null;
+  if (!isSpinMode(raw.spinMode)) return null;
+  if (!isNonNegativeInt(raw.nKpoints) || !isNonNegativeInt(raw.nBands)) return null;
+
+  const speciesNames = decodeStringArray(raw.speciesNames);
+  const orbitalLabels = decodeStringArray(raw.orbitalLabels);
+  const orbitalBasis = decodeOrbitalBasis(raw.orbitalBasis);
+  if (!speciesNames || !orbitalLabels || !orbitalBasis) return null;
+
+  const expectedLength =
+    speciesNames.length * orbitalLabels.length * raw.nKpoints * raw.nBands;
+  const weightsUp = toFloat32Array(raw.weightsUp, expectedLength);
+  if (!weightsUp) return null;
+
+  const weightsDown =
+    raw.weightsDown === null ? null : toFloat32Array(raw.weightsDown, expectedLength);
+  if (raw.weightsDown !== null && !weightsDown) return null;
+
+  return {
+    spinMode: raw.spinMode,
+    nKpoints: raw.nKpoints,
+    nBands: raw.nBands,
+    speciesNames,
+    orbitalLabels,
+    orbitalBasis,
+    weightsUp,
+    weightsDown,
+  };
+}
+
+function decodeDos(raw: unknown): DosData | null {
+  if (!isRecord(raw)) return null;
+  if (!isSpinMode(raw.spinMode)) return null;
+  if (!isNonNegativeInt(raw.nGrid)) return null;
+  if (typeof raw.eFermi !== 'number' || !Number.isFinite(raw.eFermi)) return null;
+  if (typeof raw.hasPartial !== 'boolean') return null;
+
+  const speciesNames = decodeStringArray(raw.speciesNames);
+  const orbitalLabels = decodeStringArray(raw.orbitalLabels);
+  if (!speciesNames || !orbitalLabels) return null;
+
+  const orbitalBasis =
+    raw.orbitalBasis === null ? null : decodeOrbitalBasis(raw.orbitalBasis);
+  if (raw.orbitalBasis !== null && !orbitalBasis) return null;
+
+  const energies = toFloat64Array(raw.energies, raw.nGrid);
+  const totalUp = toFloat32Array(raw.totalUp, raw.nGrid);
+  if (!energies || !totalUp) return null;
+
+  const totalDown =
+    raw.totalDown === null ? null : toFloat32Array(raw.totalDown, raw.nGrid);
+  if (raw.totalDown !== null && !totalDown) return null;
+
+  const partialLen = speciesNames.length * orbitalLabels.length * raw.nGrid;
+  const partialUp =
+    raw.partialUp === null ? null : toFloat32Array(raw.partialUp, partialLen);
+  if (raw.partialUp !== null && !partialUp) return null;
+
+  const partialDown =
+    raw.partialDown === null ? null : toFloat32Array(raw.partialDown, partialLen);
+  if (raw.partialDown !== null && !partialDown) return null;
+
+  return {
+    spinMode: raw.spinMode,
+    nGrid: raw.nGrid,
+    eFermi: raw.eFermi,
+    energies,
+    totalUp,
+    totalDown,
+    hasPartial: raw.hasPartial,
+    speciesNames,
+    orbitalLabels,
+    orbitalBasis,
+    partialUp,
+    partialDown,
+  };
+}
+
+function decodeFermi(raw: unknown): ResolvedFermiResult | null {
+  if (!isRecord(raw)) return null;
+  if (
+    raw.eFermi !== null &&
+    (typeof raw.eFermi !== 'number' || !Number.isFinite(raw.eFermi))
+  ) {
+    return null;
+  }
+  if (
+    raw.source !== null &&
+    (typeof raw.source !== 'string' || !VALID_FERMI_SOURCES.has(raw.source as FermiSource))
+  ) {
+    return null;
+  }
+  if (raw.sourceLabel !== null && typeof raw.sourceLabel !== 'string') return null;
+  if (typeof raw.nonScfWarning !== 'boolean') return null;
+
+  return {
+    eFermi: raw.eFermi,
+    source: raw.source as FermiSource | null,
+    sourceLabel: raw.sourceLabel,
+    nonScfWarning: raw.nonScfWarning,
+  };
+}
+
+/**
+ * Validate and decode a persisted electronic cache payload back into immutable
+ * typed domain objects. Returns `null` if the payload is corrupted or incompatible.
+ */
+export function decodeElectronicCachePayload(
+  raw: unknown,
+): DecodedElectronicCachePayload | null {
+  if (!isRecord(raw)) return null;
+  if (raw.version !== ELECTRONIC_CACHE_CODEC_VERSION) return null;
+  if (typeof raw.savedAt !== 'number' || !Number.isFinite(raw.savedAt)) return null;
+
+  const band = raw.band === null ? null : decodeBand(raw.band);
+  if (raw.band !== null && !band) return null;
+
+  const projected = raw.projected === null ? null : decodeProjected(raw.projected);
+  if (raw.projected !== null && !projected) return null;
+
+  const dos = raw.dos === null ? null : decodeDos(raw.dos);
+  if (raw.dos !== null && !dos) return null;
+
+  const fermi = raw.fermi === null ? null : decodeFermi(raw.fermi);
+  if (raw.fermi !== null && !fermi) return null;
+
+  return {
+    version: raw.version,
+    savedAt: raw.savedAt,
+    band,
+    projected,
+    dos,
+    fermi,
+  };
+}
