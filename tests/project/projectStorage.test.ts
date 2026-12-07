@@ -1,19 +1,58 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type { DosData } from '../../src/analysis/electronic';
 import {
+  DEFAULT_HANDLE_TAIL_BYTES,
+  HandleStorageError,
   MAX_CACHED_ELECTRONIC_FILE_BYTES,
   MAX_CACHED_FILE_BYTES,
+  MAX_ELECTRONIC_CACHE_ENTRY_BYTES,
+  MAX_ELECTRONIC_CACHE_FREE_SPACE_RATIO,
+  MAX_ELECTRONIC_CACHE_TOTAL_BYTES,
   MAX_PROJECT_CACHE_BYTES,
+  PROJECT_CACHE_DB_VERSION,
+  PROJECT_CACHE_ELECTRONIC_STORE,
+  PROJECT_CACHE_FILES_STORE,
+  PROJECT_CACHE_HANDLES_STORE,
+  PROJECT_CACHE_META_KEY,
+  PROJECT_CACHE_META_STORE,
+  buildElectronicCacheKey,
   clearPersistedProject,
+  computeEffectiveElectronicCacheBudget,
+  createIndexedDbProjectStorage,
   createMemoryProjectStorage,
+  detectKpointsLineModeHeader,
   findProjectNodeById,
   isCacheableElectronicFileName,
   loadCachedProjectFile,
+  loadElectronicCacheEntry,
   loadPersistedProject,
+  loadPersistedProjectHandle,
+  persistActiveProjectHandle,
+  pickProjectDirectoryHandle,
+  pickProjectZipFileHandle,
   planStructureCacheSelection,
+  queryHandlePermission,
+  readHandleFileStream,
+  readHandleFileTailText,
+  readHandleFileText,
+  requestHandlePermission,
+  restorePersistedProjectHandle,
+  saveElectronicCacheEntry,
   savePersistedProject,
+  savePersistedProjectHandle,
+  scanDirectoryHandle,
   scanProjectFiles,
+  supportsDirectoryHandlePicker,
+  supportsFileHandlePicker,
   updatePersistedProjectUiState,
   type CachedProjectFileRecord,
+  type ElectronicCacheRecord,
+  type FileSystemDirectoryHandleLike,
+  type FileSystemFileHandleLike,
+  type FileSystemFileLike,
+  type FileSystemHandleLike,
+  type FileSystemPermissionState,
+  type PersistedProjectHandleRecord,
   type PersistedProjectState,
   type ProjectStorageBackend,
 } from '../../src/project';
@@ -471,5 +510,814 @@ describe('projectStorage lightweight IndexedDB cache', () => {
     ]);
     expect(plan.skippedOversizeCount).toBe(1);
     expect(plan.skippedBudgetCount).toBe(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// M10.5 Phase 2 Tests: IndexedDB v1 -> v2, Handles, LRU Electronic Cache,
+// Mock FileSystemDirectoryHandle / ZIP Handle Streaming & scanDirectoryHandle
+// ---------------------------------------------------------------------------
+
+function makeSampleDosPayload(nGrid: number, eFermi: number): DosData {
+  return {
+    spinMode: 1,
+    nGrid,
+    eFermi,
+    energies: new Float64Array(Array.from({ length: nGrid }, (_, i) => -4 + i * 0.1)),
+    totalUp: new Float32Array(Array.from({ length: nGrid }, (_, i) => i * 0.5)),
+    totalDown: null,
+    hasPartial: false,
+    speciesNames: [],
+    orbitalLabels: [],
+    orbitalBasis: null,
+    partialUp: null,
+    partialDown: null,
+  };
+}
+
+/**
+ * Minimal in-memory `IDBFactory` double that simulates an existing v1 database
+ * upgrading to v2 via `onupgradeneeded`, preserving v1 store contents intact.
+ */
+function createFakeIdbFactory(initialV1?: {
+  meta?: PersistedProjectState;
+  files?: CachedProjectFileRecord[];
+}): {
+  readonly factory: IDBFactory;
+  readonly stores: Map<string, Map<string, unknown>>;
+  getVersion: () => number;
+} {
+  let version = initialV1 ? 1 : 0;
+  const stores = new Map<string, Map<string, unknown>>();
+  const keyPaths = new Map<string, string | null>();
+
+  if (initialV1) {
+    const metaStore = new Map<string, unknown>();
+    if (initialV1.meta) metaStore.set(PROJECT_CACHE_META_KEY, initialV1.meta);
+    stores.set(PROJECT_CACHE_META_STORE, metaStore);
+    keyPaths.set(PROJECT_CACHE_META_STORE, null);
+
+    const filesStore = new Map<string, unknown>();
+    for (const file of initialV1.files ?? []) {
+      filesStore.set(file.path, file);
+    }
+    stores.set(PROJECT_CACHE_FILES_STORE, filesStore);
+    keyPaths.set(PROJECT_CACHE_FILES_STORE, 'path');
+  }
+
+  const makeRequest = <T>(compute: () => T): IDBRequest<T> => {
+    const req: {
+      result?: T;
+      error: DOMException | null;
+      onsuccess: ((ev: Event) => void) | null;
+      onerror: ((ev: Event) => void) | null;
+    } = {
+      error: null,
+      onsuccess: null,
+      onerror: null,
+    };
+    queueMicrotask(() => {
+      try {
+        req.result = compute();
+        req.onsuccess?.({} as Event);
+      } catch (err) {
+        req.error = err as DOMException;
+        req.onerror?.({} as Event);
+      }
+    });
+    return req as unknown as IDBRequest<T>;
+  };
+
+  const db = {
+    get objectStoreNames() {
+      const names = Array.from(stores.keys());
+      return {
+        contains: (name: string) => stores.has(name),
+        length: names.length,
+        item: (idx: number) => names[idx] ?? null,
+      } as unknown as DOMStringList;
+    },
+    createObjectStore(name: string, options?: IDBObjectStoreParameters) {
+      if (!stores.has(name)) {
+        stores.set(name, new Map());
+        keyPaths.set(name, typeof options?.keyPath === 'string' ? options.keyPath : null);
+      }
+      return {} as IDBObjectStore;
+    },
+    transaction(_storeNames: string | string[]) {
+      const tx: {
+        oncomplete: ((ev: Event) => void) | null;
+        onerror: ((ev: Event) => void) | null;
+        onabort: ((ev: Event) => void) | null;
+        error: DOMException | null;
+        objectStore: (name: string) => IDBObjectStore;
+      } = {
+        oncomplete: null,
+        onerror: null,
+        onabort: null,
+        error: null,
+        objectStore(name: string) {
+          const map = stores.get(name);
+          if (!map) {
+            throw new Error(`Object store "${name}" does not exist.`);
+          }
+          const kp = keyPaths.get(name) ?? null;
+          return {
+            get: (key: string) => makeRequest(() => map.get(key)),
+            getAll: () => makeRequest(() => Array.from(map.values())),
+            put: (value: unknown, explicitKey?: string) => {
+              const key =
+                kp && value && typeof value === 'object'
+                  ? String((value as Record<string, unknown>)[kp])
+                  : String(explicitKey ?? '');
+              map.set(key, value);
+              return makeRequest(() => key);
+            },
+            delete: (key: string) => {
+              map.delete(key);
+              return makeRequest(() => undefined);
+            },
+            clear: () => {
+              map.clear();
+              return makeRequest(() => undefined);
+            },
+          } as unknown as IDBObjectStore;
+        },
+      };
+      queueMicrotask(() => {
+        queueMicrotask(() => {
+          tx.oncomplete?.({} as Event);
+        });
+      });
+      return tx as unknown as IDBTransaction;
+    },
+  } as unknown as IDBDatabase;
+
+  const factory = {
+    open(_name: string, requestedVersion?: number) {
+      const req: {
+        result: IDBDatabase;
+        error: DOMException | null;
+        onupgradeneeded: ((ev: IDBVersionChangeEvent) => void) | null;
+        onsuccess: ((ev: Event) => void) | null;
+        onerror: ((ev: Event) => void) | null;
+        onblocked: ((ev: Event) => void) | null;
+      } = {
+        result: db,
+        error: null,
+        onupgradeneeded: null,
+        onsuccess: null,
+        onerror: null,
+        onblocked: null,
+      };
+      queueMicrotask(() => {
+        const targetVersion = requestedVersion ?? 1;
+        if (targetVersion > version) {
+          version = targetVersion;
+          req.onupgradeneeded?.({} as IDBVersionChangeEvent);
+        }
+        req.onsuccess?.({} as Event);
+      });
+      return req as unknown as IDBOpenDBRequest;
+    },
+  } as unknown as IDBFactory;
+
+  return {
+    factory,
+    stores,
+    getVersion: () => version,
+  };
+}
+
+function makeMockFile(
+  name: string,
+  content: string | Uint8Array,
+  options?: { lastModified?: number; onSlice?: (start: number, end: number) => void },
+): FileSystemFileLike {
+  const bytes =
+    typeof content === 'string' ? new TextEncoder().encode(content) : content;
+  const lastModified = options?.lastModified ?? 1710000000000;
+
+  return {
+    name,
+    size: bytes.byteLength,
+    lastModified,
+    async text() {
+      return new TextDecoder('utf-8').decode(bytes);
+    },
+    async arrayBuffer() {
+      return bytes.slice().buffer;
+    },
+    slice(start = 0, end = bytes.byteLength) {
+      const clampedStart = Math.max(0, Math.min(bytes.byteLength, start));
+      const clampedEnd = Math.max(clampedStart, Math.min(bytes.byteLength, end));
+      options?.onSlice?.(clampedStart, clampedEnd);
+      const sub = bytes.slice(clampedStart, clampedEnd);
+      return {
+        async arrayBuffer() {
+          return sub.buffer;
+        },
+        async text() {
+          return new TextDecoder('utf-8').decode(sub);
+        },
+        stream() {
+          return new ReadableStream<Uint8Array>({
+            start(controller) {
+              if (sub.byteLength > 0) controller.enqueue(sub);
+              controller.close();
+            },
+          });
+        },
+      };
+    },
+    stream() {
+      const chunkSize = 16;
+      let offset = 0;
+      return new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (offset >= bytes.byteLength) {
+            controller.close();
+            return;
+          }
+          const next = Math.min(bytes.byteLength, offset + chunkSize);
+          controller.enqueue(bytes.slice(offset, next));
+          offset = next;
+        },
+      });
+    },
+  };
+}
+
+function makeMockFileHandle(
+  name: string,
+  fileOrFactory: FileSystemFileLike | (() => Promise<FileSystemFileLike>),
+  permission?: {
+    initial?: FileSystemPermissionState;
+    afterRequest?: FileSystemPermissionState;
+  },
+): FileSystemFileHandleLike & { readonly getFileSpy: ReturnType<typeof vi.fn> } {
+  let perm: FileSystemPermissionState = permission?.initial ?? 'granted';
+  const getFileSpy = vi.fn(async () =>
+    typeof fileOrFactory === 'function' ? fileOrFactory() : fileOrFactory,
+  );
+  return {
+    kind: 'file',
+    name,
+    getFileSpy,
+    getFile: getFileSpy,
+    async queryPermission() {
+      return perm;
+    },
+    async requestPermission() {
+      perm = permission?.afterRequest ?? 'granted';
+      return perm;
+    },
+  };
+}
+
+function makeMockDirectoryHandle(
+  name: string,
+  children: Readonly<Record<string, FileSystemHandleLike>>,
+  permission?: {
+    initial?: FileSystemPermissionState;
+    afterRequest?: FileSystemPermissionState;
+  },
+): FileSystemDirectoryHandleLike {
+  let perm: FileSystemPermissionState = permission?.initial ?? 'granted';
+  return {
+    kind: 'directory',
+    name,
+    async *entries() {
+      for (const [entryName, handle] of Object.entries(children)) {
+        yield [entryName, handle] as [string, FileSystemHandleLike];
+      }
+    },
+    async getDirectoryHandle(childName: string) {
+      const target = children[childName];
+      if (!target || target.kind !== 'directory') {
+        throw new Error(`Directory "${childName}" not found`);
+      }
+      return target as FileSystemDirectoryHandleLike;
+    },
+    async getFileHandle(childName: string) {
+      const target = children[childName];
+      if (!target || target.kind !== 'file') {
+        throw new Error(`File "${childName}" not found`);
+      }
+      return target as FileSystemFileHandleLike;
+    },
+    async queryPermission() {
+      return perm;
+    },
+    async requestPermission() {
+      perm = permission?.afterRequest ?? 'granted';
+      return perm;
+    },
+  };
+}
+
+/**
+ * Build a minimal valid STORED ZIP archive in memory for testing `zip-file` handles.
+ */
+function buildStoredZipBytes(entries: Readonly<Record<string, string>>): Uint8Array {
+  const encoder = new TextEncoder();
+  const localParts: Uint8Array[] = [];
+  const cdParts: Uint8Array[] = [];
+  let offset = 0;
+
+  const entriesList = Object.entries(entries);
+  for (const [path, text] of entriesList) {
+    const nameBytes = encoder.encode(path);
+    const dataBytes = encoder.encode(text);
+
+    const localHeader = new Uint8Array(30 + nameBytes.length + dataBytes.length);
+    const lv = new DataView(localHeader.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(8, 0, true); // STORE
+    lv.setUint32(18, dataBytes.length, true);
+    lv.setUint32(22, dataBytes.length, true);
+    lv.setUint16(26, nameBytes.length, true);
+    localHeader.set(nameBytes, 30);
+    localHeader.set(dataBytes, 30 + nameBytes.length);
+    localParts.push(localHeader);
+
+    const cdHeader = new Uint8Array(46 + nameBytes.length);
+    const cv = new DataView(cdHeader.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(10, 0, true); // STORE
+    cv.setUint32(20, dataBytes.length, true);
+    cv.setUint32(24, dataBytes.length, true);
+    cv.setUint16(28, nameBytes.length, true);
+    cv.setUint32(42, offset, true);
+    cdHeader.set(nameBytes, 46);
+    cdParts.push(cdHeader);
+
+    offset += localHeader.length;
+  }
+
+  const cdOffset = offset;
+  const cdSize = cdParts.reduce((s, p) => s + p.length, 0);
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, entriesList.length, true);
+  ev.setUint16(10, entriesList.length, true);
+  ev.setUint32(12, cdSize, true);
+  ev.setUint32(16, cdOffset, true);
+
+  const totalLen = cdOffset + cdSize + eocd.length;
+  const out = new Uint8Array(totalLen);
+  let cursor = 0;
+  for (const part of [...localParts, ...cdParts, eocd]) {
+    out.set(part, cursor);
+    cursor += part.length;
+  }
+  return out;
+}
+
+describe('M10.5 Phase 2: IndexedDB v2 upgrade, handles, LRU electronic cache, and scanDirectoryHandle', () => {
+  it('upgrades existing IndexedDB v1 database to v2 without losing meta/files and enables handles + electronic_cache stores', async () => {
+    expect(PROJECT_CACHE_DB_VERSION).toBe(2);
+    expect(MAX_ELECTRONIC_CACHE_ENTRY_BYTES).toBe(30 * 1024 * 1024);
+    expect(MAX_ELECTRONIC_CACHE_TOTAL_BYTES).toBe(80 * 1024 * 1024);
+    expect(MAX_ELECTRONIC_CACHE_FREE_SPACE_RATIO).toBe(0.25);
+
+    const v1Index = scanProjectFiles([{ path: 'Legacy/relax/CONTCAR', size: 64 }], {
+      projectName: 'Legacy',
+      sourceType: 'zip',
+    });
+    const v1Meta: PersistedProjectState = {
+      index: v1Index,
+      referenceNodeId: 'relax',
+      expandedNodeIds: [],
+      activeNodeId: 'relax',
+    };
+
+    const fakeIdb = createFakeIdbFactory({
+      meta: v1Meta,
+      files: [{ path: 'relax/CONTCAR', text: 'V1_CONTCAR_TEXT', size: 15 }],
+    });
+    const backend = createIndexedDbProjectStorage(fakeIdb.factory)!;
+    const fallback = createMemoryProjectStorage();
+
+    // Opening triggers v1 -> v2 upgrade while keeping existing meta & files intact
+    const loaded = await loadPersistedProject({ backend, fallbackBackend: fallback });
+    expect(fakeIdb.getVersion()).toBe(2);
+    expect(fakeIdb.stores.has(PROJECT_CACHE_HANDLES_STORE)).toBe(true);
+    expect(fakeIdb.stores.has(PROJECT_CACHE_ELECTRONIC_STORE)).toBe(true);
+    expect(loaded.state?.index.name).toBe('Legacy');
+    expect(await loadCachedProjectFile('relax/CONTCAR', { backend, fallbackBackend: fallback })).toBe(
+      'V1_CONTCAR_TEXT',
+    );
+
+    // Save and reload an active directory handle + binary electronic cache entry
+    const mockDir = makeMockDirectoryHandle('VASP_CsPbBr3', {}, { initial: 'prompt' });
+    const persistedHandle = await persistActiveProjectHandle('directory', mockDir, {
+      backend,
+      fallbackBackend: fallback,
+      savedAt: 1710000100000,
+    });
+    expect(persistedHandle.saved).toBe(true);
+
+    const restored = await restorePersistedProjectHandle({ backend, fallbackBackend: fallback });
+    expect(restored.record?.name).toBe('VASP_CsPbBr3');
+    expect(restored.record?.kind).toBe('directory');
+    expect(restored.permission).toBe('prompt');
+
+    const cacheKey = buildElectronicCacheKey('K', 'v1');
+    const savedCache = await saveElectronicCacheEntry(
+      cacheKey,
+      {
+        band: null,
+        projected: null,
+        dos: makeSampleDosPayload(10, 2.75),
+        fermi: {
+          eFermi: 2.75,
+          source: 'sibling-doscar',
+          sourceLabel: 'K/dos/DOSCAR',
+          nonScfWarning: false,
+        },
+      },
+      {
+        backend,
+        fallbackBackend: fallback,
+        estimateStorage: async () => ({ usage: 0, quota: 2 * 1024 * 1024 * 1024 }),
+      },
+    );
+    expect(savedCache.saved).toBe(true);
+    expect(savedCache.warning).toBeNull();
+
+    const loadedCache = await loadElectronicCacheEntry(cacheKey, {
+      backend,
+      fallbackBackend: fallback,
+    });
+    expect(loadedCache.data?.dos?.eFermi).toBe(2.75);
+    expect(loadedCache.data?.dos?.energies).toBeInstanceOf(Float64Array);
+  });
+
+  it('enforces 30 MB per-entry cap, 80 MB / 25% remaining-space budget, LRU eviction, and QuotaExceededError degradation', async () => {
+    // 25% of remaining space (40 MB remaining -> 10 MB cap < 80 MB)
+    const constrainedBudget = await computeEffectiveElectronicCacheBudget({
+      estimateStorage: async () => ({
+        usage: 60 * 1024 * 1024,
+        quota: 100 * 1024 * 1024,
+      }),
+    });
+    expect(constrainedBudget).toBe(10 * 1024 * 1024);
+
+    // Plenty of remaining space -> capped at 80 MB
+    const cappedBudget = await computeEffectiveElectronicCacheBudget({
+      estimateStorage: async () => ({
+        usage: 0,
+        quota: 4 * 1024 * 1024 * 1024,
+      }),
+    });
+    expect(cappedBudget).toBe(MAX_ELECTRONIC_CACHE_TOTAL_BYTES);
+
+    const backend = createMemoryProjectStorage();
+    const fallback = createMemoryProjectStorage();
+    let clock = 1000;
+    const now = () => {
+      clock += 100;
+      return clock;
+    };
+
+    // Each payload has nGrid = 400 -> ~5.3 KB
+    const makeInput = (ef: number) => ({
+      band: null,
+      projected: null,
+      dos: makeSampleDosPayload(400, ef),
+      fermi: { eFermi: ef, source: 'sibling-doscar' as const, sourceLabel: null, nonScfWarning: false },
+    });
+
+    // Entry exceeding maxEntryBytes is skipped cleanly
+    const tooLarge = await saveElectronicCacheEntry('huge::1', makeInput(1.0), {
+      backend,
+      fallbackBackend: fallback,
+      maxEntryBytes: 1024,
+      maxTotalElectronicBytes: 100_000,
+      estimateStorage: async () => null,
+      now,
+    });
+    expect(tooLarge.saved).toBe(false);
+    expect(tooLarge.warning).toBe('size-limit-skipped');
+
+    // Budget fits 2 entries (~12 KB) but not 3 (~16 KB)
+    const budget = 12_500;
+    const resA = await saveElectronicCacheEntry('A::1', makeInput(1.1), {
+      backend,
+      fallbackBackend: fallback,
+      maxTotalElectronicBytes: budget,
+      estimateStorage: async () => null,
+      now,
+    });
+    const resB = await saveElectronicCacheEntry('B::1', makeInput(2.2), {
+      backend,
+      fallbackBackend: fallback,
+      maxTotalElectronicBytes: budget,
+      estimateStorage: async () => null,
+      now,
+    });
+    expect(resA.saved).toBe(true);
+    expect(resB.saved).toBe(true);
+
+    // Touch A so B becomes the least-recently-used entry
+    const hitA = await loadElectronicCacheEntry('A::1', {
+      backend,
+      fallbackBackend: fallback,
+      now,
+    });
+    expect(hitA.data?.fermi?.eFermi).toBe(1.1);
+
+    // Writing C evicts B (oldest lastAccessedAt) and keeps A + C
+    const resC = await saveElectronicCacheEntry('C::1', makeInput(3.3), {
+      backend,
+      fallbackBackend: fallback,
+      maxTotalElectronicBytes: budget,
+      estimateStorage: async () => null,
+      now,
+    });
+    expect(resC.saved).toBe(true);
+    expect(resC.evictedKeys).toEqual(['B::1']);
+
+    expect((await loadElectronicCacheEntry('A::1', { backend, fallbackBackend: fallback })).data?.fermi?.eFermi).toBe(1.1);
+    expect((await loadElectronicCacheEntry('B::1', { backend, fallbackBackend: fallback })).data).toBeNull();
+    expect((await loadElectronicCacheEntry('C::1', { backend, fallbackBackend: fallback })).data?.fermi?.eFermi).toBe(3.3);
+
+    // QuotaExceededError on write degrades cleanly without throwing
+    const quotaBackend: ProjectStorageBackend = {
+      ...createMemoryProjectStorage(),
+      mode: 'indexeddb',
+      async putElectronicCache(_record: ElectronicCacheRecord) {
+        const err = new Error('Quota full');
+        err.name = 'QuotaExceededError';
+        throw err;
+      },
+    };
+    const quotaRes = await saveElectronicCacheEntry('D::1', makeInput(4.4), {
+      backend: quotaBackend,
+      fallbackBackend: fallback,
+      estimateStorage: async () => null,
+    });
+    expect(quotaRes.saved).toBe(false);
+    expect(quotaRes.warning).toBe('quota-exceeded');
+
+    // DataCloneError when persisting an uncloneable handle degrades gracefully
+    const uncloneableBackend: ProjectStorageBackend = {
+      ...createMemoryProjectStorage(),
+      mode: 'indexeddb',
+      async saveHandle(_record: PersistedProjectHandleRecord) {
+        const err = new Error('Cannot clone handle');
+        err.name = 'DataCloneError';
+        throw err;
+      },
+    };
+    const mockDir = makeMockDirectoryHandle('Proj', {});
+    const cloneRes = await savePersistedProjectHandle(
+      { key: 'active', kind: 'directory', handle: mockDir, name: 'Proj', savedAt: 1 },
+      { backend: uncloneableBackend, fallbackBackend: fallback },
+    );
+    expect(cloneRes.saved).toBe(false);
+    expect(cloneRes.warning).toBe('handle-uncloneable');
+  });
+
+  it('supports handle-light cacheMode (structures only) and clears stale handles + electronic_cache on new project or clear', async () => {
+    const index = scanProjectFiles(
+      [
+        { path: 'Study/K/relax/CONTCAR', size: 120 },
+        { path: 'Study/K/band/KPOINTS', size: 220 },
+        { path: 'Study/K/band/EIGENVAL', size: 42_000 },
+        { path: 'Study/K/band/PROCAR', size: 5_000_000 },
+        { path: 'Study/K/dos/DOSCAR', size: 180_000 },
+      ],
+      { projectName: 'Study', sourceType: 'folder' },
+    );
+
+    const lightPlan = planStructureCacheSelection(index, { cacheMode: 'handle-light' });
+    expect(lightPlan.selected.map((i) => i.entry.relativePath)).toEqual(['K/relax/CONTCAR']);
+
+    const backend = createMemoryProjectStorage();
+    const fallback = createMemoryProjectStorage();
+
+    // Seed active handle and electronic cache
+    const mockDir = makeMockDirectoryHandle('Study', {});
+    await savePersistedProjectHandle(
+      { key: 'active', kind: 'directory', handle: mockDir, name: 'Study', savedAt: 10 },
+      { backend, fallbackBackend: fallback },
+    );
+    await saveElectronicCacheEntry(
+      'K::sig',
+      { band: null, projected: null, dos: makeSampleDosPayload(5, 1.5), fermi: null },
+      { backend, fallbackBackend: fallback, estimateStorage: async () => null },
+    );
+
+    // Handle-mounted save with preserveHandle: true keeps active handle while skipping electronic text files
+    const savedHandleLight = await savePersistedProject(
+      { index, referenceNodeId: null, expandedNodeIds: [], activeNodeId: null },
+      new Map([
+        ['K/relax/CONTCAR', 'CONTCAR_LIGHT'],
+        ['K/band/EIGENVAL', 'EIGENVAL_SHOULD_SKIP'],
+        ['K/dos/DOSCAR', 'DOSCAR_SHOULD_SKIP'],
+      ]),
+      {
+        backend,
+        fallbackBackend: fallback,
+        cacheMode: 'handle-light',
+        preserveHandle: true,
+        preserveElectronicCache: false,
+      },
+    );
+    expect(savedHandleLight.cachedFileCount).toBe(1);
+    expect(await loadCachedProjectFile('K/dos/DOSCAR', { backend, fallbackBackend: fallback })).toBeNull();
+    expect((await loadPersistedProjectHandle({ backend, fallbackBackend: fallback })).record?.name).toBe('Study');
+    // Stale electronic cache was cleared
+    expect((await loadElectronicCacheEntry('K::sig', { backend, fallbackBackend: fallback })).data).toBeNull();
+
+    // Importing a brand-new project (default preserveHandle: false) clears old handle too
+    await savePersistedProject(
+      { index, referenceNodeId: null, expandedNodeIds: [], activeNodeId: null },
+      new Map([['K/relax/CONTCAR', 'CONTCAR_NEW']]),
+      { backend, fallbackBackend: fallback },
+    );
+    expect((await loadPersistedProjectHandle({ backend, fallbackBackend: fallback })).record).toBeNull();
+
+    // clearPersistedProject clears all stores including handle and electronic_cache
+    await savePersistedProjectHandle(
+      { key: 'active', kind: 'directory', handle: mockDir, name: 'Study', savedAt: 20 },
+      { backend, fallbackBackend: fallback },
+    );
+    await saveElectronicCacheEntry(
+      'K::sig2',
+      { band: null, projected: null, dos: makeSampleDosPayload(5, 1.8), fermi: null },
+      { backend, fallbackBackend: fallback, estimateStorage: async () => null },
+    );
+    await clearPersistedProject({ backend, fallbackBackend: fallback });
+    expect((await loadPersistedProjectHandle({ backend, fallbackBackend: fallback })).record).toBeNull();
+    expect((await loadElectronicCacheEntry('K::sig2', { backend, fallbackBackend: fallback })).data).toBeNull();
+  });
+
+  it('handles permission transitions, zero-filter pickers, scanDirectoryHandle blacklist short-circuiting, KPOINTS sniffing, and 256 KB OUTCAR tail / PROCAR streaming', async () => {
+    // Capability detection & zero-extension-filter pickers
+    const mockDirForPicker = makeMockDirectoryHandle(
+      'Proj',
+      {},
+      { initial: 'prompt', afterRequest: 'granted' },
+    );
+    const validZipBytes = buildStoredZipBytes({
+      'Proj/band/EIGENVAL': 'ZIP_EIGENVAL',
+      'Proj/scf/OUTCAR': `${'x'.repeat(200)} E-fermi : 4.3210`,
+    });
+    const validZipHandle = makeMockFileHandle(
+      'study.zip',
+      makeMockFile('study.zip', validZipBytes),
+    );
+    const nonZipHandle = makeMockFileHandle(
+      'POSCAR',
+      makeMockFile('POSCAR', 'CsPbBr3\n1.0\n'),
+    );
+
+    const openFilePickerSpy = vi.fn(async (opts?: Record<string, unknown>) => {
+      // Strictly verify zero `types` or extension restriction options
+      expect(opts?.types).toBeUndefined();
+      return [validZipHandle];
+    });
+    const pickerHost = {
+      showDirectoryPicker: vi.fn(async () => mockDirForPicker),
+      showOpenFilePicker: openFilePickerSpy,
+    };
+
+    expect(supportsDirectoryHandlePicker(pickerHost)).toBe(true);
+    expect(supportsFileHandlePicker(pickerHost)).toBe(true);
+    expect(supportsDirectoryHandlePicker({})).toBe(false);
+
+    const pickedDir = await pickProjectDirectoryHandle(pickerHost);
+    expect(pickedDir?.name).toBe('Proj');
+    expect(await queryHandlePermission(pickedDir)).toBe('prompt');
+    expect(await requestHandlePermission(pickedDir)).toBe('granted');
+    expect(await queryHandlePermission(pickedDir)).toBe('granted');
+    expect(await queryHandlePermission(null)).toBe('none');
+
+    const pickedZip = await pickProjectZipFileHandle(pickerHost);
+    expect(pickedZip?.name).toBe('study.zip');
+    expect(openFilePickerSpy).toHaveBeenCalledTimes(1);
+
+    // Reject non-ZIP files via magic bytes check
+    await expect(
+      pickProjectZipFileHandle({
+        showOpenFilePicker: async () => [nonZipHandle],
+      }),
+    ).rejects.toBeInstanceOf(HandleStorageError);
+
+    // Verify zip-file handle streaming and tail text reading
+    expect(
+      await readHandleFileText({ kind: 'zip-file', handle: validZipHandle }, 'Proj/band/EIGENVAL'),
+    ).toBe('ZIP_EIGENVAL');
+    expect(
+      await readHandleFileTailText(
+        { kind: 'zip-file', handle: validZipHandle },
+        'Proj/scf/OUTCAR',
+        64,
+      ),
+    ).toContain('E-fermi : 4.3210');
+
+    // Mock directory tree for scanDirectoryHandle + streaming + tail slice tests
+    const wavecarHandle = makeMockFileHandle('WAVECAR', async () => {
+      throw new Error('getFile MUST NEVER be called on WAVECAR');
+    });
+    const chgcarHandle = makeMockFileHandle('CHGCAR', async () => {
+      throw new Error('getFile MUST NEVER be called on CHGCAR');
+    });
+    const brokenFileHandle = makeMockFileHandle('BROKEN_FILE', async () => {
+      throw new Error('EACCES permission denied');
+    });
+
+    const lineModeKpoints = makeMockFile(
+      'KPOINTS',
+      'k-points along high symmetry lines\n20\nLine-mode\nrec\n0 0 0 ! G\n',
+      { lastModified: 1710000500000 },
+    );
+    const meshKpoints = makeMockFile('KPOINTS', 'Automatic mesh\n0\nGamma\n4 4 4\n0 0 0\n');
+    expect(detectKpointsLineModeHeader('Header\n20\nLine-mode\n')).toBe(true);
+    expect(detectKpointsLineModeHeader('Header\n0\nGamma\n')).toBe(false);
+
+    // 512 KB OUTCAR verifying only the final 256 KB is sliced
+    const outcarSize = 512 * 1024;
+    const outcarBytes = new Uint8Array(outcarSize);
+    outcarBytes.fill(0x20); // spaces
+    const tailMarker = new TextEncoder().encode(' E-fermi :   3.9876     XC(G=0): -4.1\n');
+    outcarBytes.set(tailMarker, outcarSize - tailMarker.length);
+    const sliceCalls: Array<[number, number]> = [];
+    const outcarFile = makeMockFile('OUTCAR', outcarBytes, {
+      onSlice: (start, end) => sliceCalls.push([start, end]),
+    });
+
+    const procarContent = 'PROCAR lm decomposed\n# of k-points: 2\n';
+    const procarFile = makeMockFile('PROCAR', procarContent);
+
+    const rootDir = makeMockDirectoryHandle('VASP_Test', {
+      '.git': makeMockDirectoryHandle('.git', {
+        HEAD: makeMockFileHandle('HEAD', async () => {
+          throw new Error('Should never enter .git');
+        }),
+      }),
+      band: makeMockDirectoryHandle('band', {
+        POSCAR: makeMockFileHandle('POSCAR', makeMockFile('POSCAR', 'CsPbBr3\n1.0\n')),
+        EIGENVAL: makeMockFileHandle('EIGENVAL', makeMockFile('EIGENVAL', 'EIGENVAL_BODY')),
+        PROCAR: makeMockFileHandle('PROCAR', procarFile),
+        KPOINTS: makeMockFileHandle('KPOINTS', lineModeKpoints),
+        WAVECAR: wavecarHandle,
+        CHGCAR: chgcarHandle,
+        BROKEN_FILE: brokenFileHandle,
+      }),
+      scf: makeMockDirectoryHandle('scf', {
+        POSCAR: makeMockFileHandle('POSCAR', makeMockFile('POSCAR', 'CsPbBr3\n1.0\n')),
+        KPOINTS: makeMockFileHandle('KPOINTS', meshKpoints),
+        OUTCAR: makeMockFileHandle('OUTCAR', outcarFile),
+      }),
+    });
+
+    const scanResult = await scanDirectoryHandle(rootDir);
+    expect(scanResult.ignoredLargeFileCount).toBe(2);
+    expect(scanResult.index.ignoredLargeFileCount).toBe(2);
+    expect(scanResult.skippedErrorCount).toBe(1);
+    // Blacklisted giant files NEVER triggered getFile()
+    expect(wavecarHandle.getFileSpy).not.toHaveBeenCalled();
+    expect(chgcarHandle.getFileSpy).not.toHaveBeenCalled();
+
+    const bandNode = findProjectNodeById(scanResult.index.rootNodes, 'band')!;
+    const bandKpoints = bandNode.calculation?.files.find((f) => f.name === 'KPOINTS');
+    expect(bandKpoints?.kpointsLineMode).toBe(true);
+    expect(bandKpoints?.lastModified).toBe(1710000500000);
+
+    const scfNode = findProjectNodeById(scanResult.index.rootNodes, 'scf')!;
+    const scfKpoints = scfNode.calculation?.files.find((f) => f.name === 'KPOINTS');
+    expect(scfKpoints?.kpointsLineMode).toBe(false);
+
+    // OUTCAR tail read must slice strictly [size - 256 KB, size]
+    const outcarTail = await readHandleFileTailText(
+      { kind: 'directory', handle: rootDir },
+      'scf/OUTCAR',
+    );
+    expect(outcarTail).toContain('E-fermi :   3.9876');
+    expect(sliceCalls).toEqual([[outcarSize - DEFAULT_HANDLE_TAIL_BYTES, outcarSize]]);
+
+    // PROCAR streaming read collects full zero-copy stream chunks
+    const streamedChunks: Uint8Array[] = [];
+    for await (const chunk of readHandleFileStream(
+      { kind: 'directory', handle: rootDir },
+      'band/PROCAR',
+    )) {
+      streamedChunks.push(chunk);
+    }
+    const merged = new Uint8Array(streamedChunks.reduce((s, c) => s + c.byteLength, 0));
+    let pos = 0;
+    for (const c of streamedChunks) {
+      merged.set(c, pos);
+      pos += c.byteLength;
+    }
+    expect(new TextDecoder('utf-8').decode(merged)).toBe(procarContent);
   });
 });
