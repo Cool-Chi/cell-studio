@@ -156,6 +156,8 @@ interface NormalizedEntry {
   readonly sourcePath: string;
   readonly segments: readonly string[];
   readonly size: number;
+  readonly lastModified?: number;
+  readonly kpointsLineMode?: boolean;
 }
 
 interface MutableDirBucket {
@@ -293,10 +295,21 @@ export function scanProjectFiles(
     }
 
     const safeSize = Number.isFinite(raw.size) && raw.size >= 0 ? raw.size : 0;
+    const safeLastModified =
+      typeof raw.lastModified === 'number' &&
+      Number.isFinite(raw.lastModified) &&
+      raw.lastModified >= 0
+        ? raw.lastModified
+        : undefined;
+    const kpointsLineMode =
+      typeof raw.kpointsLineMode === 'boolean' ? raw.kpointsLineMode : undefined;
+
     surviving.push({
       sourcePath: normalized,
       segments,
       size: safeSize,
+      ...(safeLastModified !== undefined ? { lastModified: safeLastModified } : {}),
+      ...(kpointsLineMode !== undefined ? { kpointsLineMode } : {}),
     });
   }
 
@@ -317,6 +330,10 @@ export function scanProjectFiles(
           sourcePath: entry.sourcePath,
           segments: entry.segments.slice(1),
           size: entry.size,
+          ...(entry.lastModified !== undefined ? { lastModified: entry.lastModified } : {}),
+          ...(entry.kpointsLineMode !== undefined
+            ? { kpointsLineMode: entry.kpointsLineMode }
+            : {}),
         }));
       }
     }
@@ -344,6 +361,10 @@ export function scanProjectFiles(
       size: entry.size,
       role,
       cached: false,
+      ...(entry.lastModified !== undefined ? { lastModified: entry.lastModified } : {}),
+      ...(entry.kpointsLineMode !== undefined
+        ? { kpointsLineMode: entry.kpointsLineMode }
+        : {}),
     };
 
     let cursor = syntheticRoot;

@@ -9,7 +9,13 @@
  *
  * Architecture invariant: zero React, Three.js, DOM, Node.js, or WASM dependencies.
  */
-import type { ProjectFileEntry, ProjectIndex, ProjectTreeNode } from './types';
+import { findProjectNodeById } from './projectScanner';
+import type {
+  ElectronicGroup,
+  ProjectFileEntry,
+  ProjectIndex,
+  ProjectTreeNode,
+} from './types';
 
 export type ElectronicStageKind = 'band' | 'dos' | 'scf' | 'relax';
 
@@ -530,6 +536,205 @@ export function resolveElectronicBundle(
     primaryFermiCandidate: fermiCandidates[0] ?? null,
     hasBand,
     hasDos,
+    pairedFiles,
+  };
+}
+
+/**
+ * Resolve a full `ResolvedElectronicBundle` directly from a stage-semantic `ElectronicGroup`
+ * (including any manual `applyManualGroupOverride` assignments).
+ */
+export function resolveElectronicBundleForGroup(
+  projectIndex: ProjectIndex,
+  group: ElectronicGroup,
+): ResolvedElectronicBundle | null {
+  const lookup = (nodeId: string | null): ProjectTreeNode | null =>
+    nodeId ? findProjectNodeById(projectIndex.rootNodes, nodeId) : null;
+
+  const bandNode = lookup(group.bandNodeId);
+  const dosNode = lookup(group.dosNodeId);
+  const scfNode = lookup(group.scfNodeId);
+  const relaxNode = lookup(group.relaxNodeId);
+  const fermiNode = lookup(group.fermiNodeId);
+  const structureNode = lookup(group.structureNodeId);
+  const containerNode = lookup(group.containerNodeId);
+
+  if (!bandNode && !dosNode && !fermiNode) {
+    return null;
+  }
+
+  const bandNodeId = bandNode?.id ?? null;
+  const dosNodeId = dosNode?.id ?? null;
+  const isFlat =
+    group.rule === 'flat-electronic' || group.rule === 'auxiliary-candidate';
+
+  const eigenvalEntry = findExactFile(bandNode, 'eigenval');
+  const procarEntry = findExactFile(bandNode, 'procar');
+  const kpointsEntry = findExactFile(bandNode, 'kpoints');
+  const doscarEntry = findExactFile(dosNode, 'doscar');
+
+  const eigenval =
+    bandNode && eigenvalEntry ? makeSource(bandNode, eigenvalEntry, bandNodeId) : null;
+  const procar =
+    bandNode && procarEntry ? makeSource(bandNode, procarEntry, bandNodeId) : null;
+  const kpoints =
+    bandNode && kpointsEntry ? makeSource(bandNode, kpointsEntry, bandNodeId) : null;
+  const doscar =
+    dosNode && doscarEntry ? makeSource(dosNode, doscarEntry, bandNodeId) : null;
+
+  const resolveStructureFor = (
+    preferred: ProjectTreeNode | null,
+  ): ElectronicFileSource | null => {
+    const order: (ProjectTreeNode | null)[] = [
+      preferred,
+      structureNode,
+      bandNode,
+      dosNode,
+      scfNode,
+      relaxNode,
+      containerNode,
+      fermiNode,
+    ];
+    for (const candidate of order) {
+      if (!candidate) continue;
+      const entry = findPrimaryStructureFile(candidate);
+      if (entry) {
+        return makeSource(candidate, entry, bandNodeId);
+      }
+    }
+    return null;
+  };
+
+  const bandStructureFile = bandNode ? resolveStructureFor(bandNode) : null;
+  const dosStructureFile = dosNode ? resolveStructureFor(dosNode) : null;
+
+  const fermiCandidates: ElectronicFermiCandidate[] = [];
+  const seenFermiPaths = new Set<string>();
+  const pushFermiCandidate = (
+    kind: 'doscar' | 'outcar',
+    stage: ElectronicStageKind | 'local',
+    node: ProjectTreeNode | null,
+    entry: ProjectFileEntry | null,
+  ): void => {
+    if (!node || !entry) return;
+    if (seenFermiPaths.has(entry.relativePath)) return;
+    seenFermiPaths.add(entry.relativePath);
+    fermiCandidates.push({
+      kind,
+      stage,
+      source: makeSource(node, entry, bandNodeId),
+    });
+  };
+
+  const toFermiStage = (
+    stage: ElectronicGroup['fermiSourceStage'],
+    fallback: ElectronicStageKind | 'local',
+  ): ElectronicStageKind | 'local' => {
+    if (
+      stage === 'band' ||
+      stage === 'dos' ||
+      stage === 'scf' ||
+      stage === 'relax' ||
+      stage === 'local'
+    ) {
+      return stage;
+    }
+    return fallback;
+  };
+
+  // Honor explicit/selected group Fermi source first (critical for manual overrides)
+  if (fermiNode) {
+    const resolvedStage = toFermiStage(
+      group.fermiSourceStage,
+      classifyElectronicStageName(fermiNode.name) ?? 'local',
+    );
+    if (group.fermiSourceKind === 'doscar') {
+      pushFermiCandidate('doscar', resolvedStage, fermiNode, findExactFile(fermiNode, 'doscar'));
+      pushFermiCandidate('outcar', resolvedStage, fermiNode, findExactFile(fermiNode, 'outcar'));
+    } else if (group.fermiSourceKind === 'outcar') {
+      pushFermiCandidate('outcar', resolvedStage, fermiNode, findExactFile(fermiNode, 'outcar'));
+      pushFermiCandidate('doscar', resolvedStage, fermiNode, findExactFile(fermiNode, 'doscar'));
+    } else {
+      pushFermiCandidate('doscar', resolvedStage, fermiNode, findExactFile(fermiNode, 'doscar'));
+      pushFermiCandidate('outcar', resolvedStage, fermiNode, findExactFile(fermiNode, 'outcar'));
+    }
+  }
+
+  // Append standard self-consistent fallbacks in priority order
+  if (dosNode && dosNode.id !== bandNodeId) {
+    pushFermiCandidate('doscar', 'dos', dosNode, findExactFile(dosNode, 'doscar'));
+  }
+  if (scfNode && scfNode.id !== bandNodeId) {
+    pushFermiCandidate('outcar', 'scf', scfNode, findExactFile(scfNode, 'outcar'));
+  }
+  if (relaxNode && relaxNode.id !== bandNodeId) {
+    pushFermiCandidate('outcar', 'relax', relaxNode, findExactFile(relaxNode, 'outcar'));
+  }
+  if (containerNode && containerNode.isCalculation && containerNode.id !== bandNodeId) {
+    pushFermiCandidate(
+      'outcar',
+      classifyElectronicStageName(containerNode.name) ?? 'scf',
+      containerNode,
+      findExactFile(containerNode, 'outcar'),
+    );
+  }
+  if (bandNode) {
+    pushFermiCandidate(
+      'doscar',
+      isFlat ? 'local' : 'band',
+      bandNode,
+      findExactFile(bandNode, 'doscar'),
+    );
+    pushFermiCandidate(
+      'outcar',
+      isFlat ? 'local' : 'band',
+      bandNode,
+      findExactFile(bandNode, 'outcar'),
+    );
+  }
+  if (!bandNode && dosNode) {
+    pushFermiCandidate('doscar', 'dos', dosNode, findExactFile(dosNode, 'doscar'));
+    pushFermiCandidate('outcar', 'local', dosNode, findExactFile(dosNode, 'outcar'));
+  }
+
+  const pairedFiles: ElectronicFileSource[] = [];
+  const seenPaired = new Set<string>();
+  const addPaired = (src: ElectronicFileSource | null): void => {
+    if (!src || seenPaired.has(src.entry.relativePath)) return;
+    seenPaired.add(src.entry.relativePath);
+    pairedFiles.push(src);
+  };
+  addPaired(eigenval);
+  addPaired(procar);
+  addPaired(kpoints);
+  addPaired(doscar);
+  addPaired(bandStructureFile);
+  addPaired(dosStructureFile);
+  if (fermiCandidates[0]) {
+    addPaired(fermiCandidates[0].source);
+  }
+
+  const targetNodeId =
+    group.containerNodeId ?? bandNodeId ?? dosNodeId ?? fermiNode?.id ?? group.id;
+
+  return {
+    groupId: group.id,
+    groupName: group.displayName,
+    targetNodeId,
+    isFlat,
+    bandNodeId,
+    dosNodeId,
+    scfNodeId: scfNode ? scfNode.id : null,
+    eigenval,
+    procar,
+    kpoints,
+    doscar,
+    bandStructureFile,
+    dosStructureFile,
+    fermiCandidates,
+    primaryFermiCandidate: fermiCandidates[0] ?? null,
+    hasBand: eigenval !== null || procar !== null,
+    hasDos: doscar !== null,
     pairedFiles,
   };
 }
