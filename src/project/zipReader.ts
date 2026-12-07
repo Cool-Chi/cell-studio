@@ -26,7 +26,9 @@ const EOCD_MIN_LENGTH = 22;
 const EOCD_MAX_COMMENT = 0xffff;
 const EOCD_MAX_TAIL = EOCD_MIN_LENGTH + EOCD_MAX_COMMENT; // 65,557 bytes
 const LOCAL_HEADER_FIXED_SIZE = 30;
+const LOCAL_EXTRA_PREFETCH_BYTES = 128;
 const CENTRAL_DIR_FIXED_SIZE = 46;
+const utf8Encoder = new TextEncoder();
 
 const METHOD_STORE = 0;
 const METHOD_DEFLATE = 8;
@@ -334,6 +336,7 @@ export async function readZipIndex(blob: ZipBlobLike): Promise<ZipIndexResult> {
       localHeaderOffset,
       generalPurposeFlags,
       crc32,
+      fileNameByteLength: fileNameLength,
       readable,
       unreadableReason,
     });
@@ -413,28 +416,31 @@ interface LocalEntryDataRange {
   readonly dataEnd: number;
 }
 
+function assertEntryReadable(entry: ZipEntryRecord): void {
+  if (entry.readable) return;
+  if (entry.unreadableReason === 'encrypted') {
+    throw new ZipReaderError(
+      'ENCRYPTED_ENTRY',
+      `Entry "${entry.path}" is encrypted and cannot be extracted.`,
+    );
+  }
+  if (entry.unreadableReason === 'zip64-entry') {
+    throw new ZipReaderError(
+      'ZIP64_UNSUPPORTED',
+      `Entry "${entry.path}" requires ZIP64 offsets or sizes which are not supported.`,
+    );
+  }
+  throw new ZipReaderError(
+    'UNSUPPORTED_COMPRESSION',
+    `Entry "${entry.path}" uses unsupported compression method ${entry.compressionMethod}.`,
+  );
+}
+
 async function resolveLocalEntryDataRange(
   blob: ZipBlobLike,
   entry: ZipEntryRecord,
 ): Promise<LocalEntryDataRange> {
-  if (!entry.readable) {
-    if (entry.unreadableReason === 'encrypted') {
-      throw new ZipReaderError(
-        'ENCRYPTED_ENTRY',
-        `Entry "${entry.path}" is encrypted and cannot be extracted.`,
-      );
-    }
-    if (entry.unreadableReason === 'zip64-entry') {
-      throw new ZipReaderError(
-        'ZIP64_UNSUPPORTED',
-        `Entry "${entry.path}" requires ZIP64 offsets or sizes which are not supported.`,
-      );
-    }
-    throw new ZipReaderError(
-      'UNSUPPORTED_COMPRESSION',
-      `Entry "${entry.path}" uses unsupported compression method ${entry.compressionMethod}.`,
-    );
-  }
+  assertEntryReadable(entry);
 
   if (entry.localHeaderOffset + LOCAL_HEADER_FIXED_SIZE > blob.size) {
     throw new ZipReaderError(
@@ -523,24 +529,93 @@ function decodeTailUtf8Bytes(bytes: Uint8Array, mayBeMidChar: boolean): string {
 }
 
 /**
- * Extract raw decompressed bytes for a single indexed entry using only its Local File
- * Header and compressed byte range (`Blob.slice()`).
+ * Extract raw decompressed bytes for a single indexed entry using a single merged
+ * `Blob.slice()` prefetch covering the Local File Header, filename, up to 128 bytes
+ * of extra field, and compressed payload. Falls back automatically to a second exact
+ * slice only when `localExtraLen > 128` or the actual payload extends past the prefetch.
  */
 export async function extractZipEntryBytes(
   blob: ZipBlobLike,
   entry: ZipEntryRecord,
 ): Promise<Uint8Array> {
-  const { dataStart, dataEnd } = await resolveLocalEntryDataRange(blob, entry);
+  assertEntryReadable(entry);
+
+  if (entry.localHeaderOffset + LOCAL_HEADER_FIXED_SIZE > blob.size) {
+    throw new ZipReaderError(
+      'CORRUPT_ARCHIVE',
+      `Local File Header for "${entry.path}" lies outside archive bounds.`,
+    );
+  }
+
+  const estimatedNameByteLen =
+    typeof entry.fileNameByteLength === 'number' && entry.fileNameByteLength >= 0
+      ? entry.fileNameByteLength
+      : utf8Encoder.encode(entry.path).byteLength;
+
+  const prefetchEnd = Math.min(
+    blob.size,
+    entry.localHeaderOffset +
+      LOCAL_HEADER_FIXED_SIZE +
+      estimatedNameByteLen +
+      LOCAL_EXTRA_PREFETCH_BYTES +
+      entry.compressedSize,
+  );
+
+  const prefetchBuf = await blob.slice(entry.localHeaderOffset, prefetchEnd).arrayBuffer();
+  if (prefetchBuf.byteLength < LOCAL_HEADER_FIXED_SIZE) {
+    throw new ZipReaderError(
+      'CORRUPT_ARCHIVE',
+      `Truncated Local File Header for "${entry.path}".`,
+    );
+  }
+
+  const localView = new DataView(prefetchBuf);
+  const localSig = localView.getUint32(0, true);
+  if (localSig !== SIG_LOCAL_FILE_HEADER) {
+    throw new ZipReaderError(
+      'INVALID_SIGNATURE',
+      `Invalid Local File Header signature for "${entry.path}".`,
+    );
+  }
+
+  const localNameLen = localView.getUint16(26, true);
+  const localExtraLen = localView.getUint16(28, true);
+  const relDataStart = LOCAL_HEADER_FIXED_SIZE + localNameLen + localExtraLen;
+  const dataStart = entry.localHeaderOffset + relDataStart;
+  const dataEnd = dataStart + entry.compressedSize;
+
+  if (dataStart > blob.size || dataEnd > blob.size) {
+    throw new ZipReaderError(
+      'CORRUPT_ARCHIVE',
+      `Compressed payload for "${entry.path}" exceeds archive bounds.`,
+    );
+  }
 
   if (entry.compressedSize === 0 && entry.uncompressedSize === 0) {
     return new Uint8Array(0);
   }
 
-  const compressedBuf = await blob.slice(dataStart, dataEnd).arrayBuffer();
-  const compressedBytes = new Uint8Array(compressedBuf);
+  const relDataEnd = relDataStart + entry.compressedSize;
+  let compressedBytes: Uint8Array;
+  let ownsBuffer = false;
+
+  if (relDataEnd <= prefetchBuf.byteLength) {
+    compressedBytes = new Uint8Array(prefetchBuf, relDataStart, entry.compressedSize);
+  } else {
+    const compressedBuf = await blob.slice(dataStart, dataEnd).arrayBuffer();
+    if (compressedBuf.byteLength < entry.compressedSize) {
+      throw new ZipReaderError(
+        'CORRUPT_ARCHIVE',
+        `Compressed payload for "${entry.path}" was truncated.`,
+      );
+    }
+    compressedBytes = new Uint8Array(compressedBuf);
+    ownsBuffer = true;
+  }
 
   if (entry.compressionMethod === METHOD_STORE) {
-    return compressedBytes;
+    // Return a right-sized buffer copy when sliced from a larger prefetch buffer
+    return ownsBuffer ? compressedBytes : compressedBytes.slice();
   }
 
   if (entry.compressionMethod === METHOD_DEFLATE) {

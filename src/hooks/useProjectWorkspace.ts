@@ -7,12 +7,15 @@ import {
   type IoWarning,
 } from '../io';
 import {
+  DEFAULT_HANDLE_READ_CONCURRENCY,
   ProjectFolderWatcher,
   ZipReaderError,
   applyManualGroupOverride,
   buildElectronicGroups,
+  cacheSingleProjectFile,
   clearPersistedProject,
   collectCalculationNodesByFolderName,
+  createHandleConcurrencyLimiter,
   detectStaleActiveResource,
   extractZipEntryStream,
   extractZipEntryTailText,
@@ -26,7 +29,7 @@ import {
   normalizeArchivePath,
   persistActiveProjectHandle,
   pickProjectDirectoryHandle,
-  pickProjectZipFileHandle,
+  pickProjectZipFileWithHandle,
   planStructureCacheSelection,
   readHandleFileStream,
   readHandleFileTailText,
@@ -46,6 +49,7 @@ import {
   type ElectronicGroupOverride,
   type FileSystemDirectoryHandleLike,
   type FileSystemFileHandleLike,
+  type FileSystemFileLike,
   type FileSystemObserverHostLike,
   type FileSystemPickerHost,
   type FocusEventTargetLike,
@@ -57,6 +61,7 @@ import {
   type PersistedHandleKind,
   type PersistedProjectHandleRecord,
   type PersistedProjectState,
+  type ProjectCacheMode,
   type ProjectCacheWarningCode,
   type ProjectFileEntry,
   type ProjectFilterMode,
@@ -246,6 +251,7 @@ export interface UseProjectWorkspaceReturn {
   ) => Promise<ProjectIndex | null>;
   readonly importProjectFromZipHandle: (
     fileHandle: FileSystemFileHandleLike,
+    preloadedFile?: FileSystemFileLike,
   ) => Promise<ProjectIndex | null>;
   readonly pickAndImportDirectoryHandle: () => Promise<ProjectIndex | null>;
   readonly pickAndImportZipHandle: () => Promise<ProjectIndex | null>;
@@ -586,6 +592,9 @@ export function useProjectWorkspace(
   const activeZipSessionRef = useRef<ActiveZipSession | null>(null);
   const persistedHandleRecordRef = useRef<PersistedProjectHandleRecord | null>(null);
   const activeHandleSourceRef = useRef<HandleFileSource | null>(null);
+  const handleReadLimiterRef = useRef(
+    createHandleConcurrencyLimiter(DEFAULT_HANDLE_READ_CONCURRENCY),
+  );
   const watcherRef = useRef<ProjectFolderWatcher | null>(null);
   const importSeqRef = useRef<number>(0);
 
@@ -610,12 +619,21 @@ export function useProjectWorkspace(
   const handleWatcherSyncEvent = useCallback((event: LiveFolderSyncEvent) => {
     setLastSyncedAt(event.syncedAt);
 
-    if (event.zipEntriesByPath && activeHandleSourceRef.current?.kind === 'zip-file') {
-      activeHandleSourceRef.current = {
-        kind: 'zip-file',
-        handle: activeHandleSourceRef.current.handle,
-        zipEntriesByPath: event.zipEntriesByPath,
-      };
+    if (activeHandleSourceRef.current?.kind === 'zip-file') {
+      const nextCachedFile = event.zipFile ?? activeHandleSourceRef.current.cachedFile;
+      const nextEntries =
+        event.zipEntriesByPath ?? activeHandleSourceRef.current.zipEntriesByPath;
+      if (
+        nextCachedFile !== activeHandleSourceRef.current.cachedFile ||
+        nextEntries !== activeHandleSourceRef.current.zipEntriesByPath
+      ) {
+        activeHandleSourceRef.current = {
+          kind: 'zip-file',
+          handle: activeHandleSourceRef.current.handle,
+          cachedFile: nextCachedFile,
+          zipEntriesByPath: nextEntries,
+        };
+      }
     }
 
     if (!event.hasChanges) {
@@ -784,6 +802,7 @@ export function useProjectWorkspace(
               activeHandleSourceRef.current = {
                 kind: 'zip-file',
                 handle: fileHandle,
+                cachedFile: zipFile,
                 zipEntriesByPath,
               };
               const zipSig: ZipFileSignature = {
@@ -1020,6 +1039,7 @@ export function useProjectWorkspace(
       activeHandleSourceRef.current = {
         kind: 'zip-file',
         handle: fileHandle,
+        cachedFile: zipFile,
         zipEntriesByPath,
       };
       const watcher = await startLiveWatcher(
@@ -1049,7 +1069,7 @@ export function useProjectWorkspace(
       scannedIndex: ProjectIndex,
       extractedTexts: ReadonlyMap<string, string>,
       saveExtraOptions?: {
-        readonly cacheMode?: 'full' | 'handle-light';
+        readonly cacheMode?: ProjectCacheMode;
         readonly preserveHandle?: boolean;
         readonly extraWarning?: ProjectCacheWarningCode | null;
       },
@@ -1122,56 +1142,6 @@ export function useProjectWorkspace(
         if (importSeq !== importSeqRef.current) return null;
 
         const scannedIndex = scannedResult.index;
-        const plan = planStructureCacheSelection(scannedIndex, {
-          ...storageOptionsRef.current,
-          cacheMode: 'handle-light',
-        });
-        const totalToCache = plan.selected.length;
-
-        setImportProgress({
-          status: 'caching',
-          processedFiles: 0,
-          totalFiles: totalToCache,
-          errorMessage: null,
-          warnings: [],
-        });
-
-        const extractedTexts = new Map<string, string>();
-        for (let i = 0; i < totalToCache; i += CACHE_EXTRACTION_BATCH_SIZE) {
-          if (importSeq !== importSeqRef.current) return null;
-          const batch = plan.selected.slice(i, i + CACHE_EXTRACTION_BATCH_SIZE);
-          const batchResults = await Promise.all(
-            batch.map(async (item) => {
-              try {
-                const text = await readHandleFileText(
-                  { kind: 'directory', handle: dirHandle },
-                  item.entry.sourcePath,
-                );
-                return { path: item.entry.relativePath, text };
-              } catch {
-                return null;
-              }
-            }),
-          );
-          for (const res of batchResults) {
-            if (res) {
-              extractedTexts.set(res.path, res.text);
-            }
-          }
-          const processed = Math.min(i + batch.length, totalToCache);
-          setImportProgress({
-            status: 'caching',
-            processedFiles: processed,
-            totalFiles: totalToCache,
-            errorMessage: null,
-            warnings: [],
-          });
-          if (processed < totalToCache) {
-            await yieldToEventLoop();
-          }
-        }
-
-        if (importSeq !== importSeqRef.current) return null;
 
         const persistedHandle = await persistActiveProjectHandle(
           'directory',
@@ -1187,12 +1157,13 @@ export function useProjectWorkspace(
         setMountedHandleKind('directory');
         setHandlePermission('granted');
 
+        // Handle-lazy mode: zero upfront file pre-reading; files are read on demand and read-through cached
         const finalized = await finalizeImportedProject(
           importSeq,
           scannedIndex,
-          extractedTexts,
+          new Map(),
           {
-            cacheMode: 'handle-light',
+            cacheMode: 'handle-lazy',
             preserveHandle: true,
             extraWarning: persistedHandle.warning,
           },
@@ -1228,6 +1199,7 @@ export function useProjectWorkspace(
   const importProjectFromZipHandle = useCallback(
     async (
       fileHandle: FileSystemFileHandleLike,
+      preloadedFile?: FileSystemFileLike,
     ): Promise<ProjectIndex | null> => {
       const importSeq = ++importSeqRef.current;
       stopActiveWatcher();
@@ -1240,7 +1212,7 @@ export function useProjectWorkspace(
       });
 
       try {
-        const file = await fileHandle.getFile();
+        const file = preloadedFile ?? (await fileHandle.getFile());
         if (importSeq !== importSeqRef.current) return null;
 
         const zipIndex = await readZipIndex(file);
@@ -1262,56 +1234,6 @@ export function useProjectWorkspace(
           sourceType: 'zip',
         });
 
-        const plan = planStructureCacheSelection(scannedIndex, {
-          ...storageOptionsRef.current,
-          cacheMode: 'handle-light',
-        });
-        const totalToCache = plan.selected.length;
-
-        setImportProgress({
-          status: 'caching',
-          processedFiles: 0,
-          totalFiles: totalToCache,
-          errorMessage: null,
-          warnings: [],
-        });
-
-        const extractedTexts = new Map<string, string>();
-        for (let i = 0; i < totalToCache; i += CACHE_EXTRACTION_BATCH_SIZE) {
-          if (importSeq !== importSeqRef.current) return null;
-          const batch = plan.selected.slice(i, i + CACHE_EXTRACTION_BATCH_SIZE);
-          const batchResults = await Promise.all(
-            batch.map(async (item) => {
-              const zipEntry = entryBySourcePath.get(item.entry.sourcePath);
-              if (!zipEntry || !zipEntry.readable) return null;
-              try {
-                const text = await extractZipEntryText(file, zipEntry);
-                return { path: item.entry.relativePath, text };
-              } catch {
-                return null;
-              }
-            }),
-          );
-          for (const res of batchResults) {
-            if (res) {
-              extractedTexts.set(res.path, res.text);
-            }
-          }
-          const processed = Math.min(i + batch.length, totalToCache);
-          setImportProgress({
-            status: 'caching',
-            processedFiles: processed,
-            totalFiles: totalToCache,
-            errorMessage: null,
-            warnings: [],
-          });
-          if (processed < totalToCache) {
-            await yieldToEventLoop();
-          }
-        }
-
-        if (importSeq !== importSeqRef.current) return null;
-
         const persistedHandle = await persistActiveProjectHandle(
           'zip-file',
           fileHandle,
@@ -1325,17 +1247,19 @@ export function useProjectWorkspace(
         activeHandleSourceRef.current = {
           kind: 'zip-file',
           handle: fileHandle,
+          cachedFile: file,
           zipEntriesByPath: entryBySourcePath,
         };
         setMountedHandleKind('zip-file');
         setHandlePermission('granted');
 
+        // Handle-lazy mode: zero upfront ZIP decompression; entries are read on demand and read-through cached
         const finalized = await finalizeImportedProject(
           importSeq,
           scannedIndex,
-          extractedTexts,
+          new Map(),
           {
-            cacheMode: 'handle-light',
+            cacheMode: 'handle-lazy',
             preserveHandle: true,
             extraWarning: persistedHandle.warning,
           },
@@ -1390,9 +1314,9 @@ export function useProjectWorkspace(
 
   const pickAndImportZipHandle = useCallback(async (): Promise<ProjectIndex | null> => {
     try {
-      const handle = await pickProjectZipFileHandle(pickerHostRef.current);
-      if (!handle) return null;
-      return await importProjectFromZipHandle(handle);
+      const picked = await pickProjectZipFileWithHandle(pickerHostRef.current);
+      if (!picked) return null;
+      return await importProjectFromZipHandle(picked.handle, picked.file);
     } catch (err) {
       const message =
         err instanceof Error ? err.message : 'Failed to open ZIP file picker.';
@@ -1725,12 +1649,22 @@ export function useProjectWorkspace(
         return { ok: true, text: fromMemory, node, fileEntry };
       }
 
-      // 2. Live mounted File System Access handle (preferred over IndexedDB for freshness)
+      // 2. Live mounted File System Access handle (preferred over IndexedDB for freshness, bounded to 4 concurrent reads)
       const handleSource = activeHandleSourceRef.current;
       if (handleSource) {
         try {
-          const text = await readHandleFileText(handleSource, fileEntry.sourcePath);
+          const text = await handleReadLimiterRef.current.run(() =>
+            readHandleFileText(handleSource, fileEntry.sourcePath),
+          );
           memoryTextCacheRef.current.set(fileEntry.relativePath, text);
+          // Background read-through single-file cache for lightweight structure files (<= 2 MB, files store only)
+          if (fileEntry.role === 'structure') {
+            void cacheSingleProjectFile(
+              fileEntry.relativePath,
+              text,
+              storageOptionsRef.current,
+            );
+          }
           return { ok: true, text, node, fileEntry };
         } catch (err) {
           if (isHandlePermissionError(err)) {
@@ -1844,14 +1778,16 @@ export function useProjectWorkspace(
         };
       }
 
-      // 1. Live mounted native handle: zero-copy tail slice directly from disk / ZIP
+      // 1. Live mounted native handle: zero-copy tail slice directly from disk / ZIP (concurrency-bounded)
       const handleSource = activeHandleSourceRef.current;
       if (handleSource) {
         try {
-          const text = await readHandleFileTailText(
-            handleSource,
-            fileEntry.sourcePath,
-            tailBytes,
+          const text = await handleReadLimiterRef.current.run(() =>
+            readHandleFileTailText(
+              handleSource,
+              fileEntry.sourcePath,
+              tailBytes,
+            ),
           );
           return { ok: true, text, node, fileEntry };
         } catch (err) {
@@ -1981,18 +1917,20 @@ export function useProjectWorkspace(
         };
       }
 
-      // 1. Live mounted native handle zero-copy stream
+      // 1. Live mounted native handle zero-copy stream (metadata lookup bounded by concurrency limiter)
       const handleSource = activeHandleSourceRef.current;
       if (handleSource) {
         try {
           let totalBytes = fileEntry.size;
           if (handleSource.kind === 'directory') {
-            const fh = await resolveFileHandleByRelativePath(
-              handleSource.handle,
-              fileEntry.sourcePath,
-            );
-            const liveFile = await fh.getFile();
-            totalBytes = liveFile.size;
+            totalBytes = await handleReadLimiterRef.current.run(async () => {
+              const fh = await resolveFileHandleByRelativePath(
+                handleSource.handle,
+                fileEntry.sourcePath,
+              );
+              const liveFile = await fh.getFile();
+              return liveFile.size;
+            });
           }
           return {
             ok: true,

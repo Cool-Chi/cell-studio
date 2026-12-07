@@ -440,4 +440,74 @@ describe('zipReader (zero-dependency lazy ZIP reader)', () => {
     expect(new TextEncoder().encode(deflateTail).byteLength).toBeLessThanOrEqual(2048);
     expect(deflateTail.includes('\uFFFD')).toBe(false);
   });
+
+  it('merges Local File Header and payload into a single blob.slice for standard extra fields (<= 128 B)', async () => {
+    const storePoscar = 'CsPbBr3_store\n1.0\n5.8 0 0\n0 5.8 0\n0 0 5.8\nCs\n1\nDirect\n0 0 0\n';
+    const deflateContcar =
+      'CsPbBr3_deflate\n1.0\n5.85 0 0\n0 5.85 0\n0 0 5.85\nCs Pb Br\n1 1 3\nDirect\n' +
+      '0.0 0.0 0.0\n0.5 0.5 0.5\n0.5 0.5 0.0\n0.5 0.0 0.5\n0.0 0.5 0.5\n'.repeat(4);
+
+    const { bytes } = await buildTestZip([
+      {
+        name: 'VASP/relax/POSCAR',
+        content: storePoscar,
+        method: 0,
+        localExtraLength: 0,
+      },
+      {
+        name: 'VASP/relax/CONTCAR',
+        content: deflateContcar,
+        method: 8,
+        localExtraLength: 36,
+      },
+    ]);
+
+    const trackingBlob = new TrackingZipBlob(bytes);
+    const index = await readZipIndex(trackingBlob);
+    const storeEntry = index.entries.find((e) => e.path === 'VASP/relax/POSCAR')!;
+    const deflateEntry = index.entries.find((e) => e.path === 'VASP/relax/CONTCAR')!;
+
+    trackingBlob.slices.length = 0;
+    const storeText = await extractZipEntryText(trackingBlob, storeEntry);
+    expect(storeText).toBe(storePoscar);
+    expect(trackingBlob.slices.length).toBe(1);
+
+    trackingBlob.slices.length = 0;
+    const deflateText = await extractZipEntryText(trackingBlob, deflateEntry);
+    expect(deflateText).toBe(deflateContcar);
+    expect(trackingBlob.slices.length).toBe(1);
+  });
+
+  it('automatically falls back to a second slice when localExtraLength exceeds 128 bytes', async () => {
+    const storeTextExpected = 'STORE_LARGE_EXTRA_PAYLOAD\n'.repeat(12);
+    const deflateTextExpected = 'DEFLATE_LARGE_EXTRA_PAYLOAD\n'.repeat(24);
+
+    const { bytes } = await buildTestZip([
+      {
+        name: 'VASP/ext/POSCAR_STORE',
+        content: storeTextExpected,
+        method: 0,
+        localExtraLength: 256,
+      },
+      {
+        name: 'VASP/ext/CONTCAR_DEFLATE',
+        content: deflateTextExpected,
+        method: 8,
+        localExtraLength: 300,
+      },
+    ]);
+
+    const trackingBlob = new TrackingZipBlob(bytes);
+    const index = await readZipIndex(trackingBlob);
+    const storeEntry = index.entries.find((e) => e.path === 'VASP/ext/POSCAR_STORE')!;
+    const deflateEntry = index.entries.find((e) => e.path === 'VASP/ext/CONTCAR_DEFLATE')!;
+
+    trackingBlob.slices.length = 0;
+    expect(await extractZipEntryText(trackingBlob, storeEntry)).toBe(storeTextExpected);
+    expect(trackingBlob.slices.length).toBe(2);
+
+    trackingBlob.slices.length = 0;
+    expect(await extractZipEntryText(trackingBlob, deflateEntry)).toBe(deflateTextExpected);
+    expect(trackingBlob.slices.length).toBe(2);
+  });
 });

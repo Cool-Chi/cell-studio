@@ -66,7 +66,7 @@ export function isCacheableElectronicFileName(fileName: string): boolean {
 
 export type ProjectStorageMode = 'indexeddb' | 'memory';
 
-export type ProjectCacheMode = 'full' | 'handle-light';
+export type ProjectCacheMode = 'full' | 'handle-light' | 'handle-lazy';
 
 export type ProjectCacheWarningCode =
   | 'idb-unavailable'
@@ -94,6 +94,11 @@ export interface PersistedProjectUiPatch {
 export interface CachedProjectFileRecord {
   readonly path: string;
   readonly text: string;
+  readonly size: number;
+}
+
+export interface CachedProjectFileSummary {
+  readonly path: string;
   readonly size: number;
 }
 
@@ -143,6 +148,8 @@ export interface ProjectStorageBackend {
   ): Promise<void>;
   updateMeta(state: PersistedProjectState): Promise<void>;
   getFileText(path: string): Promise<string | null>;
+  putFileRecord?(record: CachedProjectFileRecord): Promise<void>;
+  listFileRecordsMeta?(): Promise<readonly CachedProjectFileSummary[]>;
   clear(): Promise<void>;
   loadHandle?(): Promise<PersistedProjectHandleRecord | null>;
   saveHandle?(record: PersistedProjectHandleRecord): Promise<void>;
@@ -161,6 +168,8 @@ export interface ProjectStorageLimits {
   /**
    * `'full'` (default) caches structures plus lightweight electronic text files.
    * `'handle-light'` caches only necessary structure files and skips Tier 3 electronic text files.
+   * `'handle-lazy'` skips all upfront pre-extraction on handle import (relying on on-demand
+   * handle reads and background single-file read-through caching).
    */
   readonly cacheMode?: ProjectCacheMode;
 }
@@ -233,6 +242,13 @@ export interface UpdatePersistedProjectUiResult {
   readonly warning: ProjectCacheWarningCode | null;
 }
 
+export interface CacheSingleProjectFileResult {
+  readonly cached: boolean;
+  readonly size: number;
+  readonly storageMode: ProjectStorageMode;
+  readonly warning: ProjectCacheWarningCode | null;
+}
+
 const utf8Encoder = new TextEncoder();
 
 function measureUtf8Bytes(text: string): number {
@@ -275,6 +291,16 @@ export function planStructureCacheSelection(
     limits?.maxElectronicFileBytes ?? MAX_CACHED_ELECTRONIC_FILE_BYTES;
   const maxTotalBytes = limits?.maxTotalBytes ?? MAX_PROJECT_CACHE_BYTES;
   const cacheMode: ProjectCacheMode = limits?.cacheMode ?? 'full';
+
+  if (cacheMode === 'handle-lazy') {
+    return {
+      selected: [],
+      selectedPaths: new Set(),
+      plannedBytes: 0,
+      skippedOversizeCount: 0,
+      skippedBudgetCount: 0,
+    };
+  }
 
   const calculationNodes = collectCalculationNodes(index.rootNodes);
   const seenPaths = new Set<string>();
@@ -430,7 +456,7 @@ export function applyCachedFlagsToProjectIndex(
 export function createMemoryProjectStorage(): ProjectStorageBackend {
   let meta: PersistedProjectState | null = null;
   let activeHandle: PersistedProjectHandleRecord | null = null;
-  const filesMap = new Map<string, string>();
+  const filesMap = new Map<string, CachedProjectFileRecord>();
   const electronicCacheMap = new Map<string, ElectronicCacheRecord>();
 
   return {
@@ -444,7 +470,7 @@ export function createMemoryProjectStorage(): ProjectStorageBackend {
     ): Promise<void> {
       filesMap.clear();
       for (const file of files) {
-        filesMap.set(file.path, file.text);
+        filesMap.set(file.path, file);
       }
       meta = state;
     },
@@ -452,7 +478,16 @@ export function createMemoryProjectStorage(): ProjectStorageBackend {
       meta = state;
     },
     async getFileText(path: string): Promise<string | null> {
-      return filesMap.get(path) ?? null;
+      return filesMap.get(path)?.text ?? null;
+    },
+    async putFileRecord(record: CachedProjectFileRecord): Promise<void> {
+      filesMap.set(record.path, record);
+    },
+    async listFileRecordsMeta(): Promise<readonly CachedProjectFileSummary[]> {
+      return Array.from(filesMap.values()).map((entry) => ({
+        path: entry.path,
+        size: entry.size,
+      }));
     },
     async clear(): Promise<void> {
       meta = null;
@@ -559,6 +594,8 @@ export function createIndexedDbProjectStorage(factory?: IDBFactory): ProjectStor
   if (!idb) return null;
 
   let dbPromise: Promise<IDBDatabase> | null = null;
+  // In-memory index of persisted file sizes to avoid repeated full-store scans on read-through writes
+  let cachedFileSizesByPath: Map<string, number> | null = null;
   const getDb = (): Promise<IDBDatabase> => {
     if (!dbPromise) {
       dbPromise = openProjectCacheDb(idb).catch((err) => {
@@ -601,6 +638,11 @@ export function createIndexedDbProjectStorage(factory?: IDBFactory): ProjectStor
       }
       metaStore.put(state, PROJECT_CACHE_META_KEY);
       await awaitIdbTransaction(tx);
+      const nextSizes = new Map<string, number>();
+      for (const record of files) {
+        nextSizes.set(record.path, record.size);
+      }
+      cachedFileSizesByPath = nextSizes;
     },
     async updateMeta(state: PersistedProjectState): Promise<void> {
       const db = await getDb();
@@ -617,6 +659,41 @@ export function createIndexedDbProjectStorage(factory?: IDBFactory): ProjectStor
         filesStore.get(path),
       );
       return record ? record.text : null;
+    },
+    async putFileRecord(record: CachedProjectFileRecord): Promise<void> {
+      const db = await getDb();
+      const tx = db.transaction(PROJECT_CACHE_FILES_STORE, 'readwrite');
+      const filesStore = tx.objectStore(PROJECT_CACHE_FILES_STORE);
+      filesStore.put({
+        path: record.path,
+        text: record.text,
+        size: record.size,
+      });
+      await awaitIdbTransaction(tx);
+      if (cachedFileSizesByPath !== null) {
+        cachedFileSizesByPath.set(record.path, record.size);
+      }
+    },
+    async listFileRecordsMeta(): Promise<readonly CachedProjectFileSummary[]> {
+      if (cachedFileSizesByPath !== null) {
+        return Array.from(cachedFileSizesByPath.entries()).map(([path, size]) => ({
+          path,
+          size,
+        }));
+      }
+      const db = await getDb();
+      const tx = db.transaction(PROJECT_CACHE_FILES_STORE, 'readonly');
+      const filesStore = tx.objectStore(PROJECT_CACHE_FILES_STORE);
+      const records = await runIdbRequest<CachedProjectFileRecord[]>(filesStore.getAll());
+      const nextSizes = new Map<string, number>();
+      const summaries: CachedProjectFileSummary[] = [];
+      for (const entry of records) {
+        const size = typeof entry.size === 'number' && entry.size > 0 ? entry.size : 0;
+        nextSizes.set(entry.path, size);
+        summaries.push({ path: entry.path, size });
+      }
+      cachedFileSizesByPath = nextSizes;
+      return summaries;
     },
     async clear(): Promise<void> {
       const db = await getDb();
@@ -637,6 +714,7 @@ export function createIndexedDbProjectStorage(factory?: IDBFactory): ProjectStor
         tx.objectStore(name).clear();
       }
       await awaitIdbTransaction(tx);
+      cachedFileSizesByPath = new Map();
     },
     async loadHandle(): Promise<PersistedProjectHandleRecord | null> {
       const db = await getDb();
@@ -808,6 +886,107 @@ export async function loadCachedProjectFile(
     return await primary.getFileText(relativePath);
   } catch {
     return null;
+  }
+}
+
+/**
+ * Read-through single-file cache write for handle-lazy projects.
+ * Writes ONLY into the `files` store (never rewrites `meta`), enforcing the
+ * per-file cap (`<= 2 MB` default) and cumulative `files` store budget (`<= 50 MB` default).
+ * Never throws on `QuotaExceededError` or unavailable IndexedDB.
+ */
+export async function cacheSingleProjectFile(
+  relativePath: string,
+  text: string,
+  options?: ProjectStorageOptions,
+): Promise<CacheSingleProjectFileResult> {
+  const maxFileBytes = options?.maxFileBytes ?? MAX_CACHED_FILE_BYTES;
+  const maxTotalBytes = options?.maxTotalBytes ?? MAX_PROJECT_CACHE_BYTES;
+  const primary = resolvePrimaryBackend(options);
+  const fallback = resolveFallbackBackend(options);
+  const targetMode: ProjectStorageMode =
+    primary && primary.putFileRecord ? primary.mode : 'memory';
+
+  const actualBytes = measureUtf8Bytes(text);
+  if (actualBytes <= 0) {
+    return {
+      cached: false,
+      size: 0,
+      storageMode: targetMode,
+      warning: null,
+    };
+  }
+
+  if (actualBytes > maxFileBytes) {
+    return {
+      cached: false,
+      size: actualBytes,
+      storageMode: targetMode,
+      warning: 'size-limit-skipped',
+    };
+  }
+
+  const record: CachedProjectFileRecord = {
+    path: relativePath,
+    text,
+    size: actualBytes,
+  };
+
+  const checkBudgetAndPut = async (
+    backend: ProjectStorageBackend,
+  ): Promise<{ readonly cached: boolean; readonly warning: ProjectCacheWarningCode | null }> => {
+    if (!backend.putFileRecord) {
+      return { cached: false, warning: 'idb-unavailable' };
+    }
+    if (backend.listFileRecordsMeta) {
+      const existing = await backend.listFileRecordsMeta();
+      let usedWithoutSelf = 0;
+      for (const item of existing) {
+        if (item.path !== relativePath) {
+          usedWithoutSelf += Math.max(0, item.size);
+        }
+      }
+      if (usedWithoutSelf + actualBytes > maxTotalBytes) {
+        return { cached: false, warning: 'budget-limit-reached' };
+      }
+    }
+    await backend.putFileRecord(record);
+    return { cached: true, warning: null };
+  };
+
+  if (!primary || !primary.putFileRecord) {
+    const res = await checkBudgetAndPut(fallback);
+    return {
+      cached: res.cached,
+      size: actualBytes,
+      storageMode: 'memory',
+      warning: res.warning ?? 'idb-unavailable',
+    };
+  }
+
+  try {
+    const res = await checkBudgetAndPut(primary);
+    return {
+      cached: res.cached,
+      size: actualBytes,
+      storageMode: primary.mode,
+      warning: res.warning,
+    };
+  } catch (err) {
+    const warning: ProjectCacheWarningCode = isQuotaExceededError(err)
+      ? 'quota-exceeded'
+      : 'idb-unavailable';
+    try {
+      await checkBudgetAndPut(fallback);
+    } catch {
+      // Ignore fallback write errors
+    }
+    return {
+      cached: false,
+      size: actualBytes,
+      storageMode: 'memory',
+      warning,
+    };
   }
 }
 
