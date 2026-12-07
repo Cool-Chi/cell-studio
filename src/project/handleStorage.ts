@@ -491,6 +491,61 @@ async function resolveZipEntryFromHandle(
   return { file, entry };
 }
 
+export interface HandleTextReadWithMetaResult {
+  readonly text: string;
+  readonly size: number;
+  readonly lastModified?: number;
+}
+
+/**
+ * Read a file as UTF-8 text directly from a mounted directory handle or `.zip` handle,
+ * returning the observed `(size, lastModified)` metadata from the same `getFile()` call.
+ */
+export async function readHandleFileTextWithMeta(
+  source: HandleFileSource,
+  relativePath: string,
+): Promise<HandleTextReadWithMetaResult> {
+  if (source.kind === 'directory') {
+    const fileHandle = await resolveFileHandleByRelativePath(source.handle, relativePath);
+    const file = await fileHandle.getFile();
+    const safeSize = Number.isFinite(file.size) && file.size >= 0 ? file.size : 0;
+    const safeLastModified =
+      Number.isFinite(file.lastModified) && file.lastModified >= 0
+        ? file.lastModified
+        : undefined;
+    return {
+      text: stripLeadingBom(await file.text()),
+      size: safeSize,
+      ...(safeLastModified !== undefined ? { lastModified: safeLastModified } : {}),
+    };
+  }
+
+  try {
+    const { file, entry } = await resolveZipEntryFromHandle(source, relativePath, false);
+    const text = await extractZipEntryText(file, entry);
+    return {
+      text,
+      size: entry.uncompressedSize,
+      ...(Number.isFinite(file.lastModified) && file.lastModified >= 0
+        ? { lastModified: file.lastModified }
+        : {}),
+    };
+  } catch (err) {
+    if (!source.cachedFile || isLikelyPermissionError(err)) {
+      throw err;
+    }
+    const { file, entry } = await resolveZipEntryFromHandle(source, relativePath, true);
+    const text = await extractZipEntryText(file, entry);
+    return {
+      text,
+      size: entry.uncompressedSize,
+      ...(Number.isFinite(file.lastModified) && file.lastModified >= 0
+        ? { lastModified: file.lastModified }
+        : {}),
+    };
+  }
+}
+
 /**
  * Read a file as UTF-8 text directly from a mounted directory handle or `.zip` handle.
  * When reading a `.zip` handle with a cached `File` snapshot, automatically retries once
@@ -500,22 +555,8 @@ export async function readHandleFileText(
   source: HandleFileSource,
   relativePath: string,
 ): Promise<string> {
-  if (source.kind === 'directory') {
-    const fileHandle = await resolveFileHandleByRelativePath(source.handle, relativePath);
-    const file = await fileHandle.getFile();
-    return stripLeadingBom(await file.text());
-  }
-
-  try {
-    const { file, entry } = await resolveZipEntryFromHandle(source, relativePath, false);
-    return await extractZipEntryText(file, entry);
-  } catch (err) {
-    if (!source.cachedFile || isLikelyPermissionError(err)) {
-      throw err;
-    }
-    const { file, entry } = await resolveZipEntryFromHandle(source, relativePath, true);
-    return extractZipEntryText(file, entry);
-  }
+  const result = await readHandleFileTextWithMeta(source, relativePath);
+  return result.text;
 }
 
 /**
@@ -581,6 +622,68 @@ export async function* readHandleFileStream(
 }
 
 /**
+ * Read only the trailing `tailBytes` (default `256 KB`) of a file as UTF-8 text,
+ * returning observed `(size, lastModified)` metadata from the same `getFile()` call.
+ */
+export async function readHandleFileTailTextWithMeta(
+  source: HandleFileSource,
+  relativePath: string,
+  tailBytes: number = DEFAULT_HANDLE_TAIL_BYTES,
+): Promise<HandleTextReadWithMetaResult> {
+  const maxTail = Math.max(1, Math.floor(tailBytes));
+
+  if (source.kind === 'zip-file') {
+    try {
+      const { file, entry } = await resolveZipEntryFromHandle(source, relativePath, false);
+      const text = await extractZipEntryTailText(file, entry, maxTail);
+      return {
+        text,
+        size: entry.uncompressedSize,
+        ...(Number.isFinite(file.lastModified) && file.lastModified >= 0
+          ? { lastModified: file.lastModified }
+          : {}),
+      };
+    } catch (err) {
+      if (!source.cachedFile || isLikelyPermissionError(err)) {
+        throw err;
+      }
+      const { file, entry } = await resolveZipEntryFromHandle(source, relativePath, true);
+      const text = await extractZipEntryTailText(file, entry, maxTail);
+      return {
+        text,
+        size: entry.uncompressedSize,
+        ...(Number.isFinite(file.lastModified) && file.lastModified >= 0
+          ? { lastModified: file.lastModified }
+          : {}),
+      };
+    }
+  }
+
+  const fileHandle = await resolveFileHandleByRelativePath(source.handle, relativePath);
+  const file = await fileHandle.getFile();
+  const safeSize = Number.isFinite(file.size) && file.size >= 0 ? file.size : 0;
+  const safeLastModified =
+    Number.isFinite(file.lastModified) && file.lastModified >= 0
+      ? file.lastModified
+      : undefined;
+  if (safeSize <= 0) {
+    return {
+      text: '',
+      size: 0,
+      ...(safeLastModified !== undefined ? { lastModified: safeLastModified } : {}),
+    };
+  }
+
+  const start = Math.max(0, safeSize - maxTail);
+  const buf = await file.slice(start, safeSize).arrayBuffer();
+  return {
+    text: decodeTailUtf8(new Uint8Array(buf), start > 0),
+    size: safeSize,
+    ...(safeLastModified !== undefined ? { lastModified: safeLastModified } : {}),
+  };
+}
+
+/**
  * Read only the trailing `tailBytes` (default `256 KB`) of a file as UTF-8 text.
  * Designed for large VASP `OUTCAR` files so only the tail window is touched on disk.
  */
@@ -589,26 +692,6 @@ export async function readHandleFileTailText(
   relativePath: string,
   tailBytes: number = DEFAULT_HANDLE_TAIL_BYTES,
 ): Promise<string> {
-  const maxTail = Math.max(1, Math.floor(tailBytes));
-
-  if (source.kind === 'zip-file') {
-    try {
-      const { file, entry } = await resolveZipEntryFromHandle(source, relativePath, false);
-      return await extractZipEntryTailText(file, entry, maxTail);
-    } catch (err) {
-      if (!source.cachedFile || isLikelyPermissionError(err)) {
-        throw err;
-      }
-      const { file, entry } = await resolveZipEntryFromHandle(source, relativePath, true);
-      return extractZipEntryTailText(file, entry, maxTail);
-    }
-  }
-
-  const fileHandle = await resolveFileHandleByRelativePath(source.handle, relativePath);
-  const file = await fileHandle.getFile();
-  if (file.size <= 0) return '';
-
-  const start = Math.max(0, file.size - maxTail);
-  const buf = await file.slice(start, file.size).arrayBuffer();
-  return decodeTailUtf8(new Uint8Array(buf), start > 0);
+  const result = await readHandleFileTailTextWithMeta(source, relativePath, tailBytes);
+  return result.text;
 }

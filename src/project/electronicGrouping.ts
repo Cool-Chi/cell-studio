@@ -13,7 +13,7 @@
  *
  * Architecture invariant: zero React, Three.js, DOM, Node.js, or WASM dependencies.
  */
-import { findProjectNodeById } from './projectScanner';
+import { findProjectNodeById, isPotentiallyNonEmptyFile } from './projectScanner';
 import type {
   CalculationBundle,
   ElectronicGroup,
@@ -29,7 +29,7 @@ import type {
 
 export type StageFileEvidence =
   | readonly string[]
-  | readonly Pick<ProjectFileEntry, 'name' | 'size'>[]
+  | readonly Pick<ProjectFileEntry, 'name' | 'size' | 'sizeKnown'>[]
   | CalculationBundle
   | null
   | undefined;
@@ -131,8 +131,10 @@ function extractEvidenceFlags(evidence: StageFileEvidence): {
   let hasProcar = false;
   let hasDoscar = false;
 
-  const entries: readonly (string | Pick<ProjectFileEntry, 'name' | 'size'>)[] =
-    'files' in evidence ? evidence.files : evidence;
+  const entries: readonly (
+    | string
+    | Pick<ProjectFileEntry, 'name' | 'size' | 'sizeKnown'>
+  )[] = 'files' in evidence ? evidence.files : evidence;
 
   for (const item of entries) {
     if (typeof item === 'string') {
@@ -141,7 +143,7 @@ function extractEvidenceFlags(evidence: StageFileEvidence): {
       else if (lower === 'procar') hasProcar = true;
       else if (lower === 'doscar') hasDoscar = true;
     } else {
-      if (item.size <= 0) continue;
+      if (!isPotentiallyNonEmptyFile(item)) continue;
       const lower = item.name.trim().toLowerCase();
       if (lower === 'eigenval') hasEigenval = true;
       else if (lower === 'procar') hasProcar = true;
@@ -275,7 +277,8 @@ export function extractStageVariantSuffix(
 function hasNonEmptyFile(node: ProjectTreeNode | null, lowerFileName: string): boolean {
   if (!node || !node.calculation) return false;
   return node.calculation.files.some(
-    (file) => file.name.toLowerCase() === lowerFileName && file.size > 0,
+    (file) =>
+      file.name.toLowerCase() === lowerFileName && isPotentiallyNonEmptyFile(file),
   );
 }
 
@@ -284,7 +287,7 @@ function hasLineModeKpoints(node: ProjectTreeNode | null): boolean {
   return node.calculation.files.some(
     (file) =>
       file.name.toLowerCase() === 'kpoints' &&
-      file.size > 0 &&
+      isPotentiallyNonEmptyFile(file) &&
       file.kpointsLineMode === true,
   );
 }

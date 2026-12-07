@@ -56,6 +56,8 @@ export type StaleActiveResourceTarget = 'structure' | 'electronic';
 export interface ProjectFileFingerprint {
   readonly relativePath: string;
   readonly size: number;
+  /** `false` when size/mtime were skipped during a fast zero-`getFile()` scan. */
+  readonly sizeKnown?: boolean;
   readonly lastModified?: number;
 }
 
@@ -176,6 +178,11 @@ export interface ProjectFolderWatcherOptions {
     options?: ScanDirectoryHandleOptions,
   ) => Promise<ScanDirectoryHandleResult>;
   readonly readZip?: (file: FileSystemFileLike) => Promise<ZipIndexResult>;
+  /**
+   * Optional dynamic provider returning currently active project-relative (or source)
+   * file paths to probe via `getFile()` during directory rescans.
+   */
+  readonly getProbePaths?: () => Iterable<string> | null | undefined;
   readonly onSync: (event: LiveFolderSyncEvent) => void;
   readonly onEngineModeChange?: (mode: LiveSyncEngineMode) => void;
   readonly onPermissionLost?: (reason: 'not-allowed' | 'revoked') => void;
@@ -298,7 +305,7 @@ export function isIgnoredObserverRecord(record: FileSystemChangeRecordLike): boo
 }
 
 /**
- * Extract flat `(relativePath, size, lastModified)` fingerprints from a `ProjectIndex`.
+ * Extract flat `(relativePath, size, sizeKnown, lastModified)` fingerprints from a `ProjectIndex`.
  */
 export function collectProjectFileFingerprints(
   index: ProjectIndex | null | undefined,
@@ -317,6 +324,7 @@ export function collectProjectFileFingerprints(
       fingerprints.push({
         relativePath: file.relativePath,
         size: file.size,
+        ...(file.sizeKnown !== undefined ? { sizeKnown: file.sizeKnown } : {}),
         ...(file.lastModified !== undefined ? { lastModified: file.lastModified } : {}),
       });
     }
@@ -341,6 +349,7 @@ function toFingerprintMap(
     map.set(normalized, {
       relativePath: normalized,
       size: item.size,
+      ...(item.sizeKnown !== undefined ? { sizeKnown: item.sizeKnown } : {}),
       ...(item.lastModified !== undefined ? { lastModified: item.lastModified } : {}),
     });
   }
@@ -349,6 +358,8 @@ function toFingerprintMap(
 
 /**
  * Pure snapshot diff comparing two project file snapshots by `(relativePath, size, lastModified)`.
+ * Entries with `sizeKnown === false` on either side are never flagged as modified, preventing
+ * false positives between fast zero-`getFile()` scans and targeted metadata probes.
  */
 export function diffProjectSnapshots(
   prevFiles: ProjectSnapshotInput | null | undefined,
@@ -365,6 +376,9 @@ export function diffProjectSnapshots(
     const prevEntry = prevMap.get(path);
     if (!prevEntry) {
       addedPaths.push(path);
+      continue;
+    }
+    if (prevEntry.sizeKnown === false || nextEntry.sizeKnown === false) {
       continue;
     }
     const sizeChanged = prevEntry.size !== nextEntry.size;
@@ -493,6 +507,7 @@ export class ProjectFolderWatcher {
     options?: ScanDirectoryHandleOptions,
   ) => Promise<ScanDirectoryHandleResult>;
   private readonly readZipFn: (file: FileSystemFileLike) => Promise<ZipIndexResult>;
+  private readonly getProbePaths?: () => Iterable<string> | null | undefined;
   private readonly onSync: (event: LiveFolderSyncEvent) => void;
   private readonly onEngineModeChange?: (mode: LiveSyncEngineMode) => void;
   private readonly onPermissionLost?: (reason: 'not-allowed' | 'revoked') => void;
@@ -503,6 +518,11 @@ export class ProjectFolderWatcher {
   private stopped = false;
   private currentIndex: ProjectIndex | null;
   private lastZipSignature: ZipFileSignature | null;
+  private readonly observedMetaByPath = new Map<
+    string,
+    { readonly size: number; readonly lastModified?: number }
+  >();
+  private readonly pendingObserverChangedPaths = new Set<string>();
   private observer: FileSystemObserverInstanceLike | null = null;
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private foregroundListenersAttached = false;
@@ -539,6 +559,7 @@ export class ProjectFolderWatcher {
     this.clock = options.clock ?? DEFAULT_CLOCK;
     this.scanDirectoryFn = options.scanDirectory ?? scanDirectoryHandle;
     this.readZipFn = options.readZip ?? readZipIndex;
+    this.getProbePaths = options.getProbePaths;
     this.onSync = options.onSync;
     this.onEngineModeChange = options.onEngineModeChange;
     this.onPermissionLost = options.onPermissionLost;
@@ -570,6 +591,45 @@ export class ProjectFolderWatcher {
     if (zipSignature !== undefined) {
       this.lastZipSignature = zipSignature;
     }
+    const existingPaths = new Set<string>();
+    for (const fp of collectProjectFileFingerprints(index)) {
+      existingPaths.add(fp.relativePath);
+      if (fp.sizeKnown !== false) {
+        this.observedMetaByPath.set(fp.relativePath, {
+          size: fp.size,
+          ...(fp.lastModified !== undefined ? { lastModified: fp.lastModified } : {}),
+        });
+      }
+    }
+    for (const key of Array.from(this.observedMetaByPath.keys())) {
+      if (!existingPaths.has(key)) {
+        this.observedMetaByPath.delete(key);
+      }
+    }
+  }
+
+  /**
+   * Record real `(size, lastModified)` metadata observed when the workspace opens a file
+   * via its native handle, upgrading the watcher baseline with zero extra `getFile()` IPC.
+   */
+  recordObservedFileMeta(
+    relativePath: string,
+    size: number,
+    lastModified?: number,
+  ): void {
+    const normalized = normalizeArchivePath(relativePath) ?? relativePath.trim();
+    if (!normalized) return;
+    const safeSize = Number.isFinite(size) && size >= 0 ? size : 0;
+    const safeLastModified =
+      typeof lastModified === 'number' &&
+      Number.isFinite(lastModified) &&
+      lastModified >= 0
+        ? lastModified
+        : undefined;
+    this.observedMetaByPath.set(normalized, {
+      size: safeSize,
+      ...(safeLastModified !== undefined ? { lastModified: safeLastModified } : {}),
+    });
   }
 
   private setMode(nextMode: LiveSyncEngineMode): void {
@@ -657,14 +717,33 @@ export class ProjectFolderWatcher {
     if (hasErrorOrUnknown) {
       this.clearDebounceTimer();
       this.disconnectObserver();
+      this.lastForegroundCheckAt = this.clock.now();
       this.attachForegroundListeners();
       void this.syncNow({ trigger: 'observer-recovery' });
       return;
     }
 
-    const hasRelevantChange = records.some(
-      (record) => !isIgnoredObserverRecord(record),
-    );
+    let hasRelevantChange = false;
+    for (const record of records) {
+      if (isIgnoredObserverRecord(record)) {
+        continue;
+      }
+      hasRelevantChange = true;
+      if (record.relativePathComponents && record.relativePathComponents.length > 0) {
+        const joined = record.relativePathComponents.join('/');
+        const normalized = normalizeArchivePath(joined) ?? joined.trim();
+        if (normalized) {
+          this.pendingObserverChangedPaths.add(normalized);
+        }
+      }
+      if (record.relativePathMovedFrom && record.relativePathMovedFrom.length > 0) {
+        const movedJoined = record.relativePathMovedFrom.join('/');
+        const movedNorm = normalizeArchivePath(movedJoined) ?? movedJoined.trim();
+        if (movedNorm) {
+          this.pendingObserverChangedPaths.add(movedNorm);
+        }
+      }
+    }
     if (!hasRelevantChange) {
       return;
     }
@@ -680,6 +759,8 @@ export class ProjectFolderWatcher {
   /**
    * Start watching using Engine A (`FileSystemObserver`) when available for granted
    * directory handles, or Engine B (foreground `focus`/`visibilitychange` fallback).
+   * Initializes `lastForegroundCheckAt` to `clock.now()` so immediate post-picker
+   * `focus`/`visibilitychange` bursts are throttled rather than triggering a duplicate scan.
    */
   async start(): Promise<LiveSyncEngineMode> {
     if (this.started && !this.stopped) {
@@ -694,6 +775,8 @@ export class ProjectFolderWatcher {
       this.pauseForPermissionLoss('revoked');
       return this.mode;
     }
+
+    this.lastForegroundCheckAt = this.clock.now();
 
     if (
       this.source.kind === 'directory' &&
@@ -737,6 +820,7 @@ export class ProjectFolderWatcher {
     this.stopped = true;
     this.started = false;
     this.pendingTrigger = null;
+    this.pendingObserverChangedPaths.clear();
     this.clearDebounceTimer();
     this.disconnectObserver();
     this.detachForegroundListeners();
@@ -792,16 +876,69 @@ export class ProjectFolderWatcher {
     const syncedAt = this.clock.now();
 
     if (this.source.kind === 'directory') {
+      const probePaths = new Set<string>();
+      const activePaths = this.getProbePaths?.();
+      if (activePaths) {
+        for (const rawPath of activePaths) {
+          const normalized = normalizeArchivePath(rawPath) ?? rawPath.trim();
+          if (normalized) {
+            probePaths.add(normalized);
+          }
+        }
+      }
+      if (trigger === 'observer' || trigger === 'observer-recovery') {
+        for (const changedPath of this.pendingObserverChangedPaths) {
+          probePaths.add(changedPath);
+        }
+        this.pendingObserverChangedPaths.clear();
+      }
+
       try {
         const scanned = await this.scanDirectoryFn(this.source.handle, {
           projectName: this.projectName || this.source.handle.name,
           projectId: this.currentIndex?.id ?? this.projectId,
           importedAt: this.currentIndex?.importedAt ?? syncedAt,
+          ...(probePaths.size > 0 ? { probePaths } : {}),
         });
         if (this.stopped && trigger !== 'manual') return null;
 
-        const diff = diffProjectSnapshots(this.currentIndex, scanned.index);
+        const prevFingerprints = collectProjectFileFingerprints(this.currentIndex).map(
+          (fp) => {
+            const observed = this.observedMetaByPath.get(fp.relativePath);
+            if (!observed) return fp;
+            return {
+              relativePath: fp.relativePath,
+              size: observed.size,
+              sizeKnown: true,
+              ...(observed.lastModified !== undefined
+                ? { lastModified: observed.lastModified }
+                : {}),
+            };
+          },
+        );
+        const nextFingerprints = collectProjectFileFingerprints(scanned.index);
+        const diff = diffProjectSnapshots(prevFingerprints, nextFingerprints);
         const hasChanges = hasSnapshotDiffChanges(diff);
+
+        // Keep observed metadata cache aligned with the latest scan
+        const nextPathSet = new Set<string>();
+        for (const fp of nextFingerprints) {
+          nextPathSet.add(fp.relativePath);
+          if (fp.sizeKnown !== false) {
+            this.observedMetaByPath.set(fp.relativePath, {
+              size: fp.size,
+              ...(fp.lastModified !== undefined
+                ? { lastModified: fp.lastModified }
+                : {}),
+            });
+          }
+        }
+        for (const key of Array.from(this.observedMetaByPath.keys())) {
+          if (!nextPathSet.has(key)) {
+            this.observedMetaByPath.delete(key);
+          }
+        }
+
         this.currentIndex = scanned.index;
 
         const event: LiveFolderSyncEvent = {

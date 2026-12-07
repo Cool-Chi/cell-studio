@@ -1,13 +1,20 @@
 import { describe, expect, it } from 'vitest';
+import { markNodeEmptyContcarFallback } from '../../src/hooks/useProjectWorkspace';
 import {
   classifyVaspFileRole,
   collectCalculationNodes,
   collectCalculationNodesByFolderName,
+  createMemoryProjectStorage,
   filterProjectTree,
   findProjectNodeById,
   isBlacklistedDirSegment,
   isIgnoredLargeVaspFile,
+  isKnownEmptyFile,
+  isPotentiallyNonEmptyFile,
+  loadPersistedProject,
+  savePersistedProject,
   scanProjectFiles,
+  updatePersistedProjectUiState,
   type RawProjectFileInput,
 } from '../../src/project';
 
@@ -235,5 +242,67 @@ describe('projectScanner (headless VASP calculation tree engine)', () => {
     expect(snOnly[0]?.name).toBe('Doped_Sn');
     expect(snOnly[0]?.descendantCalculationCount).toBe(1);
     expect(snOnly[0]?.children[0]?.id).toBe('Doped_Sn/relax');
+  });
+
+  it('treats sizeKnown === false files as potentially non-empty and supports deferred 0-byte CONTCAR fallback with meta persistence', async () => {
+    expect(isKnownEmptyFile({ size: 0 })).toBe(true);
+    expect(isKnownEmptyFile({ size: 0, sizeKnown: true })).toBe(true);
+    expect(isKnownEmptyFile({ size: 0, sizeKnown: false })).toBe(false);
+    expect(isPotentiallyNonEmptyFile({ size: 0, sizeKnown: false })).toBe(true);
+    expect(isPotentiallyNonEmptyFile({ size: 0, sizeKnown: true })).toBe(false);
+
+    // Fast folder scan produces size: 0 with sizeKnown: false -> CONTCAR elected first
+    const fastIndex = scanProjectFiles(
+      [
+        { path: 'Study/Sn/relax/CONTCAR', size: 0, sizeKnown: false },
+        { path: 'Study/Sn/relax/POSCAR', size: 0, sizeKnown: false },
+      ],
+      { projectName: 'Study', sourceType: 'folder', projectId: 'fast-1', importedAt: 1000 },
+    );
+
+    const relaxBefore = findProjectNodeById(fastIndex.rootNodes, 'Sn/relax')!;
+    expect(relaxBefore.calculation?.primaryStructurePath).toBe('Sn/relax/CONTCAR');
+    expect(relaxBefore.calculation?.emptyContcarFallback).toBe(false);
+    expect(relaxBefore.calculation?.roleFlags.hasContcar).toBe(true);
+    expect(relaxBefore.calculation?.roleFlags.hasPoscar).toBe(true);
+
+    // Persist initial fast index, then simulate discovering 0-byte CONTCAR at open time
+    const backend = createMemoryProjectStorage();
+    await savePersistedProject(
+      {
+        index: fastIndex,
+        referenceNodeId: null,
+        expandedNodeIds: ['Sn'],
+        activeNodeId: null,
+        groupOverrides: {},
+      },
+      new Map(),
+      { backend, cacheMode: 'handle-lazy' },
+    );
+
+    const patchedIndex = markNodeEmptyContcarFallback(
+      fastIndex,
+      'Sn/relax',
+      'Sn/relax/CONTCAR',
+      'Sn/relax/POSCAR',
+    );
+    expect(patchedIndex).not.toBe(fastIndex);
+
+    const relaxAfter = findProjectNodeById(patchedIndex.rootNodes, 'Sn/relax')!;
+    expect(relaxAfter.calculation?.primaryStructurePath).toBe('Sn/relax/POSCAR');
+    expect(relaxAfter.calculation?.emptyContcarFallback).toBe(true);
+    expect(relaxAfter.calculation?.roleFlags.hasContcar).toBe(false);
+    expect(relaxAfter.calculation?.roleFlags.hasPoscar).toBe(true);
+    const contcarEntry = relaxAfter.calculation?.files.find((f) => f.name === 'CONTCAR');
+    expect(contcarEntry?.size).toBe(0);
+    expect(contcarEntry?.sizeKnown).toBe(true);
+
+    // Background meta persistence preserves the fallback across reloads
+    await updatePersistedProjectUiState({ index: patchedIndex }, { backend });
+    const reloaded = await loadPersistedProject({ backend });
+    const reloadedRelax = findProjectNodeById(reloaded.state!.index.rootNodes, 'Sn/relax')!;
+    expect(reloadedRelax.calculation?.primaryStructurePath).toBe('Sn/relax/POSCAR');
+    expect(reloadedRelax.calculation?.emptyContcarFallback).toBe(true);
+    expect(reloadedRelax.calculation?.roleFlags.hasContcar).toBe(false);
   });
 });

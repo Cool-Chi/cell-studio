@@ -9,7 +9,7 @@
  *
  * Architecture invariant: zero React, Three.js, DOM, Node.js, or WASM dependencies.
  */
-import { findProjectNodeById } from './projectScanner';
+import { findProjectNodeById, isPotentiallyNonEmptyFile } from './projectScanner';
 import type {
   ElectronicGroup,
   ProjectFileEntry,
@@ -182,7 +182,7 @@ function findExactFile(
 ): ProjectFileEntry | null {
   if (!node || !node.calculation) return null;
   for (const file of node.calculation.files) {
-    if (file.name.toLowerCase() === lowerFileName && file.size > 0) {
+    if (file.name.toLowerCase() === lowerFileName && isPotentiallyNonEmptyFile(file)) {
       return file;
     }
   }
@@ -195,7 +195,7 @@ function findPrimaryStructureFile(node: ProjectTreeNode | null): ProjectFileEntr
   if (!primaryPath) return null;
   return (
     node.calculation.structureFiles.find((file) => file.relativePath === primaryPath) ??
-    node.calculation.structureFiles.find((file) => file.size > 0) ??
+    node.calculation.structureFiles.find((file) => isPotentiallyNonEmptyFile(file)) ??
     null
   );
 }

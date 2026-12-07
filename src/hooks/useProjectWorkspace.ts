@@ -24,6 +24,7 @@ import {
   findProjectNodeById,
   isBlacklistedDirSegment,
   isHandlePermissionError,
+  isPotentiallyNonEmptyFile,
   loadCachedProjectFile,
   loadPersistedProject,
   normalizeArchivePath,
@@ -32,8 +33,8 @@ import {
   pickProjectZipFileWithHandle,
   planStructureCacheSelection,
   readHandleFileStream,
-  readHandleFileTailText,
-  readHandleFileText,
+  readHandleFileTailTextWithMeta,
+  readHandleFileTextWithMeta,
   readZipIndex,
   requestHandlePermission,
   resolveFileHandleByRelativePath,
@@ -494,6 +495,111 @@ function mergeWarnings(
   return list.includes(extra) ? [...list] : [...list, extra];
 }
 
+function isContcarFileName(fileName: string): boolean {
+  const lower = fileName.trim().toLowerCase();
+  return (
+    lower === 'contcar' ||
+    lower.startsWith('contcar_') ||
+    lower.startsWith('contcar.') ||
+    lower.startsWith('contcar-') ||
+    lower.endsWith('_contcar') ||
+    lower.endsWith('-contcar') ||
+    lower.endsWith('.contcar')
+  );
+}
+
+function isPoscarFileName(fileName: string): boolean {
+  const lower = fileName.trim().toLowerCase();
+  return (
+    lower === 'poscar' ||
+    lower.startsWith('poscar_') ||
+    lower.startsWith('poscar.') ||
+    lower.startsWith('poscar-') ||
+    lower.endsWith('_poscar') ||
+    lower.endsWith('-poscar') ||
+    lower.endsWith('.poscar')
+  );
+}
+
+function findFallbackPoscarEntry(
+  node: ProjectTreeNode,
+  emptyContcarPath: string,
+): ProjectFileEntry | null {
+  const structureFiles = node.calculation?.structureFiles;
+  if (!structureFiles || structureFiles.length === 0) return null;
+  const candidates = structureFiles.filter(
+    (entry) =>
+      entry.relativePath !== emptyContcarPath &&
+      isPoscarFileName(entry.name) &&
+      isPotentiallyNonEmptyFile(entry),
+  );
+  if (candidates.length === 0) return null;
+  return (
+    candidates.find((entry) => entry.name.trim().toLowerCase() === 'poscar') ??
+    candidates[0]!
+  );
+}
+
+/**
+ * Pure immutable patcher marking a calculation node's `CONTCAR` as a confirmed 0-byte
+ * file and promoting its sibling `POSCAR` as `primaryStructurePath` with
+ * `emptyContcarFallback: true`.
+ */
+export function markNodeEmptyContcarFallback(
+  index: ProjectIndex,
+  nodeId: string,
+  emptyContcarPath: string,
+  fallbackPoscarPath: string,
+): ProjectIndex {
+  let mutated = false;
+
+  const patchNodes = (nodes: readonly ProjectTreeNode[]): readonly ProjectTreeNode[] =>
+    nodes.map((node) => {
+      let nextChildren = node.children;
+      if (node.children.length > 0) {
+        const mapped = patchNodes(node.children);
+        if (mapped !== node.children) {
+          nextChildren = mapped;
+        }
+      }
+
+      if (node.id !== nodeId || !node.calculation) {
+        return nextChildren === node.children ? node : { ...node, children: nextChildren };
+      }
+
+      const patchFileEntry = (entry: ProjectFileEntry): ProjectFileEntry =>
+        entry.relativePath === emptyContcarPath
+          ? { ...entry, size: 0, sizeKnown: true }
+          : entry;
+
+      const nextFiles = node.calculation.files.map(patchFileEntry);
+      const nextStructureFiles = node.calculation.structureFiles.map(patchFileEntry);
+      const hasRemainingContcar = nextStructureFiles.some(
+        (entry) => isContcarFileName(entry.name) && isPotentiallyNonEmptyFile(entry),
+      );
+
+      mutated = true;
+      return {
+        ...node,
+        children: nextChildren,
+        calculation: {
+          ...node.calculation,
+          primaryStructurePath: fallbackPoscarPath,
+          emptyContcarFallback: true,
+          structureFiles: nextStructureFiles,
+          files: nextFiles,
+          roleFlags: {
+            ...node.calculation.roleFlags,
+            hasContcar: hasRemainingContcar,
+          },
+        },
+      };
+    });
+
+  const nextRootNodes = patchNodes(index.rootNodes);
+  return mutated ? { ...index, rootNodes: nextRootNodes } : index;
+}
+
 /**
  * Manages the active VASP project file tree, native File System Access handle
  * persistence and dual-engine live folder sync, stage-semantic electronic groups with
@@ -683,6 +789,19 @@ export function useProjectWorkspace(
         windowTarget: injected?.windowTarget,
         documentTarget: injected?.documentTarget,
         clock: injected?.clock,
+        getProbePaths: () => {
+          const ctx = watchContextRef.current;
+          const paths: string[] = [];
+          if (ctx.structureFilePath) {
+            paths.push(ctx.structureFilePath);
+          }
+          if (ctx.electronicSourcePaths) {
+            for (const p of ctx.electronicSourcePaths) {
+              if (p) paths.push(p);
+            }
+          }
+          return paths;
+        },
         onSync: handleWatcherSyncEvent,
         onEngineModeChange: (mode) => {
           setSyncEngineMode(mode);
@@ -1653,8 +1772,14 @@ export function useProjectWorkspace(
       const handleSource = activeHandleSourceRef.current;
       if (handleSource) {
         try {
-          const text = await handleReadLimiterRef.current.run(() =>
-            readHandleFileText(handleSource, fileEntry.sourcePath),
+          const readWithMeta = await handleReadLimiterRef.current.run(() =>
+            readHandleFileTextWithMeta(handleSource, fileEntry.sourcePath),
+          );
+          const { text, size, lastModified } = readWithMeta;
+          watcherRef.current?.recordObservedFileMeta(
+            fileEntry.relativePath,
+            size,
+            lastModified,
           );
           memoryTextCacheRef.current.set(fileEntry.relativePath, text);
           // Background read-through single-file cache for lightweight structure files (<= 2 MB, files store only)
@@ -1665,7 +1790,16 @@ export function useProjectWorkspace(
               storageOptionsRef.current,
             );
           }
-          return { ok: true, text, node, fileEntry };
+          const resolvedEntry: ProjectFileEntry =
+            fileEntry.sizeKnown === false || fileEntry.size !== size
+              ? {
+                  ...fileEntry,
+                  size,
+                  sizeKnown: true,
+                  ...(lastModified !== undefined ? { lastModified } : {}),
+                }
+              : fileEntry;
+          return { ok: true, text, node, fileEntry: resolvedEntry };
         } catch (err) {
           if (isHandlePermissionError(err)) {
             handlePermissionDowngradeToPrompt();
@@ -1782,14 +1916,29 @@ export function useProjectWorkspace(
       const handleSource = activeHandleSourceRef.current;
       if (handleSource) {
         try {
-          const text = await handleReadLimiterRef.current.run(() =>
-            readHandleFileTailText(
+          const readWithMeta = await handleReadLimiterRef.current.run(() =>
+            readHandleFileTailTextWithMeta(
               handleSource,
               fileEntry.sourcePath,
               tailBytes,
             ),
           );
-          return { ok: true, text, node, fileEntry };
+          const { text, size, lastModified } = readWithMeta;
+          watcherRef.current?.recordObservedFileMeta(
+            fileEntry.relativePath,
+            size,
+            lastModified,
+          );
+          const resolvedEntry: ProjectFileEntry =
+            fileEntry.sizeKnown === false || fileEntry.size !== size
+              ? {
+                  ...fileEntry,
+                  size,
+                  sizeKnown: true,
+                  ...(lastModified !== undefined ? { lastModified } : {}),
+                }
+              : fileEntry;
+          return { ok: true, text, node, fileEntry: resolvedEntry };
         } catch (err) {
           if (isHandlePermissionError(err)) {
             handlePermissionDowngradeToPrompt();
@@ -1922,22 +2071,50 @@ export function useProjectWorkspace(
       if (handleSource) {
         try {
           let totalBytes = fileEntry.size;
+          let observedLastModified = fileEntry.lastModified;
           if (handleSource.kind === 'directory') {
-            totalBytes = await handleReadLimiterRef.current.run(async () => {
+            const meta = await handleReadLimiterRef.current.run(async () => {
               const fh = await resolveFileHandleByRelativePath(
                 handleSource.handle,
                 fileEntry.sourcePath,
               );
               const liveFile = await fh.getFile();
-              return liveFile.size;
+              return {
+                size:
+                  Number.isFinite(liveFile.size) && liveFile.size >= 0
+                    ? liveFile.size
+                    : 0,
+                lastModified:
+                  Number.isFinite(liveFile.lastModified) && liveFile.lastModified >= 0
+                    ? liveFile.lastModified
+                    : undefined,
+              };
             });
+            totalBytes = meta.size;
+            observedLastModified = meta.lastModified;
+            watcherRef.current?.recordObservedFileMeta(
+              fileEntry.relativePath,
+              meta.size,
+              meta.lastModified,
+            );
           }
+          const resolvedEntry: ProjectFileEntry =
+            fileEntry.sizeKnown === false || fileEntry.size !== totalBytes
+              ? {
+                  ...fileEntry,
+                  size: totalBytes,
+                  sizeKnown: true,
+                  ...(observedLastModified !== undefined
+                    ? { lastModified: observedLastModified }
+                    : {}),
+                }
+              : fileEntry;
           return {
             ok: true,
             stream: readHandleFileStream(handleSource, fileEntry.sourcePath),
             totalBytes,
             node,
-            fileEntry,
+            fileEntry: resolvedEntry,
           };
         } catch (err) {
           if (isHandlePermissionError(err)) {
@@ -2056,20 +2233,71 @@ export function useProjectWorkspace(
         return readResult;
       }
 
+      let activeRead = readResult;
+      let usedEmptyContcarFallback =
+        !overrideFilePath && Boolean(readResult.node.calculation?.emptyContcarFallback);
+
+      // Deferred 0-byte CONTCAR fallback: when fast directory scan deferred getFile()
+      // (`sizeKnown === false`), transparently fall back to sibling POSCAR if CONTCAR is empty.
+      if (
+        !overrideFilePath &&
+        isContcarFileName(readResult.fileEntry.name) &&
+        readResult.text.trim().length === 0
+      ) {
+        const fallbackPoscar = findFallbackPoscarEntry(
+          readResult.node,
+          readResult.fileEntry.relativePath,
+        );
+        if (fallbackPoscar) {
+          const fallbackRead = await readNodeFileText(
+            nodeId,
+            fallbackPoscar.relativePath,
+          );
+          if (fallbackRead.ok) {
+            activeRead = fallbackRead;
+            usedEmptyContcarFallback = true;
+
+            const currentIdx = projectIndexRef.current;
+            if (currentIdx) {
+              const patchedIndex = markNodeEmptyContcarFallback(
+                currentIdx,
+                nodeId,
+                readResult.fileEntry.relativePath,
+                fallbackRead.fileEntry.relativePath,
+              );
+              if (patchedIndex !== currentIdx) {
+                projectIndexRef.current = patchedIndex;
+                setProjectIndex(patchedIndex);
+                watcherRef.current?.updateBaseline(patchedIndex);
+                void updatePersistedProjectUiState(
+                  { index: patchedIndex },
+                  storageOptionsRef.current,
+                );
+                const patchedNode = findProjectNodeById(
+                  patchedIndex.rootNodes,
+                  nodeId,
+                );
+                if (patchedNode) {
+                  activeRead = { ...fallbackRead, node: patchedNode };
+                }
+              }
+            }
+          }
+        }
+      }
+
       try {
         const { structure, ioWarnings } = parseStructureFromText(
-          readResult.text,
-          readResult.fileEntry.name,
+          activeRead.text,
+          activeRead.fileEntry.name,
           xyzVacuumPaddingRef.current,
         );
-        const usedEmptyContcarFallback =
-          !overrideFilePath && Boolean(readResult.node.calculation?.emptyContcarFallback);
 
         return {
           ok: true,
           structure,
-          node: readResult.node,
-          fileEntry: readResult.fileEntry,
+          node: activeRead.node,
+          fileEntry: activeRead.fileEntry,
           ioWarnings,
           usedEmptyContcarFallback,
         };
@@ -2080,7 +2308,7 @@ export function useProjectWorkspace(
           message:
             err instanceof Error
               ? err.message
-              : `Failed to parse structure "${readResult.fileEntry.name}".`,
+              : `Failed to parse structure "${activeRead.fileEntry.name}".`,
         };
       }
     },

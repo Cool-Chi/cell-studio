@@ -3,6 +3,7 @@ import type { DosData } from '../../src/analysis/electronic';
 import {
   DEFAULT_HANDLE_READ_CONCURRENCY,
   DEFAULT_HANDLE_TAIL_BYTES,
+  DIR_WALK_CONCURRENCY,
   HandleStorageError,
   MAX_CACHED_ELECTRONIC_FILE_BYTES,
   MAX_CACHED_FILE_BYTES,
@@ -17,6 +18,7 @@ import {
   PROJECT_CACHE_META_KEY,
   PROJECT_CACHE_META_STORE,
   buildElectronicCacheKey,
+  buildElectronicGroups,
   cacheSingleProjectFile,
   clearPersistedProject,
   computeEffectiveElectronicCacheBudget,
@@ -1261,44 +1263,94 @@ describe('M10.5 Phase 2: IndexedDB v2 upgrade, handles, LRU electronic cache, an
     const procarContent = 'PROCAR lm decomposed\n# of k-points: 2\n';
     const procarFile = makeMockFile('PROCAR', procarContent);
 
+    const brokenDirHandle: FileSystemDirectoryHandleLike = {
+      kind: 'directory',
+      name: 'unreadable_sub',
+      async queryPermission() {
+        return 'granted';
+      },
+      async requestPermission() {
+        return 'granted';
+      },
+      entries() {
+        return {
+          [Symbol.asyncIterator]() {
+            return {
+              async next() {
+                throw new Error('EACCES directory read failed');
+              },
+            };
+          },
+        };
+      },
+      async getDirectoryHandle() {
+        throw new Error('Not found');
+      },
+      async getFileHandle() {
+        throw new Error('Not found');
+      },
+    };
+
+    const bandKpointsHandle = makeMockFileHandle('KPOINTS', lineModeKpoints);
+    const scfKpointsHandle = makeMockFileHandle('KPOINTS', meshKpoints);
+    const bandPoscarHandle = makeMockFileHandle(
+      'POSCAR',
+      makeMockFile('POSCAR', 'CsPbBr3\n1.0\n'),
+    );
+
     const rootDir = makeMockDirectoryHandle('VASP_Test', {
       '.git': makeMockDirectoryHandle('.git', {
         HEAD: makeMockFileHandle('HEAD', async () => {
           throw new Error('Should never enter .git');
         }),
       }),
+      unreadable_sub: brokenDirHandle,
       band: makeMockDirectoryHandle('band', {
-        POSCAR: makeMockFileHandle('POSCAR', makeMockFile('POSCAR', 'CsPbBr3\n1.0\n')),
+        POSCAR: bandPoscarHandle,
         EIGENVAL: makeMockFileHandle('EIGENVAL', makeMockFile('EIGENVAL', 'EIGENVAL_BODY')),
         PROCAR: makeMockFileHandle('PROCAR', procarFile),
-        KPOINTS: makeMockFileHandle('KPOINTS', lineModeKpoints),
+        KPOINTS: bandKpointsHandle,
         WAVECAR: wavecarHandle,
         CHGCAR: chgcarHandle,
         BROKEN_FILE: brokenFileHandle,
       }),
       scf: makeMockDirectoryHandle('scf', {
         POSCAR: makeMockFileHandle('POSCAR', makeMockFile('POSCAR', 'CsPbBr3\n1.0\n')),
-        KPOINTS: makeMockFileHandle('KPOINTS', meshKpoints),
+        KPOINTS: scfKpointsHandle,
         OUTCAR: makeMockFileHandle('OUTCAR', outcarFile),
       }),
     });
 
+    // Fast default scan skips getFile() across explicit band/scf folders
     const scanResult = await scanDirectoryHandle(rootDir);
     expect(scanResult.ignoredLargeFileCount).toBe(2);
     expect(scanResult.index.ignoredLargeFileCount).toBe(2);
     expect(scanResult.skippedErrorCount).toBe(1);
-    // Blacklisted giant files NEVER triggered getFile()
     expect(wavecarHandle.getFileSpy).not.toHaveBeenCalled();
     expect(chgcarHandle.getFileSpy).not.toHaveBeenCalled();
+    expect(bandPoscarHandle.getFileSpy).not.toHaveBeenCalled();
+    expect(bandKpointsHandle.getFileSpy).not.toHaveBeenCalled();
+    expect(scfKpointsHandle.getFileSpy).not.toHaveBeenCalled();
 
     const bandNode = findProjectNodeById(scanResult.index.rootNodes, 'band')!;
     const bandKpoints = bandNode.calculation?.files.find((f) => f.name === 'KPOINTS');
-    expect(bandKpoints?.kpointsLineMode).toBe(true);
-    expect(bandKpoints?.lastModified).toBe(1710000500000);
+    expect(bandKpoints?.sizeKnown).toBe(false);
+    expect(bandKpoints?.size).toBe(0);
 
-    const scfNode = findProjectNodeById(scanResult.index.rootNodes, 'scf')!;
-    const scfKpoints = scfNode.calculation?.files.find((f) => f.name === 'KPOINTS');
-    expect(scfKpoints?.kpointsLineMode).toBe(false);
+    // Targeted probePaths probes ONLY requested files (filling real size + lastModified)
+    const probedResult = await scanDirectoryHandle(rootDir, {
+      probePaths: ['band/KPOINTS', 'band/BROKEN_FILE'],
+    });
+    expect(bandKpointsHandle.getFileSpy).toHaveBeenCalledTimes(1);
+    expect(scfKpointsHandle.getFileSpy).not.toHaveBeenCalled();
+    expect(bandPoscarHandle.getFileSpy).not.toHaveBeenCalled();
+    expect(probedResult.skippedErrorCount).toBe(2); // unreadable_sub + probed BROKEN_FILE
+    const probedBandNode = findProjectNodeById(probedResult.index.rootNodes, 'band')!;
+    const probedBandKpoints = probedBandNode.calculation?.files.find(
+      (f) => f.name === 'KPOINTS',
+    );
+    expect(probedBandKpoints?.sizeKnown).toBe(true);
+    expect(probedBandKpoints?.lastModified).toBe(1710000500000);
 
     // OUTCAR tail read must slice strictly [size - 256 KB, size]
     const outcarTail = await readHandleFileTailText(
@@ -1488,5 +1540,172 @@ describe('M10.5 Phase 2: IndexedDB v2 upgrade, handles, LRU electronic cache, an
     expect(peakInFlight).toBe(4);
     expect(results).toEqual(Array.from({ length: 12 }, (_, idx) => idx * 2));
     expect(completedOrder).toHaveLength(12);
+  });
+
+  it('performs zero getFile() calls across standard multi-stage VASP trees and narrows KPOINTS sniffing to ambiguous flat generic folders', async () => {
+    expect(DIR_WALK_CONCURRENCY).toBe(6);
+
+    const allTrackedHandles: Array<{
+      readonly label: string;
+      readonly handle: FileSystemFileHandleLike & { getFileSpy: ReturnType<typeof vi.fn> };
+    }> = [];
+
+    const track = (
+      label: string,
+      name: string,
+      content: string,
+      lastModified = 1710000000000,
+    ) => {
+      const handle = makeMockFileHandle(name, makeMockFile(name, content, { lastModified }));
+      allTrackedHandles.push({ label, handle });
+      return handle;
+    };
+
+    const lineModeText = 'High symmetry path\n20\nLine-mode\nrec\n0 0 0 ! G\n';
+    const meshText = 'Auto\n0\nGamma\n4 4 4\n0 0 0\n';
+
+    const standardTree = makeMockDirectoryHandle('VASP_CsPbBr3', {
+      Sn: makeMockDirectoryHandle('Sn', {
+        conv: makeMockDirectoryHandle('conv', {
+          INCAR: track('Sn/conv/INCAR', 'INCAR', 'ENCUT = 400'),
+          KPOINTS: track('Sn/conv/KPOINTS', 'KPOINTS', meshText),
+          EIGENVAL: track('Sn/conv/EIGENVAL', 'EIGENVAL', 'EIG'),
+          POTCAR: track('Sn/conv/POTCAR', 'POTCAR', 'PAW'),
+        }),
+        relax: makeMockDirectoryHandle('relax', {
+          CONTCAR: track('Sn/relax/CONTCAR', 'CONTCAR', 'CsPbBr3\n1.0\n'),
+          POSCAR: track('Sn/relax/POSCAR', 'POSCAR', 'CsPbBr3\n1.0\n'),
+          INCAR: track('Sn/relax/INCAR', 'INCAR', 'IBRION = 2'),
+          KPOINTS: track('Sn/relax/KPOINTS', 'KPOINTS', meshText),
+          OUTCAR: track('Sn/relax/OUTCAR', 'OUTCAR', 'E-fermi : 2.1'),
+          IBZKPT: track('Sn/relax/IBZKPT', 'IBZKPT', 'IBZKPT'),
+        }),
+        scf: makeMockDirectoryHandle('scf', {
+          POSCAR: track('Sn/scf/POSCAR', 'POSCAR', 'CsPbBr3\n1.0\n'),
+          KPOINTS: track('Sn/scf/KPOINTS', 'KPOINTS', meshText),
+          EIGENVAL: track('Sn/scf/EIGENVAL', 'EIGENVAL', 'EIG'),
+          DOSCAR: track('Sn/scf/DOSCAR', 'DOSCAR', 'DOS'),
+          OUTCAR: track('Sn/scf/OUTCAR', 'OUTCAR', 'E-fermi : 2.1'),
+        }),
+        band: makeMockDirectoryHandle('band', {
+          POSCAR: track('Sn/band/POSCAR', 'POSCAR', 'CsPbBr3\n1.0\n'),
+          KPOINTS: track('Sn/band/KPOINTS', 'KPOINTS', lineModeText),
+          EIGENVAL: track('Sn/band/EIGENVAL', 'EIGENVAL', 'EIG'),
+          PROCAR: track('Sn/band/PROCAR', 'PROCAR', 'PROCAR'),
+        }),
+        dos: makeMockDirectoryHandle('dos', {
+          POSCAR: track('Sn/dos/POSCAR', 'POSCAR', 'CsPbBr3\n1.0\n'),
+          KPOINTS: track('Sn/dos/KPOINTS', 'KPOINTS', meshText),
+          DOSCAR: track('Sn/dos/DOSCAR', 'DOSCAR', 'DOS'),
+          OUTCAR: track('Sn/dos/OUTCAR', 'OUTCAR', 'E-fermi : 2.1'),
+        }),
+        other_generic: makeMockDirectoryHandle('other_generic', {
+          // Sibling of explicit band/dos -> must NOT sniff KPOINTS
+          EIGENVAL: track('Sn/other_generic/EIGENVAL', 'EIGENVAL', 'EIG'),
+          KPOINTS: track('Sn/other_generic/KPOINTS', 'KPOINTS', lineModeText),
+        }),
+      }),
+      bulk: makeMockDirectoryHandle('bulk', {
+        K: makeMockDirectoryHandle('K', {
+          // Under bulk/ -> must NOT sniff KPOINTS
+          POSCAR: track('bulk/K/POSCAR', 'POSCAR', 'CsPbBr3\n1.0\n'),
+          EIGENVAL: track('bulk/K/EIGENVAL', 'EIGENVAL', 'EIG'),
+          KPOINTS: track('bulk/K/KPOINTS', 'KPOINTS', lineModeText),
+        }),
+      }),
+    });
+
+    const stdResult = await scanDirectoryHandle(standardTree);
+    const totalCallsStandard = allTrackedHandles.reduce(
+      (sum, item) => sum + item.handle.getFileSpy.mock.calls.length,
+      0,
+    );
+    expect(totalCallsStandard).toBe(0);
+
+    // Structure election and electronic grouping work cleanly on sizeKnown === false entries
+    const snRelax = findProjectNodeById(stdResult.index.rootNodes, 'Sn/relax')!;
+    expect(snRelax.calculation?.primaryStructurePath).toBe('Sn/relax/CONTCAR');
+    expect(snRelax.calculation?.emptyContcarFallback).toBe(false);
+    expect(snRelax.calculation?.roleFlags.hasContcar).toBe(true);
+
+    const groups = buildElectronicGroups(stdResult.index);
+    const snGroup = groups.find((g) => g.containerNodeId === 'Sn' && g.tier === 'primary');
+    expect(snGroup).toBeDefined();
+    expect(snGroup?.bandNodeId).toBe('Sn/band');
+    expect(snGroup?.dosNodeId).toBe('Sn/dos');
+    expect(snGroup?.capabilities.hasBand).toBe(true);
+    expect(snGroup?.capabilities.hasDos).toBe(true);
+    expect(snGroup?.capabilities.hasProcar).toBe(true);
+
+    // Now test an ambiguous flat generic folder (has EIGENVAL + KPOINTS, NO PROCAR,
+    // NOT explicit stage, NOT bulk, parent has NO band/dos) -> ONLY this KPOINTS calls getFile()
+    const flatKpoints = makeMockFileHandle(
+      'KPOINTS',
+      makeMockFile('KPOINTS', lineModeText, { lastModified: 1720000000000 }),
+    );
+    const flatEigenval = makeMockFileHandle('EIGENVAL', makeMockFile('EIGENVAL', 'EIG'));
+    const flatPoscar = makeMockFileHandle('POSCAR', makeMockFile('POSCAR', 'CsPbBr3\n1.0\n'));
+    const flatWithProcarKpoints = makeMockFileHandle(
+      'KPOINTS',
+      makeMockFile('KPOINTS', lineModeText),
+    );
+
+    const flatProject = makeMockDirectoryHandle('FlatStudy', {
+      SampleA: makeMockDirectoryHandle('SampleA', {
+        POSCAR: flatPoscar,
+        EIGENVAL: flatEigenval,
+        KPOINTS: flatKpoints,
+      }),
+      SampleB: makeMockDirectoryHandle('SampleB', {
+        POSCAR: makeMockFileHandle('POSCAR', makeMockFile('POSCAR', 'CsPbBr3\n1.0\n')),
+        EIGENVAL: makeMockFileHandle('EIGENVAL', makeMockFile('EIGENVAL', 'EIG')),
+        PROCAR: makeMockFileHandle('PROCAR', makeMockFile('PROCAR', 'PROCAR')),
+        KPOINTS: flatWithProcarKpoints,
+      }),
+    });
+
+    const flatScan = await scanDirectoryHandle(flatProject);
+    expect(flatKpoints.getFileSpy).toHaveBeenCalledTimes(1);
+    expect(flatEigenval.getFileSpy).not.toHaveBeenCalled();
+    expect(flatPoscar.getFileSpy).not.toHaveBeenCalled();
+    // SampleB already has PROCAR so KPOINTS sniff is skipped
+    expect(flatWithProcarKpoints.getFileSpy).not.toHaveBeenCalled();
+
+    const sampleANode = findProjectNodeById(flatScan.index.rootNodes, 'SampleA')!;
+    const sampleAKpoints = sampleANode.calculation?.files.find((f) => f.name === 'KPOINTS');
+    expect(sampleAKpoints?.kpointsLineMode).toBe(true);
+    expect(sampleAKpoints?.sizeKnown).toBe(true);
+
+    // probePaths works cleanly even when an outer pure container folder gets unwrapped
+    const wrappedContcar = makeMockFileHandle(
+      'CONTCAR',
+      makeMockFile('CONTCAR', 'CONTCAR_BYTES_1234', { lastModified: 1730000000000 }),
+    );
+    const wrappedPoscar = makeMockFileHandle(
+      'POSCAR',
+      makeMockFile('POSCAR', 'POSCAR_BYTES'),
+    );
+    const wrappedRoot = makeMockDirectoryHandle('OuterContainer', {
+      VASP_Inner: makeMockDirectoryHandle('VASP_Inner', {
+        Sn: makeMockDirectoryHandle('Sn', {
+          relax: makeMockDirectoryHandle('relax', {
+            CONTCAR: wrappedContcar,
+            POSCAR: wrappedPoscar,
+          }),
+        }),
+      }),
+    });
+    const wrappedScan = await scanDirectoryHandle(wrappedRoot, {
+      probePaths: ['Sn/relax/CONTCAR'],
+    });
+    expect(wrappedContcar.getFileSpy).toHaveBeenCalledTimes(1);
+    expect(wrappedPoscar.getFileSpy).not.toHaveBeenCalled();
+    const wrappedRelax = findProjectNodeById(wrappedScan.index.rootNodes, 'Sn/relax')!;
+    const wrappedContcarEntry = wrappedRelax.calculation?.files.find(
+      (f) => f.name === 'CONTCAR',
+    );
+    expect(wrappedContcarEntry?.sizeKnown).toBe(true);
+    expect(wrappedContcarEntry?.size).toBe('CONTCAR_BYTES_1234'.length);
+    expect(wrappedContcarEntry?.lastModified).toBe(1730000000000);
   });
 });
