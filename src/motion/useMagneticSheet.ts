@@ -391,6 +391,7 @@ export interface UseMagneticSheetOptions {
   readonly onVisualHeightChange?: (
     visualHeightPx: number,
     anchors: SheetAnchorMetrics,
+    phase?: 'frame' | 'commit',
   ) => void;
 }
 
@@ -488,9 +489,17 @@ export function useMagneticSheet({
   }, []);
 
   const emitVisualHeight = useCallback(
-    (visualHeightPx: number, anchors: readonly MagneticAnchor1D<SheetSnapId>[]) => {
+    (
+      visualHeightPx: number,
+      anchors: readonly MagneticAnchor1D<SheetSnapId>[],
+      phase: 'frame' | 'commit' = 'frame',
+    ) => {
       currentVisualHeightRef.current = visualHeightPx;
-      onVisualHeightChangeRef.current?.(visualHeightPx, extractAnchorMetrics(anchors));
+      onVisualHeightChangeRef.current?.(
+        visualHeightPx,
+        extractAnchorMetrics(anchors),
+        phase,
+      );
     },
     [],
   );
@@ -541,7 +550,7 @@ export function useMagneticSheet({
       const finalHeight = getAnchorPosition(anchors, targetSnap);
       springStateRef.current = { value: finalHeight, velocity: 0 };
       targetHeightRef.current = finalHeight;
-      emitVisualHeight(finalHeight, anchors);
+      emitVisualHeight(finalHeight, anchors, 'frame');
 
       committedByHookSnapRef.current = targetSnap;
       visualSnapRef.current = targetSnap;
@@ -675,7 +684,7 @@ export function useMagneticSheet({
       setIsDraggingFromCollapsed(false);
       const anchors = getLiveAnchors();
       currentVisualHeightRef.current = 0;
-      onVisualHeightChangeRef.current?.(0, extractAnchorMetrics(anchors));
+      onVisualHeightChangeRef.current?.(0, extractAnchorMetrics(anchors), 'commit');
       return;
     }
 
@@ -686,7 +695,7 @@ export function useMagneticSheet({
       targetHeightRef.current = settledHeight;
       visualSnapRef.current = snapRef.current;
       setVisualSnap(snapRef.current);
-      emitVisualHeight(settledHeight, anchors);
+      emitVisualHeight(settledHeight, anchors, 'commit');
     }
 
     const handleResize = () => {
@@ -695,7 +704,7 @@ export function useMagneticSheet({
       const nextHeight = getAnchorPosition(nextAnchors, snapRef.current);
       springStateRef.current = { value: nextHeight, velocity: 0 };
       targetHeightRef.current = nextHeight;
-      emitVisualHeight(nextHeight, nextAnchors);
+      emitVisualHeight(nextHeight, nextAnchors, 'frame');
     };
 
     window.addEventListener('resize', handleResize);
@@ -720,7 +729,7 @@ export function useMagneticSheet({
     targetHeightRef.current = targetHeight;
     visualSnapRef.current = snap;
     setVisualSnap(snap);
-    emitVisualHeight(targetHeight, anchors);
+    emitVisualHeight(targetHeight, anchors, 'commit');
   }, [snap, enabled, emitVisualHeight, getLiveAnchors]);
 
   useEffect(() => {

@@ -1064,12 +1064,9 @@ export const en = {
   'electronic.dosFillOpacityLabel': 'DOS fill opacity',
   'electronic.aspectRatioLabel': 'Figure aspect ratio',
   'electronic.aspectRatioAria': 'Figure aspect ratio preset',
+  'electronic.aspectAuto': 'Auto',
   'electronic.aspect16x9': '16:9',
   'electronic.aspect4x3': '4:3',
-  'electronic.aspect1x1': '1:1',
-  'electronic.aspectStandard': 'Standard',
-  'electronic.aspectWide': 'Wide',
-  'electronic.aspectCompact': 'Compact',
   'electronic.fontScaleLabel': 'Figure font scale',
   'electronic.showLegendLabel': 'Show legend',
   'electronic.resetPlotSettings': 'Reset defaults',
@@ -1111,4 +1108,12 @@ export const en = {
   'electronic.dosMaxAutoReadout': 'Auto ({value})',
   'electronic.loupeHint': 'Hold Shift (or long-press) to magnify 2.8×',
   'electronic.loupeAria': '2.8x magnified electronic plot view',
+  'electronic.gapMarkersOff': 'Off',
+  'electronic.skipBandGapLabel': 'Skip band gap (axis break)',
+  'electronic.skipBandGapActiveHint':
+    'Band gap region compressed with proportional valence and conduction scales.',
+  'electronic.skipBandGapOutOfWindowHint':
+    'Include both VBM and CBM inside the energy window to activate axis break.',
+  'electronic.skipBandGapNarrowHint':
+    'Band gap is too narrow (< 0.25 eV) for an axis break; using continuous scale.',
 } as const;

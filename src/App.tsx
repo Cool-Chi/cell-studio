@@ -171,7 +171,10 @@ export function App() {
   const mobileBackdropRef = useRef<HTMLButtonElement | null>(null);
   const mobileSheetAnimateToRef = useRef<((next: MobileSheetSnap) => void) | null>(null);
   const latestViewportInsetRef = useRef<number>(0);
-  const electronicBottomInsetListenerRef = useRef<((insetPx: number) => void) | null>(null);
+  const latestElectronicExtraInsetRef = useRef<number>(0);
+  const electronicBottomInsetListenerRef = useRef<
+    ((insetPx: number, phase?: 'frame' | 'commit') => void) | null
+  >(null);
   const latestSheetVisualRef = useRef<{
     visualHeightPx: number;
     anchors: SheetAnchorMetrics;
@@ -820,7 +823,11 @@ export function App() {
   );
 
   const handleMobileSheetVisualHeightChange = useCallback(
-    (visualHeightPx: number, anchors: SheetAnchorMetrics) => {
+    (
+      visualHeightPx: number,
+      anchors: SheetAnchorMetrics,
+      phase: 'frame' | 'commit' = 'frame',
+    ) => {
       latestSheetVisualRef.current = { visualHeightPx, anchors };
 
       const viewportInsetPx =
@@ -833,7 +840,11 @@ export function App() {
           : 0;
       latestViewportInsetRef.current = viewportInsetPx;
       viewportRef.current?.setViewportBottomInset(viewportInsetPx);
-      electronicBottomInsetListenerRef.current?.(viewportInsetPx);
+
+      const electronicExtraInsetPx =
+        visualHeightPx > 0 ? Math.max(0, viewportInsetPx - anchors.collapsed) : 0;
+      latestElectronicExtraInsetRef.current = electronicExtraInsetPx;
+      electronicBottomInsetListenerRef.current?.(electronicExtraInsetPx, phase);
 
       if (mainRef.current) {
         mainRef.current.style.setProperty(
@@ -857,9 +868,13 @@ export function App() {
   );
 
   const getInitialViewportBottomInset = useCallback(() => latestViewportInsetRef.current, []);
+  const getInitialElectronicBottomInset = useCallback(
+    () => latestElectronicExtraInsetRef.current,
+    [],
+  );
 
   const handleRegisterElectronicBottomInsetListener = useCallback(
-    (listener: ((insetPx: number) => void) | null) => {
+    (listener: ((insetPx: number, phase?: 'frame' | 'commit') => void) | null) => {
       electronicBottomInsetListenerRef.current = listener;
     },
     [],
@@ -1095,7 +1110,7 @@ export function App() {
         />
 
         {/* Main Canvas Stage: keeps 3D WebGL mounted without collapsing dimensions while switching to Band & DOS */}
-        <div className="relative min-h-0 min-w-0 flex-1">
+        <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
           <div
             aria-hidden={mainView !== '3d' || undefined}
             className={
@@ -1190,7 +1205,7 @@ export function App() {
               onResetWindowDrag={resetWindowDragState}
               mobileSheetSnap={mobileSheetSnap}
               isPortraitMobileSheet={isPortraitMobileSheet}
-              getInitialBottomInset={getInitialViewportBottomInset}
+              getInitialBottomInset={getInitialElectronicBottomInset}
               registerBottomInsetListener={handleRegisterElectronicBottomInsetListener}
             />
           )}

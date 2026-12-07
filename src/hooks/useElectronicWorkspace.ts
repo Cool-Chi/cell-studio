@@ -111,6 +111,8 @@ export interface ElectronicPlotSettings {
   readonly spinDownDashed: boolean;
   readonly aspectRatioPreset: PlotAspectRatioPreset;
   readonly showGapMarkers: boolean;
+  readonly activeGapPairIndex: number;
+  readonly skipBandGap: boolean;
   readonly showLegend: boolean;
   readonly fontScale: number;
 }
@@ -127,8 +129,10 @@ export const DEFAULT_ELECTRONIC_PLOT_SETTINGS: ElectronicPlotSettings = {
   lineWidth: 1.7,
   spinDisplay: 'both',
   spinDownDashed: true,
-  aspectRatioPreset: '16:9',
+  aspectRatioPreset: 'auto',
   showGapMarkers: true,
+  activeGapPairIndex: 0,
+  skipBandGap: false,
   showLegend: true,
   fontScale: 1.0,
 };
@@ -197,7 +201,12 @@ export interface UseElectronicWorkspaceReturn {
   readonly applyProjectionPreset: (preset: 'by-element' | 'by-shell') => void;
   readonly plotSettings: ElectronicPlotSettings;
   readonly updatePlotSettings: (patch: Partial<ElectronicPlotSettings>) => void;
+  readonly cycleGapMarkerPair: () => void;
   readonly resetPlotSettings: () => void;
+  readonly previewContainerSize: { readonly width: number; readonly height: number } | null;
+  readonly setPreviewContainerSize: (
+    size: { readonly width: number; readonly height: number } | null,
+  ) => void;
 }
 
 interface ElectronicRawStash {
@@ -571,6 +580,10 @@ export function useElectronicWorkspace(
   const [plotSettings, setPlotSettings] = useState<ElectronicPlotSettings>(
     DEFAULT_ELECTRONIC_PLOT_SETTINGS,
   );
+  const [previewContainerSize, setPreviewContainerSizeState] = useState<{
+    readonly width: number;
+    readonly height: number;
+  } | null>(null);
 
   const stashRef = useRef<ElectronicRawStash>(createEmptyStash());
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -919,6 +932,9 @@ export function useElectronicWorkspace(
       setErrorMessage(null);
       setProgress(IDLE_PROGRESS);
       setStatus('ready');
+      setPlotSettings((prev) =>
+        prev.activeGapPairIndex === 0 ? prev : { ...prev, activeGapPairIndex: 0 },
+      );
 
       const speciesForChannels =
         nextProjected && nextProjected.speciesNames.length > 0
@@ -1336,6 +1352,9 @@ export function useElectronicWorkspace(
     });
     setChannelsState([]);
     setColorOverrides(EMPTY_ELECTRONIC_COLOR_OVERRIDES);
+    setPlotSettings((prev) =>
+      prev.activeGapPairIndex === 0 ? prev : { ...prev, activeGapPairIndex: 0 },
+    );
   }, []);
 
   const toggleProjectionChannel = useCallback((channelId: string) => {
@@ -1447,9 +1466,58 @@ export function useElectronicWorkspace(
     setPlotSettings((prev) => ({ ...prev, ...patch }));
   }, []);
 
+  const cycleGapMarkerPair = useCallback(() => {
+    setPlotSettings((prev) => {
+      const isSpinPol = bandData?.spinMode === 2 || dosData?.spinMode === 2;
+      const activeGap =
+        isSpinPol && prev.spinDisplay === 'up' && bandGap?.spinUp
+          ? bandGap.spinUp
+          : isSpinPol && prev.spinDisplay === 'down' && bandGap?.spinDown
+            ? bandGap.spinDown
+            : bandGap?.overall ?? null;
+      const totalPairs = Math.max(1, activeGap?.degeneratePairs.length ?? 1);
+      if (!prev.showGapMarkers) {
+        return {
+          ...prev,
+          showGapMarkers: true,
+          activeGapPairIndex: 0,
+        };
+      }
+      const curr = ((prev.activeGapPairIndex % totalPairs) + totalPairs) % totalPairs;
+      if (curr + 1 < totalPairs) {
+        return {
+          ...prev,
+          showGapMarkers: true,
+          activeGapPairIndex: curr + 1,
+        };
+      }
+      return {
+        ...prev,
+        showGapMarkers: false,
+        activeGapPairIndex: 0,
+      };
+    });
+  }, [bandData?.spinMode, bandGap, dosData?.spinMode]);
+
   const resetPlotSettings = useCallback(() => {
     setPlotSettings(DEFAULT_ELECTRONIC_PLOT_SETTINGS);
   }, []);
+
+  const setPreviewContainerSize = useCallback(
+    (next: { readonly width: number; readonly height: number } | null) => {
+      setPreviewContainerSizeState((prev) => {
+        if (next === null) return prev === null ? prev : null;
+        const w = Math.round(next.width);
+        const h = Math.round(next.height);
+        if (w <= 0 || h <= 0) return prev;
+        if (prev && Math.abs(prev.width - w) < 1 && Math.abs(prev.height - h) < 1) {
+          return prev;
+        }
+        return { width: w, height: h };
+      });
+    },
+    [],
+  );
 
   return {
     status,
@@ -1486,6 +1554,9 @@ export function useElectronicWorkspace(
     applyProjectionPreset,
     plotSettings,
     updatePlotSettings,
+    cycleGapMarkerPair,
     resetPlotSettings,
+    previewContainerSize,
+    setPreviewContainerSize,
   };
 }

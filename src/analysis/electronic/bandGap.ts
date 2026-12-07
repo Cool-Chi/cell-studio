@@ -7,6 +7,7 @@
 import {
   getBandValueIndex,
   type BandExtremum,
+  type BandGapPair,
   type BandGapResult,
   type BandStructureData,
   type SpinGapInfo,
@@ -19,10 +20,31 @@ export interface BandGapOptions {
   readonly occThreshold?: number;
   /** Tolerance for direct vs indirect k-point coincidence (1/Angstrom or fractional). Default 1e-4. */
   readonly directTolerance?: number;
+  /** Energy tolerance (eV) for collecting degenerate VBM / CBM extrema across the k-path. Default 1e-3. */
+  readonly degeneracyTolerance?: number;
 }
 
 const DEFAULT_OCC_THRESHOLD = 0.5;
 const DEFAULT_DIRECT_TOLERANCE = 1e-4;
+const DEFAULT_DEGENERACY_TOLERANCE = 1e-3;
+const MAX_DEGENERATE_PAIRS = 16;
+
+function emptySpinGapInfo(
+  isMetal: boolean,
+  vbm: BandExtremum | null = null,
+  cbm: BandExtremum | null = null,
+): SpinGapInfo {
+  return {
+    isMetal,
+    gapEv: 0,
+    isDirect: false,
+    vbm,
+    cbm,
+    vbmCandidates: [],
+    cbmCandidates: [],
+    degeneratePairs: [],
+  };
+}
 
 function resolveKLabel(
   bandData: BandStructureData,
@@ -67,6 +89,109 @@ function areEquivalentKPoints(
   );
 }
 
+function buildContinuousKRuns(
+  nKpoints: number,
+  segmentBreaks: readonly number[],
+): Array<readonly [number, number]> {
+  const runs: Array<readonly [number, number]> = [];
+  if (nKpoints <= 0) return runs;
+  const breakSet = new Set<number>(segmentBreaks);
+  let start = 0;
+  for (let k = 1; k < nKpoints; k++) {
+    if (breakSet.has(k)) {
+      runs.push([start, k - 1]);
+      start = k;
+    }
+  }
+  runs.push([start, nKpoints - 1]);
+  return runs;
+}
+
+function deduplicateExtremaByKDist(
+  candidates: readonly BandExtremum[],
+  kind: 'vbm' | 'cbm',
+  directTolerance: number,
+): BandExtremum[] {
+  const result: BandExtremum[] = [];
+  for (const cand of candidates) {
+    const existingIdx = result.findIndex(
+      (item) =>
+        item.spin === cand.spin &&
+        Math.abs(item.kDist - cand.kDist) <= directTolerance,
+    );
+    if (existingIdx < 0) {
+      result.push(cand);
+    } else {
+      const existing = result[existingIdx]!;
+      const isBetter =
+        kind === 'vbm'
+          ? cand.energy > existing.energy + 1e-9 ||
+            (Math.abs(cand.energy - existing.energy) <= 1e-9 &&
+              cand.kIndex < existing.kIndex)
+          : cand.energy < existing.energy - 1e-9 ||
+            (Math.abs(cand.energy - existing.energy) <= 1e-9 &&
+              cand.kIndex < existing.kIndex);
+      if (isBetter) {
+        result[existingIdx] = cand;
+      }
+    }
+  }
+  result.sort((a, b) => a.kDist - b.kDist || a.kIndex - b.kIndex);
+  return result;
+}
+
+function buildDegeneratePairs(
+  bandData: BandStructureData,
+  vbmCandidates: readonly BandExtremum[],
+  cbmCandidates: readonly BandExtremum[],
+  directTolerance: number,
+): BandGapPair[] {
+  const pairs: BandGapPair[] = [];
+  for (const vCand of vbmCandidates) {
+    for (const cCand of cbmCandidates) {
+      const gapEv = cCand.energy - vCand.energy;
+      if (gapEv <= 0) continue;
+      const isDirect = areEquivalentKPoints(
+        bandData,
+        vCand.kIndex,
+        cCand.kIndex,
+        vCand.kDist,
+        cCand.kDist,
+        directTolerance,
+      );
+      pairs.push({
+        vbm: vCand,
+        cbm: cCand,
+        isDirect,
+        gapEv,
+      });
+    }
+  }
+
+  pairs.sort((a, b) => {
+    if (a.isDirect !== b.isDirect) {
+      return a.isDirect ? -1 : 1;
+    }
+    if (a.isDirect && b.isDirect) {
+      const sameDistA = Math.abs(a.vbm.kDist - a.cbm.kDist) <= directTolerance ? 0 : 1;
+      const sameDistB = Math.abs(b.vbm.kDist - b.cbm.kDist) <= directTolerance ? 0 : 1;
+      if (sameDistA !== sameDistB) return sameDistA - sameDistB;
+    }
+    if (Math.abs(a.vbm.kDist - b.vbm.kDist) > directTolerance) {
+      return a.vbm.kDist - b.vbm.kDist;
+    }
+    if (Math.abs(a.cbm.kDist - b.cbm.kDist) > directTolerance) {
+      return a.cbm.kDist - b.cbm.kDist;
+    }
+    if (a.vbm.kIndex !== b.vbm.kIndex) {
+      return a.vbm.kIndex - b.vbm.kIndex;
+    }
+    return a.cbm.kIndex - b.cbm.kIndex;
+  });
+
+  return pairs.slice(0, MAX_DEGENERATE_PAIRS);
+}
+
 function hasInformativeOccupations(
   occupations: Float32Array | null,
   occThreshold: number,
@@ -96,12 +221,14 @@ function evaluateSpinChannel(
 ): SpinGapInfo {
   const { nKpoints, nBands, kDistances } = bandData;
   if (nKpoints === 0 || nBands === 0) {
-    return { isMetal: false, gapEv: 0, isDirect: false, vbm: null, cbm: null };
+    return emptySpinGapInfo(false);
   }
 
   const method = options.method ?? 'auto';
   const occThreshold = options.occThreshold ?? DEFAULT_OCC_THRESHOLD;
   const directTolerance = options.directTolerance ?? DEFAULT_DIRECT_TOLERANCE;
+  const degeneracyTolerance =
+    options.degeneracyTolerance ?? DEFAULT_DEGENERACY_TOLERANCE;
   const finiteFermi =
     eFermi !== null && eFermi !== undefined && Number.isFinite(eFermi) ? eFermi : null;
 
@@ -122,7 +249,7 @@ function evaluateSpinChannel(
   }
 
   if (!useOccupation && finiteFermi === null) {
-    return { isMetal: false, gapEv: 0, isDirect: false, vbm: null, cbm: null };
+    return emptySpinGapInfo(false);
   }
 
   let isMetal = false;
@@ -133,6 +260,9 @@ function evaluateSpinChannel(
   let cbmEnergy = Infinity;
   let cbmK = -1;
   let cbmBand = -1;
+
+  const valenceBands: number[] = [];
+  const conductionBands: number[] = [];
 
   for (let b = 0; b < nBands; b++) {
     let bandMinE = Infinity;
@@ -169,12 +299,14 @@ function evaluateSpinChannel(
       if (hasOcc && hasUnocc) {
         isMetal = true;
       } else if (hasOcc) {
+        valenceBands.push(b);
         if (bandMaxE > vbmEnergy) {
           vbmEnergy = bandMaxE;
           vbmK = bandMaxK;
           vbmBand = b;
         }
       } else if (hasUnocc) {
+        conductionBands.push(b);
         if (bandMinE < cbmEnergy) {
           cbmEnergy = bandMinE;
           cbmK = bandMinK;
@@ -186,12 +318,14 @@ function evaluateSpinChannel(
       if (bandMinE < ef && bandMaxE > ef) {
         isMetal = true;
       } else if (bandMaxE <= ef) {
+        valenceBands.push(b);
         if (bandMaxE > vbmEnergy) {
           vbmEnergy = bandMaxE;
           vbmK = bandMaxK;
           vbmBand = b;
         }
       } else {
+        conductionBands.push(b);
         if (bandMinE < cbmEnergy) {
           cbmEnergy = bandMinE;
           cbmK = bandMinK;
@@ -202,13 +336,7 @@ function evaluateSpinChannel(
   }
 
   if (isMetal) {
-    return {
-      isMetal: true,
-      gapEv: 0,
-      isDirect: false,
-      vbm: null,
-      cbm: null,
-    };
+    return emptySpinGapInfo(true);
   }
 
   const vbm: BandExtremum | null =
@@ -236,36 +364,149 @@ function evaluateSpinChannel(
       : null;
 
   if (!vbm || !cbm) {
-    return { isMetal: false, gapEv: 0, isDirect: false, vbm, cbm };
+    return emptySpinGapInfo(false, vbm, cbm);
   }
 
   const gapEv = cbm.energy - vbm.energy;
   if (gapEv <= 0) {
     // Indirect band overlap (semimetal / metal)
-    return {
-      isMetal: true,
-      gapEv: 0,
-      isDirect: false,
-      vbm,
-      cbm,
-    };
+    return emptySpinGapInfo(true, vbm, cbm);
   }
 
-  const isDirect = areEquivalentKPoints(
-    bandData,
-    vbm.kIndex,
-    cbm.kIndex,
-    vbm.kDist,
-    cbm.kDist,
+  // Collect all degenerate local-extremum VBM and CBM candidates within degeneracyTolerance
+  const kRuns = buildContinuousKRuns(nKpoints, bandData.segmentBreaks);
+  const rawVbmCandidates: BandExtremum[] = [vbm];
+  for (const b of valenceBands) {
+    for (const [runStart, runEnd] of kRuns) {
+      for (let k = runStart; k <= runEnd; k++) {
+        const energy = energies[getBandValueIndex(k, b, nBands)] ?? 0;
+        if (vbmEnergy - energy > degeneracyTolerance) continue;
+        const kDist = kDistances[k] ?? 0;
+
+        let prevK = k - 1;
+        while (
+          prevK >= runStart &&
+          Math.abs((kDistances[prevK] ?? 0) - kDist) <= directTolerance
+        ) {
+          prevK--;
+        }
+        let nextK = k + 1;
+        while (
+          nextK <= runEnd &&
+          Math.abs((kDistances[nextK] ?? 0) - kDist) <= directTolerance
+        ) {
+          nextK++;
+        }
+
+        const prevE =
+          prevK >= runStart
+            ? (energies[getBandValueIndex(prevK, b, nBands)] ?? -Infinity)
+            : -Infinity;
+        const nextE =
+          nextK <= runEnd
+            ? (energies[getBandValueIndex(nextK, b, nBands)] ?? -Infinity)
+            : -Infinity;
+        // Require local peak (or flat-top plateau) relative to distinct-kDist neighbors
+        const isLocalMax = energy >= prevE - 1e-7 && energy >= nextE - 1e-7;
+        if (!isLocalMax) continue;
+        rawVbmCandidates.push({
+          energy,
+          kIndex: k,
+          kDist,
+          kLabel: resolveKLabel(bandData, k, kDist, directTolerance),
+          bandIndex: b,
+          spin,
+        });
+      }
+    }
+  }
+
+  const rawCbmCandidates: BandExtremum[] = [cbm];
+  for (const b of conductionBands) {
+    for (const [runStart, runEnd] of kRuns) {
+      for (let k = runStart; k <= runEnd; k++) {
+        const energy = energies[getBandValueIndex(k, b, nBands)] ?? 0;
+        if (energy - cbmEnergy > degeneracyTolerance) continue;
+        const kDist = kDistances[k] ?? 0;
+
+        let prevK = k - 1;
+        while (
+          prevK >= runStart &&
+          Math.abs((kDistances[prevK] ?? 0) - kDist) <= directTolerance
+        ) {
+          prevK--;
+        }
+        let nextK = k + 1;
+        while (
+          nextK <= runEnd &&
+          Math.abs((kDistances[nextK] ?? 0) - kDist) <= directTolerance
+        ) {
+          nextK++;
+        }
+
+        const prevE =
+          prevK >= runStart
+            ? (energies[getBandValueIndex(prevK, b, nBands)] ?? Infinity)
+            : Infinity;
+        const nextE =
+          nextK <= runEnd
+            ? (energies[getBandValueIndex(nextK, b, nBands)] ?? Infinity)
+            : Infinity;
+        // Require local valley (or flat-bottom plateau) relative to distinct-kDist neighbors
+        const isLocalMin = energy <= prevE + 1e-7 && energy <= nextE + 1e-7;
+        if (!isLocalMin) continue;
+        rawCbmCandidates.push({
+          energy,
+          kIndex: k,
+          kDist,
+          kLabel: resolveKLabel(bandData, k, kDist, directTolerance),
+          bandIndex: b,
+          spin,
+        });
+      }
+    }
+  }
+
+  const vbmCandidates = deduplicateExtremaByKDist(
+    rawVbmCandidates,
+    'vbm',
     directTolerance,
   );
+  const cbmCandidates = deduplicateExtremaByKDist(
+    rawCbmCandidates,
+    'cbm',
+    directTolerance,
+  );
+  const degeneratePairs = buildDegeneratePairs(
+    bandData,
+    vbmCandidates,
+    cbmCandidates,
+    directTolerance,
+  );
+
+  const primaryPair = degeneratePairs[0];
+  const primaryVbm = primaryPair?.vbm ?? vbm;
+  const primaryCbm = primaryPair?.cbm ?? cbm;
+  const isDirect =
+    primaryPair?.isDirect ??
+    areEquivalentKPoints(
+      bandData,
+      primaryVbm.kIndex,
+      primaryCbm.kIndex,
+      primaryVbm.kDist,
+      primaryCbm.kDist,
+      directTolerance,
+    );
 
   return {
     isMetal: false,
     gapEv,
     isDirect,
-    vbm,
-    cbm,
+    vbm: primaryVbm,
+    cbm: primaryCbm,
+    vbmCandidates,
+    cbmCandidates,
+    degeneratePairs,
   };
 }
 
@@ -279,6 +520,8 @@ export function computeBandGap(
   options: BandGapOptions = {},
 ): BandGapResult {
   const directTolerance = options.directTolerance ?? DEFAULT_DIRECT_TOLERANCE;
+  const degeneracyTolerance =
+    options.degeneracyTolerance ?? DEFAULT_DEGENERACY_TOLERANCE;
   const spinUp = evaluateSpinChannel(
     bandData,
     'up',
@@ -307,13 +550,7 @@ export function computeBandGap(
 
   if (spinUp.isMetal || spinDown.isMetal) {
     return {
-      overall: {
-        isMetal: true,
-        gapEv: 0,
-        isDirect: false,
-        vbm: null,
-        cbm: null,
-      },
+      overall: emptySpinGapInfo(true),
       spinUp,
       spinDown,
     };
@@ -335,13 +572,7 @@ export function computeBandGap(
 
   if (!overallVbm || !overallCbm) {
     return {
-      overall: {
-        isMetal: false,
-        gapEv: 0,
-        isDirect: false,
-        vbm: overallVbm,
-        cbm: overallCbm,
-      },
+      overall: emptySpinGapInfo(false, overallVbm, overallCbm),
       spinUp,
       spinDown,
     };
@@ -350,34 +581,57 @@ export function computeBandGap(
   const overallGap = overallCbm.energy - overallVbm.energy;
   if (overallGap <= 0) {
     return {
-      overall: {
-        isMetal: true,
-        gapEv: 0,
-        isDirect: false,
-        vbm: overallVbm,
-        cbm: overallCbm,
-      },
+      overall: emptySpinGapInfo(true, overallVbm, overallCbm),
       spinUp,
       spinDown,
     };
   }
 
-  const overallDirect = areEquivalentKPoints(
-    bandData,
-    overallVbm.kIndex,
-    overallCbm.kIndex,
-    overallVbm.kDist,
-    overallCbm.kDist,
+  const overallVbmCandidates = deduplicateExtremaByKDist(
+    [...spinUp.vbmCandidates, ...spinDown.vbmCandidates].filter(
+      (c) => overallVbm!.energy - c.energy <= degeneracyTolerance,
+    ),
+    'vbm',
     directTolerance,
   );
+  const overallCbmCandidates = deduplicateExtremaByKDist(
+    [...spinUp.cbmCandidates, ...spinDown.cbmCandidates].filter(
+      (c) => c.energy - overallCbm!.energy <= degeneracyTolerance,
+    ),
+    'cbm',
+    directTolerance,
+  );
+  const overallDegeneratePairs = buildDegeneratePairs(
+    bandData,
+    overallVbmCandidates,
+    overallCbmCandidates,
+    directTolerance,
+  );
+
+  const primaryOverallPair = overallDegeneratePairs[0];
+  const resolvedOverallVbm = primaryOverallPair?.vbm ?? overallVbm;
+  const resolvedOverallCbm = primaryOverallPair?.cbm ?? overallCbm;
+  const overallDirect =
+    primaryOverallPair?.isDirect ??
+    areEquivalentKPoints(
+      bandData,
+      resolvedOverallVbm.kIndex,
+      resolvedOverallCbm.kIndex,
+      resolvedOverallVbm.kDist,
+      resolvedOverallCbm.kDist,
+      directTolerance,
+    );
 
   return {
     overall: {
       isMetal: false,
       gapEv: overallGap,
       isDirect: overallDirect,
-      vbm: overallVbm,
-      cbm: overallCbm,
+      vbm: resolvedOverallVbm,
+      cbm: resolvedOverallCbm,
+      vbmCandidates: overallVbmCandidates,
+      cbmCandidates: overallCbmCandidates,
+      degeneratePairs: overallDegeneratePairs,
     },
     spinUp,
     spinDown,

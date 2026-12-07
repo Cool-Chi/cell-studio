@@ -116,12 +116,22 @@ export interface BandExtremum {
   readonly spin: 'up' | 'down';
 }
 
+export interface BandGapPair {
+  readonly vbm: BandExtremum;
+  readonly cbm: BandExtremum;
+  readonly isDirect: boolean;
+  readonly gapEv: number;
+}
+
 export interface SpinGapInfo {
   readonly isMetal: boolean;
   readonly gapEv: number;
   readonly isDirect: boolean;
   readonly vbm: BandExtremum | null;
   readonly cbm: BandExtremum | null;
+  readonly vbmCandidates: readonly BandExtremum[];
+  readonly cbmCandidates: readonly BandExtremum[];
+  readonly degeneratePairs: readonly BandGapPair[];
 }
 
 export interface BandGapResult {

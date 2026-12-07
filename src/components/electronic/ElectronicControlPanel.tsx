@@ -14,6 +14,7 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  Crosshair,
   Download,
   PanelRightClose,
   PanelRightOpen,
@@ -26,7 +27,9 @@ import {
 import {
   computeAutoDosMax,
   computeElectronicDataBounds,
+  getStrokeDasharrayForLineStyle,
   prepareElectronicPlotDataCache,
+  resolveOrbitalLineStyle,
   type BandProjectionStyle,
   type DosOrientation,
   type PlotAspectRatioPreset,
@@ -118,11 +121,18 @@ function buildGapClipboardSummary(
     if (info.isMetal) {
       return `${prefix}: ${labels.metal} (0.000 eV)`;
     }
-    const kind = info.isDirect ? labels.direct : labels.indirect;
+    const totalPairs = Math.max(1, info.degeneratePairs.length);
+    const pairIdx =
+      ((workspace.plotSettings.activeGapPairIndex % totalPairs) + totalPairs) % totalPairs;
+    const pair = info.degeneratePairs[pairIdx];
+    const isDirect = pair ? pair.isDirect : info.isDirect;
+    const vbm = pair ? pair.vbm : info.vbm;
+    const cbm = pair ? pair.cbm : info.cbm;
+    const kind = isDirect ? labels.direct : labels.indirect;
     return `${prefix}: ${info.gapEv.toFixed(3)} eV (${kind}) | VBM ${formatExtremumLocation(
-      info.vbm,
+      vbm,
       ef,
-    )} | CBM ${formatExtremumLocation(info.cbm, ef)}`;
+    )} | CBM ${formatExtremumLocation(cbm, ef)}`;
   };
 
   if (gap.spinUp && gap.spinDown) {
@@ -439,9 +449,9 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
   ];
 
   const aspectRatioOptions: readonly SegmentedControlOption<PlotAspectRatioPreset>[] = [
+    { value: 'auto', label: t('electronic.aspectAuto') },
     { value: '16:9', label: t('electronic.aspect16x9') },
     { value: '4:3', label: t('electronic.aspect4x3') },
-    { value: '1:1', label: t('electronic.aspect1x1') },
   ];
 
   const projectionStyleOptions: readonly SegmentedControlOption<BandProjectionStyle>[] = [
@@ -508,6 +518,56 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
   const activeFontScale = sliderDrafts.fontScale ?? workspace.plotSettings.fontScale;
   const activeFatbandScale =
     sliderDrafts.fatbandScale ?? workspace.plotSettings.fatbandScale;
+
+  const activeSpinGap =
+    isSpinPolarized &&
+    workspace.plotSettings.spinDisplay === 'up' &&
+    workspace.bandGap?.spinUp
+      ? workspace.bandGap.spinUp
+      : isSpinPolarized &&
+          workspace.plotSettings.spinDisplay === 'down' &&
+          workspace.bandGap?.spinDown
+        ? workspace.bandGap.spinDown
+        : workspace.bandGap?.overall ?? null;
+  const totalGapPairs = Math.max(1, activeSpinGap?.degeneratePairs.length ?? 1);
+  const activeGapPairIdx =
+    ((workspace.plotSettings.activeGapPairIndex % totalGapPairs) + totalGapPairs) %
+    totalGapPairs;
+  const activeGapPair = activeSpinGap?.degeneratePairs[activeGapPairIdx] ?? null;
+
+  const skipBandGapHint = useMemo<string | null>(() => {
+    if (!workspace.plotSettings.skipBandGap) return null;
+    if (!activeSpinGap || activeSpinGap.isMetal || !activeSpinGap.vbm || !activeSpinGap.cbm) {
+      return null;
+    }
+    const ef = workspace.resolvedFermi.eFermi ?? 0;
+    const vbmRel = activeSpinGap.vbm.energy - ef;
+    const cbmRel = activeSpinGap.cbm.energy - ef;
+    const rawGapSpan = cbmRel - vbmRel;
+    if (rawGapSpan < 0.25) {
+      return t('electronic.skipBandGapNarrowHint');
+    }
+    const pad = Math.min(0.18, Math.max(0.05, rawGapSpan * 0.14));
+    const valenceMaxE = vbmRel + pad;
+    const conductionMinE = cbmRel - pad;
+    const [eMin, eMax] = activeEnergyWindow;
+    const dEv = valenceMaxE - eMin;
+    const dEc = eMax - conductionMinE;
+    const minRegionSpan = Math.max(0.15, (eMax - eMin) * 0.04);
+    if (conductionMinE - valenceMaxE < 0.08) {
+      return t('electronic.skipBandGapNarrowHint');
+    }
+    if (dEv < minRegionSpan || dEc < minRegionSpan) {
+      return t('electronic.skipBandGapOutOfWindowHint');
+    }
+    return t('electronic.skipBandGapActiveHint');
+  }, [
+    activeEnergyWindow,
+    activeSpinGap,
+    t,
+    workspace.plotSettings.skipBandGap,
+    workspace.resolvedFermi.eFermi,
+  ]);
 
   const panelBody = (
     <div className="flex h-full min-h-0 flex-col bg-[var(--color-surface)] text-[var(--color-text)]">
@@ -688,13 +748,13 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
         </CollapsibleSection>
 
         {/* Section 2: Band Gap Summary */}
-        {workspace.bandGap && (
+        {workspace.bandGap && activeSpinGap && (
           <CollapsibleSection
             title={t('electronic.gapSection')}
             summary={
-              workspace.bandGap.overall.isMetal
+              activeSpinGap.isMetal
                 ? t('electronic.gapMetal')
-                : `${workspace.bandGap.overall.gapEv.toFixed(3)} eV`
+                : `${activeSpinGap.gapEv.toFixed(3)} eV`
             }
             expanded={gapOpen}
             onToggle={() => setGapOpen((prev) => !prev)}
@@ -705,23 +765,23 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
                   {t('electronic.gapLabel')}
                 </span>
                 <span className="font-mono font-semibold text-[var(--color-accent)] tabular-nums">
-                  {workspace.bandGap.overall.isMetal
+                  {activeSpinGap.isMetal
                     ? t('electronic.gapMetal')
-                    : `${workspace.bandGap.overall.gapEv.toFixed(3)} eV (${
-                        workspace.bandGap.overall.isDirect
+                    : `${activeSpinGap.gapEv.toFixed(3)} eV (${
+                        (activeGapPair ? activeGapPair.isDirect : activeSpinGap.isDirect)
                           ? t('electronic.gapDirect')
                           : t('electronic.gapIndirect')
                       })`}
                 </span>
               </div>
 
-              {!workspace.bandGap.overall.isMetal && (
+              {!activeSpinGap.isMetal && (
                 <div className="space-y-1 border-t border-[var(--color-border)] pt-2">
                   <div className="flex items-baseline justify-between gap-2">
                     <span className="shrink-0 text-[var(--color-text-muted)]">VBM</span>
                     <span className="truncate font-mono text-[var(--color-text)] tabular-nums">
                       {formatExtremumLocation(
-                        workspace.bandGap.overall.vbm,
+                        activeGapPair?.vbm ?? activeSpinGap.vbm,
                         workspace.resolvedFermi.eFermi,
                       )}
                     </span>
@@ -730,7 +790,7 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
                     <span className="shrink-0 text-[var(--color-text-muted)]">CBM</span>
                     <span className="truncate font-mono text-[var(--color-text)] tabular-nums">
                       {formatExtremumLocation(
-                        workspace.bandGap.overall.cbm,
+                        activeGapPair?.cbm ?? activeSpinGap.cbm,
                         workspace.resolvedFermi.eFermi,
                       )}
                     </span>
@@ -741,47 +801,57 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
               {/* ISPIN=2 spin-resolved gap breakdown */}
               {workspace.bandGap.spinUp && workspace.bandGap.spinDown && (
                 <div className="space-y-1 border-t border-[var(--color-border)] pt-2">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <span className="text-[var(--color-text-muted)]">
-                        {t('electronic.gapSpinUp')}
-                      </span>
-                      <span className="font-mono text-[var(--color-text)] tabular-nums">
-                        {workspace.bandGap.spinUp.isMetal
-                          ? t('electronic.gapMetal')
-                          : `${workspace.bandGap.spinUp.gapEv.toFixed(3)} eV (${
-                              workspace.bandGap.spinUp.isDirect
-                                ? t('electronic.gapDirect')
-                                : t('electronic.gapIndirect')
-                            })`}
-                      </span>
-                    </div>
-                    <div className="flex items-baseline justify-between gap-2">
-                      <span className="text-[var(--color-text-muted)]">
-                        {t('electronic.gapSpinDown')}
-                      </span>
-                      <span className="font-mono text-[var(--color-text)] tabular-nums">
-                        {workspace.bandGap.spinDown.isMetal
-                          ? t('electronic.gapMetal')
-                          : `${workspace.bandGap.spinDown.gapEv.toFixed(3)} eV (${
-                              workspace.bandGap.spinDown.isDirect
-                                ? t('electronic.gapDirect')
-                                : t('electronic.gapIndirect')
-                            })`}
-                      </span>
-                    </div>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="text-[var(--color-text-muted)]">
+                      {t('electronic.gapSpinUp')}
+                    </span>
+                    <span className="font-mono text-[var(--color-text)] tabular-nums">
+                      {workspace.bandGap.spinUp.isMetal
+                        ? t('electronic.gapMetal')
+                        : `${workspace.bandGap.spinUp.gapEv.toFixed(3)} eV (${
+                            workspace.bandGap.spinUp.isDirect
+                              ? t('electronic.gapDirect')
+                              : t('electronic.gapIndirect')
+                          })`}
+                    </span>
                   </div>
-                )}
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="text-[var(--color-text-muted)]">
+                      {t('electronic.gapSpinDown')}
+                    </span>
+                    <span className="font-mono text-[var(--color-text)] tabular-nums">
+                      {workspace.bandGap.spinDown.isMetal
+                        ? t('electronic.gapMetal')
+                        : `${workspace.bandGap.spinDown.gapEv.toFixed(3)} eV (${
+                            workspace.bandGap.spinDown.isDirect
+                              ? t('electronic.gapDirect')
+                              : t('electronic.gapIndirect')
+                          })`}
+                    </span>
+                  </div>
+                </div>
+              )}
 
+              {/* Single cycling button for degenerate VBM/CBM pairs (1/N -> ... -> N/N -> Off) */}
               <div className="flex items-center justify-between gap-2 border-t border-[var(--color-border)] pt-2">
-                <Switch
-                  checked={workspace.plotSettings.showGapMarkers}
-                  onChange={(checked) =>
-                    workspace.updatePlotSettings({ showGapMarkers: checked })
-                  }
-                  disabled={workspace.bandGap.overall.isMetal}
-                  label={t('electronic.showGapMarkersLabel')}
+                <span className="text-[var(--color-text)]">
+                  {t('electronic.showGapMarkersLabel')}
+                </span>
+                <Button
+                  variant={workspace.plotSettings.showGapMarkers ? 'secondary' : 'ghost'}
                   size="sm"
-                />
+                  disabled={activeSpinGap.isMetal}
+                  aria-pressed={workspace.plotSettings.showGapMarkers}
+                  onClick={workspace.cycleGapMarkerPair}
+                  className="min-h-7! px-2.5!"
+                >
+                  <Crosshair className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span className="font-mono tabular-nums">
+                    {workspace.plotSettings.showGapMarkers
+                      ? `${activeGapPairIdx + 1} / ${totalGapPairs}`
+                      : t('electronic.gapMarkersOff')}
+                  </span>
+                </Button>
               </div>
 
               <Button
@@ -874,6 +944,26 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
                   </Button>
                 }
               />
+
+              {/* Skip Band Gap (Energy Axis Break) */}
+              {workspace.bandGap && (
+                <div className="space-y-1">
+                  <Switch
+                    checked={workspace.plotSettings.skipBandGap}
+                    onChange={(checked) =>
+                      workspace.updatePlotSettings({ skipBandGap: checked })
+                    }
+                    disabled={!activeSpinGap || activeSpinGap.isMetal}
+                    label={t('electronic.skipBandGapLabel')}
+                    size="sm"
+                  />
+                  {skipBandGapHint && (
+                    <p className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
+                      {skipBandGapHint}
+                    </p>
+                  )}
+                </div>
+              )}
 
               {/* DOS Max: Single Slider + Auto Reset */}
               {hasDos && (
@@ -1123,45 +1213,83 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
                     </Button>
                   </div>
 
-                  {/* Active Channel List */}
+                  {/* Active Channel List with orbital line style + subtle fill preview */}
                   <ul className="divide-y divide-[var(--color-border)]">
-                    {workspace.projectionChannels.map((ch) => (
-                      <li
-                        key={ch.id}
-                        className="flex items-center justify-between gap-2 py-1.5 text-[length:var(--text-sm)]"
-                      >
-                        <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
-                          <input
-                            type="checkbox"
-                            checked={ch.enabled}
-                            onChange={() => workspace.toggleProjectionChannel(ch.id)}
-                            className="h-4 w-4 accent-[var(--color-accent)]"
-                          />
-                          <span className="truncate font-mono text-[var(--color-text)]">
-                            {ch.label}
-                          </span>
-                        </label>
-                        <div className="flex shrink-0 items-center gap-1.5">
-                          <input
-                            type="color"
-                            value={colorDrafts[ch.id] ?? ch.resolvedColor}
-                            onChange={(e) =>
-                              scheduleChannelColorChange(ch.id, e.target.value)
-                            }
-                            aria-label={t('electronic.channelColorAria', { label: ch.label })}
-                            className="h-6 w-7 cursor-pointer rounded border border-[var(--color-border)] bg-transparent p-0.5"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => workspace.removeProjectionChannel(ch.id)}
-                            aria-label={t('electronic.removeChannelAria', { label: ch.label })}
-                            className="inline-flex h-7 w-7 items-center justify-center rounded text-[var(--color-text-muted)] transition-[color,background-color] [transition-duration:var(--duration-ui)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          </button>
-                        </div>
-                      </li>
-                    ))}
+                    {workspace.projectionChannels.map((ch) => {
+                      const chColor = colorDrafts[ch.id] ?? ch.resolvedColor;
+                      const chDash = getStrokeDasharrayForLineStyle(
+                        resolveOrbitalLineStyle(ch.orbital),
+                      );
+                      return (
+                        <li
+                          key={ch.id}
+                          className="flex items-center justify-between gap-2 py-1.5 text-[length:var(--text-sm)]"
+                        >
+                          <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={ch.enabled}
+                              onChange={() => workspace.toggleProjectionChannel(ch.id)}
+                              className="h-4 w-4 accent-[var(--color-accent)]"
+                            />
+                            <svg
+                              width={24}
+                              height={10}
+                              viewBox="0 0 24 10"
+                              aria-hidden="true"
+                              className="shrink-0 overflow-visible"
+                            >
+                              {hasPdos && activeDosFillOpacity > 0 && (
+                                <rect
+                                  x={0}
+                                  y={1}
+                                  width={24}
+                                  height={8}
+                                  rx={1}
+                                  fill={chColor}
+                                  fillOpacity={Math.min(
+                                    0.35,
+                                    Math.max(0.14, activeDosFillOpacity),
+                                  )}
+                                />
+                              )}
+                              <line
+                                x1={1}
+                                y1={5}
+                                x2={23}
+                                y2={5}
+                                stroke={chColor}
+                                strokeWidth={2.2}
+                                strokeLinecap="round"
+                                strokeDasharray={chDash}
+                              />
+                            </svg>
+                            <span className="truncate font-mono text-[var(--color-text)]">
+                              {ch.label}
+                            </span>
+                          </label>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <input
+                              type="color"
+                              value={chColor}
+                              onChange={(e) =>
+                                scheduleChannelColorChange(ch.id, e.target.value)
+                              }
+                              aria-label={t('electronic.channelColorAria', { label: ch.label })}
+                              className="h-6 w-7 cursor-pointer rounded border border-[var(--color-border)] bg-transparent p-0.5"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => workspace.removeProjectionChannel(ch.id)}
+                              aria-label={t('electronic.removeChannelAria', { label: ch.label })}
+                              className="inline-flex h-7 w-7 items-center justify-center rounded text-[var(--color-text-muted)] transition-[color,background-color] [transition-duration:var(--duration-ui)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                        </li>
+                      );
+                    })}
                   </ul>
                 </div>
               )}
