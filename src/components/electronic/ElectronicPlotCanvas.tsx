@@ -17,6 +17,7 @@ import {
   Crosshair,
   Download,
   FolderTree,
+  Search,
   Upload,
   X,
 } from 'lucide-react';
@@ -36,16 +37,24 @@ import {
 } from '../../analysis/electronic';
 import type { UseElectronicWorkspaceReturn } from '../../hooks';
 import { useI18n } from '../../i18n';
-import { collectElectronicGroups, type ProjectIndex, type ProjectTreeNode } from '../../project';
+import {
+  buildElectronicGroups,
+  findProjectNodeById,
+  type ElectronicGroup,
+  type ProjectIndex,
+  type ProjectTreeNode,
+} from '../../project';
 import type { MobileSheetSnap } from '../InspectorPanel';
-import { Button, SegmentedControl, type SegmentedControlOption } from '../ui';
+import { Button, SegmentedControl, Switch, type SegmentedControlOption } from '../ui';
 import { PlotCrosshairHud } from './PlotCrosshairHud';
 
 export interface ElectronicPlotCanvasProps {
   readonly workspace: UseElectronicWorkspaceReturn;
   readonly projectIndex: ProjectIndex | null;
+  readonly electronicGroups?: readonly ElectronicGroup[];
   readonly theme: 'light' | 'dark';
-  readonly onSelectProjectGroup: (node: ProjectTreeNode) => void;
+  readonly onSelectProjectGroup?: (node: ProjectTreeNode) => void;
+  readonly onSelectElectronicGroup?: (group: ElectronicGroup) => void;
   readonly onOpenExportModal?: () => void;
   readonly onResetWindowDrag?: () => void;
   readonly mobileSheetSnap?: MobileSheetSnap;
@@ -1461,8 +1470,10 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
 export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
   workspace,
   projectIndex,
+  electronicGroups,
   theme,
   onSelectProjectGroup,
+  onSelectElectronicGroup,
   onOpenExportModal,
   onResetWindowDrag,
   mobileSheetSnap = 'collapsed',
@@ -1474,6 +1485,8 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
   const [dragActive, setDragActive] = useState(false);
   const [crosshair, setCrosshair] = useState<PlotCrosshairHit | null>(null);
   const [loupeActive, setLoupeActive] = useState(false);
+  const [groupSearch, setGroupSearch] = useState('');
+  const [showAuxiliaryGroups, setShowAuxiliaryGroups] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const dragCounterRef = useRef<number>(0);
 
@@ -1506,10 +1519,59 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     setDragActive(false);
   }, []);
 
-  const projectGroups = useMemo<readonly ProjectTreeNode[]>(() => {
+  const resolvedElectronicGroups = useMemo<readonly ElectronicGroup[]>(() => {
+    if (electronicGroups) return electronicGroups;
     if (!projectIndex) return [];
-    return collectElectronicGroups(projectIndex.rootNodes).slice(0, 6);
-  }, [projectIndex]);
+    return buildElectronicGroups(projectIndex);
+  }, [electronicGroups, projectIndex]);
+
+  const primaryElectronicGroups = useMemo(
+    () => resolvedElectronicGroups.filter((group) => group.tier === 'primary'),
+    [resolvedElectronicGroups],
+  );
+  const auxiliaryElectronicGroups = useMemo(
+    () => resolvedElectronicGroups.filter((group) => group.tier === 'auxiliary'),
+    [resolvedElectronicGroups],
+  );
+
+  const visibleElectronicGroups = useMemo(() => {
+    const pool = showAuxiliaryGroups ? resolvedElectronicGroups : primaryElectronicGroups;
+    const trimmed = groupSearch.trim().toLowerCase();
+    if (!trimmed) return pool;
+    return pool.filter((group) => {
+      return (
+        group.displayName.toLowerCase().includes(trimmed) ||
+        group.sourceSummary.toLowerCase().includes(trimmed) ||
+        (group.variantSuffix !== null && group.variantSuffix.toLowerCase().includes(trimmed))
+      );
+    });
+  }, [resolvedElectronicGroups, primaryElectronicGroups, showAuxiliaryGroups, groupSearch]);
+
+  const handleEmptyGroupSelect = useCallback(
+    (group: ElectronicGroup) => {
+      if (onSelectElectronicGroup) {
+        onSelectElectronicGroup(group);
+        return;
+      }
+      if (onSelectProjectGroup && projectIndex) {
+        const targetId =
+          group.containerNodeId ??
+          group.bandNodeId ??
+          group.dosNodeId ??
+          group.scfNodeId ??
+          group.relaxNodeId;
+        const targetNode = targetId
+          ? findProjectNodeById(projectIndex.rootNodes, targetId)
+          : null;
+        if (targetNode) {
+          onSelectProjectGroup(targetNode);
+          return;
+        }
+      }
+      void workspace.loadElectronicFromGroup(group);
+    },
+    [onSelectElectronicGroup, onSelectProjectGroup, projectIndex, workspace],
+  );
 
   const plotChannels = useMemo<readonly PlotProjectionChannel[]>(() => {
     return workspace.projectionChannels.map((ch) => ({
@@ -2108,33 +2170,129 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
               </p>
             </div>
 
-            {projectGroups.length > 0 && (
-              <div className="space-y-2.5 border-t border-[var(--color-border)] pt-4">
-                <p className="text-[length:var(--text-sm)] font-semibold leading-[1.4] text-[var(--color-text)]">
-                  {t('electronic.projectGroupsTitle')}
-                </p>
-                <div className="divide-y divide-[var(--color-border)] border-y border-[var(--color-border)]">
-                  {projectGroups.map((node) => (
-                    <button
-                      key={node.id}
-                      type="button"
-                      onClick={() => onSelectProjectGroup(node)}
-                      aria-label={t('electronic.loadGroupAria', { name: node.name })}
-                      className="flex min-h-10 w-full items-center justify-between gap-3 px-2 py-2 text-left text-[length:var(--text-body)] leading-[1.4] text-[var(--color-text)] transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]"
-                    >
-                      <span className="inline-flex min-w-0 items-center gap-2">
-                        <FolderTree
-                          className="h-4 w-4 shrink-0 text-[var(--color-accent)]"
-                          aria-hidden="true"
-                        />
-                        <span className="truncate font-medium">{node.name}</span>
-                      </span>
-                      <span className="shrink-0 font-mono text-[length:var(--text-sm)] text-[var(--color-text-muted)]">
-                        {node.relativePath || '.'}
-                      </span>
-                    </button>
-                  ))}
+            {resolvedElectronicGroups.length > 0 && (
+              <div
+                data-testid="electronic-empty-groups-list"
+                className="space-y-2.5 border-t border-[var(--color-border)] pt-4"
+              >
+                <div className="flex items-baseline justify-between gap-2">
+                  <p className="text-[length:var(--text-sm)] font-semibold leading-[1.4] text-[var(--color-text)]">
+                    {t('electronic.projectGroupsTitle')}
+                  </p>
+                  <span className="shrink-0 font-mono text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
+                    {t('electronic.groupCountSummary', {
+                      shown: visibleElectronicGroups.length,
+                      total: showAuxiliaryGroups
+                        ? resolvedElectronicGroups.length
+                        : primaryElectronicGroups.length,
+                    })}
+                  </span>
                 </div>
+
+                {/* Live keyword filter */}
+                <div className="relative flex items-center">
+                  <Search
+                    className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--color-text-muted)]"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="text"
+                    value={groupSearch}
+                    onChange={(e) => setGroupSearch(e.target.value)}
+                    placeholder={t('electronic.groupSearchPlaceholder')}
+                    aria-label={t('electronic.groupSearchAria')}
+                    className="h-8 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] pl-8 pr-7 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)] placeholder:text-[var(--color-text-muted)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
+                  />
+                  {groupSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setGroupSearch('')}
+                      aria-label={t('projectTree.clearSearchAria')}
+                      className="absolute right-1.5 inline-flex h-6 w-6 items-center justify-center rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+
+                {/* Un-truncated scrollable list of all matching electronic groups */}
+                <div className="max-h-[300px] overflow-y-auto divide-y divide-[var(--color-border)] border-y border-[var(--color-border)]">
+                  {visibleElectronicGroups.length === 0 ? (
+                    <p className="px-2 py-4 text-center text-[length:var(--text-sm)] leading-[1.45] text-[var(--color-text-muted)]">
+                      {t('electronic.noGroupMatches')}
+                    </p>
+                  ) : (
+                    visibleElectronicGroups.map((group) => (
+                      <button
+                        key={group.id}
+                        type="button"
+                        onClick={() => handleEmptyGroupSelect(group)}
+                        aria-label={t('electronic.loadGroupAria', { name: group.displayName })}
+                        className="flex min-h-11 w-full flex-col gap-0.5 px-2.5 py-2 text-left text-[length:var(--text-body)] leading-[1.4] text-[var(--color-text)] transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]"
+                      >
+                        <div className="flex w-full items-baseline justify-between gap-3">
+                          <span className="inline-flex min-w-0 flex-1 items-center gap-2">
+                            <FolderTree
+                              className="h-4 w-4 shrink-0 text-[var(--color-accent)]"
+                              aria-hidden="true"
+                            />
+                            <span
+                              title={group.displayName}
+                              className="truncate text-[length:var(--text-body)] font-medium"
+                            >
+                              {group.displayName}
+                            </span>
+                          </span>
+                          <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-[length:var(--text-sm)] text-[var(--color-text-muted)]">
+                            {group.tier === 'auxiliary' && (
+                              <span className="font-sans text-[var(--color-text-muted)]">
+                                {t('projectTree.auxiliaryBadge')}
+                              </span>
+                            )}
+                            {group.hasManualOverride && (
+                              <span className="font-sans text-[var(--color-accent)]">
+                                {t('projectTree.manualOverrideMarker')}
+                              </span>
+                            )}
+                            {group.capabilities.hasBand && (
+                              <span title={t('projectTree.capBandTitle')}>B</span>
+                            )}
+                            {group.capabilities.hasDos && (
+                              <span title={t('projectTree.capDosTitle')}>D</span>
+                            )}
+                            {group.capabilities.hasProcar && (
+                              <span title={t('projectTree.capProcarTitle')}>P</span>
+                            )}
+                          </span>
+                        </div>
+                        {group.sourceSummary && (
+                          <span
+                            title={group.sourceSummary}
+                            className="w-full truncate pl-6 font-mono text-[length:var(--text-sm)] leading-[1.35] text-[var(--color-text-muted)]"
+                          >
+                            {group.sourceSummary}
+                          </span>
+                        )}
+                      </button>
+                    ))
+                  )}
+                </div>
+
+                {/* Auxiliary calculations (SCF / Bulk) toggle */}
+                {auxiliaryElectronicGroups.length > 0 && (
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <span className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
+                      {t('projectTree.showAuxiliaryCount', {
+                        count: auxiliaryElectronicGroups.length,
+                      })}
+                    </span>
+                    <Switch
+                      checked={showAuxiliaryGroups}
+                      onChange={setShowAuxiliaryGroups}
+                      ariaLabel={t('projectTree.showAuxiliaryToggle')}
+                    />
+                  </div>
+                )}
               </div>
             )}
           </div>

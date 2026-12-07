@@ -25,10 +25,10 @@ EditorState (src/editor) ─▶ StructureState (src/core) ─▶ RenderSceneData
 | `src/viewer/` | M9.9 三層混合化學鍵引擎、Boundary Mode 2 邊界補齊、三套色盤與三層配色、多面體優先篩選、凸包、多面體、`(hkl)`、向量場 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 純 TS 視覺投影資料建構 |
 | `src/analysis/structure/` | M9 定量結構分析（Periodic Image Shell Search、$t/\mu$、鍵長、$D/\sigma^2/\phi$、MD/CSV） | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 純 TS 無頭分析，僅唯讀引用 `src/core/{types,math,elements}`，嚴禁引用 `i18n` |
 | `src/analysis/electronic/` | M10 VASP 電子結構解析（`EIGENVAL`/`PROCAR` 串流/`DOSCAR`/`KPOINTS`/`OUTCAR` 尾端 $E_F$）、帶隙計算與無頭 SVG 版面幾何（`plotLayout.ts`） | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 純 TS 無頭引擎，零外部繪圖套件；`PROCAR` 投影權重壓縮為扁平 `Float32Array` |
-| `src/project/` | M9.7/M10 無頭專案掃描、跨目錄電子檔配對（`electronicPairing.ts`）、惰性串流 ZIP（`zipReader.ts`）與三層級 IndexedDB 快取（`projectStorage.ts`） | 嚴禁 | 嚴禁 | 僅 `projectStorage.ts` 允許 `indexedDB` | 嚴禁 | 嚴禁 | 嚴禁將 `PROCAR`/`OUTCAR` 寫入 IndexedDB；`KPOINTS`/`EIGENVAL`/`DOSCAR` 單檔 `<= 4 MB` 始允許快取 |
+| `src/project/` | M9.7/M10/M10.5 無頭專案掃描、階段語意電子群組化（`electronicGrouping.ts`）、跨目錄電子檔配對（`electronicPairing.ts`）、惰性串流 ZIP（`zipReader.ts`）、原生檔案系統句柄（`handleStorage.ts`）、雙引擎動態資料夾同步（`liveFolderSync.ts`）與 IndexedDB v2 快取／二進位編解碼（`projectStorage.ts`、`electronicCacheCodec.ts`） | 嚴禁 | 嚴禁 | 僅 `projectStorage.ts`／`handleStorage.ts` 允許 `indexedDB`／File System Access API | 嚴禁 | 嚴禁 | 嚴禁將原始 `PROCAR`/`OUTCAR` 寫入 IndexedDB；`handle-light` 模式僅存 `meta` 與必要結構；非 Handle 模式之 `electronic_cache` 嚴守 30/80 MB＋25% 剩餘空間 LRU 配額 |
 | `src/symmetry/` | `@spglib/moyo-wasm` v0.22.3 適配與標準化晶胞 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | **唯一允許** | 嚴禁在其他層直接匯入 `moyo-wasm` |
 | `src/renderer/` | `CrystalViewport`、`AxisGizmo`、實線／分段虛線單批次化學鍵、四種統一著色與方案 A 純輪廓圖層協調 | 嚴禁 | 允許 | 允許 | 嚴禁 | 嚴禁 | 僅負責 WebGL 渲染、拾取與截圖合成 |
-| `src/hooks/` | 狀態機、專案樹與快取、電子結構雙軌工作區（`useElectronicWorkspace`）、多晶體與預覽分頁、鍵結規則自動協調、三層元素色、三層 `useMemo`、結構分析、對稱快取、快捷鍵 | 允許 | 嚴禁 | `window`/theme | 嚴禁 | 嚴禁 | 不含 JSX |
+| `src/hooks/` | 狀態機、專案樹／動態同步與快取、電子結構雙軌工作區（`useElectronicWorkspace`）、多晶體與預覽分頁、鍵結規則自動協調、三層元素色、三層 `useMemo`、結構分析、對稱快取、快捷鍵 | 允許 | 嚴禁 | `window`/theme | 嚴禁 | 嚴禁 | 不含 JSX |
 | `src/motion/` | 二階阻尼彈簧、觸控滑出、液態切換、主題擴散、IME／磁吸抽屜 | 允許 | 嚴禁 | `RAF`/View Transitions | 嚴禁 | 嚴禁 | 純 DOM `ref` 直寫，動畫期零 `setState` |
 | `src/components/` | UI 原語（`ui/`）、工作區面板、電子結構互動圖表／控制面板／出版匯出（`electronic/`）、化學鍵規則表、專案檔案樹側欄／抽屜與 Modals | 允許 | 嚴禁 | 允許 | 嚴禁 | 嚴禁 | 視覺投影外殼，遵循 `DESIGN_SYSTEM.md` |
 | `src/i18n/` | 零依賴強型別雙語系統（`en` / `zh-TW`） | `Context` | 嚴禁 | `localStorage`/`html` | 嚴禁 | 嚴禁 | 鍵值與 `{param}` 佔位符須 100% 對齊 |
@@ -83,3 +83,8 @@ EditorState (src/editor) ─▶ StructureState (src/core) ─▶ RenderSceneData
    - 切換主畫布 `3D` 與 `Band & DOS` 時，`ViewportCanvas` 以 CSS 隱藏常駐 DOM 掛載（保留單一 `WebGLRenderer` 與相機狀態，絕不卸載重建），右側控制欄無縫切換為 `ElectronicControlPanel`。
    - 大型 `PROCAR` 透過 `extractZipEntryStream` / `File.stream()` 逐塊串流解析並壓縮為扁平 `Float32Array`（支援 `AbortSignal` 取消與分批進度回報）；`OUTCAR` 僅透過 `extractZipEntryTailText` 或 `File.slice` 讀取最後 `256 KB` 提取最後一筆 `E-fermi`；IndexedDB 嚴格禁止寫入 `PROCAR`/`OUTCAR`，僅於 `50 MB` 預算內快取單檔 `<= 4 MB` 之 `KPOINTS`/`EIGENVAL`/`DOSCAR`。
    - `plotLayout.ts` 以純無頭 TS 同時驅動 `ElectronicPlotCanvas` 即時互動渲染與 `ElectronicExportModal` 離線 SVG / 300–600 DPI PNG 匯出（含能量視窗自動剔除、`ISPIN=2` 鏡像 DOS、M9.5 三層元素色盤即時連動與 Publication Light 強制純白出版模式）。
+7. **M10.5 階段語意電子群組、原生句柄零複製串流、IndexedDB v2 二進位快取與雙引擎動態同步契約（`src/project/`、`src/hooks/useProjectWorkspace.ts`、`src/hooks/useElectronicWorkspace.ts`）**：
+   - `electronicGrouping.ts` 將 VASP 專案目錄依語意階段（`band`、`dos`、`scf`、`relax`、`conv`、`generic`）收斂為零截斷 `ElectronicGroup[]`（Primary 與 Auxiliary 雙層級、嚴格排除 `conv`/`test`、多變體共享 `scf`/`relax` 回退、無碰撞 `displayName` 與手動覆寫 `groupOverrides` 持久化至專案 `meta`）。
+   - `projectStorage.ts`（IndexedDB `cellstudio-project-cache` v2）新增 `handles`（持久化本機目錄與 `.zip` 句柄）與 `electronic_cache`（透過 `electronicCacheCodec.ts` 以結構化複製直接保存 `Float64Array`/`Float32Array` 解析結果，嚴守單筆 `<= 30 MB`、總量 `<= 80 MB` 且不超過剩餘配額 `25%` 之 LRU 淘汰）。原生句柄掛載時採 `cacheMode: 'handle-light'`（僅存 `meta` 與必要結構）並以 `scanDirectoryHandle` 黑名單短路（不呼叫 `getFile()`）與零複製磁碟串流直接讀取大型檔案。
+   - `liveFolderSync.ts`（`ProjectFolderWatcher`）以雙引擎同步本機目錄：引擎 A（`FileSystemObserver`）於路徑黑名單過濾後採 `400ms` 防抖，遇 `errored`/`unknown` 自動重掃並降級；引擎 B 監聽前景 `focus`/`visibilitychange` 採 `3000ms` 節流；搭配全平台手動 `syncNow()`（含 `.zip` 指紋檢查）與權限失效靜默降回 `'prompt'` 保留既有檔案樹。磁碟異動不中斷當前工作視角，僅以脫離文檔流之頂部浮動橫幅提示（`isRemoved` 僅提供忽略鈕）。
+

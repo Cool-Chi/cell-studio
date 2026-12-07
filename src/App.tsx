@@ -9,7 +9,7 @@ import {
   type Dispatch,
   type SetStateAction,
 } from 'react';
-import { AlertTriangle, Upload } from 'lucide-react';
+import { AlertTriangle, RefreshCw, Upload } from 'lucide-react';
 import type { StructureState, Vec3 } from './core';
 import { clearSelection, setMultiSelectMode, setSelectedAtomIds } from './editor';
 import {
@@ -68,7 +68,16 @@ import {
   type ImportTarget,
   type WorkspaceTab,
 } from './hooks';
-import type { ProjectTreeNode } from './project';
+import {
+  applyManualGroupOverride,
+  buildElectronicGroups,
+  type ElectronicGroup,
+  type ElectronicGroupOverride,
+  type FileSystemDirectoryHandleLike,
+  type FileSystemFileHandleLike,
+  type ProjectIndex,
+  type ProjectTreeNode,
+} from './project';
 import { useI18n } from './i18n';
 import {
   computeBackdropProgress,
@@ -513,8 +522,26 @@ export function App() {
     getTabLimitNotice,
   });
 
+  const activeWorkspaceTabItem = tabItems.find((tab) => tab.isActive) ?? null;
+  const activeTreeFilePath = activeWorkspaceTabItem?.projectFilePath ?? null;
+  const activeStructureWatchLabel =
+    activeWorkspaceTabItem?.sourceLabel || sourceLabel || null;
+
+  const [electronicWatchContext, setElectronicWatchContext] = useState<{
+    readonly paths: readonly string[];
+    readonly label: string | null;
+  }>({
+    paths: [],
+    label: null,
+  });
+
   const projectWorkspace = useProjectWorkspace({
     xyzVacuumPadding,
+    activeView: mainView === 'electronic' ? 'electronic' : 'structure',
+    activeStructureFilePath: activeTreeFilePath,
+    activeStructureLabel: activeStructureWatchLabel,
+    activeElectronicSourcePaths: electronicWatchContext.paths,
+    activeElectronicLabel: electronicWatchContext.label,
   });
 
   // Auto-open desktop project sidebar once when a cached project restores from IndexedDB
@@ -551,10 +578,8 @@ export function App() {
     }
   }, [isMobileViewport, isPortraitMobileSheet, mobileSheetSnap]);
 
-  const handleImportProjectZip = useCallback(
-    async (file: File): Promise<boolean> => {
-      setOperationError(null);
-      const index = await projectWorkspace.importProjectFromZip(file);
+  const finalizeProjectImport = useCallback(
+    (index: ProjectIndex | null): boolean => {
       if (!index) return false;
       setImportOpen(false);
       revealProjectTreePanel();
@@ -568,28 +593,89 @@ export function App() {
       );
       return true;
     },
-    [projectWorkspace, revealProjectTreePanel, t],
+    [revealProjectTreePanel, t],
+  );
+
+  const handleImportProjectZip = useCallback(
+    async (file: File): Promise<boolean> => {
+      setOperationError(null);
+      const index = await projectWorkspace.importProjectFromZip(file);
+      return finalizeProjectImport(index);
+    },
+    [projectWorkspace, finalizeProjectImport],
   );
 
   const handleImportProjectFolder = useCallback(
     async (input: FolderImportInput): Promise<boolean> => {
       setOperationError(null);
       const index = await projectWorkspace.importProjectFromFolder(input);
-      if (!index) return false;
-      setImportOpen(false);
-      revealProjectTreePanel();
-      setInfoNotice(
-        index.calculationCount > 0
-          ? t('projectTree.importedNotice', {
-              name: index.name,
-              count: index.calculationCount,
-            })
-          : t('importModal.projectNoCalculations'),
-      );
-      return true;
+      return finalizeProjectImport(index);
     },
-    [projectWorkspace, revealProjectTreePanel, t],
+    [projectWorkspace, finalizeProjectImport],
   );
+
+  const handleImportProjectDirectoryHandle = useCallback(
+    async (dirHandle: FileSystemDirectoryHandleLike): Promise<boolean> => {
+      setOperationError(null);
+      const index = await projectWorkspace.importProjectFromDirectoryHandle(dirHandle);
+      return finalizeProjectImport(index);
+    },
+    [projectWorkspace, finalizeProjectImport],
+  );
+
+  const handleImportProjectZipHandle = useCallback(
+    async (fileHandle: FileSystemFileHandleLike): Promise<boolean> => {
+      setOperationError(null);
+      const index = await projectWorkspace.importProjectFromZipHandle(fileHandle);
+      return finalizeProjectImport(index);
+    },
+    [projectWorkspace, finalizeProjectImport],
+  );
+
+  const handlePickProjectDirectoryHandle = useCallback(async (): Promise<boolean> => {
+    setOperationError(null);
+    const index = await projectWorkspace.pickAndImportDirectoryHandle();
+    return finalizeProjectImport(index);
+  }, [projectWorkspace, finalizeProjectImport]);
+
+  const handlePickProjectZipHandle = useCallback(async (): Promise<boolean> => {
+    setOperationError(null);
+    const index = await projectWorkspace.pickAndImportZipHandle();
+    return finalizeProjectImport(index);
+  }, [projectWorkspace, finalizeProjectImport]);
+
+  const handleReconnectHandle = useCallback(async () => {
+    const ok = await projectWorkspace.reconnectHandle();
+    if (ok) {
+      setInfoNotice(
+        t('projectTree.reconnectSuccessNotice', {
+          name: projectWorkspace.projectIndex?.name ?? '',
+        }),
+      );
+    } else {
+      setInfoNotice(t('projectTree.reconnectFailedNotice'));
+    }
+  }, [projectWorkspace, t]);
+
+  const handleSyncNow = useCallback(async () => {
+    const event = await projectWorkspace.syncNow();
+    if (!event) return;
+    const totalChanged =
+      event.diff.addedPaths.length +
+      event.diff.modifiedPaths.length +
+      event.diff.removedPaths.length;
+    if (totalChanged > 0) {
+      setInfoNotice(
+        t('projectTree.syncCompletedChanges', {
+          added: event.diff.addedPaths.length,
+          updated: event.diff.modifiedPaths.length,
+          removed: event.diff.removedPaths.length,
+        }),
+      );
+    } else {
+      setInfoNotice(t('projectTree.syncUpToDate'));
+    }
+  }, [projectWorkspace, t]);
 
   const electronicWorkspace = useElectronicWorkspace({
     projectIndex: projectWorkspace.projectIndex,
@@ -597,7 +683,17 @@ export function App() {
     readProjectFileTailText: projectWorkspace.readProjectFileTailText,
     openProjectFileStream: projectWorkspace.openProjectFileStream,
     resolveEffectiveElementColor,
+    electronicGroups: projectWorkspace.electronicGroups,
+    groupOverrides: projectWorkspace.groupOverrides,
+    isHandleMounted: projectWorkspace.isHandleMounted,
   });
+
+  useEffect(() => {
+    setElectronicWatchContext({
+      paths: electronicWorkspace.activeSourcePaths,
+      label: electronicWorkspace.groupName,
+    });
+  }, [electronicWorkspace.activeSourcePaths, electronicWorkspace.groupName]);
 
   const activeElectronicNodeIds = useMemo<ReadonlySet<string>>(() => {
     const ids = new Set<string>();
@@ -614,10 +710,107 @@ export function App() {
   const handlePlotElectronicNode = useCallback(
     (node: ProjectTreeNode) => {
       setMainView('electronic');
+      projectWorkspace.clearStaleActiveResourceForTarget('electronic');
       void electronicWorkspace.loadElectronicFromProjectNode(node.id);
     },
-    [electronicWorkspace],
+    [electronicWorkspace, projectWorkspace],
   );
+
+  const handleSelectElectronicGroup = useCallback(
+    (group: ElectronicGroup) => {
+      setMainView('electronic');
+      projectWorkspace.clearStaleActiveResourceForTarget('electronic');
+      void electronicWorkspace.loadElectronicFromGroup(group);
+    },
+    [electronicWorkspace, projectWorkspace],
+  );
+
+  const handleSetGroupOverride = useCallback(
+    (groupId: string, override: ElectronicGroupOverride) => {
+      projectWorkspace.setGroupOverride(groupId, override);
+      const index = projectWorkspace.projectIndex;
+      if (!index) return;
+      if (
+        electronicWorkspace.activeGroup?.id === groupId ||
+        electronicWorkspace.groupId === groupId
+      ) {
+        const baseGroup = buildElectronicGroups(index).find((g) => g.id === groupId);
+        if (baseGroup) {
+          const updatedGroup = applyManualGroupOverride(baseGroup, override, index);
+          void electronicWorkspace.loadElectronicFromGroup(updatedGroup, {
+            bypassCache: true,
+          });
+        }
+      }
+    },
+    [projectWorkspace, electronicWorkspace],
+  );
+
+  const handleResetGroupOverride = useCallback(
+    (groupId: string) => {
+      projectWorkspace.resetGroupOverride(groupId);
+      const index = projectWorkspace.projectIndex;
+      if (!index) return;
+      if (
+        electronicWorkspace.activeGroup?.id === groupId ||
+        electronicWorkspace.groupId === groupId
+      ) {
+        const baseGroup = buildElectronicGroups(index).find((g) => g.id === groupId);
+        if (baseGroup) {
+          void electronicWorkspace.loadElectronicFromGroup(baseGroup, {
+            bypassCache: true,
+          });
+        }
+      }
+    },
+    [projectWorkspace, electronicWorkspace],
+  );
+
+  const handleReloadStaleResource = useCallback(async () => {
+    const stale = projectWorkspace.staleActiveResource;
+    if (!stale || stale.isRemoved) return;
+
+    if (stale.target === 'electronic') {
+      projectWorkspace.clearStaleActiveResourceForTarget('electronic');
+      await electronicWorkspace.reloadActiveElectronic();
+      return;
+    }
+
+    const targetNodeId =
+      activeWorkspaceTabItem?.projectNodeId ?? projectWorkspace.activeNodeId;
+    if (!targetNodeId) {
+      projectWorkspace.clearStaleActiveResourceForTarget('structure');
+      return;
+    }
+    const loaded = await projectWorkspace.loadNodeStructure(
+      targetNodeId,
+      activeTreeFilePath ?? undefined,
+    );
+    projectWorkspace.clearStaleActiveResourceForTarget('structure');
+    if (!loaded.ok) {
+      setOperationError(
+        t('projectTree.loadErrorNotice', {
+          name: stale.label,
+          reason: loaded.message,
+        }),
+      );
+      return;
+    }
+    requestLoadAction({
+      kind: 'structure',
+      structure: loaded.structure,
+      label: loaded.fileEntry.relativePath,
+      sampleId: null,
+      ioWarnings: loaded.ioWarnings,
+    });
+  }, [
+    projectWorkspace,
+    electronicWorkspace,
+    activeWorkspaceTabItem,
+    activeTreeFilePath,
+    requestLoadAction,
+    t,
+  ]);
 
   const handleClearProject = useCallback(() => {
     void projectWorkspace.clearProject();
@@ -1001,10 +1194,8 @@ export function App() {
     applyMobileSheetChromeVars(latest.visualHeightPx, latest.anchors, hasMobileSelectionBar);
   }, [hasMobileSelectionBar, isPortraitMobileSheet, applyMobileSheetChromeVars]);
 
-  const activeWorkspaceTabItem = tabItems.find((tab) => tab.isActive) ?? null;
   const activeTreeNodeId =
     activeWorkspaceTabItem?.projectNodeId ?? projectWorkspace.activeNodeId;
-  const activeTreeFilePath = activeWorkspaceTabItem?.projectFilePath ?? null;
   const projectTreeOpen = isMobileViewport
     ? mobileProjectDrawerOpen
     : desktopProjectTreeOpen;
@@ -1063,6 +1254,7 @@ export function App() {
         <ProjectTreeSidebar
           projectIndex={projectWorkspace.projectIndex}
           filteredRootNodes={projectWorkspace.filteredRootNodes}
+          electronicGroups={projectWorkspace.electronicGroups}
           importProgress={projectWorkspace.importProgress}
           storageWarnings={projectWorkspace.storageWarnings}
           searchQuery={projectWorkspace.searchQuery}
@@ -1107,10 +1299,82 @@ export function App() {
           activeElectronicGroupId={electronicWorkspace.groupId}
           activeElectronicNodeIds={activeElectronicNodeIds}
           onPlotElectronicNode={handlePlotElectronicNode}
+          onSelectElectronicGroup={handleSelectElectronicGroup}
+          supportsDirectoryHandle={projectWorkspace.supportsDirectoryHandle}
+          supportsFileHandle={projectWorkspace.supportsFileHandle}
+          mountedHandleKind={projectWorkspace.mountedHandleKind}
+          handlePermission={projectWorkspace.handlePermission}
+          syncEngineMode={projectWorkspace.syncEngineMode}
+          isSyncing={projectWorkspace.isSyncing}
+          onSyncNow={() => {
+            void handleSyncNow();
+          }}
+          onReconnectHandle={() => {
+            void handleReconnectHandle();
+          }}
+          onPickDirectoryHandle={() => {
+            void handlePickProjectDirectoryHandle();
+          }}
+          onPickZipHandle={() => {
+            void handlePickProjectZipHandle();
+          }}
         />
 
         {/* Main Canvas Stage: keeps 3D WebGL mounted without collapsing dimensions while switching to Band & DOS */}
         <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
+          {/* Non-disruptive Out-of-Flow Top Floating Stale Resource Banner */}
+          {projectWorkspace.staleActiveResource && (
+            <div
+              role="status"
+              aria-live="polite"
+              aria-label={t('staleBanner.aria')}
+              data-testid="stale-active-resource-banner"
+              className="pointer-events-none absolute inset-x-0 top-2.5 z-30 flex justify-center px-3 md:top-3"
+            >
+              <div className="pointer-events-auto flex max-w-xl items-center gap-2.5 rounded-lg border border-[var(--color-accent)] bg-[var(--color-surface)] px-3.5 py-2 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)] shadow-lg">
+                {projectWorkspace.staleActiveResource.isRemoved ? (
+                  <AlertTriangle
+                    className="h-4 w-4 shrink-0 text-[var(--color-warning)]"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <RefreshCw
+                    className="h-4 w-4 shrink-0 text-[var(--color-accent)]"
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="min-w-0 flex-1 truncate font-medium">
+                  {projectWorkspace.staleActiveResource.isRemoved
+                    ? t('staleBanner.removedMessage', {
+                        label: projectWorkspace.staleActiveResource.label,
+                      })
+                    : t('staleBanner.updatedMessage', {
+                        label: projectWorkspace.staleActiveResource.label,
+                      })}
+                </span>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {!projectWorkspace.staleActiveResource.isRemoved && (
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      onClick={() => {
+                        void handleReloadStaleResource();
+                      }}
+                    >
+                      {t('staleBanner.reload')}
+                    </Button>
+                  )}
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={projectWorkspace.dismissStaleActiveResource}
+                  >
+                    {t('staleBanner.dismiss')}
+                  </Button>
+                </div>
+              </div>
+            </div>
+          )}
           <div
             aria-hidden={mainView !== '3d' || undefined}
             className={
@@ -1199,8 +1463,10 @@ export function App() {
             <ElectronicPlotCanvas
               workspace={electronicWorkspace}
               projectIndex={projectWorkspace.projectIndex}
+              electronicGroups={projectWorkspace.electronicGroups}
               theme={settings.theme}
               onSelectProjectGroup={handlePlotElectronicNode}
+              onSelectElectronicGroup={handleSelectElectronicGroup}
               onOpenExportModal={handleOpenElectronicExportModal}
               onResetWindowDrag={resetWindowDragState}
               mobileSheetSnap={mobileSheetSnap}
@@ -1313,6 +1579,12 @@ export function App() {
         ) : (
           <ElectronicControlPanel
             workspace={electronicWorkspace}
+            projectIndex={projectWorkspace.projectIndex}
+            electronicGroups={projectWorkspace.electronicGroups}
+            groupOverrides={projectWorkspace.groupOverrides}
+            onSelectElectronicGroup={handleSelectElectronicGroup}
+            onSetGroupOverride={handleSetGroupOverride}
+            onResetGroupOverride={handleResetGroupOverride}
             desktopOpen={desktopInspectorOpen}
             mobileSheetSnap={mobileSheetSnap}
             isCompactLandscape={isCompactLandscape}
@@ -1348,6 +1620,8 @@ export function App() {
         canAddTab={canAddTab}
         maxTabs={MAX_WORKSPACE_TABS}
         projectImportProgress={projectWorkspace.importProgress}
+        supportsDirectoryHandle={projectWorkspace.supportsDirectoryHandle}
+        supportsFileHandle={projectWorkspace.supportsFileHandle}
         onChangeImportTarget={setImportTarget}
         onChangeXyzVacuumPadding={setXyzVacuumPadding}
         onClose={() => setImportOpen(false)}
@@ -1355,6 +1629,10 @@ export function App() {
         onSelectSample={handleImportSelectSample}
         onImportProjectZip={handleImportProjectZip}
         onImportProjectFolder={handleImportProjectFolder}
+        onPickProjectDirectoryHandle={handlePickProjectDirectoryHandle}
+        onPickProjectZipHandle={handlePickProjectZipHandle}
+        onImportProjectDirectoryHandle={handleImportProjectDirectoryHandle}
+        onImportProjectZipHandle={handleImportProjectZipHandle}
       />
 
       {/* Batch Select Modal (unmounts after 150ms exit for clean state reset) */}

@@ -20,6 +20,7 @@ import {
   FolderOpen,
   ListChecks,
   Plus,
+  RefreshCw,
   Search,
   Square,
   Trash2,
@@ -34,17 +35,24 @@ import {
 } from '../motion';
 import {
   nodeHasElectronicData,
+  type ElectronicGroup,
+  type HandlePermissionState,
+  type LiveSyncEngineMode,
+  type PersistedHandleKind,
   type ProjectCacheWarningCode,
   type ProjectFilterMode,
   type ProjectIndex,
   type ProjectTreeNode,
 } from '../project';
 import type { MainCanvasView } from './AppHeader';
-import { Button, SegmentedControl, type SegmentedControlOption } from './ui';
+import { Button, SegmentedControl, Switch, type SegmentedControlOption } from './ui';
+
+type ProjectSidebarView = 'files' | 'electronic';
 
 export interface ProjectTreeSidebarProps {
   readonly projectIndex: ProjectIndex | null;
   readonly filteredRootNodes: readonly ProjectTreeNode[];
+  readonly electronicGroups?: readonly ElectronicGroup[];
   readonly importProgress: ProjectImportProgress;
   readonly storageWarnings: readonly ProjectCacheWarningCode[];
   readonly searchQuery: string;
@@ -77,6 +85,17 @@ export interface ProjectTreeSidebarProps {
   readonly activeElectronicGroupId?: string | null;
   readonly activeElectronicNodeIds?: ReadonlySet<string>;
   readonly onPlotElectronicNode?: (node: ProjectTreeNode) => void;
+  readonly onSelectElectronicGroup?: (group: ElectronicGroup) => void;
+  readonly supportsDirectoryHandle?: boolean;
+  readonly supportsFileHandle?: boolean;
+  readonly mountedHandleKind?: PersistedHandleKind | null;
+  readonly handlePermission?: HandlePermissionState;
+  readonly syncEngineMode?: LiveSyncEngineMode;
+  readonly isSyncing?: boolean;
+  readonly onSyncNow?: () => void;
+  readonly onReconnectHandle?: () => void;
+  readonly onPickDirectoryHandle?: () => void;
+  readonly onPickZipHandle?: () => void;
 }
 
 interface VisibleTreeRow {
@@ -128,6 +147,7 @@ function flattenVisibleTree(
 export function ProjectTreeSidebar({
   projectIndex,
   filteredRootNodes,
+  electronicGroups = [],
   importProgress,
   storageWarnings,
   searchQuery,
@@ -160,17 +180,43 @@ export function ProjectTreeSidebar({
   activeElectronicGroupId = null,
   activeElectronicNodeIds,
   onPlotElectronicNode,
+  onSelectElectronicGroup,
+  supportsDirectoryHandle = false,
+  supportsFileHandle = false,
+  mountedHandleKind = null,
+  handlePermission = 'none',
+  syncEngineMode = 'inactive',
+  isSyncing = false,
+  onSyncNow,
+  onReconnectHandle,
+  onPickDirectoryHandle,
+  onPickZipHandle,
 }: ProjectTreeSidebarProps) {
   const { t } = useI18n();
   const reducedMotion = useReducedMotion();
   const [batchMode, setBatchMode] = useState(false);
+  const [sidebarView, setSidebarView] = useState<ProjectSidebarView>(() =>
+    mainView === 'electronic' ? 'electronic' : 'files',
+  );
+  const [electronicSearch, setElectronicSearch] = useState('');
+  const [showAuxiliaryGroups, setShowAuxiliaryGroups] = useState(false);
   const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null);
   const [mobileEntered, setMobileEntered] = useState(false);
 
+  const prevMainViewRef = useRef<MainCanvasView>(mainView);
   const zipInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const folderSupport = useMemo(() => detectWebkitDirectorySupport(), []);
+  const canOpenFolder = supportsDirectoryHandle || folderSupport;
+
+  // Auto-switch sidebar tab to Electronic when entering Band & DOS view while preserving manual switch-back
+  useEffect(() => {
+    if (mainView === 'electronic' && prevMainViewRef.current !== 'electronic') {
+      setSidebarView('electronic');
+    }
+    prevMainViewRef.current = mainView;
+  }, [mainView]);
 
   // Configure non-standard webkitdirectory attribute imperatively (no accept attribute)
   useEffect(() => {
@@ -180,10 +226,12 @@ export function ProjectTreeSidebar({
     input.setAttribute('directory', '');
   }, [folderSupport, projectIndex]);
 
-  // Reset batch mode when project is cleared
+  // Reset batch mode and electronic search when project is cleared
   useEffect(() => {
     if (!projectIndex) {
       setBatchMode(false);
+      setElectronicSearch('');
+      setShowAuxiliaryGroups(false);
     }
   }, [projectIndex]);
 
@@ -374,11 +422,54 @@ export function ProjectTreeSidebar({
     ],
   );
 
+  const sidebarViewOptions: readonly SegmentedControlOption<ProjectSidebarView>[] = [
+    { value: 'files', label: t('projectTree.viewFiles') },
+    { value: 'electronic', label: t('projectTree.viewElectronic') },
+  ];
+
   const filterOptions: readonly SegmentedControlOption<ProjectFilterMode>[] = [
     { value: 'all', label: t('projectTree.filterAll') },
     { value: 'has-structure', label: t('projectTree.filterStructure') },
     { value: 'has-contcar', label: t('projectTree.filterContcar') },
   ];
+
+  const primaryElectronicGroups = useMemo(
+    () => electronicGroups.filter((g) => g.tier === 'primary'),
+    [electronicGroups],
+  );
+  const auxiliaryElectronicGroups = useMemo(
+    () => electronicGroups.filter((g) => g.tier === 'auxiliary'),
+    [electronicGroups],
+  );
+
+  const visibleElectronicGroups = useMemo(() => {
+    const pool = showAuxiliaryGroups ? electronicGroups : primaryElectronicGroups;
+    const trimmed = electronicSearch.trim().toLowerCase();
+    if (!trimmed) return pool;
+    return pool.filter((group) => {
+      return (
+        group.displayName.toLowerCase().includes(trimmed) ||
+        group.sourceSummary.toLowerCase().includes(trimmed) ||
+        (group.variantSuffix !== null && group.variantSuffix.toLowerCase().includes(trimmed))
+      );
+    });
+  }, [electronicGroups, primaryElectronicGroups, showAuxiliaryGroups, electronicSearch]);
+
+  const handleOpenZipAction = useCallback(() => {
+    if (supportsFileHandle && onPickZipHandle) {
+      onPickZipHandle();
+      return;
+    }
+    zipInputRef.current?.click();
+  }, [supportsFileHandle, onPickZipHandle]);
+
+  const handleOpenFolderAction = useCallback(() => {
+    if (supportsDirectoryHandle && onPickDirectoryHandle) {
+      onPickDirectoryHandle();
+      return;
+    }
+    folderInputRef.current?.click();
+  }, [supportsDirectoryHandle, onPickDirectoryHandle]);
 
   const isImporting =
     importProgress.status === 'scanning' || importProgress.status === 'caching';
@@ -406,6 +497,18 @@ export function ProjectTreeSidebar({
     }
     return lines;
   }, [storageWarnings, t]);
+
+  const showHandleStatusBar =
+    projectIndex !== null &&
+    mountedHandleKind !== null &&
+    (handlePermission === 'granted' || handlePermission === 'prompt');
+
+  const grantedStatusText =
+    mountedHandleKind === 'zip-file'
+      ? t('projectTree.localZipLinked')
+      : syncEngineMode === 'observer'
+        ? t('projectTree.liveWatching')
+        : t('projectTree.localFolderLinked');
 
   const handleScrimPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (typeof window !== 'undefined') {
@@ -462,19 +565,19 @@ export function ProjectTreeSidebar({
                 variant="ghost"
                 size="sm"
                 iconOnly
-                onClick={() => zipInputRef.current?.click()}
+                onClick={handleOpenZipAction}
                 aria-label={t('projectTree.replaceZipTitle')}
                 title={t('projectTree.replaceZipTitle')}
                 className="h-7! w-7!"
               >
                 <Archive className="h-3.5 w-3.5" aria-hidden="true" />
               </Button>
-              {folderSupport && (
+              {canOpenFolder && (
                 <Button
                   variant="ghost"
                   size="sm"
                   iconOnly
-                  onClick={() => folderInputRef.current?.click()}
+                  onClick={handleOpenFolderAction}
                   aria-label={t('projectTree.replaceFolderTitle')}
                   title={t('projectTree.replaceFolderTitle')}
                   className="h-7! w-7!"
@@ -510,6 +613,58 @@ export function ProjectTreeSidebar({
           )}
         </div>
       </div>
+
+      {/* Native Handle Connection & Live Sync Status Strip */}
+      {showHandleStatusBar && (
+        <div
+          data-testid="project-handle-status-bar"
+          className={`flex shrink-0 items-center justify-between gap-2 border-b border-[var(--color-border)] px-3 py-1.5 text-[length:var(--text-sm)] leading-[1.4] ${
+            handlePermission === 'prompt'
+              ? 'bg-[var(--color-surface-subtle)] text-[var(--color-warning)]'
+              : 'bg-[var(--color-surface-subtle)] text-[var(--color-text-muted)]'
+          }`}
+        >
+          {handlePermission === 'granted' ? (
+            <>
+              <span className="min-w-0 truncate">
+                {isSyncing ? t('projectTree.syncingLabel') : grantedStatusText}
+              </span>
+              {onSyncNow && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  iconOnly
+                  disabled={isSyncing}
+                  onClick={onSyncNow}
+                  aria-label={t('projectTree.syncNowAria')}
+                  title={t('projectTree.syncNowTitle')}
+                  className="h-7! w-7! shrink-0"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin text-[var(--color-accent)]' : ''}`}
+                    aria-hidden="true"
+                  />
+                </Button>
+              )}
+            </>
+          ) : (
+            <>
+              <span className="min-w-0 truncate">{t('projectTree.permissionPaused')}</span>
+              {onReconnectHandle && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={onReconnectHandle}
+                  aria-label={t('projectTree.reconnectHandleAria')}
+                  className="h-7! shrink-0 px-2!"
+                >
+                  {t('projectTree.reconnectHandle')}
+                </Button>
+              )}
+            </>
+          )}
+        </div>
+      )}
 
       {/* Non-blocking import progress indicator */}
       {isImporting && (
@@ -558,32 +713,32 @@ export function ProjectTreeSidebar({
           </div>
 
           <div className="flex flex-col gap-2">
-            <Button
-              variant="primary"
-              size="md"
-              onClick={() => zipInputRef.current?.click()}
-              className="w-full justify-center"
-            >
-              <Archive className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>{t('projectTree.importZip')}</span>
-            </Button>
-
-            {folderSupport && (
+            {canOpenFolder && (
               <Button
-                variant="secondary"
+                variant={supportsDirectoryHandle ? 'primary' : 'secondary'}
                 size="md"
-                onClick={() => folderInputRef.current?.click()}
+                onClick={handleOpenFolderAction}
                 className="w-full justify-center"
               >
                 <FolderOpen className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>{t('projectTree.openFolder')}</span>
               </Button>
             )}
+
+            <Button
+              variant={supportsDirectoryHandle ? 'secondary' : 'primary'}
+              size="md"
+              onClick={handleOpenZipAction}
+              className="w-full justify-center"
+            >
+              <Archive className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{t('projectTree.importZip')}</span>
+            </Button>
           </div>
         </div>
       )}
 
-      {/* Loaded Project Controls + Recursive Tree */}
+      {/* Loaded Project Controls + Dual View (Files / Electronic Groups) */}
       {projectIndex && (
         <>
           {/* Non-blocking cache or skipped large-file notices */}
@@ -604,8 +759,22 @@ export function ProjectTreeSidebar({
             </div>
           )}
 
-          {/* Search, Filter & Batch Mode Toolbar */}
-          <div className="shrink-0 space-y-2 border-b border-[var(--color-border)] px-3 py-2.5">
+          {/* Top Dual-View Switcher: Files / Electronic Groups */}
+          <div className="shrink-0 border-b border-[var(--color-border)] px-3 py-2">
+            <SegmentedControl
+              options={sidebarViewOptions}
+              value={sidebarView}
+              onChange={setSidebarView}
+              ariaLabel={t('projectTree.viewSwitchAria')}
+              size="sm"
+              fullWidth
+            />
+          </div>
+
+          {sidebarView === 'files' ? (
+            <>
+              {/* Search, Filter & Batch Mode Toolbar */}
+              <div className="shrink-0 space-y-2 border-b border-[var(--color-border)] px-3 py-2.5">
             <div className="relative flex items-center">
               <Search
                 className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--color-text-muted)]"
@@ -1039,6 +1208,130 @@ export function ProjectTreeSidebar({
               >
                 {t('projectTree.batchAnalysisButton', { count: selectedNodeIds.size })}
               </Button>
+            </div>
+          )}
+            </>
+          ) : (
+            <div
+              data-testid="project-electronic-groups-view"
+              className="flex min-h-0 flex-1 flex-col overflow-hidden"
+            >
+              {/* Electronic Group Live Search */}
+              <div className="shrink-0 border-b border-[var(--color-border)] px-3 py-2">
+                <div className="relative flex items-center">
+                  <Search
+                    className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--color-text-muted)]"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="text"
+                    value={electronicSearch}
+                    onChange={(e) => setElectronicSearch(e.target.value)}
+                    placeholder={t('projectTree.electronicSearchPlaceholder')}
+                    aria-label={t('projectTree.electronicSearchAria')}
+                    className="h-8 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] pl-8 pr-7 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)] placeholder:text-[var(--color-text-muted)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
+                  />
+                  {electronicSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setElectronicSearch('')}
+                      aria-label={t('projectTree.clearSearchAria')}
+                      className="absolute right-1.5 inline-flex h-6 w-6 items-center justify-center rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Complete Un-truncated Scrollable Electronic Groups List */}
+              <div className="min-h-0 flex-1 overflow-y-auto divide-y divide-[var(--color-border)]">
+                {visibleElectronicGroups.length === 0 ? (
+                  <p className="px-3 py-6 text-center text-[length:var(--text-sm)] leading-[1.5] text-[var(--color-text-muted)]">
+                    {electronicGroups.length === 0
+                      ? t('projectTree.noElectronicGroups')
+                      : t('projectTree.noElectronicMatches')}
+                  </p>
+                ) : (
+                  visibleElectronicGroups.map((group) => {
+                    const isActiveGroup = group.id === activeElectronicGroupId;
+                    return (
+                      <button
+                        key={group.id}
+                        type="button"
+                        onClick={() => {
+                          onSelectElectronicGroup?.(group);
+                          if (isMobileViewport) {
+                            onCloseMobileDrawer();
+                          }
+                        }}
+                        aria-current={isActiveGroup ? 'true' : undefined}
+                        className={`flex w-full flex-col gap-0.5 px-3 py-2 text-left transition-[background-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${
+                          isActiveGroup
+                            ? 'bg-[var(--color-accent-subtle)] text-[var(--color-text)]'
+                            : 'text-[var(--color-text)] hover:bg-[var(--color-surface-hover)]'
+                        }`}
+                      >
+                        <div className="flex w-full items-baseline justify-between gap-2">
+                          <span
+                            title={group.displayName}
+                            className={`min-w-0 flex-1 truncate text-[length:var(--text-sm)] leading-[1.4] ${
+                              isActiveGroup ? 'font-semibold' : 'font-medium'
+                            }`}
+                          >
+                            {group.displayName}
+                          </span>
+                          <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
+                            {group.tier === 'auxiliary' && (
+                              <span className="font-sans text-[var(--color-text-muted)]">
+                                {t('projectTree.auxiliaryBadge')}
+                              </span>
+                            )}
+                            {group.hasManualOverride && (
+                              <span className="font-sans text-[var(--color-accent)]">
+                                {t('projectTree.manualOverrideMarker')}
+                              </span>
+                            )}
+                            {group.capabilities.hasBand && (
+                              <span title={t('projectTree.capBandTitle')}>B</span>
+                            )}
+                            {group.capabilities.hasDos && (
+                              <span title={t('projectTree.capDosTitle')}>D</span>
+                            )}
+                            {group.capabilities.hasProcar && (
+                              <span title={t('projectTree.capProcarTitle')}>P</span>
+                            )}
+                          </span>
+                        </div>
+                        {group.sourceSummary && (
+                          <span
+                            title={group.sourceSummary}
+                            className="w-full truncate font-mono text-[length:var(--text-sm)] leading-[1.35] text-[var(--color-text-muted)]"
+                          >
+                            {group.sourceSummary}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Bottom Auxiliary Calculations Toggle (SCF / Bulk) */}
+              {auxiliaryElectronicGroups.length > 0 && (
+                <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-3 py-2">
+                  <span className="min-w-0 flex-1 truncate text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
+                    {t('projectTree.showAuxiliaryCount', {
+                      count: auxiliaryElectronicGroups.length,
+                    })}
+                  </span>
+                  <Switch
+                    checked={showAuxiliaryGroups}
+                    onChange={setShowAuxiliaryGroups}
+                    ariaLabel={t('projectTree.showAuxiliaryToggle')}
+                  />
+                </div>
+              )}
             </div>
           )}
         </>
