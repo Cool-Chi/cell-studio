@@ -325,4 +325,96 @@ describe('bandGap', () => {
     expect(halfRes.overall.isMetal).toBe(true);
     expect(halfRes.overall.gapEv).toBe(0);
   });
+
+  it('detects all degenerate VBM/CBM candidates within tolerance, deduplicates k-discontinuity duplicates, and prioritizes direct pairs', () => {
+    const kpointsText = [
+      'Multi-valley path',
+      '3',
+      'Line-mode',
+      'Reciprocal',
+      '0.0 0.0 0.0 ! G',
+      '0.5 0.0 0.0 ! X',
+      '0.5 0.0 0.0 ! X',
+      '0.5 0.5 0.0 ! M',
+      '0.5 0.5 0.0 ! M',
+      '0.5 0.5 0.5 ! R',
+    ].join('\n');
+
+    // 3 points per segment:
+    // Segment 1 (G -> X): k=0 (G), k=1 (mid), k=2 (X)
+    // Segment 2 (X -> M): k=3 (X dup), k=4 (mid), k=5 (M)
+    // Segment 3 (M -> R): k=6 (M dup), k=7 (mid), k=8 (R)
+    // VBM maxima (~0.0 eV): G (k=0, 0.000), X (k=2 & dup k=3, -0.0004), R (k=8, 0.000)
+    // CBM minima (~1.8 eV): X (k=2 & dup k=3, 1.800), M (k=5 & dup k=6, 1.8003), R (k=8, 1.800)
+    const bandData = makeBandData({
+      spinMode: 1,
+      kpointsText,
+      kPoints: [
+        [0.0, 0.0, 0.0], // k=0 G
+        [0.25, 0.0, 0.0], // k=1 G-X mid
+        [0.5, 0.0, 0.0], // k=2 X
+        [0.5, 0.0, 0.0], // k=3 X (duplicate at junction)
+        [0.5, 0.25, 0.0], // k=4 X-M mid
+        [0.5, 0.5, 0.0], // k=5 M
+        [0.5, 0.5, 0.0], // k=6 M (duplicate at junction)
+        [0.5, 0.5, 0.25], // k=7 M-R mid
+        [0.5, 0.5, 0.5], // k=8 R
+      ],
+      energiesUp: [
+        [0.0, 2.5], // k=0 G (VBM candidate)
+        [-0.4, 2.2], // k=1 mid
+        [-0.0004, 1.8], // k=2 X (VBM & CBM candidate -> direct!)
+        [-0.0004, 1.8], // k=3 X dup (deduplicated)
+        [-0.4, 2.1], // k=4 mid
+        [-0.5, 1.8003], // k=5 M (CBM candidate)
+        [-0.5, 1.8003], // k=6 M dup (deduplicated)
+        [-0.35, 2.15], // k=7 mid
+        [0.0, 1.8], // k=8 R (VBM & CBM candidate -> direct!)
+      ],
+      occupationsUp: [
+        [1, 0],
+        [1, 0],
+        [1, 0],
+        [1, 0],
+        [1, 0],
+        [1, 0],
+        [1, 0],
+        [1, 0],
+        [1, 0],
+      ],
+    });
+
+    const result = computeBandGap(bandData, 0.9);
+    const overall = result.overall;
+
+    expect(overall.isMetal).toBe(false);
+    expect(overall.gapEv).toBeCloseTo(1.8, 3);
+
+    // 3 unique VBM k-positions: G (k=0), X (k=2; k=3 deduplicated), R (k=8)
+    expect(overall.vbmCandidates.map((c) => c.kIndex)).toEqual([0, 2, 8]);
+    // 3 unique CBM k-positions: X (k=2; k=3 deduplicated), M (k=5; k=6 deduplicated), R (k=8)
+    expect(overall.cbmCandidates.map((c) => c.kIndex)).toEqual([2, 5, 8]);
+
+    // Total pairs = 3 * 3 = 9
+    expect(overall.degeneratePairs.length).toBe(9);
+
+    // Pair 0 and Pair 1 must be the two direct transitions: (X -> X) and (R -> R)
+    expect(overall.degeneratePairs[0]!.isDirect).toBe(true);
+    expect(overall.degeneratePairs[0]!.vbm.kIndex).toBe(2);
+    expect(overall.degeneratePairs[0]!.cbm.kIndex).toBe(2);
+
+    expect(overall.degeneratePairs[1]!.isDirect).toBe(true);
+    expect(overall.degeneratePairs[1]!.vbm.kIndex).toBe(8);
+    expect(overall.degeneratePairs[1]!.cbm.kIndex).toBe(8);
+
+    // Remaining pairs are indirect transitions ordered by VBM.kDist then CBM.kDist
+    expect(overall.degeneratePairs[2]!.isDirect).toBe(false);
+    expect(overall.degeneratePairs[2]!.vbm.kIndex).toBe(0);
+    expect(overall.degeneratePairs[2]!.cbm.kIndex).toBe(2);
+
+    // Default vbm and cbm match degeneratePairs[0]
+    expect(overall.vbm?.kIndex).toBe(overall.degeneratePairs[0]!.vbm.kIndex);
+    expect(overall.cbm?.kIndex).toBe(overall.degeneratePairs[0]!.cbm.kIndex);
+    expect(overall.isDirect).toBe(true);
+  });
 });

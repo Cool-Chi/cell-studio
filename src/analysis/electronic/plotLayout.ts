@@ -11,6 +11,7 @@ import { applyGaussianSmearing } from './doscarParser';
 import {
   getBandValueIndex,
   getOrbitalIndicesForShell,
+  getOrbitalShell,
   getPartialDosIndex,
   getProjectedWeightIndex,
   normalizeOrbitalLabel,
@@ -27,20 +28,238 @@ export type DosOrientation = 'horizontal' | 'vertical';
 export type BandProjectionStyle = 'plain' | 'colorline' | 'fatband';
 export type SpinDisplayFilter = 'both' | 'up' | 'down';
 export type PlotThemeMode = 'light' | 'dark' | 'publication-light' | 'transparent';
-export type PlotAspectRatioPreset = '16:9' | '4:3' | '1:1';
+export type PlotAspectRatioPreset = 'auto' | '16:9' | '4:3';
+export type PlotLineStyle = 'solid' | 'dashed' | 'dotted' | 'dash-dot';
+
+/**
+ * Assign distinct default stroke line styles by angular momentum shell for PDOS curves:
+ * - 'tot' / 's' -> 'solid'
+ * - 'p' (and px, py, pz) -> 'dashed'
+ * - 'd' (and dxy..dx2-y2) -> 'dotted'
+ * - 'f' (and f-suborbitals) -> 'dash-dot'
+ */
+export function resolveOrbitalLineStyle(orbital: string): PlotLineStyle {
+  const shell = getOrbitalShell(orbital);
+  if (shell === 'p') return 'dashed';
+  if (shell === 'd') return 'dotted';
+  if (shell === 'f') return 'dash-dot';
+  return 'solid';
+}
+
+export function getStrokeDasharrayForLineStyle(
+  style: PlotLineStyle,
+): string | undefined {
+  if (style === 'dashed') return '6 3.5';
+  if (style === 'dotted') return '2.2 2.8';
+  if (style === 'dash-dot') return '6.5 2.6 1.8 2.6';
+  return undefined;
+}
 
 export function resolvePlotDimensions(
   resolvedLayout: ResolvedPlotLayoutMode,
-  preset: PlotAspectRatioPreset = '16:9',
+  preset: PlotAspectRatioPreset = 'auto',
+  containerSize?: { readonly width: number; readonly height: number } | null,
 ): { readonly width: number; readonly height: number } {
-  if (resolvedLayout === 'linked') {
-    if (preset === '4:3') return { width: 880, height: 660 };
-    if (preset === '1:1') return { width: 720, height: 720 };
-    return { width: 960, height: 540 };
+  if (preset === '4:3') {
+    return resolvedLayout === 'linked'
+      ? { width: 880, height: 660 }
+      : { width: 760, height: 570 };
   }
-  if (preset === '4:3') return { width: 760, height: 570 };
-  if (preset === '1:1') return { width: 640, height: 640 };
-  return { width: 880, height: 495 };
+  if (preset === '16:9') {
+    return resolvedLayout === 'linked'
+      ? { width: 960, height: 540 }
+      : { width: 880, height: 495 };
+  }
+
+  // 'auto': derive dynamic viewBox matching the preview container aspect ratio
+  if (
+    containerSize &&
+    Number.isFinite(containerSize.width) &&
+    Number.isFinite(containerSize.height) &&
+    containerSize.width > 0 &&
+    containerSize.height > 0
+  ) {
+    const rawAspect = containerSize.width / containerSize.height;
+    const minAspect = 0.45;
+    const maxAspect = 2.6;
+    const aspect = clamp(rawAspect, minAspect, maxAspect);
+
+    const minW = resolvedLayout === 'linked' ? 580 : 500;
+    const minH = 380;
+    const maxW = 1120;
+    const maxH = 1120;
+
+    let w = containerSize.width;
+    let h = w / aspect;
+
+    if (w > maxW) {
+      w = maxW;
+      h = w / aspect;
+    }
+    if (h > maxH) {
+      h = maxH;
+      w = h * aspect;
+    }
+    if (w < minW) {
+      w = minW;
+      h = w / aspect;
+    }
+    if (h < minH) {
+      h = minH;
+      w = h * aspect;
+    }
+
+    return {
+      width: Math.max(minW, Math.round(w)),
+      height: Math.max(minH, Math.round(h)),
+    };
+  }
+
+  // Safe fallback to 16:9 when container measurement is not yet available
+  return resolvedLayout === 'linked'
+    ? { width: 960, height: 540 }
+    : { width: 880, height: 495 };
+}
+
+export interface MobilePlotStageMetricsInput {
+  readonly isPortraitMobile: boolean;
+  readonly aspectRatioPreset: PlotAspectRatioPreset;
+  readonly extraSheetInsetPx: number;
+  readonly isHudHiddenForSheet: boolean;
+  readonly hostWidthPx: number;
+  readonly hostHeightPx: number;
+  readonly innerTopOffsetPx: number;
+  readonly innerWidthPx: number;
+  readonly innerHeightPx: number;
+  readonly viewBox: { readonly width: number; readonly height: number };
+}
+
+export interface MobilePlotStageMetricsResult {
+  readonly active: boolean;
+  readonly availableWidthPx: number;
+  readonly availableHeightPx: number;
+  readonly hudClearancePx: number;
+  readonly bottomOccupancyPx: number;
+  readonly scale: number;
+  readonly shiftYPx: number;
+  readonly plotTransformCss: string;
+  readonly hudOpacity: number;
+  readonly hudHidden: boolean;
+  readonly hudTransformCss: string;
+}
+
+const MOBILE_STAGE_SAFE_MARGIN_PX = 8;
+const MOBILE_HUD_RESERVE_PX = 40;
+const MOBILE_HUD_FADE_SPAN_PX = 56;
+const MOBILE_HUD_RESERVE_DECAY_SPAN_PX = 72;
+
+/**
+ * Pure portrait-mobile stage reframing & HUD clearance solver.
+ *
+ * Keeps the SVG stage wrapper box-model constant (`p-2`) so switching between
+ * `collapsed` and `half` never triggers CSS padding reflows. Reserves `40px`
+ * below the plot for the permanently-mounted `position: absolute` HUD pill at
+ * `collapsed` (`extraSheetInsetPx = 0`), then linearly decays that reserve to `0`
+ * over the first `72px` of sheet rise while fading the HUD to `0` by `56px`.
+ * Because `72 > 40`, `bottomOccupancyPx = hudClearancePx + extraSheetInsetPx`
+ * is strictly monotonically increasing for all `extraSheetInsetPx >= 0`, preventing
+ * any direction reversal or bounce in `availableHeightPx` / `'auto'` `viewBox`.
+ */
+export function computeMobilePlotStageMetrics(
+  input: MobilePlotStageMetricsInput,
+): MobilePlotStageMetricsResult {
+  const safeHostW = Math.max(
+    180,
+    Number.isFinite(input.hostWidthPx) && input.hostWidthPx > 0 ? input.hostWidthPx : 390,
+  );
+  const safeHostH = Math.max(
+    180,
+    Number.isFinite(input.hostHeightPx) && input.hostHeightPx > 0 ? input.hostHeightPx : 640,
+  );
+  const innerW = Math.max(
+    160,
+    Number.isFinite(input.innerWidthPx) && input.innerWidthPx > 0
+      ? input.innerWidthPx
+      : safeHostW - MOBILE_STAGE_SAFE_MARGIN_PX * 2,
+  );
+  const innerH = Math.max(
+    120,
+    Number.isFinite(input.innerHeightPx) && input.innerHeightPx > 0
+      ? input.innerHeightPx
+      : safeHostH - MOBILE_STAGE_SAFE_MARGIN_PX * 2,
+  );
+
+  if (!input.isPortraitMobile) {
+    return {
+      active: false,
+      availableWidthPx: Math.max(160, Math.round(innerW)),
+      availableHeightPx: Math.max(120, Math.round(innerH)),
+      hudClearancePx: 0,
+      bottomOccupancyPx: 0,
+      scale: 1,
+      shiftYPx: 0,
+      plotTransformCss: 'translate3d(0px, 0px, 0) scale(1)',
+      hudOpacity: 1,
+      hudHidden: false,
+      hudTransformCss: 'translate3d(0px, 0px, 0)',
+    };
+  }
+
+  const safeInset = Number.isFinite(input.extraSheetInsetPx)
+    ? Math.max(0, input.extraSheetInsetPx)
+    : 0;
+
+  const hudFadeProgress =
+    input.isHudHiddenForSheet && safeInset <= 0.5
+      ? 0
+      : clamp(1 - safeInset / MOBILE_HUD_FADE_SPAN_PX, 0, 1);
+  const hudReserveProgress =
+    input.isHudHiddenForSheet && safeInset <= 0.5
+      ? 0
+      : clamp(1 - safeInset / MOBILE_HUD_RESERVE_DECAY_SPAN_PX, 0, 1);
+
+  const hudClearancePx = round2(MOBILE_HUD_RESERVE_PX * hudReserveProgress);
+  const bottomOccupancyPx = round2(hudClearancePx + safeInset);
+
+  const targetTop = MOBILE_STAGE_SAFE_MARGIN_PX;
+  const targetBottom = Math.max(
+    targetTop + 80,
+    safeHostH - MOBILE_STAGE_SAFE_MARGIN_PX - bottomOccupancyPx,
+  );
+  const availW = Math.max(160, Math.round(innerW));
+  const availHFloat = Math.max(80, targetBottom - targetTop);
+  const availableHeightPx = Math.max(80, Math.floor(availHFloat));
+  const targetCenterY = (targetTop + targetBottom) * 0.5;
+
+  const vbW = Math.max(1, Number.isFinite(input.viewBox.width) ? input.viewBox.width : 960);
+  const vbH = Math.max(1, Number.isFinite(input.viewBox.height) ? input.viewBox.height : 540);
+  const ar = Math.max(0.1, vbW / vbH);
+  const naturalW = Math.min(innerW, innerH * ar);
+  const naturalH = Math.max(1, naturalW / ar);
+
+  const currentCenterY = input.innerTopOffsetPx + innerH * 0.5;
+  const shiftYPx = round2(targetCenterY - currentCenterY);
+  const rawScale = Math.min(1, availHFloat / naturalH);
+  const scale =
+    input.aspectRatioPreset === 'auto' && rawScale >= 0.97
+      ? 1
+      : Math.round(clamp(rawScale, 0.35, 1) * 10000) / 10000;
+
+  const hudOpacity = Math.round(hudFadeProgress * 1000) / 1000;
+
+  return {
+    active: true,
+    availableWidthPx: availW,
+    availableHeightPx,
+    hudClearancePx,
+    bottomOccupancyPx,
+    scale,
+    shiftYPx,
+    plotTransformCss: `translate3d(0px, ${shiftYPx}px, 0) scale(${scale})`,
+    hudOpacity,
+    hudHidden: hudOpacity <= 0.01,
+    hudTransformCss: `translate3d(0px, ${round2(-safeInset)}px, 0)`,
+  };
 }
 
 export interface PlotProjectionChannel {
@@ -72,7 +291,13 @@ export interface ElectronicPlotOptions {
   /** When true (default), ISPIN=2 Spin-Down bands use dashed strokes; false uses solid distinct color. */
   readonly spinDownDashed?: boolean;
   readonly aspectRatioPreset?: PlotAspectRatioPreset;
+  /** Optional measured preview container dimensions (px) used when `aspectRatioPreset === 'auto'`. */
+  readonly containerSize?: { readonly width: number; readonly height: number } | null;
   readonly showGapMarkers?: boolean;
+  /** Zero-based index into SpinGapInfo.degeneratePairs for cycling degenerate VBM/CBM pairs. */
+  readonly activeGapPairIndex?: number;
+  /** When true, collapses the band-gap energy interval using a broken energy axis for non-metals. */
+  readonly skipBandGap?: boolean;
   readonly showLegend?: boolean;
   readonly theme?: PlotThemeMode;
   /** Explicit viewBox width override (default 960 linked, 760 single). */
@@ -219,10 +444,41 @@ export interface PlotGapAnnotation {
   readonly labelText: string;
   readonly gapEv: number;
   readonly isDirect: boolean;
+  readonly activePairIndex: number;
+  readonly totalPairs: number;
+}
+
+export interface PlotAxisBreakMark {
+  readonly x: number;
+  readonly y: number;
+  readonly orientation: 'vertical-axis' | 'horizontal-axis';
+}
+
+export type AxisBreakStatusReason =
+  | 'active'
+  | 'off'
+  | 'metal'
+  | 'no-gap-data'
+  | 'out-of-window'
+  | 'gap-too-narrow';
+
+export interface PlotAxisBreakLayout {
+  readonly enabled: boolean;
+  readonly statusReason: AxisBreakStatusReason;
+  readonly lowCutEv: number;
+  readonly highCutEv: number;
+  readonly breakGapPx: number;
+  readonly breakCoordStart: number;
+  readonly breakCoordEnd: number;
+  readonly valenceShare: number;
+  readonly conductionShare: number;
 }
 
 export interface PlotBandPanelLayout {
   readonly clipId: string;
+  readonly outerClipId: string;
+  readonly clipRects: readonly PlotRect[];
+  readonly breakMarks: readonly PlotAxisBreakMark[];
   readonly frame: PlotRect;
   readonly kMin: number;
   readonly kMax: number;
@@ -253,12 +509,16 @@ export interface PlotDosSeriesLayout {
   readonly fillOpacity: number;
   readonly strokeWidth: number;
   readonly dashed: boolean;
+  readonly lineStyle: PlotLineStyle;
+  readonly strokeDasharray?: string;
   readonly strokePath: string;
   readonly fillPath: string;
 }
 
 export interface PlotDosPanelLayout {
   readonly clipId: string;
+  readonly clipRects: readonly PlotRect[];
+  readonly breakMarks: readonly PlotAxisBreakMark[];
   readonly frame: PlotRect;
   readonly orientation: DosOrientation;
   readonly isSpinPolarizedMirrored: boolean;
@@ -282,6 +542,9 @@ export interface PlotLegendItem {
   readonly color: string;
   readonly dashed: boolean;
   readonly kind: 'line' | 'swatch';
+  readonly lineStyle?: PlotLineStyle;
+  readonly strokeDasharray?: string;
+  readonly showFillBacking?: boolean;
 }
 
 export interface PlotFontSizes {
@@ -296,6 +559,7 @@ export interface PlotLayoutResult {
   readonly resolvedLayout: ResolvedPlotLayoutMode;
   readonly effectiveDosOrientation: DosOrientation;
   readonly energyRange: readonly [number, number];
+  readonly axisBreak: PlotAxisBreakLayout;
   readonly dosMax: number;
   readonly eFermi: number;
   readonly theme: PlotThemeMode;
@@ -1237,6 +1501,266 @@ function activeSpinsFor(
   return ['up', 'down'];
 }
 
+function resolveAxisBreakLayout(input: {
+  readonly requestSkipGap: boolean;
+  readonly activeGap: BandGapResult['overall'] | null;
+  readonly eFermi: number;
+  readonly energyRange: readonly [number, number];
+  readonly isVerticalEnergyAxis: boolean;
+  readonly axisOriginPx: number;
+  readonly axisSpanPx: number;
+}): PlotAxisBreakLayout {
+  const [eMin, eMax] = input.energyRange;
+  const disabled = (statusReason: AxisBreakStatusReason): PlotAxisBreakLayout => ({
+    enabled: false,
+    statusReason,
+    lowCutEv: 0,
+    highCutEv: 0,
+    breakGapPx: 0,
+    breakCoordStart: 0,
+    breakCoordEnd: 0,
+    valenceShare: 0.5,
+    conductionShare: 0.5,
+  });
+
+  if (!input.requestSkipGap) {
+    return disabled('off');
+  }
+  const gap = input.activeGap;
+  if (!gap) {
+    return disabled('no-gap-data');
+  }
+  if (gap.isMetal || !gap.vbm || !gap.cbm || gap.gapEv <= 0) {
+    return disabled('metal');
+  }
+
+  const vbmRel = gap.vbm.energy - input.eFermi;
+  const cbmRel = gap.cbm.energy - input.eFermi;
+  const padEv = clamp(gap.gapEv * 0.12, 0.12, 0.25);
+  const lowCutEv = round2(vbmRel + padEv);
+  const highCutEv = round2(cbmRel - padEv);
+
+  if (highCutEv - lowCutEv < 0.35) {
+    return disabled('gap-too-narrow');
+  }
+  if (lowCutEv - eMin < 0.25 || eMax - highCutEv < 0.25) {
+    return disabled('out-of-window');
+  }
+
+  const dEv = lowCutEv - eMin;
+  const dEc = eMax - highCutEv;
+  const conductionShare = round2(clamp(dEc / (dEv + dEc), 0.25, 0.75));
+  const valenceShare = round2(1 - conductionShare);
+  const breakGapPx = 18;
+  const usableSpan = Math.max(40, input.axisSpanPx - breakGapPx);
+
+  let breakCoordStart: number;
+  let breakCoordEnd: number;
+  if (input.isVerticalEnergyAxis) {
+    const condH = round2(usableSpan * conductionShare);
+    breakCoordStart = round2(input.axisOriginPx + condH);
+    breakCoordEnd = round2(breakCoordStart + breakGapPx);
+  } else {
+    const valW = round2(usableSpan * valenceShare);
+    breakCoordStart = round2(input.axisOriginPx + valW);
+    breakCoordEnd = round2(breakCoordStart + breakGapPx);
+  }
+
+  return {
+    enabled: true,
+    statusReason: 'active',
+    lowCutEv,
+    highCutEv,
+    breakGapPx,
+    breakCoordStart,
+    breakCoordEnd,
+    valenceShare,
+    conductionShare,
+  };
+}
+
+function mapEnergyToAxisCoord(
+  eRel: number,
+  frame: PlotRect,
+  isVerticalEnergyAxis: boolean,
+  energyRange: readonly [number, number],
+  axisBreak: PlotAxisBreakLayout,
+): number {
+  const [eMin, eMax] = energyRange;
+  if (!axisBreak.enabled) {
+    const t = (eRel - eMin) / Math.max(1e-9, eMax - eMin);
+    if (isVerticalEnergyAxis) {
+      return frame.y + frame.height * (1 - t);
+    }
+    return frame.x + frame.width * t;
+  }
+
+  const { lowCutEv, highCutEv, breakCoordStart, breakCoordEnd } = axisBreak;
+  const dEv = Math.max(1e-6, lowCutEv - eMin);
+  const dEc = Math.max(1e-6, eMax - highCutEv);
+  const dGap = Math.max(1e-6, highCutEv - lowCutEv);
+
+  if (isVerticalEnergyAxis) {
+    const condH = Math.max(1, breakCoordStart - frame.y);
+    const valH = Math.max(1, frame.y + frame.height - breakCoordEnd);
+    const gapH = Math.max(1, breakCoordEnd - breakCoordStart);
+    if (eRel >= highCutEv) {
+      return breakCoordStart - ((eRel - highCutEv) / dEc) * condH;
+    }
+    if (eRel <= lowCutEv) {
+      return frame.y + frame.height - ((eRel - eMin) / dEv) * valH;
+    }
+    return breakCoordEnd - ((eRel - lowCutEv) / dGap) * gapH;
+  }
+
+  const valW = Math.max(1, breakCoordStart - frame.x);
+  const condW = Math.max(1, frame.x + frame.width - breakCoordEnd);
+  const gapW = Math.max(1, breakCoordEnd - breakCoordStart);
+  if (eRel <= lowCutEv) {
+    return frame.x + ((eRel - eMin) / dEv) * valW;
+  }
+  if (eRel >= highCutEv) {
+    return breakCoordEnd + ((eRel - highCutEv) / dEc) * condW;
+  }
+  return breakCoordStart + ((eRel - lowCutEv) / dGap) * gapW;
+}
+
+function invertAxisCoordToEnergy(
+  coord: number,
+  frame: PlotRect,
+  isVerticalEnergyAxis: boolean,
+  energyRange: readonly [number, number],
+  axisBreak: PlotAxisBreakLayout,
+): number {
+  const [eMin, eMax] = energyRange;
+  if (!axisBreak.enabled) {
+    if (isVerticalEnergyAxis) {
+      return eMin + (1 - (coord - frame.y) / Math.max(1, frame.height)) * (eMax - eMin);
+    }
+    return eMin + ((coord - frame.x) / Math.max(1, frame.width)) * (eMax - eMin);
+  }
+
+  const { lowCutEv, highCutEv, breakCoordStart, breakCoordEnd } = axisBreak;
+  const breakMid = 0.5 * (breakCoordStart + breakCoordEnd);
+
+  if (isVerticalEnergyAxis) {
+    const condH = Math.max(1, breakCoordStart - frame.y);
+    const valH = Math.max(1, frame.y + frame.height - breakCoordEnd);
+    if (coord <= breakCoordStart) {
+      return highCutEv + ((breakCoordStart - coord) / condH) * (eMax - highCutEv);
+    }
+    if (coord >= breakCoordEnd) {
+      return eMin + ((frame.y + frame.height - coord) / valH) * (lowCutEv - eMin);
+    }
+    return coord < breakMid ? highCutEv : lowCutEv;
+  }
+
+  const valW = Math.max(1, breakCoordStart - frame.x);
+  const condW = Math.max(1, frame.x + frame.width - breakCoordEnd);
+  if (coord <= breakCoordStart) {
+    return eMin + ((coord - frame.x) / valW) * (lowCutEv - eMin);
+  }
+  if (coord >= breakCoordEnd) {
+    return highCutEv + ((coord - breakCoordEnd) / condW) * (eMax - highCutEv);
+  }
+  return coord < breakMid ? lowCutEv : highCutEv;
+}
+
+function generateEnergyAxisTicks(
+  energyRange: readonly [number, number],
+  axisBreak: PlotAxisBreakLayout,
+  toCoord: (eRel: number) => number,
+): PlotAxisTick[] {
+  const [eMin, eMax] = energyRange;
+  if (!axisBreak.enabled) {
+    return generateNiceAxisTicks(eMin, eMax, 6, toCoord);
+  }
+
+  const valenceTarget = Math.max(2, Math.round(6 * axisBreak.valenceShare));
+  const conductionTarget = Math.max(2, Math.round(6 * axisBreak.conductionShare));
+  const valTicks = generateNiceAxisTicks(
+    eMin,
+    axisBreak.lowCutEv,
+    valenceTarget,
+    toCoord,
+  );
+  const condTicks = generateNiceAxisTicks(
+    axisBreak.highCutEv,
+    eMax,
+    conductionTarget,
+    toCoord,
+  );
+
+  const minBreakClearancePx = 9;
+  const combined = [...valTicks, ...condTicks].filter(
+    (tick) =>
+      Math.abs(tick.coord - axisBreak.breakCoordStart) >= minBreakClearancePx &&
+      Math.abs(tick.coord - axisBreak.breakCoordEnd) >= minBreakClearancePx,
+  );
+  combined.sort((a, b) => a.value - b.value);
+  return combined;
+}
+
+function buildPanelClipAndBreakMarks(
+  frame: PlotRect,
+  isVerticalEnergyAxis: boolean,
+  axisBreak: PlotAxisBreakLayout,
+): {
+  readonly clipRects: readonly PlotRect[];
+  readonly breakMarks: readonly PlotAxisBreakMark[];
+} {
+  if (!axisBreak.enabled) {
+    return {
+      clipRects: [frame],
+      breakMarks: [],
+    };
+  }
+
+  if (isVerticalEnergyAxis) {
+    const condRect: PlotRect = {
+      x: frame.x,
+      y: frame.y,
+      width: frame.width,
+      height: round2(Math.max(1, axisBreak.breakCoordStart - frame.y)),
+    };
+    const valRect: PlotRect = {
+      x: frame.x,
+      y: axisBreak.breakCoordEnd,
+      width: frame.width,
+      height: round2(Math.max(1, frame.y + frame.height - axisBreak.breakCoordEnd)),
+    };
+    const midY = round2(0.5 * (axisBreak.breakCoordStart + axisBreak.breakCoordEnd));
+    return {
+      clipRects: [condRect, valRect],
+      breakMarks: [
+        { x: frame.x, y: midY, orientation: 'vertical-axis' },
+        { x: round2(frame.x + frame.width), y: midY, orientation: 'vertical-axis' },
+      ],
+    };
+  }
+
+  const valRect: PlotRect = {
+    x: frame.x,
+    y: frame.y,
+    width: round2(Math.max(1, axisBreak.breakCoordStart - frame.x)),
+    height: frame.height,
+  };
+  const condRect: PlotRect = {
+    x: axisBreak.breakCoordEnd,
+    y: frame.y,
+    width: round2(Math.max(1, frame.x + frame.width - axisBreak.breakCoordEnd)),
+    height: frame.height,
+  };
+  const midX = round2(0.5 * (axisBreak.breakCoordStart + axisBreak.breakCoordEnd));
+  return {
+    clipRects: [valRect, condRect],
+    breakMarks: [
+      { x: midX, y: frame.y, orientation: 'horizontal-axis' },
+      { x: midX, y: round2(frame.y + frame.height), orientation: 'horizontal-axis' },
+    ],
+  };
+}
+
 /**
  * Compute complete headless SVG geometry and publication layout from parsed
  * Phase 1 electronic structure data.
@@ -1268,7 +1792,8 @@ export function computeElectronicPlotLayout(
 
   const defaultDims = resolvePlotDimensions(
     resolvedLayout,
-    options.aspectRatioPreset ?? '16:9',
+    options.aspectRatioPreset ?? 'auto',
+    options.containerSize,
   );
   const width = Math.max(420, Math.round(options.width ?? defaultDims.width));
   const height = Math.max(320, Math.round(options.height ?? defaultDims.height));
@@ -1340,11 +1865,49 @@ export function computeElectronicPlotLayout(
     dosFrame = { x: marginLeft, y: marginTop, width: innerWidth, height: innerHeight };
   }
 
+  const activeSpinMode = bandData?.spinMode ?? dosData?.spinMode ?? 1;
+  const activeGap = bandGap
+    ? activeSpinMode === 2 && spinDisplay === 'up'
+      ? bandGap.spinUp
+      : activeSpinMode === 2 && spinDisplay === 'down' && bandGap.spinDown
+        ? bandGap.spinDown
+        : bandGap.overall
+    : null;
+
+  const isHorizontalStandaloneDos =
+    resolvedLayout === 'dos' && effectiveDosOrientation === 'horizontal';
+  const axisBreak = resolveAxisBreakLayout({
+    requestSkipGap: options.skipBandGap ?? false,
+    activeGap,
+    eFermi,
+    energyRange,
+    isVerticalEnergyAxis: !isHorizontalStandaloneDos,
+    axisOriginPx: isHorizontalStandaloneDos ? marginLeft : marginTop,
+    axisSpanPx: isHorizontalStandaloneDos ? innerWidth : innerHeight,
+  });
+
+  const referenceVerticalFrame: PlotRect = bandFrame ??
+    dosFrame ?? {
+      x: marginLeft,
+      y: marginTop,
+      width: innerWidth,
+      height: innerHeight,
+    };
+
   // Shared vertical energy mapper (used by bandPanel and vertical/linked dosPanel)
-  const energyToVerticalY = (eRel: number): number => {
-    const t = (eRel - eMin) / (eMax - eMin);
-    return marginTop + innerHeight * (1 - t);
-  };
+  const energyToVerticalY = (eRel: number): number =>
+    mapEnergyToAxisCoord(
+      eRel,
+      referenceVerticalFrame,
+      true,
+      energyRange,
+      axisBreak,
+    );
+
+  const isZeroEnergyVisible =
+    0 >= eMin - 1e-9 &&
+    0 <= eMax + 1e-9 &&
+    (!axisBreak.enabled || 0 <= axisBreak.lowCutEv + 1e-9 || 0 >= axisBreak.highCutEv - 1e-9);
 
   const legendItems: PlotLegendItem[] = [];
   const seenLegendIds = new Set<string>();
@@ -1368,7 +1931,7 @@ export function computeElectronicPlotLayout(
     const kToX = (kDist: number): number =>
       bandFrame.x + ((kDist - kMin) / kSpan) * bandFrame.width;
 
-    const yTicks = generateNiceAxisTicks(eMin, eMax, 6, energyToVerticalY);
+    const yTicks = generateEnergyAxisTicks(energyRange, axisBreak, energyToVerticalY);
     const kTicks: PlotKTick[] = bandData.ticks.map((tick) => ({
       kDist: tick.kDist,
       x: round2(kToX(tick.kDist)),
@@ -1376,8 +1939,7 @@ export function computeElectronicPlotLayout(
       isDiscontinuity: tick.isDiscontinuity,
     }));
 
-    const fermiY =
-      0 >= eMin - 1e-9 && 0 <= eMax + 1e-9 ? round2(energyToVerticalY(0)) : null;
+    const fermiY = isZeroEnergyVisible ? round2(energyToVerticalY(0)) : null;
 
     const bandSpins = activeSpinsFor(bandData.spinMode, spinDisplay);
     const breakSet = new Set<number>(bandData.segmentBreaks);
@@ -1673,12 +2235,14 @@ export function computeElectronicPlotLayout(
     // Legend entries for band channels or spin modes
     if (effectiveProjectionStyle !== 'plain') {
       for (const matcher of matchedProcarChannels) {
+        if (hasDos) continue; // When DOS is also active, PDOS legend items carry orbital line styles
         pushLegendItem({
           id: `ch-${matcher.channel.id}`,
           label: matcher.channel.label,
           color: matcher.channel.color,
           dashed: false,
           kind: effectiveProjectionStyle === 'fatband' ? 'swatch' : 'line',
+          lineStyle: 'solid',
         });
       }
     } else if (bandData.spinMode === 2) {
@@ -1689,77 +2253,89 @@ export function computeElectronicPlotLayout(
           color: colors.bandUpStroke,
           dashed: false,
           kind: 'line',
+          lineStyle: 'solid',
         });
       }
       if (bandSpins.includes('down')) {
+        const downDashed = options.spinDownDashed ?? true;
         pushLegendItem({
           id: 'spin-down',
           label: labels.spinDownLabel,
           color: colors.bandDownStroke,
-          dashed: options.spinDownDashed ?? true,
+          dashed: downDashed,
           kind: 'line',
+          lineStyle: downDashed ? 'dashed' : 'solid',
+          strokeDasharray: downDashed ? '5 3' : undefined,
         });
       }
     }
 
-    // VBM / CBM markers & Band Gap arrow
+    // VBM / CBM markers & Band Gap arrow (using active degenerate pair)
     let gapAnnotation: PlotGapAnnotation | null = null;
-    if (showGapMarkers && bandGap) {
-      const activeGap =
-        bandData.spinMode === 2 && spinDisplay === 'up'
-          ? bandGap.spinUp
-          : bandData.spinMode === 2 && spinDisplay === 'down' && bandGap.spinDown
-            ? bandGap.spinDown
-            : bandGap.overall;
+    if (showGapMarkers && activeGap && !activeGap.isMetal && activeGap.vbm && activeGap.cbm) {
+      const pairs = activeGap.degeneratePairs;
+      const totalPairs = Math.max(1, pairs.length);
+      const requestedPairIdx = Math.max(0, Math.floor(options.activeGapPairIndex ?? 0));
+      const activePairIndex = requestedPairIdx % totalPairs;
+      const selectedPair = pairs[activePairIndex];
 
-      if (!activeGap.isMetal && activeGap.vbm && activeGap.cbm) {
-        const vbmRel = activeGap.vbm.energy - eFermi;
-        const cbmRel = activeGap.cbm.energy - eFermi;
-        const vbmInWindow = vbmRel >= eMin - 0.15 && vbmRel <= eMax + 0.15;
-        const cbmInWindow = cbmRel >= eMin - 0.15 && cbmRel <= eMax + 0.15;
+      const selectedVbm = selectedPair?.vbm ?? activeGap.vbm;
+      const selectedCbm = selectedPair?.cbm ?? activeGap.cbm;
+      const selectedGapEv = selectedPair?.gapEv ?? activeGap.gapEv;
+      const selectedIsDirect = selectedPair?.isDirect ?? activeGap.isDirect;
 
-        if (vbmInWindow && cbmInWindow) {
-          const vbmX = round2(kToX(activeGap.vbm.kDist));
-          const vbmY = round2(energyToVerticalY(vbmRel));
-          const cbmX = round2(kToX(activeGap.cbm.kDist));
-          const cbmY = round2(energyToVerticalY(cbmRel));
+      const vbmRel = selectedVbm.energy - eFermi;
+      const cbmRel = selectedCbm.energy - eFermi;
+      const vbmInWindow = vbmRel >= eMin - 0.15 && vbmRel <= eMax + 0.15;
+      const cbmInWindow = cbmRel >= eMin - 0.15 && cbmRel <= eMax + 0.15;
 
-          const midX = (vbmX + cbmX) * 0.5;
-          const midY = (vbmY + cbmY) * 0.5;
-          const nearRightEdge = midX > bandFrame.x + bandFrame.width - 140;
-          const labelX = round2(nearRightEdge ? midX - 10 : midX + 10);
-          const labelAnchor: 'start' | 'middle' | 'end' = nearRightEdge ? 'end' : 'start';
-          const kindText = activeGap.isDirect ? labels.directLabel : labels.indirectLabel;
+      if (vbmInWindow && cbmInWindow) {
+        const vbmX = round2(kToX(selectedVbm.kDist));
+        const vbmY = round2(energyToVerticalY(vbmRel));
+        const cbmX = round2(kToX(selectedCbm.kDist));
+        const cbmY = round2(energyToVerticalY(cbmRel));
 
-          gapAnnotation = {
-            vbm: {
-              kind: 'vbm',
-              x: vbmX,
-              y: vbmY,
-              energyRel: vbmRel,
-              kLabel: activeGap.vbm.kLabel,
-              spin: activeGap.vbm.spin,
-            },
-            cbm: {
-              kind: 'cbm',
-              x: cbmX,
-              y: cbmY,
-              energyRel: cbmRel,
-              kLabel: activeGap.cbm.kLabel,
-              spin: activeGap.cbm.spin,
-            },
-            arrowX1: vbmX,
-            arrowY1: vbmY,
-            arrowX2: cbmX,
-            arrowY2: cbmY,
-            labelX,
-            labelY: round2(clamp(midY + 4, bandFrame.y + 18, bandFrame.y + bandFrame.height - 12)),
-            labelAnchor,
-            labelText: `Eg = ${activeGap.gapEv.toFixed(2)} eV (${kindText})`,
-            gapEv: activeGap.gapEv,
-            isDirect: activeGap.isDirect,
-          };
-        }
+        const midX = (vbmX + cbmX) * 0.5;
+        const midY = (vbmY + cbmY) * 0.5;
+        const kindText = selectedIsDirect ? labels.directLabel : labels.indirectLabel;
+        const labelText = `Eg = ${selectedGapEv.toFixed(2)} eV (${kindText})`;
+        const estimatedLabelWidth = Math.max(180, Math.ceil(labelText.length * 7.6 * fontScale));
+        const spaceRight = bandFrame.x + bandFrame.width - (midX + 10);
+        const spaceLeft = midX - 10 - bandFrame.x;
+        const nearRightEdge = spaceRight < estimatedLabelWidth && spaceLeft > spaceRight;
+        const labelX = round2(nearRightEdge ? midX - 10 : midX + 10);
+        const labelAnchor: 'start' | 'middle' | 'end' = nearRightEdge ? 'end' : 'start';
+
+        gapAnnotation = {
+          vbm: {
+            kind: 'vbm',
+            x: vbmX,
+            y: vbmY,
+            energyRel: vbmRel,
+            kLabel: selectedVbm.kLabel,
+            spin: selectedVbm.spin,
+          },
+          cbm: {
+            kind: 'cbm',
+            x: cbmX,
+            y: cbmY,
+            energyRel: cbmRel,
+            kLabel: selectedCbm.kLabel,
+            spin: selectedCbm.spin,
+          },
+          arrowX1: vbmX,
+          arrowY1: vbmY,
+          arrowX2: cbmX,
+          arrowY2: cbmY,
+          labelX,
+          labelY: round2(clamp(midY + 4, bandFrame.y + 18, bandFrame.y + bandFrame.height - 12)),
+          labelAnchor,
+          labelText: `Eg = ${selectedGapEv.toFixed(2)} eV (${kindText})`,
+          gapEv: selectedGapEv,
+          isDirect: selectedIsDirect,
+          activePairIndex,
+          totalPairs,
+        };
       }
     }
 
@@ -1815,8 +2391,17 @@ export function computeElectronicPlotLayout(
       });
     }
 
+    const { clipRects, breakMarks } = buildPanelClipAndBreakMarks(
+      bandFrame,
+      true,
+      axisBreak,
+    );
+
     bandPanel = {
       clipId: 'cellstudio-band-clip',
+      outerClipId: 'cellstudio-band-outer-clip',
+      clipRects,
+      breakMarks,
       frame: bandFrame,
       kMin,
       kMax,
@@ -1943,6 +2528,10 @@ export function computeElectronicPlotLayout(
     let maxPeak = 0;
     for (let k = 0; k < visibleIndices.length; k++) {
       const g = visibleIndices[k]!;
+      const eRel = (dosData.energies[g] ?? 0) - eFermi;
+      if (axisBreak.enabled && eRel > axisBreak.lowCutEv && eRel < axisBreak.highCutEv) {
+        continue;
+      }
       if (dosSpins.includes('up')) {
         maxPeak = Math.max(maxPeak, Math.abs(totalUpSmeared[g] ?? 0));
       }
@@ -1973,19 +2562,17 @@ export function computeElectronicPlotLayout(
       return dosFrame.y + dosFrame.height * (1 - t);
     };
 
-    const energyToDosCoord = (eRel: number): number => {
-      if (isVertical) {
-        return energyToVerticalY(eRel);
-      }
-      const t = (eRel - eMin) / (eMax - eMin);
-      return dosFrame.x + t * dosFrame.width;
-    };
+    const energyToDosCoord = (eRel: number): number =>
+      mapEnergyToAxisCoord(eRel, dosFrame, isVertical, energyRange, axisBreak);
 
     const zeroDosCoord = round2(dosToCoord(0));
-    const fermiLineCoord =
-      0 >= eMin - 1e-9 && 0 <= eMax + 1e-9 ? round2(energyToDosCoord(0)) : null;
+    const fermiLineCoord = isZeroEnergyVisible ? round2(energyToDosCoord(0)) : null;
 
-    const energyTicks = generateNiceAxisTicks(eMin, eMax, 6, energyToDosCoord);
+    const energyTicks = generateEnergyAxisTicks(
+      energyRange,
+      axisBreak,
+      energyToDosCoord,
+    );
     const dosTickTarget = isVertical
       ? dosFrame.width < 185
         ? 3
@@ -2040,6 +2627,8 @@ export function computeElectronicPlotLayout(
         fillOpacity: round2(dosFillOpacity * 0.75),
         strokeWidth: round2(lineWidth * 0.95),
         dashed: false,
+        lineStyle: 'solid',
+        strokeDasharray: undefined,
         strokePath,
         fillPath,
       });
@@ -2047,6 +2636,7 @@ export function computeElectronicPlotLayout(
     if (dosSpins.includes('down') && totalDownSmeared) {
       const sign: 1 | -1 = isMirrored ? -1 : 1;
       const { strokePath, fillPath } = buildDosPaths(totalDownSmeared, sign);
+      const isDownDashed = !isMirrored;
       series.push({
         id: 'dos-total-down',
         label: `${labels.totalDosLabel} (${labels.spinDownLabel})`,
@@ -2056,7 +2646,9 @@ export function computeElectronicPlotLayout(
         fill: colors.totalDosFill,
         fillOpacity: round2(dosFillOpacity * 0.65),
         strokeWidth: round2(lineWidth * 0.95),
-        dashed: !isMirrored,
+        dashed: isDownDashed,
+        lineStyle: isDownDashed ? 'dashed' : 'solid',
+        strokeDasharray: isDownDashed ? '5 3' : undefined,
         strokePath,
         fillPath,
       });
@@ -2068,10 +2660,16 @@ export function computeElectronicPlotLayout(
       color: colors.totalDosStroke,
       dashed: false,
       kind: 'line',
+      lineStyle: 'solid',
+      strokeDasharray: undefined,
     });
 
-    // Partial DOS (PDOS) channels
+    // Partial DOS (PDOS) channels with orbital-specific default line styles
     for (const item of preparedPdos) {
+      const orbLineStyle = resolveOrbitalLineStyle(item.matcher.channel.orbital);
+      const orbDasharray = getStrokeDasharrayForLineStyle(orbLineStyle);
+      const isPatterned = orbLineStyle !== 'solid';
+
       if (dosSpins.includes('up')) {
         const { strokePath, fillPath } = buildDosPaths(item.up, 1);
         series.push({
@@ -2082,8 +2680,10 @@ export function computeElectronicPlotLayout(
           stroke: item.matcher.channel.color,
           fill: item.matcher.channel.color,
           fillOpacity: dosFillOpacity,
-          strokeWidth: round2(lineWidth * 0.9),
-          dashed: false,
+          strokeWidth: round2(lineWidth * 0.92),
+          dashed: isPatterned,
+          lineStyle: orbLineStyle,
+          strokeDasharray: orbDasharray,
           strokePath,
           fillPath,
         });
@@ -2099,8 +2699,10 @@ export function computeElectronicPlotLayout(
           stroke: item.matcher.channel.color,
           fill: item.matcher.channel.color,
           fillOpacity: round2(dosFillOpacity * 0.85),
-          strokeWidth: round2(lineWidth * 0.9),
-          dashed: !isMirrored,
+          strokeWidth: round2(lineWidth * 0.92),
+          dashed: isPatterned,
+          lineStyle: orbLineStyle,
+          strokeDasharray: orbDasharray,
           strokePath,
           fillPath,
         });
@@ -2109,15 +2711,25 @@ export function computeElectronicPlotLayout(
         id: `ch-${item.matcher.channel.id}`,
         label: item.matcher.channel.label,
         color: item.matcher.channel.color,
-        dashed: false,
-        kind: 'swatch',
+        dashed: isPatterned,
+        kind: 'line',
+        lineStyle: orbLineStyle,
+        strokeDasharray: orbDasharray,
+        showFillBacking: dosFillOpacity > 0,
       });
     }
 
     const showEnergyTickLabels = resolvedLayout !== 'linked';
+    const { clipRects, breakMarks } = buildPanelClipAndBreakMarks(
+      dosFrame,
+      isVertical,
+      axisBreak,
+    );
 
     dosPanel = {
       clipId: 'cellstudio-dos-clip',
+      clipRects,
+      breakMarks,
       frame: dosFrame,
       orientation: effectiveDosOrientation,
       isSpinPolarizedMirrored: isMirrored,
@@ -2150,15 +2762,21 @@ export function computeElectronicPlotLayout(
   const legendVisible = showLegend && legendItems.length > 0;
   const legendRowH = Math.max(20, Math.round(fonts.legend * 1.48));
   const longestLabel = legendItems.reduce((acc, item) => Math.max(acc, item.label.length), 6);
-  const legendWidth = Math.min(185, Math.max(96, Math.round(longestLabel * fonts.legend * 0.62 + 40)));
-  const legendHeight = legendItems.length * legendRowH + 12;
   const anchorFrame = dosPanel?.frame ?? bandPanel?.frame ?? {
     x: marginLeft,
     y: marginTop,
     width: innerWidth,
     height: innerHeight,
   };
-  const legendX = round2(anchorFrame.x + anchorFrame.width - legendWidth - 10);
+  const maxAllowedLegendW = Math.min(185, Math.max(88, anchorFrame.width - 12));
+  const legendWidth = Math.min(
+    maxAllowedLegendW,
+    Math.max(88, Math.round(longestLabel * fonts.legend * 0.62 + 38)),
+  );
+  const legendHeight = legendItems.length * legendRowH + 12;
+  const legendX = round2(
+    Math.max(anchorFrame.x + 6, anchorFrame.x + anchorFrame.width - legendWidth - 8),
+  );
   const legendY = round2(anchorFrame.y + 10);
 
   return {
@@ -2166,6 +2784,7 @@ export function computeElectronicPlotLayout(
     resolvedLayout,
     effectiveDosOrientation,
     energyRange,
+    axisBreak,
     dosMax: resolvedDosMax,
     eFermi,
     theme,
@@ -2264,9 +2883,17 @@ export function evaluatePlotCrosshair(
 ): PlotCrosshairHit | null {
   const [eMin, eMax] = layout.energyRange;
   const spinDisplay = data.spinDisplay ?? 'both';
+  const axisBreak = layout.axisBreak;
 
   // 1. Band panel snap
   if (layout.bandPanel && data.bandData && isPointInsideRect(svgX, svgY, layout.bandPanel.frame)) {
+    if (
+      axisBreak.enabled &&
+      svgY > axisBreak.breakCoordStart &&
+      svgY < axisBreak.breakCoordEnd
+    ) {
+      return null;
+    }
     const { frame, kMin, kMax } = layout.bandPanel;
     const kSpan = Math.max(1e-9, kMax - kMin);
     const targetK = kMin + ((svgX - frame.x) / frame.width) * kSpan;
@@ -2275,7 +2902,7 @@ export function evaluatePlotCrosshair(
     const snappedX = round2(frame.x + ((snappedKDist - kMin) / kSpan) * frame.width);
 
     const energyToY = (eRel: number): number =>
-      frame.y + frame.height * (1 - (eRel - eMin) / (eMax - eMin));
+      mapEnergyToAxisCoord(eRel, frame, true, layout.energyRange, axisBreak);
 
     const bandSpins = activeSpinsFor(data.bandData.spinMode, spinDisplay);
     let bestBand = 0;
@@ -2295,6 +2922,9 @@ export function evaluatePlotCrosshair(
           (energies[getBandValueIndex(kIndex, b, data.bandData.nBands)] ?? 0) -
           layout.eFermi;
         if (eRel < eMin - BAND_CULL_MARGIN_EV || eRel > eMax + BAND_CULL_MARGIN_EV) {
+          continue;
+        }
+        if (axisBreak.enabled && eRel > axisBreak.lowCutEv && eRel < axisBreak.highCutEv) {
           continue;
         }
         const y = energyToY(eRel);
@@ -2413,9 +3043,21 @@ export function evaluatePlotCrosshair(
   if (layout.dosPanel && data.dosData && isPointInsideRect(svgX, svgY, layout.dosPanel.frame)) {
     const { frame, orientation } = layout.dosPanel;
     const isVertical = orientation === 'vertical';
-    const targetEnergyRel = isVertical
-      ? eMin + (1 - (svgY - frame.y) / frame.height) * (eMax - eMin)
-      : eMin + ((svgX - frame.x) / frame.width) * (eMax - eMin);
+    const energyAxisCoord = isVertical ? svgY : svgX;
+    if (
+      axisBreak.enabled &&
+      energyAxisCoord > axisBreak.breakCoordStart &&
+      energyAxisCoord < axisBreak.breakCoordEnd
+    ) {
+      return null;
+    }
+    const targetEnergyRel = invertAxisCoordToEnergy(
+      energyAxisCoord,
+      frame,
+      isVertical,
+      layout.energyRange,
+      axisBreak,
+    );
 
     const gridIndex = binarySearchNearest(
       data.dosData.energies,
@@ -2446,9 +3088,15 @@ export function evaluatePlotCrosshair(
     const totalUp = Math.abs(totalUpArr[gridIndex] ?? 0);
     const totalDown = totalDownArr ? Math.abs(totalDownArr[gridIndex] ?? 0) : null;
 
-    const snappedEnergyCoord = isVertical
-      ? round2(frame.y + frame.height * (1 - (snappedEnergyRel - eMin) / (eMax - eMin)))
-      : round2(frame.x + ((snappedEnergyRel - eMin) / (eMax - eMin)) * frame.width);
+    const snappedEnergyCoord = round2(
+      mapEnergyToAxisCoord(
+        snappedEnergyRel,
+        frame,
+        isVertical,
+        layout.energyRange,
+        axisBreak,
+      ),
+    );
 
     const topContributions: CrosshairOrbitalContribution[] = [];
     if (data.dosData.hasPartial && data.dosData.partialUp) {
@@ -2523,6 +3171,66 @@ function escapeXml(raw: string): string {
     .replace(/'/g, '&apos;');
 }
 
+function appendBreakMarksSvg(
+  parts: string[],
+  panelGroupAttr: string,
+  frame: PlotRect,
+  isVerticalEnergyAxis: boolean,
+  axisBreak: PlotAxisBreakLayout,
+  breakMarks: readonly PlotAxisBreakMark[],
+  colors: PlotThemeColors,
+): void {
+  if (!axisBreak.enabled || breakMarks.length === 0) return;
+
+  parts.push(`<g data-panel="${escapeXml(panelGroupAttr)}">`);
+  // Interior subtle dashed boundary guides across the break interval
+  if (isVerticalEnergyAxis) {
+    parts.push(
+      `<line x1="${fmt2(frame.x)}" y1="${fmt2(axisBreak.breakCoordStart)}" x2="${fmt2(frame.x + frame.width)}" y2="${fmt2(axisBreak.breakCoordStart)}" stroke="${escapeXml(colors.gridLine)}" stroke-width="0.9" stroke-dasharray="3 3" />`,
+    );
+    parts.push(
+      `<line x1="${fmt2(frame.x)}" y1="${fmt2(axisBreak.breakCoordEnd)}" x2="${fmt2(frame.x + frame.width)}" y2="${fmt2(axisBreak.breakCoordEnd)}" stroke="${escapeXml(colors.gridLine)}" stroke-width="0.9" stroke-dasharray="3 3" />`,
+    );
+  } else {
+    parts.push(
+      `<line x1="${fmt2(axisBreak.breakCoordStart)}" y1="${fmt2(frame.y)}" x2="${fmt2(axisBreak.breakCoordStart)}" y2="${fmt2(frame.y + frame.height)}" stroke="${escapeXml(colors.gridLine)}" stroke-width="0.9" stroke-dasharray="3 3" />`,
+    );
+    parts.push(
+      `<line x1="${fmt2(axisBreak.breakCoordEnd)}" y1="${fmt2(frame.y)}" x2="${fmt2(axisBreak.breakCoordEnd)}" y2="${fmt2(frame.y + frame.height)}" stroke="${escapeXml(colors.gridLine)}" stroke-width="0.9" stroke-dasharray="3 3" />`,
+    );
+  }
+
+  // Standard physics journal double-slash (//) frame break marks
+  for (const m of breakMarks) {
+    if (m.orientation === 'vertical-axis') {
+      if (colors.background !== null) {
+        parts.push(
+          `<line x1="${fmt2(m.x)}" y1="${fmt2(m.y - 3)}" x2="${fmt2(m.x)}" y2="${fmt2(m.y + 3)}" stroke="${escapeXml(colors.background)}" stroke-width="3" />`,
+        );
+      }
+      parts.push(
+        `<line x1="${fmt2(m.x - 4.5)}" y1="${fmt2(m.y - 2.6 + 2.8)}" x2="${fmt2(m.x + 4.5)}" y2="${fmt2(m.y - 2.6 - 2.8)}" stroke="${escapeXml(colors.frameStroke)}" stroke-width="1.5" stroke-linecap="round" />`,
+      );
+      parts.push(
+        `<line x1="${fmt2(m.x - 4.5)}" y1="${fmt2(m.y + 2.6 + 2.8)}" x2="${fmt2(m.x + 4.5)}" y2="${fmt2(m.y + 2.6 - 2.8)}" stroke="${escapeXml(colors.frameStroke)}" stroke-width="1.5" stroke-linecap="round" />`,
+      );
+    } else {
+      if (colors.background !== null) {
+        parts.push(
+          `<line x1="${fmt2(m.x - 3)}" y1="${fmt2(m.y)}" x2="${fmt2(m.x + 3)}" y2="${fmt2(m.y)}" stroke="${escapeXml(colors.background)}" stroke-width="3" />`,
+        );
+      }
+      parts.push(
+        `<line x1="${fmt2(m.x - 2.6 - 2.8)}" y1="${fmt2(m.y + 4.5)}" x2="${fmt2(m.x - 2.6 + 2.8)}" y2="${fmt2(m.y - 4.5)}" stroke="${escapeXml(colors.frameStroke)}" stroke-width="1.5" stroke-linecap="round" />`,
+      );
+      parts.push(
+        `<line x1="${fmt2(m.x + 2.6 - 2.8)}" y1="${fmt2(m.y + 4.5)}" x2="${fmt2(m.x + 2.6 + 2.8)}" y2="${fmt2(m.y - 4.5)}" stroke="${escapeXml(colors.frameStroke)}" stroke-width="1.5" stroke-linecap="round" />`,
+      );
+    }
+  }
+  parts.push('</g>');
+}
+
 /**
  * Serialize a PlotLayoutResult into a self-contained, valid XML SVG string
  * suitable for direct lossless .svg download or offscreen Canvas PNG rasterization.
@@ -2547,14 +3255,28 @@ export function buildStandaloneSvgString(layout: PlotLayoutResult): string {
   parts.push('<defs>');
   if (layout.bandPanel) {
     const f = layout.bandPanel.frame;
+    const rectEls = layout.bandPanel.clipRects
+      .map(
+        (r) =>
+          `<rect x="${fmt2(r.x)}" y="${fmt2(r.y)}" width="${fmt2(r.width)}" height="${fmt2(r.height)}" />`,
+      )
+      .join('');
     parts.push(
-      `<clipPath id="${escapeXml(layout.bandPanel.clipId)}"><rect x="${fmt2(f.x)}" y="${fmt2(f.y)}" width="${fmt2(f.width)}" height="${fmt2(f.height)}" /></clipPath>`,
+      `<clipPath id="${escapeXml(layout.bandPanel.clipId)}">${rectEls}</clipPath>`,
+    );
+    parts.push(
+      `<clipPath id="${escapeXml(layout.bandPanel.outerClipId)}"><rect x="${fmt2(f.x)}" y="${fmt2(f.y)}" width="${fmt2(f.width)}" height="${fmt2(f.height)}" /></clipPath>`,
     );
   }
   if (layout.dosPanel) {
-    const f = layout.dosPanel.frame;
+    const rectEls = layout.dosPanel.clipRects
+      .map(
+        (r) =>
+          `<rect x="${fmt2(r.x)}" y="${fmt2(r.y)}" width="${fmt2(r.width)}" height="${fmt2(r.height)}" />`,
+      )
+      .join('');
     parts.push(
-      `<clipPath id="${escapeXml(layout.dosPanel.clipId)}"><rect x="${fmt2(f.x)}" y="${fmt2(f.y)}" width="${fmt2(f.width)}" height="${fmt2(f.height)}" /></clipPath>`,
+      `<clipPath id="${escapeXml(layout.dosPanel.clipId)}">${rectEls}</clipPath>`,
     );
   }
   parts.push(
@@ -2577,7 +3299,7 @@ export function buildStandaloneSvgString(layout: PlotLayoutResult): string {
     const f = bp.frame;
     parts.push(`<g data-panel="band">`);
 
-    // Clipped plot interior
+    // Clipped plot interior (dual-rect when axisBreak.enabled)
     parts.push(`<g clip-path="url(#${escapeXml(bp.clipId)})">`);
 
     // High-symmetry vertical dashed lines
@@ -2619,9 +3341,12 @@ export function buildStandaloneSvgString(layout: PlotLayoutResult): string {
       );
     }
 
-    // VBM / CBM markers and Band Gap arrow
+    parts.push('</g>');
+
+    // VBM / CBM markers and Band Gap arrow (clipped only to outer frame so arrow crosses axis break cleanly)
     if (bp.gapAnnotation) {
       const ga = bp.gapAnnotation;
+      parts.push(`<g clip-path="url(#${escapeXml(bp.outerClipId)})">`);
       parts.push(
         `<line x1="${fmt2(ga.arrowX1)}" y1="${fmt2(ga.arrowY1)}" x2="${fmt2(ga.arrowX2)}" y2="${fmt2(ga.arrowY2)}" stroke="${escapeXml(colors.gapAccent)}" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#cs-gap-arrow)" />`,
       );
@@ -2634,14 +3359,15 @@ export function buildStandaloneSvgString(layout: PlotLayoutResult): string {
       parts.push(
         `<text class="cs-txt cs-num" x="${fmt2(ga.labelX)}" y="${fmt2(ga.labelY)}" text-anchor="${ga.labelAnchor}" font-size="${fonts.annotation}" font-weight="600" fill="${escapeXml(colors.gapAccent)}">${escapeXml(ga.labelText)}</text>`,
       );
+      parts.push('</g>');
     }
-
-    parts.push('</g>');
 
     // Full 4-side box frame
     parts.push(
       `<rect x="${fmt2(f.x)}" y="${fmt2(f.y)}" width="${fmt2(f.width)}" height="${fmt2(f.height)}" fill="none" stroke="${escapeXml(colors.frameStroke)}" stroke-width="1.4" />`,
     );
+
+    appendBreakMarksSvg(parts, 'band-axis-break', f, true, layout.axisBreak, bp.breakMarks, colors);
 
     // Inward Y ticks (left and right) + left numeric labels
     for (const tick of bp.yTicks) {
@@ -2716,7 +3442,7 @@ export function buildStandaloneSvgString(layout: PlotLayoutResult): string {
       }
     }
 
-    // DOS area fills first, then crisp strokes
+    // DOS area fills first, then crisp strokes with orbital line style patterns
     for (const s of dp.series) {
       if (s.fillPath && s.fillOpacity > 0) {
         parts.push(
@@ -2726,9 +3452,10 @@ export function buildStandaloneSvgString(layout: PlotLayoutResult): string {
     }
     for (const s of dp.series) {
       if (!s.strokePath) continue;
-      const dashAttr = s.dashed ? ' stroke-dasharray="5 3"' : '';
+      const resolvedDash = s.strokeDasharray ?? (s.dashed ? '5 3' : undefined);
+      const dashAttr = resolvedDash ? ` stroke-dasharray="${escapeXml(resolvedDash)}"` : '';
       parts.push(
-        `<path d="${escapeXml(s.strokePath)}" fill="none" stroke="${escapeXml(s.stroke)}" stroke-width="${fmt2(s.strokeWidth)}" stroke-linejoin="round"${dashAttr} />`,
+        `<path d="${escapeXml(s.strokePath)}" fill="none" stroke="${escapeXml(s.stroke)}" stroke-width="${fmt2(s.strokeWidth)}" stroke-linejoin="round" stroke-linecap="round"${dashAttr} />`,
       );
     }
 
@@ -2737,6 +3464,16 @@ export function buildStandaloneSvgString(layout: PlotLayoutResult): string {
     // Full 4-side box frame
     parts.push(
       `<rect x="${fmt2(f.x)}" y="${fmt2(f.y)}" width="${fmt2(f.width)}" height="${fmt2(f.height)}" fill="none" stroke="${escapeXml(colors.frameStroke)}" stroke-width="1.4" />`,
+    );
+
+    appendBreakMarksSvg(
+      parts,
+      'dos-axis-break',
+      f,
+      isVertical,
+      layout.axisBreak,
+      dp.breakMarks,
+      colors,
     );
 
     if (isVertical) {
@@ -2834,12 +3571,21 @@ export function buildStandaloneSvgString(layout: PlotLayoutResult): string {
       const cy = leg.y + 6 + (i + 0.5) * rowH;
       if (item.kind === 'swatch') {
         parts.push(
-          `<rect x="${fmt2(leg.x + 10)}" y="${fmt2(cy - 5)}" width="14" height="10" rx="1.5" fill="${escapeXml(item.color)}" fill-opacity="0.72" stroke="${escapeXml(item.color)}" stroke-width="1" />`,
+          `<rect x="${fmt2(leg.x + 9)}" y="${fmt2(cy - 5)}" width="16" height="10" rx="1.5" fill="${escapeXml(item.color)}" fill-opacity="0.72" stroke="${escapeXml(item.color)}" stroke-width="1" />`,
         );
       } else {
-        const dashAttr = item.dashed ? ' stroke-dasharray="4 2.5"' : '';
+        if (item.showFillBacking) {
+          parts.push(
+            `<rect x="${fmt2(leg.x + 8)}" y="${fmt2(cy - 4.5)}" width="18" height="9" rx="1.5" fill="${escapeXml(item.color)}" fill-opacity="0.22" stroke="none" />`,
+          );
+        }
+        const resolvedDash =
+          item.strokeDasharray ?? (item.dashed ? '4 2.5' : undefined);
+        const dashAttr = resolvedDash
+          ? ` stroke-dasharray="${escapeXml(resolvedDash)}"`
+          : '';
         parts.push(
-          `<line x1="${fmt2(leg.x + 9)}" y1="${fmt2(cy)}" x2="${fmt2(leg.x + 25)}" y2="${fmt2(cy)}" stroke="${escapeXml(item.color)}" stroke-width="2.2"${dashAttr} />`,
+          `<line x1="${fmt2(leg.x + 8)}" y1="${fmt2(cy)}" x2="${fmt2(leg.x + 26)}" y2="${fmt2(cy)}" stroke="${escapeXml(item.color)}" stroke-width="2.2" stroke-linecap="round"${dashAttr} />`,
         );
       }
       parts.push(

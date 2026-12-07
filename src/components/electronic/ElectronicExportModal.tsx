@@ -164,7 +164,10 @@ export function ElectronicExportModal({
         spinDisplay: plotSettings.spinDisplay,
         spinDownDashed: plotSettings.spinDownDashed,
         aspectRatioPreset: plotSettings.aspectRatioPreset,
+        containerSize: workspace.previewContainerSize,
         showGapMarkers: plotSettings.showGapMarkers,
+        activeGapPairIndex: plotSettings.activeGapPairIndex,
+        skipBandGap: plotSettings.skipBandGap,
         showLegend: plotSettings.showLegend,
         fontScale: plotSettings.fontScale,
         theme: resolvedPlotTheme,
@@ -189,6 +192,7 @@ export function ElectronicExportModal({
     workspace.bandGap,
     workspace.dosData,
     workspace.plotSettings,
+    workspace.previewContainerSize,
     workspace.projectedBand,
     workspace.resolvedFermi.eFermi,
   ]);
@@ -277,9 +281,9 @@ export function ElectronicExportModal({
     readonly SegmentedControlOption<PlotAspectRatioPreset>[]
   >(
     () => [
+      { value: 'auto', label: t('electronic.aspectAuto') },
       { value: '16:9', label: t('electronic.aspect16x9') },
       { value: '4:3', label: t('electronic.aspect4x3') },
-      { value: '1:1', label: t('electronic.aspect1x1') },
     ],
     [t],
   );

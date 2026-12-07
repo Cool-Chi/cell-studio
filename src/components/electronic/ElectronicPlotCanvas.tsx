@@ -2,6 +2,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -9,6 +10,7 @@ import {
   type DragEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
+import { flushSync } from 'react-dom';
 import {
   Activity,
   AlertTriangle,
@@ -22,7 +24,7 @@ import {
   computeElectronicPlotLayout,
   computeMagnifierScreenPosition,
   computeMagnifierViewBox,
-  computeMobilePlotStageTransform,
+  computeMobilePlotStageMetrics,
   evaluatePlotCrosshair,
   prepareElectronicPlotDataCache,
   type BandProjectionStyle,
@@ -50,7 +52,7 @@ export interface ElectronicPlotCanvasProps {
   readonly isPortraitMobileSheet?: boolean;
   readonly getInitialBottomInset?: () => number;
   readonly registerBottomInsetListener?: (
-    listener: ((insetPx: number) => void) | null,
+    listener: ((insetPx: number, phase?: 'frame' | 'commit') => void) | null,
   ) => void;
 }
 
@@ -149,6 +151,7 @@ const ElectronicPlotScene = memo(function ElectronicPlotScene({
   const { viewBox, colors, fonts, bandPanel, dosPanel, legend } = layout;
   const legendRowH = Math.max(20, Math.round(fonts.legend * 1.48));
   const bandClipId = bandPanel ? `${clipPrefix}-${bandPanel.clipId}` : '';
+  const bandOuterClipId = bandPanel ? `${clipPrefix}-${bandPanel.outerClipId}` : '';
   const dosClipId = dosPanel ? `${clipPrefix}-${dosPanel.clipId}` : '';
   const gapArrowId = `${clipPrefix}-gap-arrow`;
 
@@ -156,23 +159,39 @@ const ElectronicPlotScene = memo(function ElectronicPlotScene({
     <>
       <defs>
         {bandPanel && (
-          <clipPath id={bandClipId}>
-            <rect
-              x={bandPanel.frame.x}
-              y={bandPanel.frame.y}
-              width={bandPanel.frame.width}
-              height={bandPanel.frame.height}
-            />
-          </clipPath>
+          <>
+            <clipPath id={bandClipId}>
+              {bandPanel.clipRects.map((rect, idx) => (
+                <rect
+                  key={`bc-${idx}`}
+                  x={rect.x}
+                  y={rect.y}
+                  width={rect.width}
+                  height={rect.height}
+                />
+              ))}
+            </clipPath>
+            <clipPath id={bandOuterClipId}>
+              <rect
+                x={bandPanel.frame.x}
+                y={bandPanel.frame.y}
+                width={bandPanel.frame.width}
+                height={bandPanel.frame.height}
+              />
+            </clipPath>
+          </>
         )}
         {dosPanel && (
           <clipPath id={dosClipId}>
-            <rect
-              x={dosPanel.frame.x}
-              y={dosPanel.frame.y}
-              width={dosPanel.frame.width}
-              height={dosPanel.frame.height}
-            />
+            {dosPanel.clipRects.map((rect, idx) => (
+              <rect
+                key={`dc-${idx}`}
+                x={rect.x}
+                y={rect.y}
+                width={rect.width}
+                height={rect.height}
+              />
+            ))}
           </clipPath>
         )}
         <marker
@@ -278,50 +297,50 @@ const ElectronicPlotScene = memo(function ElectronicPlotScene({
                 strokeOpacity={batch.opacity}
               />
             ))}
-
-            {/* VBM / CBM markers and Band Gap arrow */}
-            {bandPanel.gapAnnotation && (
-              <g data-panel="gap-annotation">
-                <line
-                  x1={bandPanel.gapAnnotation.arrowX1}
-                  y1={bandPanel.gapAnnotation.arrowY1}
-                  x2={bandPanel.gapAnnotation.arrowX2}
-                  y2={bandPanel.gapAnnotation.arrowY2}
-                  stroke={colors.gapAccent}
-                  strokeWidth={1.4}
-                  strokeDasharray="4 3"
-                  markerEnd={`url(#${gapArrowId})`}
-                />
-                <circle
-                  cx={bandPanel.gapAnnotation.vbm.x}
-                  cy={bandPanel.gapAnnotation.vbm.y}
-                  r={4.5}
-                  fill={colors.vbmFill}
-                  stroke={colors.gapAccent}
-                  strokeWidth={2}
-                />
-                <circle
-                  cx={bandPanel.gapAnnotation.cbm.x}
-                  cy={bandPanel.gapAnnotation.cbm.y}
-                  r={4.5}
-                  fill={colors.cbmFill}
-                  stroke={colors.gapAccent}
-                  strokeWidth={1.6}
-                />
-                <text
-                  x={bandPanel.gapAnnotation.labelX}
-                  y={bandPanel.gapAnnotation.labelY}
-                  textAnchor={bandPanel.gapAnnotation.labelAnchor}
-                  fontSize={fonts.annotation}
-                  fontWeight={600}
-                  fill={colors.gapAccent}
-                  className="font-sans tabular-nums"
-                >
-                  {bandPanel.gapAnnotation.labelText}
-                </text>
-              </g>
-            )}
           </g>
+
+          {/* VBM / CBM markers and Band Gap arrow (clipped to outer frame so arrow crosses axis break) */}
+          {bandPanel.gapAnnotation && (
+            <g clipPath={`url(#${bandOuterClipId})`} data-panel="gap-annotation">
+              <line
+                x1={bandPanel.gapAnnotation.arrowX1}
+                y1={bandPanel.gapAnnotation.arrowY1}
+                x2={bandPanel.gapAnnotation.arrowX2}
+                y2={bandPanel.gapAnnotation.arrowY2}
+                stroke={colors.gapAccent}
+                strokeWidth={1.4}
+                strokeDasharray="4 3"
+                markerEnd={`url(#${gapArrowId})`}
+              />
+              <circle
+                cx={bandPanel.gapAnnotation.vbm.x}
+                cy={bandPanel.gapAnnotation.vbm.y}
+                r={4.5}
+                fill={colors.vbmFill}
+                stroke={colors.gapAccent}
+                strokeWidth={2}
+              />
+              <circle
+                cx={bandPanel.gapAnnotation.cbm.x}
+                cy={bandPanel.gapAnnotation.cbm.y}
+                r={4.5}
+                fill={colors.cbmFill}
+                stroke={colors.gapAccent}
+                strokeWidth={1.6}
+              />
+              <text
+                x={bandPanel.gapAnnotation.labelX}
+                y={bandPanel.gapAnnotation.labelY}
+                textAnchor={bandPanel.gapAnnotation.labelAnchor}
+                fontSize={fonts.annotation}
+                fontWeight={600}
+                fill={colors.gapAccent}
+                className="font-sans tabular-nums"
+              >
+                {bandPanel.gapAnnotation.labelText}
+              </text>
+            </g>
+          )}
 
           {/* Full 4-side box frame */}
           <rect
@@ -333,6 +352,62 @@ const ElectronicPlotScene = memo(function ElectronicPlotScene({
             stroke={colors.frameStroke}
             strokeWidth={1.4}
           />
+
+          {/* Axis break boundary lines and double-slash (//) frame markers */}
+          {layout.axisBreak.enabled && bandPanel.breakMarks.length > 0 && (
+            <g data-panel="band-axis-break" pointerEvents="none">
+              <line
+                x1={bandPanel.frame.x}
+                y1={layout.axisBreak.breakCoordStart}
+                x2={bandPanel.frame.x + bandPanel.frame.width}
+                y2={layout.axisBreak.breakCoordStart}
+                stroke={colors.gridLine}
+                strokeWidth={0.9}
+                strokeDasharray="3 3"
+              />
+              <line
+                x1={bandPanel.frame.x}
+                y1={layout.axisBreak.breakCoordEnd}
+                x2={bandPanel.frame.x + bandPanel.frame.width}
+                y2={layout.axisBreak.breakCoordEnd}
+                stroke={colors.gridLine}
+                strokeWidth={0.9}
+                strokeDasharray="3 3"
+              />
+              {bandPanel.breakMarks.map((mark, idx) => (
+                <g key={`bbm-${idx}`}>
+                  {colors.background !== null && (
+                    <line
+                      x1={mark.x}
+                      y1={mark.y - 3}
+                      x2={mark.x}
+                      y2={mark.y + 3}
+                      stroke={colors.background}
+                      strokeWidth={3}
+                    />
+                  )}
+                  <line
+                    x1={mark.x - 4.5}
+                    y1={mark.y - 2.6 + 2.8}
+                    x2={mark.x + 4.5}
+                    y2={mark.y - 2.6 - 2.8}
+                    stroke={colors.frameStroke}
+                    strokeWidth={1.5}
+                    strokeLinecap="round"
+                  />
+                  <line
+                    x1={mark.x - 4.5}
+                    y1={mark.y + 2.6 + 2.8}
+                    x2={mark.x + 4.5}
+                    y2={mark.y + 2.6 - 2.8}
+                    stroke={colors.frameStroke}
+                    strokeWidth={1.5}
+                    strokeLinecap="round"
+                  />
+                </g>
+              ))}
+            </g>
+          )}
 
           {/* Inward Y ticks & numeric labels */}
           {bandPanel.yTicks.map((tick, idx) => {
@@ -478,7 +553,7 @@ const ElectronicPlotScene = memo(function ElectronicPlotScene({
               ) : null,
             )}
 
-            {/* Crisp strokes */}
+            {/* Crisp strokes with orbital-distinct line styles */}
             {dosPanel.series.map((s) =>
               s.strokePath ? (
                 <path
@@ -488,7 +563,8 @@ const ElectronicPlotScene = memo(function ElectronicPlotScene({
                   stroke={s.stroke}
                   strokeWidth={s.strokeWidth}
                   strokeLinejoin="round"
-                  strokeDasharray={s.dashed ? '5 3' : undefined}
+                  strokeLinecap="round"
+                  strokeDasharray={s.strokeDasharray ?? (s.dashed ? '5 3' : undefined)}
                 />
               ) : null,
             )}
@@ -504,6 +580,122 @@ const ElectronicPlotScene = memo(function ElectronicPlotScene({
             stroke={colors.frameStroke}
             strokeWidth={1.4}
           />
+
+          {/* Axis break boundary lines and double-slash (//) frame markers */}
+          {layout.axisBreak.enabled && dosPanel.breakMarks.length > 0 && (
+            <g data-panel="dos-axis-break" pointerEvents="none">
+              {dosPanel.orientation === 'vertical' ? (
+                <>
+                  <line
+                    x1={dosPanel.frame.x}
+                    y1={layout.axisBreak.breakCoordStart}
+                    x2={dosPanel.frame.x + dosPanel.frame.width}
+                    y2={layout.axisBreak.breakCoordStart}
+                    stroke={colors.gridLine}
+                    strokeWidth={0.9}
+                    strokeDasharray="3 3"
+                  />
+                  <line
+                    x1={dosPanel.frame.x}
+                    y1={layout.axisBreak.breakCoordEnd}
+                    x2={dosPanel.frame.x + dosPanel.frame.width}
+                    y2={layout.axisBreak.breakCoordEnd}
+                    stroke={colors.gridLine}
+                    strokeWidth={0.9}
+                    strokeDasharray="3 3"
+                  />
+                </>
+              ) : (
+                <>
+                  <line
+                    x1={layout.axisBreak.breakCoordStart}
+                    y1={dosPanel.frame.y}
+                    x2={layout.axisBreak.breakCoordStart}
+                    y2={dosPanel.frame.y + dosPanel.frame.height}
+                    stroke={colors.gridLine}
+                    strokeWidth={0.9}
+                    strokeDasharray="3 3"
+                  />
+                  <line
+                    x1={layout.axisBreak.breakCoordEnd}
+                    y1={dosPanel.frame.y}
+                    x2={layout.axisBreak.breakCoordEnd}
+                    y2={dosPanel.frame.y + dosPanel.frame.height}
+                    stroke={colors.gridLine}
+                    strokeWidth={0.9}
+                    strokeDasharray="3 3"
+                  />
+                </>
+              )}
+              {dosPanel.breakMarks.map((mark, idx) => (
+                <g key={`dbm-${idx}`}>
+                  {mark.orientation === 'vertical-axis' ? (
+                    <>
+                      {colors.background !== null && (
+                        <line
+                          x1={mark.x}
+                          y1={mark.y - 3}
+                          x2={mark.x}
+                          y2={mark.y + 3}
+                          stroke={colors.background}
+                          strokeWidth={3}
+                        />
+                      )}
+                      <line
+                        x1={mark.x - 4.5}
+                        y1={mark.y - 2.6 + 2.8}
+                        x2={mark.x + 4.5}
+                        y2={mark.y - 2.6 - 2.8}
+                        stroke={colors.frameStroke}
+                        strokeWidth={1.5}
+                        strokeLinecap="round"
+                      />
+                      <line
+                        x1={mark.x - 4.5}
+                        y1={mark.y + 2.6 + 2.8}
+                        x2={mark.x + 4.5}
+                        y2={mark.y + 2.6 - 2.8}
+                        stroke={colors.frameStroke}
+                        strokeWidth={1.5}
+                        strokeLinecap="round"
+                      />
+                    </>
+                  ) : (
+                    <>
+                      {colors.background !== null && (
+                        <line
+                          x1={mark.x - 3}
+                          y1={mark.y}
+                          x2={mark.x + 3}
+                          y2={mark.y}
+                          stroke={colors.background}
+                          strokeWidth={3}
+                        />
+                      )}
+                      <line
+                        x1={mark.x - 2.6 - 2.8}
+                        y1={mark.y + 4.5}
+                        x2={mark.x - 2.6 + 2.8}
+                        y2={mark.y - 4.5}
+                        stroke={colors.frameStroke}
+                        strokeWidth={1.5}
+                        strokeLinecap="round"
+                      />
+                      <line
+                        x1={mark.x + 2.6 - 2.8}
+                        y1={mark.y + 4.5}
+                        x2={mark.x + 2.6 + 2.8}
+                        y2={mark.y - 4.5}
+                        stroke={colors.frameStroke}
+                        strokeWidth={1.5}
+                        strokeLinecap="round"
+                      />
+                    </>
+                  )}
+                </g>
+              ))}
+            </g>
+          )}
 
           {dosPanel.orientation === 'vertical' ? (
             <>
@@ -746,15 +938,30 @@ const ElectronicPlotScene = memo(function ElectronicPlotScene({
                     strokeWidth={1}
                   />
                 ) : (
-                  <line
-                    x1={legend.x + 9}
-                    y1={cy}
-                    x2={legend.x + 25}
-                    y2={cy}
-                    stroke={item.color}
-                    strokeWidth={2.2}
-                    strokeDasharray={item.dashed ? '4 2.5' : undefined}
-                  />
+                  <>
+                    {item.showFillBacking && (
+                      <rect
+                        x={legend.x + 9}
+                        y={cy - 4}
+                        width={16}
+                        height={8}
+                        rx={1}
+                        fill={item.color}
+                        fillOpacity={0.22}
+                        stroke="none"
+                      />
+                    )}
+                    <line
+                      x1={legend.x + 9}
+                      y1={cy}
+                      x2={legend.x + 25}
+                      y2={cy}
+                      stroke={item.color}
+                      strokeWidth={2.2}
+                      strokeLinecap="round"
+                      strokeDasharray={item.strokeDasharray ?? (item.dashed ? '4 2.5' : undefined)}
+                    />
+                  </>
                 )}
                 <text
                   x={legend.x + 31}
@@ -875,13 +1082,18 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
         return null;
       }
 
+      const visibleStageHeight = Math.max(
+        MOBILE_LOUPE_DIAMETER + 16,
+        Math.min(stageRect.height, svgRect.bottom - stageRect.top + 8),
+      );
+
       return {
         svgX: svgCoords.x,
         svgY: svgCoords.y,
         stageX: clientX - stageRect.left,
         stageY: clientY - stageRect.top,
         stageWidth: stageRect.width,
-        stageHeight: stageRect.height,
+        stageHeight: visibleStageHeight,
         svgWidth: svgRect.width,
         svgHeight: svgRect.height,
         isTouch,
@@ -1061,15 +1273,18 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
     return { diameter, magVb, screenPos };
   }, [loupe, viewBox]);
 
+  const aspectRatio = viewBox.width / Math.max(1, viewBox.height);
+
   return (
     <div
       ref={stageRef}
       onContextMenu={(e) => e.preventDefault()}
-      className="relative flex h-full w-full select-none items-center justify-center [-webkit-touch-callout:none]"
+      className="relative flex h-full w-full min-h-0 min-w-0 select-none items-center justify-center overflow-hidden [container-type:size] [-webkit-touch-callout:none]"
     >
       <svg
         ref={setSvgElementRef}
         viewBox={`0 0 ${viewBox.width} ${viewBox.height}`}
+        preserveAspectRatio="xMidYMid meet"
         role="img"
         aria-label={ariaLabel}
         data-testid="electronic-plot-svg"
@@ -1086,10 +1301,12 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
           onPointerSvgLeave();
         }}
         style={{
+          width: `min(100cqw, calc(100cqh * ${aspectRatio}))`,
+          height: `min(100cqh, calc(100cqw / ${aspectRatio}))`,
           transform: initialPlotTransformCss,
           transformOrigin: 'center center',
         }}
-        className="h-auto max-h-full w-full touch-none select-none transition-transform [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] motion-reduce:transition-none [-webkit-touch-callout:none]"
+        className="block max-h-full max-w-full touch-none select-none [-webkit-touch-callout:none]"
       >
         {/* Memoized Pure Plot Scene (never re-renders on crosshair hover) */}
         <ElectronicPlotScene layout={layout} clipPrefix="live" />
@@ -1260,15 +1477,29 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const dragCounterRef = useRef<number>(0);
 
-  // Refs for zero-re-render mobile half-sheet reframing & scale-to-fit
+  // Refs for frame-locked mobile bottom-sheet synchronization (zero document reflow)
   const plotStageHostRef = useRef<HTMLDivElement | null>(null);
+  const plotInnerStageRef = useRef<HTMLDivElement | null>(null);
   const plotSvgRef = useRef<SVGSVGElement | null>(null);
   const hudFloatingWrapperRef = useRef<HTMLDivElement | null>(null);
   const liveBottomInsetPxRef = useRef<number>(getInitialBottomInset?.() ?? 0);
-  const stageSizeRef = useRef<{ width: number; height: number }>({
-    width: 374,
-    height: 640,
+  const resizeRafRef = useRef<number | null>(null);
+  const lastCommittedContainerSizeRef = useRef<{ width: number; height: number } | null>(null);
+  const stageMetricsRef = useRef<{
+    hostWidth: number;
+    hostHeight: number;
+    innerTopOffset: number;
+    innerWidth: number;
+    innerHeight: number;
+  }>({
+    hostWidth: 390,
+    hostHeight: 640,
+    innerTopOffset: 8,
+    innerWidth: 374,
+    innerHeight: 624,
   });
+
+  const hideHudForMobileSheet = isPortraitMobileSheet && mobileSheetSnap !== 'collapsed';
 
   const resetLocalDragState = useCallback(() => {
     dragCounterRef.current = 0;
@@ -1343,6 +1574,11 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     ],
   );
 
+  const effectiveContainerSize =
+    workspace.plotSettings.aspectRatioPreset === 'auto'
+      ? workspace.previewContainerSize
+      : null;
+
   // Stage B (Lightweight Style & Geometry Layout): reuses Stage A smeared arrays on color drags
   const layout = useMemo<PlotLayoutResult | null>(() => {
     if (!hasData) return null;
@@ -1368,7 +1604,10 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
         spinDisplay: plotSettings.spinDisplay,
         spinDownDashed: plotSettings.spinDownDashed,
         aspectRatioPreset: plotSettings.aspectRatioPreset,
+        containerSize: effectiveContainerSize,
         showGapMarkers: plotSettings.showGapMarkers,
+        activeGapPairIndex: plotSettings.activeGapPairIndex,
+        skipBandGap: plotSettings.skipBandGap,
         showLegend: plotSettings.showLegend,
         fontScale: plotSettings.fontScale,
         theme,
@@ -1387,6 +1626,7 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     );
   }, [
     dataCache,
+    effectiveContainerSize,
     hasData,
     plotChannels,
     t,
@@ -1432,130 +1672,223 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     };
   }, []);
 
-  // Resolve effective bottom sheet inset (live rAF value or fallback when snap !== 'collapsed')
+  const latestViewBoxRef = useRef<{ readonly width: number; readonly height: number }>(
+    layout?.viewBox ?? { width: 960, height: 540 },
+  );
+  latestViewBoxRef.current = layout?.viewBox ?? { width: 960, height: 540 };
+
+  const aspectRatioPresetRef = useRef(workspace.plotSettings.aspectRatioPreset);
+  aspectRatioPresetRef.current = workspace.plotSettings.aspectRatioPreset;
+
+  // Resolve effective extra sheet inset above the 48px collapsed bar
   const resolveEffectiveSheetInsetPx = useCallback(
     (explicitInsetPx?: number): number => {
       if (!isPortraitMobileSheet) return 0;
-      const candidate =
-        explicitInsetPx !== undefined ? explicitInsetPx : liveBottomInsetPxRef.current;
+      if (explicitInsetPx !== undefined) {
+        return Number.isFinite(explicitInsetPx) ? Math.max(0, explicitInsetPx) : 0;
+      }
+      const candidate = liveBottomInsetPxRef.current;
       if (candidate > 0.5) return candidate;
-      if (mobileSheetSnap !== 'collapsed') {
-        const stageH = stageSizeRef.current.height > 0 ? stageSizeRef.current.height : 640;
-        return Math.round(stageH * 0.42);
+      if (!getInitialBottomInset && mobileSheetSnap !== 'collapsed') {
+        const vh = typeof window !== 'undefined' ? window.innerHeight : 844;
+        const halfHeight = Math.max(96, Math.min(Math.round(vh * 0.4), 340));
+        return Math.max(0, halfHeight - 48);
       }
       return 0;
     },
-    [isPortraitMobileSheet, mobileSheetSnap],
+    [getInitialBottomInset, isPortraitMobileSheet, mobileSheetSnap],
+  );
+
+  const measureStageMetrics = useCallback(() => {
+    const host = plotStageHostRef.current;
+    const inner = plotInnerStageRef.current;
+    if (host) {
+      const hostRect = host.getBoundingClientRect();
+      if (hostRect.width > 0 && hostRect.height > 0) {
+        if (inner) {
+          const innerRect = inner.getBoundingClientRect();
+          if (innerRect.width > 0 && innerRect.height > 0) {
+            stageMetricsRef.current = {
+              hostWidth: hostRect.width,
+              hostHeight: hostRect.height,
+              innerTopOffset: innerRect.top - hostRect.top,
+              innerWidth: innerRect.width,
+              innerHeight: innerRect.height,
+            };
+            return;
+          }
+        }
+        const padBottom = isPortraitMobileSheet ? 8 : 48;
+        const padSide = isPortraitMobileSheet ? 8 : 16;
+        const padTop = isPortraitMobileSheet ? 8 : 10;
+        stageMetricsRef.current = {
+          hostWidth: hostRect.width,
+          hostHeight: hostRect.height,
+          innerTopOffset: padTop,
+          innerWidth: Math.max(160, hostRect.width - padSide * 2),
+          innerHeight: Math.max(120, hostRect.height - padTop - padBottom),
+        };
+      }
+    }
+  }, [isPortraitMobileSheet]);
+
+  const computeCurrentStageMetrics = useCallback(
+    (explicitInsetPx?: number) => {
+      const insetPx = resolveEffectiveSheetInsetPx(explicitInsetPx);
+      const metrics = stageMetricsRef.current;
+      return computeMobilePlotStageMetrics({
+        isPortraitMobile: isPortraitMobileSheet,
+        aspectRatioPreset: aspectRatioPresetRef.current,
+        extraSheetInsetPx: insetPx,
+        isHudHiddenForSheet: hideHudForMobileSheet,
+        hostWidthPx: metrics.hostWidth,
+        hostHeightPx: metrics.hostHeight,
+        innerTopOffsetPx: metrics.innerTopOffset,
+        innerWidthPx: metrics.innerWidth,
+        innerHeightPx: metrics.innerHeight,
+        viewBox: latestViewBoxRef.current,
+      });
+    },
+    [hideHudForMobileSheet, isPortraitMobileSheet, resolveEffectiveSheetInsetPx],
   );
 
   const applyMobileStageTransformToDom = useCallback(
-    (explicitInsetPx?: number, isContinuousDrag = false) => {
-      const vb = layout?.viewBox ?? { width: 960, height: 540 };
-      const host = plotStageHostRef.current;
-      if (host) {
-        const rect = host.getBoundingClientRect();
-        if (rect.width > 0 && rect.height > 0) {
-          stageSizeRef.current = { width: rect.width, height: rect.height };
-        }
-      }
-      const insetPx = resolveEffectiveSheetInsetPx(explicitInsetPx);
-      const transformResult = computeMobilePlotStageTransform({
-        isPortraitMobile: isPortraitMobileSheet,
-        sheetInsetPx: insetPx,
-        stageWidthPx: stageSizeRef.current.width,
-        stageHeightPx: stageSizeRef.current.height,
-        viewBox: vb,
-      });
+    (explicitInsetPx?: number) => {
+      measureStageMetrics();
+      const stageResult = computeCurrentStageMetrics(explicitInsetPx);
 
       const svgEl = plotSvgRef.current;
       if (svgEl) {
-        if (isContinuousDrag) {
-          svgEl.style.transitionDuration = '0ms';
-        } else {
-          svgEl.style.removeProperty('transition-duration');
-        }
-        svgEl.style.transform = transformResult.plotTransformCss;
+        svgEl.style.transitionDuration = '0ms';
+        svgEl.style.transform = stageResult.plotTransformCss;
         svgEl.setAttribute(
           'data-mobile-reframed',
-          transformResult.active ? 'true' : 'false',
+          stageResult.active ? 'true' : 'false',
         );
       }
 
       const hudEl = hudFloatingWrapperRef.current;
       if (hudEl) {
-        if (isContinuousDrag) {
-          hudEl.style.transitionDuration = '0ms';
+        hudEl.style.transitionDuration = '0ms';
+        hudEl.style.opacity = stageResult.hudOpacity.toFixed(3);
+        hudEl.style.transform = stageResult.hudTransformCss;
+        hudEl.style.visibility = stageResult.hudHidden ? 'hidden' : 'visible';
+        if (stageResult.hudHidden) {
+          hudEl.setAttribute('aria-hidden', 'true');
         } else {
-          hudEl.style.removeProperty('transition-duration');
+          hudEl.removeAttribute('aria-hidden');
         }
-        hudEl.style.transform = transformResult.hudTransformCss;
       }
     },
-    [isPortraitMobileSheet, layout?.viewBox, resolveEffectiveSheetInsetPx],
+    [computeCurrentStageMetrics, measureStageMetrics],
   );
 
-  // Subscribe to 60fps magnetic sheet visual height updates (zero React re-renders)
+  const setPreviewContainerSizeRef = useRef(workspace.setPreviewContainerSize);
+  setPreviewContainerSizeRef.current = workspace.setPreviewContainerSize;
+
+  const syncPreviewContainerSize = useCallback(
+    (explicitInsetPx?: number, options?: { readonly flush?: boolean }): boolean => {
+      if (!plotStageHostRef.current) return false;
+      measureStageMetrics();
+      const stageResult = computeCurrentStageMetrics(explicitInsetPx);
+      const availW = stageResult.availableWidthPx;
+      const availH = stageResult.availableHeightPx;
+      if (availW <= 0 || availH <= 0) return false;
+
+      const prev = lastCommittedContainerSizeRef.current;
+      if (prev && Math.abs(prev.width - availW) < 1 && Math.abs(prev.height - availH) < 1) {
+        return false;
+      }
+
+      lastCommittedContainerSizeRef.current = { width: availW, height: availH };
+      if (options?.flush) {
+        flushSync(() => {
+          setPreviewContainerSizeRef.current({ width: availW, height: availH });
+        });
+        return true;
+      }
+      setPreviewContainerSizeRef.current({ width: availW, height: availH });
+      return false;
+    },
+    [computeCurrentStageMetrics, measureStageMetrics],
+  );
+
+  // Subscribe to 60fps magnetic sheet visual height updates
   useEffect(() => {
     if (!registerBottomInsetListener) return;
-    registerBottomInsetListener((insetPx: number) => {
+    registerBottomInsetListener((insetPx: number, phase: 'frame' | 'commit' = 'frame') => {
       liveBottomInsetPxRef.current = insetPx;
-      applyMobileStageTransformToDom(insetPx, true);
+      if (aspectRatioPresetRef.current === 'auto') {
+        const flushed = syncPreviewContainerSize(insetPx, {
+          flush: phase === 'frame',
+        });
+        if (!flushed) {
+          applyMobileStageTransformToDom(insetPx);
+        }
+        return;
+      }
+      applyMobileStageTransformToDom(insetPx);
     });
     return () => {
       registerBottomInsetListener(null);
     };
-  }, [registerBottomInsetListener, applyMobileStageTransformToDom]);
+  }, [registerBottomInsetListener, applyMobileStageTransformToDom, syncPreviewContainerSize]);
 
-  // Re-apply transform when snap state, portrait mode, or viewBox dimensions change
-  useEffect(() => {
-    if (!isPortraitMobileSheet || mobileSheetSnap === 'collapsed') {
+  // Synchronously re-apply transform and container measurement before paint when snap, preset, or viewBox changes
+  useLayoutEffect(() => {
+    if (!isPortraitMobileSheet) {
       liveBottomInsetPxRef.current = 0;
     } else if (getInitialBottomInset) {
-      const initial = getInitialBottomInset();
-      if (initial > 0) {
-        liveBottomInsetPxRef.current = initial;
-      }
+      liveBottomInsetPxRef.current = getInitialBottomInset();
     }
-    applyMobileStageTransformToDom(undefined, false);
+    const targetInset = resolveEffectiveSheetInsetPx();
+    syncPreviewContainerSize(targetInset, { flush: false });
+    applyMobileStageTransformToDom(targetInset);
   }, [
+    hasData,
     isPortraitMobileSheet,
     mobileSheetSnap,
+    hideHudForMobileSheet,
+    workspace.plotSettings.aspectRatioPreset,
     layout?.viewBox.width,
     layout?.viewBox.height,
     getInitialBottomInset,
+    resolveEffectiveSheetInsetPx,
+    syncPreviewContainerSize,
     applyMobileStageTransformToDom,
   ]);
 
-  // Track stage container resize for accurate scale-to-fit calculation
+  // Track stage container resize via ResizeObserver with requestAnimationFrame throttling
   useEffect(() => {
     const host = plotStageHostRef.current;
+    const inner = plotInnerStageRef.current;
     if (!host || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      if (!entry) return;
-      const { width, height } = entry.contentRect;
-      if (width > 0 && height > 0) {
-        stageSizeRef.current = { width, height };
-        applyMobileStageTransformToDom(undefined, true);
+    const observer = new ResizeObserver(() => {
+      applyMobileStageTransformToDom(undefined);
+      if (resizeRafRef.current !== null) {
+        window.cancelAnimationFrame(resizeRafRef.current);
       }
+      resizeRafRef.current = window.requestAnimationFrame(() => {
+        resizeRafRef.current = null;
+        syncPreviewContainerSize(undefined, { flush: false });
+      });
     });
     observer.observe(host);
+    if (inner) {
+      observer.observe(inner);
+    }
     return () => {
       observer.disconnect();
+      if (resizeRafRef.current !== null) {
+        window.cancelAnimationFrame(resizeRafRef.current);
+        resizeRafRef.current = null;
+      }
     };
-  }, [hasData, applyMobileStageTransformToDom]);
+  }, [hasData, applyMobileStageTransformToDom, syncPreviewContainerSize]);
 
   const initialStageTransform = useMemo(() => {
-    const vb = layout?.viewBox ?? { width: 960, height: 540 };
-    const insetPx = resolveEffectiveSheetInsetPx();
-    return computeMobilePlotStageTransform({
-      isPortraitMobile: isPortraitMobileSheet,
-      sheetInsetPx: insetPx,
-      stageWidthPx: stageSizeRef.current.width,
-      stageHeightPx: stageSizeRef.current.height,
-      viewBox: vb,
-    });
-  }, [isPortraitMobileSheet, layout?.viewBox, resolveEffectiveSheetInsetPx]);
+    return computeCurrentStageMetrics();
+  }, [computeCurrentStageMetrics]);
 
   const handlePointerSvgMove = useCallback(
     (svgX: number, svgY: number) => {
@@ -1656,6 +1989,20 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
 
   const isSpinPolarized =
     workspace.bandData?.spinMode === 2 || workspace.dosData?.spinMode === 2;
+  const activeSpinGap =
+    isSpinPolarized &&
+    workspace.plotSettings.spinDisplay === 'up' &&
+    workspace.bandGap?.spinUp
+      ? workspace.bandGap.spinUp
+      : isSpinPolarized &&
+          workspace.plotSettings.spinDisplay === 'down' &&
+          workspace.bandGap?.spinDown
+        ? workspace.bandGap.spinDown
+        : workspace.bandGap?.overall ?? null;
+  const totalGapPairs = Math.max(1, activeSpinGap?.degeneratePairs.length ?? 1);
+  const activeGapPairIdx =
+    ((workspace.plotSettings.activeGapPairIndex % totalGapPairs) + totalGapPairs) %
+    totalGapPairs;
 
   return (
     <section
@@ -1665,7 +2012,7 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      className={`relative z-10 flex h-full w-full flex-col overflow-hidden bg-[var(--color-canvas)] pb-12 text-[var(--color-text)] md:pb-0 ${
+      className={`relative z-10 flex h-full w-full min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--color-canvas)] pb-12 text-[var(--color-text)] md:pb-0 ${
         dragActive ? 'ring-2 ring-inset ring-[var(--color-accent)]' : ''
       }`}
     >
@@ -1796,7 +2143,7 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
 
       {/* Loaded Interactive Plot Workspace */}
       {hasData && layout && (
-        <div className="flex min-h-0 flex-1 flex-col">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {/* Compact Top Instrument Bar */}
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-[var(--color-border)] bg-[var(--color-surface)] px-3.5 py-2 md:px-5">
             <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
@@ -1831,19 +2178,20 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
                 />
               )}
 
-              {workspace.bandGap && !workspace.bandGap.overall.isMetal && (
+              {activeSpinGap && !activeSpinGap.isMetal && (
                 <Button
                   variant={workspace.plotSettings.showGapMarkers ? 'secondary' : 'ghost'}
                   size="sm"
                   aria-pressed={workspace.plotSettings.showGapMarkers}
-                  onClick={() =>
-                    workspace.updatePlotSettings({
-                      showGapMarkers: !workspace.plotSettings.showGapMarkers,
-                    })
-                  }
+                  onClick={workspace.cycleGapMarkerPair}
                 >
                   <Crosshair className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>{t('electronic.gapMarkersToggle')}</span>
+                  <span className="font-mono text-[var(--color-text-muted)] tabular-nums">
+                    {workspace.plotSettings.showGapMarkers
+                      ? `${activeGapPairIdx + 1}/${totalGapPairs}`
+                      : t('electronic.gapMarkersOff')}
+                  </span>
                 </Button>
               )}
 
@@ -1881,13 +2229,16 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
             </div>
           )}
 
-          {/* Central Publication SVG Stage + Bottom-Edge Floating Crosshair Overlay (Zero Layout Shift) */}
+          {/* Central Publication SVG Stage + Permanently Mounted Absolute Crosshair HUD (Zero Layout Reflow) */}
           <div
             ref={plotStageHostRef}
             data-testid="electronic-plot-stage"
-            className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden px-2 pt-2 pb-12 md:px-6 md:pt-3 md:pb-13"
+            className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden p-2 md:px-4 md:pt-2.5 md:pb-12"
           >
-            <div className="flex h-full max-h-[680px] w-full max-w-[1080px] items-center justify-center">
+            <div
+              ref={plotInnerStageRef}
+              className="flex h-full w-full min-h-0 min-w-0 items-center justify-center overflow-hidden"
+            >
               <ElectronicSvgPlot
                 layout={layout}
                 crosshair={crosshair}
@@ -1902,14 +2253,17 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
               />
             </div>
 
-            {/* Bottom-Edge Floating Crosshair Readout Overlay (position: absolute -> Zero Layout Shift) */}
+            {/* Bottom-Edge Floating Crosshair Readout Overlay (permanently mounted out of flow; fades & hides cleanly on mobile sheet open) */}
             <div
               ref={hudFloatingWrapperRef}
               data-testid="electronic-plot-hud-overlay"
+              aria-hidden={initialStageTransform.hudHidden || undefined}
               style={{
+                opacity: initialStageTransform.hudOpacity,
                 transform: initialStageTransform.hudTransformCss,
+                visibility: initialStageTransform.hudHidden ? 'hidden' : 'visible',
               }}
-              className="pointer-events-none absolute inset-x-2 bottom-2 z-10 flex justify-center transition-transform [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] motion-reduce:transition-none md:inset-x-6"
+              className="pointer-events-none absolute inset-x-2 bottom-2 z-10 flex justify-center md:inset-x-6"
             >
               <PlotCrosshairHud
                 hit={crosshair}

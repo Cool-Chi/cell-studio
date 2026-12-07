@@ -8,6 +8,7 @@ import {
   computeElectronicPlotLayout,
   computeMagnifierScreenPosition,
   computeMagnifierViewBox,
+  computeMobilePlotStageMetrics,
   computeMobilePlotStageTransform,
   createOrbitalBasis,
   evaluatePlotCrosshair,
@@ -15,6 +16,7 @@ import {
   getPartialDosIndex,
   getProjectedWeightIndex,
   prepareElectronicPlotDataCache,
+  resolvePlotDimensions,
   type BandStructureData,
   type DosData,
   type PlotProjectionChannel,
@@ -472,15 +474,76 @@ describe('plotLayout (headless SVG geometry, projection & XML serializer)', () =
     expect(transparentSvg).not.toContain('<rect x="0" y="0" width="960" height="540"');
   });
 
-  it('supports 16:9, 4:3, and 1:1 aspectRatioPreset viewBox sizing and spinDownDashed toggle', () => {
+  it('supports auto (with dynamic containerSize and 16:9 fallback), 16:9, and 4:3 aspectRatioPreset viewBox sizing and spinDownDashed toggle', () => {
     const bandData = createSyntheticBandData({ spinMode: 2, nBands: 4 });
     const dosData = createSyntheticDosData(2);
 
+    // 1. Default 'auto' without containerSize falls back to 16:9 publication canvas
+    const linkedAutoFallback = computeElectronicPlotLayout(
+      { bandData, projectedBand: null, dosData, bandGap: null, eFermi: 2.0 },
+      {
+        layoutMode: 'linked',
+        aspectRatioPreset: 'auto',
+      },
+    );
+    expect(linkedAutoFallback.viewBox).toEqual({ width: 960, height: 540 });
+
+    const singleAutoFallback = computeElectronicPlotLayout(
+      { bandData, projectedBand: null, dosData: null, bandGap: null, eFermi: 2.0 },
+      {
+        layoutMode: 'band',
+        aspectRatioPreset: 'auto',
+      },
+    );
+    expect(singleAutoFallback.viewBox).toEqual({ width: 880, height: 495 });
+
+    // 2. 'auto' with mobile collapsed portrait containerSize (374x618) matches portrait aspect ratio
+    const linkedAutoPortrait = computeElectronicPlotLayout(
+      { bandData, projectedBand: null, dosData, bandGap: null, eFermi: 2.0 },
+      {
+        layoutMode: 'linked',
+        aspectRatioPreset: 'auto',
+        containerSize: { width: 374, height: 618 },
+      },
+    );
+    expect(linkedAutoPortrait.viewBox.width).toBeGreaterThanOrEqual(580);
+    expect(linkedAutoPortrait.viewBox.height).toBeGreaterThan(linkedAutoPortrait.viewBox.width);
+    expect(
+      linkedAutoPortrait.viewBox.width / linkedAutoPortrait.viewBox.height,
+    ).toBeCloseTo(374 / 618, 2);
+
+    // 3. 'auto' with mobile half-sheet containerSize (374x368) matches near-square upper window
+    const linkedAutoHalfSheet = computeElectronicPlotLayout(
+      { bandData, projectedBand: null, dosData, bandGap: null, eFermi: 2.0 },
+      {
+        layoutMode: 'linked',
+        aspectRatioPreset: 'auto',
+        containerSize: { width: 374, height: 368 },
+      },
+    );
+    expect(
+      linkedAutoHalfSheet.viewBox.width / linkedAutoHalfSheet.viewBox.height,
+    ).toBeCloseTo(374 / 368, 2);
+
+    // 4. 'auto' clamps extreme tall/wide container aspect ratios safely within [0.45, 2.6]
+    const extremeTall = computeElectronicPlotLayout(
+      { bandData, projectedBand: null, dosData: null, bandGap: null, eFermi: 2.0 },
+      {
+        layoutMode: 'band',
+        aspectRatioPreset: 'auto',
+        containerSize: { width: 200, height: 1000 },
+      },
+    );
+    expect(extremeTall.viewBox.width).toBeGreaterThanOrEqual(500);
+    expect(extremeTall.viewBox.width / extremeTall.viewBox.height).toBeGreaterThanOrEqual(0.44);
+
+    // 5. Fixed 16:9 and 4:3 presets ignore containerSize
     const linked16x9 = computeElectronicPlotLayout(
       { bandData, projectedBand: null, dosData, bandGap: null, eFermi: 2.0 },
       {
         layoutMode: 'linked',
         aspectRatioPreset: '16:9',
+        containerSize: { width: 374, height: 618 },
         spinDownDashed: false,
       },
     );
@@ -494,19 +557,11 @@ describe('plotLayout (headless SVG geometry, projection & XML serializer)', () =
       {
         layoutMode: 'linked',
         aspectRatioPreset: '4:3',
+        containerSize: { width: 374, height: 618 },
       },
     );
     expect(linked4x3.viewBox).toEqual({ width: 880, height: 660 });
     expect(linked4x3.viewBox.width / linked4x3.viewBox.height).toBeCloseTo(4 / 3, 4);
-
-    const linked1x1 = computeElectronicPlotLayout(
-      { bandData, projectedBand: null, dosData, bandGap: null, eFermi: 2.0 },
-      {
-        layoutMode: 'linked',
-        aspectRatioPreset: '1:1',
-      },
-    );
-    expect(linked1x1.viewBox).toEqual({ width: 720, height: 720 });
 
     const single4x3 = computeElectronicPlotLayout(
       { bandData, projectedBand: null, dosData: null, bandGap: null, eFermi: 2.0 },
@@ -517,15 +572,6 @@ describe('plotLayout (headless SVG geometry, projection & XML serializer)', () =
     );
     expect(single4x3.viewBox).toEqual({ width: 760, height: 570 });
     expect(single4x3.viewBox.width / single4x3.viewBox.height).toBeCloseTo(4 / 3, 4);
-
-    const single1x1 = computeElectronicPlotLayout(
-      { bandData, projectedBand: null, dosData: null, bandGap: null, eFermi: 2.0 },
-      {
-        layoutMode: 'band',
-        aspectRatioPreset: '1:1',
-      },
-    );
-    expect(single1x1.viewBox).toEqual({ width: 640, height: 640 });
   });
 
   it('batches plain curves and quantized Colorline segments into significantly fewer compound SVG paths', () => {
@@ -704,5 +750,312 @@ describe('plotLayout (headless SVG geometry, projection & XML serializer)', () =
     expect(half1x1.active).toBe(true);
     expect(half1x1.shiftY).toBe(-170);
     expect(half1x1.scale).toBeLessThan(half16x9.scale);
+  });
+
+  it('assigns distinct default stroke line styles per PDOS orbital shell (tot/s solid, p dashed, d dotted, f dash-dot) across Spin-Up, Spin-Down, Legend, and SVG export', () => {
+    const baseDos = createSyntheticDosData(2);
+    const orbitalLabelsWithF = ['s', 'p', 'd', 'f'];
+    const dosData: DosData = {
+      ...baseDos,
+      orbitalLabels: orbitalLabelsWithF,
+      orbitalBasis: createOrbitalBasis(orbitalLabelsWithF),
+      partialUp: new Float32Array(
+        baseDos.speciesNames.length * orbitalLabelsWithF.length * baseDos.nGrid,
+      ).fill(0.4),
+      partialDown: new Float32Array(
+        baseDos.speciesNames.length * orbitalLabelsWithF.length * baseDos.nGrid,
+      ).fill(0.35),
+    };
+    const orbitalChannels: readonly PlotProjectionChannel[] = [
+      { id: 'Pb:tot', species: 'Pb', orbital: 'tot', label: 'Pb', color: '#2563EB', enabled: true },
+      { id: 'Pb:s', species: 'Pb', orbital: 's', label: 'Pb-s', color: '#059669', enabled: true },
+      { id: 'Pb:p', species: 'Pb', orbital: 'p', label: 'Pb-p', color: '#DC2626', enabled: true },
+      { id: 'Br:d', species: 'Br', orbital: 'd', label: 'Br-d', color: '#D97706', enabled: true },
+      { id: 'Pb:f', species: 'Pb', orbital: 'f', label: 'Pb-f', color: '#7C3AED', enabled: true },
+    ];
+
+    const layout = computeElectronicPlotLayout(
+      { bandData: null, projectedBand: null, dosData, bandGap: null, eFermi: 2.0 },
+      {
+        layoutMode: 'dos',
+        channels: orbitalChannels,
+        dosFillOpacity: 0.22,
+      },
+    );
+
+    const series = layout.dosPanel!.series;
+    const totalUp = series.find((s) => s.id === 'dos-total-up')!;
+    const pbTotUp = series.find((s) => s.id === 'pdos-Pb:tot-up')!;
+    const pbSUp = series.find((s) => s.id === 'pdos-Pb:s-up')!;
+    const pbPUp = series.find((s) => s.id === 'pdos-Pb:p-up')!;
+    const pbPDown = series.find((s) => s.id === 'pdos-Pb:p-down')!;
+    const brDUp = series.find((s) => s.id === 'pdos-Br:d-up')!;
+    const brDDown = series.find((s) => s.id === 'pdos-Br:d-down')!;
+
+    expect(totalUp.lineStyle).toBe('solid');
+    expect(totalUp.strokeDasharray).toBeUndefined();
+
+    expect(pbTotUp.lineStyle).toBe('solid');
+    expect(pbTotUp.strokeDasharray).toBeUndefined();
+    expect(pbSUp.lineStyle).toBe('solid');
+    expect(pbSUp.strokeDasharray).toBeUndefined();
+
+    expect(pbPUp.lineStyle).toBe('dashed');
+    expect(pbPUp.strokeDasharray).toBe('6 3.5');
+    // Spin-Down PDOS in ISPIN=2 mirrored mode preserves its orbital line style
+    expect(pbPDown.lineStyle).toBe('dashed');
+    expect(pbPDown.strokeDasharray).toBe('6 3.5');
+
+    expect(brDUp.lineStyle).toBe('dotted');
+    expect(brDUp.strokeDasharray).toBe('2.2 2.8');
+    expect(brDDown.lineStyle).toBe('dotted');
+    expect(brDDown.strokeDasharray).toBe('2.2 2.8');
+
+    // Legend items preview the orbital line style + subtle fill backing
+    const legPbS = layout.legend.items.find((i) => i.id === 'ch-Pb:s')!;
+    const legPbP = layout.legend.items.find((i) => i.id === 'ch-Pb:p')!;
+    const legBrD = layout.legend.items.find((i) => i.id === 'ch-Br:d')!;
+    const legPbF = layout.legend.items.find((i) => i.id === 'ch-Pb:f')!;
+
+    expect(legPbS.kind).toBe('line');
+    expect(legPbS.lineStyle).toBe('solid');
+    expect(legPbS.showFillBacking).toBe(true);
+
+    expect(legPbP.lineStyle).toBe('dashed');
+    expect(legPbP.strokeDasharray).toBe('6 3.5');
+    expect(legBrD.lineStyle).toBe('dotted');
+    expect(legBrD.strokeDasharray).toBe('2.2 2.8');
+    expect(legPbF.lineStyle).toBe('dash-dot');
+    expect(legPbF.strokeDasharray).toBe('6.5 2.6 1.8 2.6');
+
+    const svgXml = buildStandaloneSvgString(layout);
+    expect(svgXml).toContain('stroke-dasharray="6 3.5"');
+    expect(svgXml).toContain('stroke-dasharray="2.2 2.8"');
+    expect(svgXml).toContain('stroke-dasharray="6.5 2.6 1.8 2.6"');
+  });
+
+  it('cycles VBM/CBM annotation markers across degenerate pairs via activeGapPairIndex', () => {
+    const bandData = createSyntheticBandData({ nBands: 2 });
+    // Make k=2 and k=6 both degenerate VBM (-1.0 eV rel) and CBM (+1.2 eV rel)
+    const eFermi = 2.0;
+    for (let k = 0; k < bandData.nKpoints; k++) {
+      const isValley = k === 2 || k === 6;
+      bandData.energiesUp[getBandValueIndex(k, 0, 2)] = eFermi + (isValley ? -1.0 : -1.5);
+      bandData.energiesUp[getBandValueIndex(k, 1, 2)] = eFermi + (isValley ? 1.2 : 1.8);
+    }
+
+    const bandGap = computeBandGap(bandData, eFermi);
+    expect(bandGap.overall.degeneratePairs.length).toBe(4); // 2 direct + 2 indirect
+
+    const layoutPair0 = computeElectronicPlotLayout(
+      { bandData, projectedBand: null, dosData: null, bandGap, eFermi },
+      { layoutMode: 'band', showGapMarkers: true, activeGapPairIndex: 0 },
+    );
+    const layoutPair1 = computeElectronicPlotLayout(
+      { bandData, projectedBand: null, dosData: null, bandGap, eFermi },
+      { layoutMode: 'band', showGapMarkers: true, activeGapPairIndex: 1 },
+    );
+    const layoutPair2 = computeElectronicPlotLayout(
+      { bandData, projectedBand: null, dosData: null, bandGap, eFermi },
+      { layoutMode: 'band', showGapMarkers: true, activeGapPairIndex: 2 },
+    );
+
+    const ann0 = layoutPair0.bandPanel!.gapAnnotation!;
+    const ann1 = layoutPair1.bandPanel!.gapAnnotation!;
+    const ann2 = layoutPair2.bandPanel!.gapAnnotation!;
+
+    expect(ann0.activePairIndex).toBe(0);
+    expect(ann0.totalPairs).toBe(4);
+    expect(ann0.isDirect).toBe(true);
+    expect(ann0.vbm.x).toBeCloseTo(ann0.cbm.x, 4);
+
+    expect(ann1.activePairIndex).toBe(1);
+    expect(ann1.isDirect).toBe(true);
+    expect(ann1.vbm.x).toBeGreaterThan(ann0.vbm.x);
+
+    expect(ann2.activePairIndex).toBe(2);
+    expect(ann2.isDirect).toBe(false);
+    expect(ann2.vbm.x).not.toBeCloseTo(ann2.cbm.x, 2);
+  });
+
+  it('implements skipBandGap broken energy axis with proportional >=25% share, dual clipRects, double-slash breakMarks, and accurate crosshair inverse mapping', () => {
+    const bandData = createSyntheticBandData({ nBands: 4 });
+    const dosData = createSyntheticDosData(1);
+    const bandGap = computeBandGap(bandData, 2.0); // VBM = -1.0 eV rel, CBM = +1.2 eV rel (Eg = 2.2 eV)
+
+    // Asymmetric energy window [-2.0, 6.0]:
+    // Valence span ~ 1.18 eV, Conduction span ~ 4.98 eV -> proportional share clamps valence to minimum 25% (conduction 75%)
+    const brokenLayout = computeElectronicPlotLayout(
+      { bandData, projectedBand: null, dosData, bandGap, eFermi: 2.0 },
+      {
+        layoutMode: 'linked',
+        energyWindow: [-2.0, 6.0],
+        skipBandGap: true,
+        showGapMarkers: true,
+      },
+    );
+
+    expect(brokenLayout.axisBreak.enabled).toBe(true);
+    expect(brokenLayout.axisBreak.statusReason).toBe('active');
+    expect(brokenLayout.axisBreak.conductionShare).toBeCloseTo(0.75, 4);
+    expect(brokenLayout.axisBreak.breakGapPx).toBe(18);
+    expect(
+      brokenLayout.axisBreak.breakCoordEnd - brokenLayout.axisBreak.breakCoordStart,
+    ).toBeCloseTo(18, 4);
+
+    // Both Band and linked vertical DOS have 2 clipRects and 2 border breakMarks (left + right)
+    expect(brokenLayout.bandPanel!.clipRects.length).toBe(2);
+    expect(brokenLayout.bandPanel!.breakMarks.length).toBe(2);
+    expect(brokenLayout.dosPanel!.clipRects.length).toBe(2);
+    expect(brokenLayout.dosPanel!.breakMarks.length).toBe(2);
+
+    // Fermi level E_F = 0 lies inside the skipped gap [-0.82, +1.02] -> suppressed
+    expect(brokenLayout.bandPanel!.fermiY).toBeNull();
+    expect(brokenLayout.dosPanel!.fermiLineCoord).toBeNull();
+
+    // Ticks never appear inside the skipped energy gap
+    for (const tick of brokenLayout.bandPanel!.yTicks) {
+      const inSkippedGap =
+        tick.value > brokenLayout.axisBreak.lowCutEv &&
+        tick.value < brokenLayout.axisBreak.highCutEv;
+      expect(inSkippedGap).toBe(false);
+    }
+
+    // Crosshair inside the break gap returns null; crosshair in conduction/valence inverts accurately
+    const bp = brokenLayout.bandPanel!;
+    const midX = bp.frame.x + bp.frame.width * 0.5;
+    const midGapY =
+      (brokenLayout.axisBreak.breakCoordStart + brokenLayout.axisBreak.breakCoordEnd) * 0.5;
+    expect(
+      evaluatePlotCrosshair(midX, midGapY, brokenLayout, {
+        bandData,
+        projectedBand: null,
+        dosData,
+        channels: [],
+      }),
+    ).toBeNull();
+
+    const conductionY =
+      bp.frame.y + (brokenLayout.axisBreak.breakCoordStart - bp.frame.y) * 0.5;
+    const hitCond = evaluatePlotCrosshair(midX, conductionY, brokenLayout, {
+      bandData,
+      projectedBand: null,
+      dosData,
+      channels: [],
+    });
+    expect(hitCond).not.toBeNull();
+    expect(hitCond!.kind).toBe('band');
+
+    // Standalone SVG serializes both clipRects and axis-break double slashes
+    const brokenSvg = buildStandaloneSvgString(brokenLayout);
+    expect(brokenSvg).toContain('data-panel="band-axis-break"');
+    expect(brokenSvg).toContain('data-panel="dos-axis-break"');
+
+    // Out-of-window energy range falls back gracefully to linear axis
+    const outOfWindowLayout = computeElectronicPlotLayout(
+      { bandData, projectedBand: null, dosData, bandGap, eFermi: 2.0 },
+      {
+        layoutMode: 'band',
+        energyWindow: [1.5, 5.0],
+        skipBandGap: true,
+      },
+    );
+    expect(outOfWindowLayout.axisBreak.enabled).toBe(false);
+    expect(outOfWindowLayout.axisBreak.statusReason).toBe('out-of-window');
+    expect(outOfWindowLayout.bandPanel!.clipRects.length).toBe(1);
+  });
+
+  it('keeps bottom occupancy monotonic and preserves scale=1 across continuous collapsed <-> half mobile sheet motion in Auto mode', () => {
+    const hostW = 390;
+    const hostH = 684;
+    const innerTop = 8;
+    const innerW = 374;
+    const innerH = 668; // Constant p-2 wrapper (zero padding change on settle)
+
+    const insets = [0, 14, 28, 42, 56, 72, 120, 180, 240, 292];
+    let prevOccupancy = -1;
+    let prevAvailH = Number.POSITIVE_INFINITY;
+
+    for (const inset of insets) {
+      const preMetrics = computeMobilePlotStageMetrics({
+        isPortraitMobile: true,
+        aspectRatioPreset: 'auto',
+        extraSheetInsetPx: inset,
+        isHudHiddenForSheet: false,
+        hostWidthPx: hostW,
+        hostHeightPx: hostH,
+        innerTopOffsetPx: innerTop,
+        innerWidthPx: innerW,
+        innerHeightPx: innerH,
+        viewBox: { width: 580, height: 974 },
+      });
+
+      expect(preMetrics.bottomOccupancyPx).toBeGreaterThan(prevOccupancy);
+      expect(preMetrics.availableHeightPx).toBeLessThan(prevAvailH);
+      prevOccupancy = preMetrics.bottomOccupancyPx;
+      prevAvailH = preMetrics.availableHeightPx;
+
+      // Synced viewBox matching (availableWidthPx, availableHeightPx) yields exact scale=1
+      const syncedViewBox = resolvePlotDimensions('linked', 'auto', {
+        width: preMetrics.availableWidthPx,
+        height: preMetrics.availableHeightPx,
+      });
+      const syncedMetrics = computeMobilePlotStageMetrics({
+        isPortraitMobile: true,
+        aspectRatioPreset: 'auto',
+        extraSheetInsetPx: inset,
+        isHudHiddenForSheet: inset >= 292,
+        hostWidthPx: hostW,
+        hostHeightPx: hostH,
+        innerTopOffsetPx: innerTop,
+        innerWidthPx: innerW,
+        innerHeightPx: innerH,
+        viewBox: syncedViewBox,
+      });
+
+      expect(syncedMetrics.scale).toBe(1);
+      expect(syncedMetrics.availableWidthPx).toBe(374);
+      if (inset === 0) {
+        expect(syncedMetrics.hudClearancePx).toBe(40);
+        expect(syncedMetrics.hudOpacity).toBe(1);
+        expect(syncedMetrics.hudHidden).toBe(false);
+        expect(syncedMetrics.shiftYPx).toBe(-20);
+      } else if (inset >= 72) {
+        expect(syncedMetrics.hudClearancePx).toBe(0);
+        expect(syncedMetrics.hudOpacity).toBe(0);
+        expect(syncedMetrics.hudHidden).toBe(true);
+      }
+    }
+
+    // Fixed 16:9 mode contain-scales smoothly when sheet opens without changing viewBox
+    const fixedHalf = computeMobilePlotStageMetrics({
+      isPortraitMobile: true,
+      aspectRatioPreset: '16:9',
+      extraSheetInsetPx: 292,
+      isHudHiddenForSheet: true,
+      hostWidthPx: hostW,
+      hostHeightPx: hostH,
+      innerTopOffsetPx: innerTop,
+      innerWidthPx: innerW,
+      innerHeightPx: innerH,
+      viewBox: { width: 960, height: 540 },
+    });
+    expect(fixedHalf.scale).toBe(1); // 374 * 9/16 = 210.4px <= 376px available
+
+    const fixedNarrowTallHalf = computeMobilePlotStageMetrics({
+      isPortraitMobile: true,
+      aspectRatioPreset: '4:3',
+      extraSheetInsetPx: 292,
+      isHudHiddenForSheet: true,
+      hostWidthPx: hostW,
+      hostHeightPx: 480,
+      innerTopOffsetPx: innerTop,
+      innerWidthPx: innerW,
+      innerHeightPx: 464,
+      viewBox: { width: 880, height: 660 },
+    });
+    // availH = 480 - 16 - 292 = 172; naturalH = 374 * 3/4 = 280.5 -> contain scales down cleanly
+    expect(fixedNarrowTallHalf.scale).toBeLessThan(1);
+    expect(fixedNarrowTallHalf.scale).toBeGreaterThan(0.5);
   });
 });
