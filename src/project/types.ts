@@ -63,6 +63,10 @@ export interface ZipIndexResult {
 export interface RawProjectFileInput {
   readonly path: string;
   readonly size: number;
+  /** Optional file modification timestamp in milliseconds since Unix epoch. */
+  readonly lastModified?: number;
+  /** Optional hint indicating a `KPOINTS` file uses VASP Line-mode syntax. */
+  readonly kpointsLineMode?: boolean;
 }
 
 export interface ProjectFileEntry {
@@ -77,6 +81,10 @@ export interface ProjectFileEntry {
   readonly role: VaspFileRole;
   /** Whether this file's text content has been persisted in local cache (Phase 2). */
   readonly cached: boolean;
+  /** Optional file modification timestamp in milliseconds since Unix epoch. */
+  readonly lastModified?: number;
+  /** Optional hint indicating a `KPOINTS` file uses VASP Line-mode syntax. */
+  readonly kpointsLineMode?: boolean;
 }
 
 export interface CalculationRoleFlags {
@@ -134,4 +142,59 @@ export interface ScanProjectOptions {
   readonly sourceType: ProjectSourceType;
   readonly projectId?: string;
   readonly importedAt?: number;
+}
+
+/**
+ * Semantic VASP workflow stage classification for directory-level electronic grouping.
+ */
+export type StageKind = 'band' | 'dos' | 'scf' | 'relax' | 'conv' | 'generic';
+
+export type ElectronicGroupTier = 'primary' | 'auxiliary';
+
+export type ElectronicGroupRule =
+  | 'material-container'
+  | 'flat-electronic'
+  | 'task-first'
+  | 'auxiliary-candidate';
+
+export interface ElectronicGroupCapabilities {
+  readonly hasBand: boolean;
+  readonly hasDos: boolean;
+  readonly hasProcar: boolean;
+  readonly hasKpoints: boolean;
+  readonly hasStructure: boolean;
+  readonly hasFermi: boolean;
+}
+
+export interface ElectronicGroupOverride {
+  readonly bandNodeId?: string | null;
+  readonly dosNodeId?: string | null;
+  readonly fermiNodeId?: string | null;
+}
+
+export interface ElectronicGroup {
+  /** Stable unique identifier for the electronic structure group. */
+  readonly id: string;
+  /** Collision-free display path relative to project root (joined by ` / `). */
+  readonly displayName: string;
+  /** Enclosing material container node ID, or `null` for unwrapped root / task-first groups. */
+  readonly containerNodeId: string | null;
+  readonly tier: ElectronicGroupTier;
+  readonly rule: ElectronicGroupRule;
+  /** Variant suffix label (e.g. `pbe`, `HSE`) when a material container holds multiple variants. */
+  readonly variantSuffix: string | null;
+  /** Peer variant group IDs under the same material container, if multi-variant. */
+  readonly siblingVariantIds?: readonly string[];
+  readonly bandNodeId: string | null;
+  readonly dosNodeId: string | null;
+  readonly scfNodeId: string | null;
+  readonly relaxNodeId: string | null;
+  readonly fermiNodeId: string | null;
+  readonly fermiSourceKind: 'doscar' | 'outcar' | null;
+  readonly fermiSourceStage: StageKind | 'local' | null;
+  readonly structureNodeId: string | null;
+  /** Concise single-line summary of paired source directories/files. */
+  readonly sourceSummary: string;
+  readonly capabilities: ElectronicGroupCapabilities;
+  readonly hasManualOverride: boolean;
 }
