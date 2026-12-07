@@ -103,9 +103,21 @@ export type HandleFileSource =
   | {
       readonly kind: 'zip-file';
       readonly handle: FileSystemFileHandleLike;
+      /** Optional pre-fetched File snapshot reused across reads until sync/reconnect/error. */
+      readonly cachedFile?: FileSystemFileLike;
       /** Optional pre-indexed map of normalized ZIP path -> ZipEntryRecord. */
       readonly zipEntriesByPath?: ReadonlyMap<string, ZipEntryRecord>;
     };
+
+export interface PickedZipFileHandle {
+  readonly handle: FileSystemFileHandleLike;
+  readonly file: FileSystemFileLike;
+}
+
+export interface HandleConcurrencyLimiter {
+  readonly maxConcurrency: number;
+  run<T>(task: () => Promise<T>): Promise<T>;
+}
 
 export interface FileSystemPickerHost {
   showDirectoryPicker?: (options?: {
@@ -126,6 +138,52 @@ export interface RestorePersistedHandleResult {
 
 export const DEFAULT_HANDLE_TAIL_BYTES = 256 * 1024;
 export const DEFAULT_HANDLE_STREAM_CHUNK_BYTES = 256 * 1024;
+export const DEFAULT_HANDLE_READ_CONCURRENCY = 4;
+
+/**
+ * Lightweight FIFO async semaphore that bounds concurrent File System Access handle
+ * I/O operations (preventing Android SAF Binder contention during batch reads).
+ */
+export function createHandleConcurrencyLimiter(
+  maxConcurrency: number = DEFAULT_HANDLE_READ_CONCURRENCY,
+): HandleConcurrencyLimiter {
+  const limit = Math.max(1, Math.floor(maxConcurrency));
+  let activeCount = 0;
+  const queue: Array<() => void> = [];
+
+  const acquire = (): Promise<void> => {
+    if (activeCount < limit) {
+      activeCount += 1;
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      queue.push(() => {
+        activeCount += 1;
+        resolve();
+      });
+    });
+  };
+
+  const release = (): void => {
+    activeCount = Math.max(0, activeCount - 1);
+    const next = queue.shift();
+    if (next) {
+      next();
+    }
+  };
+
+  return {
+    maxConcurrency: limit,
+    async run<T>(task: () => Promise<T>): Promise<T> {
+      await acquire();
+      try {
+        return await task();
+      } finally {
+        release();
+      }
+    },
+  };
+}
 
 function getDefaultPickerHost(): FileSystemPickerHost | null {
   try {
@@ -191,12 +249,13 @@ export async function pickProjectDirectoryHandle(
 
 /**
  * Prompt the user to select a local `.zip` archive handle without any extension filter
- * (strict ADR-02 compliance), verifying ZIP validity via header magic bytes.
- * Returns `null` if the user cancels the picker.
+ * (strict ADR-02 compliance), verifying ZIP validity via header magic bytes and returning
+ * both the handle and the already-fetched `File` snapshot so callers avoid a second
+ * `fileHandle.getFile()` IPC call. Returns `null` if the user cancels the picker.
  */
-export async function pickProjectZipFileHandle(
+export async function pickProjectZipFileWithHandle(
   host?: FileSystemPickerHost | null,
-): Promise<FileSystemFileHandleLike | null> {
+): Promise<PickedZipFileHandle | null> {
   const target = host === undefined ? getDefaultPickerHost() : host;
   if (!supportsFileHandlePicker(target)) {
     throw new HandleStorageError(
@@ -226,7 +285,19 @@ export async function pickProjectZipFileHandle(
       `Selected file "${fileHandle.name}" is not a valid ZIP archive.`,
     );
   }
-  return fileHandle;
+  return { handle: fileHandle, file };
+}
+
+/**
+ * Prompt the user to select a local `.zip` archive handle without any extension filter
+ * (strict ADR-02 compliance), verifying ZIP validity via header magic bytes.
+ * Returns `null` if the user cancels the picker.
+ */
+export async function pickProjectZipFileHandle(
+  host?: FileSystemPickerHost | null,
+): Promise<FileSystemFileHandleLike | null> {
+  const picked = await pickProjectZipFileWithHandle(host);
+  return picked ? picked.handle : null;
 }
 
 function mapPermissionState(raw: unknown): HandlePermissionState {
@@ -381,9 +452,16 @@ function decodeTailUtf8(bytes: Uint8Array, mayBeMidChar: boolean): string {
   return stripLeadingBom(decoded);
 }
 
+function isLikelyPermissionError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const name = (err as { name?: unknown }).name;
+  return name === 'NotAllowedError' || name === 'SecurityError';
+}
+
 async function resolveZipEntryFromHandle(
   source: Extract<HandleFileSource, { readonly kind: 'zip-file' }>,
   relativePath: string,
+  forceRefreshFile: boolean = false,
 ): Promise<{ readonly file: FileSystemFileLike; readonly entry: ZipEntryRecord }> {
   const normalized = normalizeArchivePath(relativePath);
   if (!normalized) {
@@ -393,9 +471,12 @@ async function resolveZipEntryFromHandle(
     );
   }
 
-  const file = await source.handle.getFile();
+  const file =
+    !forceRefreshFile && source.cachedFile
+      ? source.cachedFile
+      : await source.handle.getFile();
 
-  let entry = source.zipEntriesByPath?.get(normalized);
+  let entry = !forceRefreshFile ? source.zipEntriesByPath?.get(normalized) : undefined;
   if (!entry) {
     const zipIndex = await readZipIndex(file);
     entry = zipIndex.entries.find((item) => item.path === normalized);
@@ -412,6 +493,8 @@ async function resolveZipEntryFromHandle(
 
 /**
  * Read a file as UTF-8 text directly from a mounted directory handle or `.zip` handle.
+ * When reading a `.zip` handle with a cached `File` snapshot, automatically retries once
+ * with a fresh `handle.getFile()` if a non-permission read error occurs.
  */
 export async function readHandleFileText(
   source: HandleFileSource,
@@ -423,8 +506,16 @@ export async function readHandleFileText(
     return stripLeadingBom(await file.text());
   }
 
-  const { file, entry } = await resolveZipEntryFromHandle(source, relativePath);
-  return extractZipEntryText(file, entry);
+  try {
+    const { file, entry } = await resolveZipEntryFromHandle(source, relativePath, false);
+    return await extractZipEntryText(file, entry);
+  } catch (err) {
+    if (!source.cachedFile || isLikelyPermissionError(err)) {
+      throw err;
+    }
+    const { file, entry } = await resolveZipEntryFromHandle(source, relativePath, true);
+    return extractZipEntryText(file, entry);
+  }
 }
 
 /**
@@ -439,8 +530,16 @@ export async function* readHandleFileStream(
   const safeChunkSize = Math.max(1024, Math.floor(chunkSize));
 
   if (source.kind === 'zip-file') {
-    const { file, entry } = await resolveZipEntryFromHandle(source, relativePath);
-    yield* extractZipEntryStream(file, entry, safeChunkSize);
+    let resolved: { readonly file: FileSystemFileLike; readonly entry: ZipEntryRecord };
+    try {
+      resolved = await resolveZipEntryFromHandle(source, relativePath, false);
+    } catch (err) {
+      if (!source.cachedFile || isLikelyPermissionError(err)) {
+        throw err;
+      }
+      resolved = await resolveZipEntryFromHandle(source, relativePath, true);
+    }
+    yield* extractZipEntryStream(resolved.file, resolved.entry, safeChunkSize);
     return;
   }
 
@@ -493,8 +592,16 @@ export async function readHandleFileTailText(
   const maxTail = Math.max(1, Math.floor(tailBytes));
 
   if (source.kind === 'zip-file') {
-    const { file, entry } = await resolveZipEntryFromHandle(source, relativePath);
-    return extractZipEntryTailText(file, entry, maxTail);
+    try {
+      const { file, entry } = await resolveZipEntryFromHandle(source, relativePath, false);
+      return await extractZipEntryTailText(file, entry, maxTail);
+    } catch (err) {
+      if (!source.cachedFile || isLikelyPermissionError(err)) {
+        throw err;
+      }
+      const { file, entry } = await resolveZipEntryFromHandle(source, relativePath, true);
+      return extractZipEntryTailText(file, entry, maxTail);
+    }
   }
 
   const fileHandle = await resolveFileHandleByRelativePath(source.handle, relativePath);

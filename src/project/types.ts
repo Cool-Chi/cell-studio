@@ -45,6 +45,8 @@ export interface ZipEntryRecord {
   readonly localHeaderOffset: number;
   readonly generalPurposeFlags: number;
   readonly crc32: number;
+  /** Optional raw filename byte length recorded in the Central Directory header. */
+  readonly fileNameByteLength?: number;
   readonly readable: boolean;
   readonly unreadableReason: ZipUnreadableReason | null;
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { DosData } from '../../src/analysis/electronic';
 import {
+  DEFAULT_HANDLE_READ_CONCURRENCY,
   DEFAULT_HANDLE_TAIL_BYTES,
   HandleStorageError,
   MAX_CACHED_ELECTRONIC_FILE_BYTES,
@@ -16,8 +17,10 @@ import {
   PROJECT_CACHE_META_KEY,
   PROJECT_CACHE_META_STORE,
   buildElectronicCacheKey,
+  cacheSingleProjectFile,
   clearPersistedProject,
   computeEffectiveElectronicCacheBudget,
+  createHandleConcurrencyLimiter,
   createIndexedDbProjectStorage,
   createMemoryProjectStorage,
   detectKpointsLineModeHeader,
@@ -30,6 +33,7 @@ import {
   persistActiveProjectHandle,
   pickProjectDirectoryHandle,
   pickProjectZipFileHandle,
+  pickProjectZipFileWithHandle,
   planStructureCacheSelection,
   queryHandlePermission,
   readHandleFileStream,
@@ -1319,5 +1323,170 @@ describe('M10.5 Phase 2: IndexedDB v2 upgrade, handles, LRU electronic cache, an
       pos += c.byteLength;
     }
     expect(new TextDecoder('utf-8').decode(merged)).toBe(procarContent);
+  });
+
+  it('supports handle-lazy zero pre-extraction and read-through single-file caching without rewriting meta', async () => {
+    const index = scanProjectFiles(
+      [
+        { path: 'Study/relax/CONTCAR', size: 120 },
+        { path: 'Study/relax/POSCAR', size: 110 },
+        { path: 'Study/scf/POSCAR', size: 100 },
+        { path: 'Study/band/EIGENVAL', size: 800 },
+      ],
+      { projectName: 'Study', sourceType: 'zip' },
+    );
+
+    // 1. handle-lazy plans zero upfront files
+    const lazyPlan = planStructureCacheSelection(index, { cacheMode: 'handle-lazy' });
+    expect(lazyPlan.selected).toHaveLength(0);
+    expect(lazyPlan.plannedBytes).toBe(0);
+
+    const primary = createMemoryProjectStorage();
+    const fallback = createMemoryProjectStorage();
+    const updateMetaSpy = vi.spyOn(primary, 'updateMeta');
+
+    const saved = await savePersistedProject(
+      {
+        index,
+        referenceNodeId: null,
+        expandedNodeIds: [],
+        activeNodeId: null,
+      },
+      new Map([['relax/CONTCAR', 'SHOULD_NOT_BE_PRECACHED']]),
+      {
+        backend: primary,
+        fallbackBackend: fallback,
+        cacheMode: 'handle-lazy',
+      },
+    );
+    expect(saved.cachedFileCount).toBe(0);
+    expect(await loadCachedProjectFile('relax/CONTCAR', { backend: primary, fallbackBackend: fallback })).toBeNull();
+    const relaxNode = findProjectNodeById(saved.state.index.rootNodes, 'relax')!;
+    expect(relaxNode.calculation?.files.every((f) => f.cached === false)).toBe(true);
+
+    // 2. Read-through single-file write populates `files` store ONLY (zero meta rewrites)
+    const contcarText = 'CsPbBr3\n1.0\n5.8 0 0\n0 5.8 0\n0 0 5.8\nCs\n1\nDirect\n0 0 0\n';
+    const rt1 = await cacheSingleProjectFile('relax/CONTCAR', contcarText, {
+      backend: primary,
+      fallbackBackend: fallback,
+      maxFileBytes: 100,
+      maxTotalBytes: 120,
+    });
+    expect(rt1.cached).toBe(true);
+    expect(rt1.warning).toBeNull();
+    expect(updateMetaSpy).not.toHaveBeenCalled();
+    expect(
+      await loadCachedProjectFile('relax/CONTCAR', {
+        backend: primary,
+        fallbackBackend: fallback,
+      }),
+    ).toBe(contcarText);
+
+    // 3. Rejects single file exceeding maxFileBytes
+    const oversize = await cacheSingleProjectFile('relax/POSCAR', 'X'.repeat(101), {
+      backend: primary,
+      fallbackBackend: fallback,
+      maxFileBytes: 100,
+      maxTotalBytes: 500,
+    });
+    expect(oversize.cached).toBe(false);
+    expect(oversize.warning).toBe('size-limit-skipped');
+
+    // 4. Rejects new file exceeding cumulative maxTotalBytes budget
+    const overBudget = await cacheSingleProjectFile('scf/POSCAR', 'Y'.repeat(80), {
+      backend: primary,
+      fallbackBackend: fallback,
+      maxFileBytes: 100,
+      maxTotalBytes: 120,
+    });
+    expect(overBudget.cached).toBe(false);
+    expect(overBudget.warning).toBe('budget-limit-reached');
+    expect(
+      await loadCachedProjectFile('scf/POSCAR', {
+        backend: primary,
+        fallbackBackend: fallback,
+      }),
+    ).toBeNull();
+
+    // 5. Overwriting an existing cached path replaces its bytes rather than double-counting
+    const updatedContcar = 'CsPbBr3_v2\n1.0\n5.82 0 0\n0 5.82 0\n0 0 5.82\nCs\n1\nDirect\n0 0 0\n';
+    const overwrite = await cacheSingleProjectFile('relax/CONTCAR', updatedContcar, {
+      backend: primary,
+      fallbackBackend: fallback,
+      maxFileBytes: 100,
+      maxTotalBytes: 120,
+    });
+    expect(overwrite.cached).toBe(true);
+    expect(
+      await loadCachedProjectFile('relax/CONTCAR', {
+        backend: primary,
+        fallbackBackend: fallback,
+      }),
+    ).toBe(updatedContcar);
+    expect(updateMetaSpy).not.toHaveBeenCalled();
+  });
+
+  it('reuses picked ZIP File snapshot to avoid duplicate getFile calls and bounds handle concurrency to 4', async () => {
+    const zipBytes = buildStoredZipBytes({
+      'Proj/relax/CONTCAR': 'REUSED_CONTCAR_TEXT',
+      'Proj/scf/POSCAR': 'REUSED_POSCAR_TEXT',
+    });
+    const zipFile = makeMockFile('study.zip', zipBytes);
+    const zipHandle = makeMockFileHandle('study.zip', zipFile);
+
+    // Picker returns both handle and preloaded File with only 1 getFile() call
+    const picked = await pickProjectZipFileWithHandle({
+      showOpenFilePicker: async () => [zipHandle],
+    });
+    expect(picked).not.toBeNull();
+    expect(picked?.handle).toBe(zipHandle);
+    expect(picked?.file).toBe(zipFile);
+    expect(zipHandle.getFileSpy).toHaveBeenCalledTimes(1);
+
+    // Reading via HandleFileSource.cachedFile invokes 0 additional getFile() calls
+    const text1 = await readHandleFileText(
+      { kind: 'zip-file', handle: zipHandle, cachedFile: picked!.file },
+      'Proj/relax/CONTCAR',
+    );
+    const text2 = await readHandleFileText(
+      { kind: 'zip-file', handle: zipHandle, cachedFile: picked!.file },
+      'Proj/scf/POSCAR',
+    );
+    expect(text1).toBe('REUSED_CONTCAR_TEXT');
+    expect(text2).toBe('REUSED_POSCAR_TEXT');
+    expect(zipHandle.getFileSpy).toHaveBeenCalledTimes(1);
+
+    // Stale cachedFile read failure automatically refreshes via handle.getFile() once
+    const staleFile = makeMockFile('study.zip', new Uint8Array(64));
+    const recovered = await readHandleFileText(
+      { kind: 'zip-file', handle: zipHandle, cachedFile: staleFile },
+      'Proj/relax/CONTCAR',
+    );
+    expect(recovered).toBe('REUSED_CONTCAR_TEXT');
+    expect(zipHandle.getFileSpy).toHaveBeenCalledTimes(2);
+
+    // 4-slot concurrency limiter never exceeds 4 in-flight handle tasks
+    const limiter = createHandleConcurrencyLimiter(DEFAULT_HANDLE_READ_CONCURRENCY);
+    expect(limiter.maxConcurrency).toBe(4);
+    let inFlight = 0;
+    let peakInFlight = 0;
+    const completedOrder: number[] = [];
+
+    const tasks = Array.from({ length: 12 }, (_, idx) =>
+      limiter.run(async () => {
+        inFlight += 1;
+        peakInFlight = Math.max(peakInFlight, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 4));
+        inFlight -= 1;
+        completedOrder.push(idx);
+        return idx * 2;
+      }),
+    );
+
+    const results = await Promise.all(tasks);
+    expect(peakInFlight).toBeLessThanOrEqual(4);
+    expect(peakInFlight).toBe(4);
+    expect(results).toEqual(Array.from({ length: 12 }, (_, idx) => idx * 2));
+    expect(completedOrder).toHaveLength(12);
   });
 });
