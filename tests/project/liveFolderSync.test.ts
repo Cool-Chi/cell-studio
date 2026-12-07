@@ -122,6 +122,99 @@ function makeFakeDirHandle(
   };
 }
 
+interface VirtualFileMeta {
+  size: number;
+  lastModified: number;
+}
+
+function makeNotFoundError(path: string): Error {
+  const err = new Error(`Not found: ${path}`);
+  err.name = 'NotFoundError';
+  return err;
+}
+
+function makeVirtualDirHandle(
+  name: string,
+  files: Record<string, VirtualFileMeta>,
+  options: {
+    getPermission?: () => FileSystemPermissionState;
+    onGetFile?: (path: string) => void;
+  } = {},
+): FileSystemDirectoryHandleLike {
+  const getPermission = options.getPermission ?? (() => 'granted');
+
+  const buildDir = (prefix: string): FileSystemDirectoryHandleLike => ({
+    kind: 'directory',
+    name: prefix ? prefix.split('/').pop()! : name,
+    async queryPermission() {
+      return getPermission();
+    },
+    async requestPermission() {
+      return getPermission();
+    },
+    async *entries() {
+      // Directory scan is injected in watcher tests for deterministic snapshots
+    },
+    async getDirectoryHandle(segment: string) {
+      const nextPrefix = prefix ? `${prefix}/${segment}` : segment;
+      const prefixWithSlash = `${nextPrefix}/`;
+      const hasChild = Object.keys(files).some((k) => k.startsWith(prefixWithSlash));
+      if (!hasChild) {
+        throw makeNotFoundError(nextPrefix);
+      }
+      return buildDir(nextPrefix);
+    },
+    async getFileHandle(fileName: string) {
+      const fullPath = prefix ? `${prefix}/${fileName}` : fileName;
+      if (!(fullPath in files)) {
+        throw makeNotFoundError(fullPath);
+      }
+      return {
+        kind: 'file',
+        name: fileName,
+        async queryPermission() {
+          return getPermission();
+        },
+        async requestPermission() {
+          return getPermission();
+        },
+        async getFile(): Promise<FileSystemFileLike> {
+          if (getPermission() !== 'granted') {
+            const err = new Error('Permission denied');
+            err.name = 'NotAllowedError';
+            throw err;
+          }
+          const meta = files[fullPath];
+          if (!meta) {
+            throw makeNotFoundError(fullPath);
+          }
+          options.onGetFile?.(fullPath);
+          return {
+            name: fileName,
+            size: meta.size,
+            lastModified: meta.lastModified,
+            async text() {
+              return '';
+            },
+            async arrayBuffer() {
+              return new ArrayBuffer(0);
+            },
+            slice() {
+              return {
+                async arrayBuffer() {
+                  return new ArrayBuffer(0);
+                },
+              };
+            },
+          };
+        },
+      };
+    },
+  });
+
+  return buildDir('');
+}
+
 function makeFakeZipFileHandle(
   name: string,
   state: { size: number; lastModified: number; permission: FileSystemPermissionState },
@@ -160,7 +253,7 @@ function makeFakeZipFileHandle(
   };
 }
 
-async function flushMicrotasks(rounds = 6): Promise<void> {
+async function flushMicrotasks(rounds = 24): Promise<void> {
   for (let i = 0; i < rounds; i++) {
     await Promise.resolve();
   }
@@ -346,25 +439,37 @@ describe('liveFolderSync', () => {
       { path: 'K/relax/CONTCAR', size: 800, lastModified: 100 },
       { path: 'Sn/relax/CONTCAR', size: 850, lastModified: 100 },
     ]);
-    let diskIndex = buildSnapshotIndex([
+    const diskIndex = buildSnapshotIndex([
       { path: 'K/relax/CONTCAR', size: 900, lastModified: 200 },
       { path: 'Sn/relax/CONTCAR', size: 850, lastModified: 100 },
     ]);
+    const virtualFiles: Record<string, VirtualFileMeta> = {
+      'K/relax/CONTCAR': { size: 900, lastModified: 200 },
+      'Sn/relax/CONTCAR': { size: 850, lastModified: 100 },
+    };
+    let scanCalls = 0;
 
     const watcher = new ProjectFolderWatcher({
-      source: { kind: 'directory', handle: makeFakeDirHandle('VASP_CsPbBr3') },
+      source: {
+        kind: 'directory',
+        handle: makeVirtualDirHandle('VASP_CsPbBr3', virtualFiles),
+      },
       projectName: 'VASP_CsPbBr3',
       initialIndex,
       clock,
       observerHost: { FileSystemObserver: MockFileSystemObserver },
       windowTarget: fakeWindow,
       documentTarget: fakeDocument,
-      scanDirectory: async () => ({
-        index: diskIndex,
-        rawFiles: [],
-        skippedErrorCount: 0,
-        ignoredLargeFileCount: 0,
-      }),
+      getActivePaths: () => ['K/relax/CONTCAR'],
+      scanDirectory: async () => {
+        scanCalls += 1;
+        return {
+          index: diskIndex,
+          rawFiles: [],
+          skippedErrorCount: 0,
+          ignoredLargeFileCount: 0,
+        };
+      },
       onSync: (ev) => syncEvents.push(ev),
       onEngineModeChange: (m) => modeHistory.push(m),
     });
@@ -379,48 +484,62 @@ describe('liveFolderSync', () => {
     expect(disconnectCount).toBe(1);
     expect(watcher.getMode()).toBe('foreground');
     expect(modeHistory).toEqual(['observer', 'foreground']);
+    expect(scanCalls).toBe(1);
     expect(syncEvents).toHaveLength(1);
     expect(syncEvents[0]!.trigger).toBe('observer-recovery');
+    expect(syncEvents[0]!.scope).toBe('full');
     expect(syncEvents[0]!.diff.modifiedPaths).toEqual(['K/relax/CONTCAR']);
 
     // Immediate focus right after observer-recovery is throttled by the 3000ms cooldown
-    diskIndex = buildSnapshotIndex([
-      { path: 'K/relax/CONTCAR', size: 950, lastModified: 300 },
-      { path: 'Sn/relax/CONTCAR', size: 850, lastModified: 100 },
-    ]);
+    virtualFiles['K/relax/CONTCAR'] = { size: 950, lastModified: 300 };
     fakeWindow.emit('focus');
     await flushMicrotasks();
     expect(syncEvents).toHaveLength(1);
+    expect(scanCalls).toBe(1);
 
-    // After 3000ms cooldown elapses, foreground fallback Engine B responds to focus events
+    // After 3000ms cooldown elapses, foreground fallback Engine B probes active files without full scan
     clock.advanceBy(DEFAULT_FOREGROUND_THROTTLE_MS);
     fakeWindow.emit('focus');
     await flushMicrotasks();
+    expect(scanCalls).toBe(1);
     expect(syncEvents).toHaveLength(2);
     expect(syncEvents[1]!.trigger).toBe('foreground');
+    expect(syncEvents[1]!.scope).toBe('active-only');
     expect(syncEvents[1]!.diff.modifiedPaths).toEqual(['K/relax/CONTCAR']);
 
     watcher.stop();
   });
 
-  it('uses Engine B foreground focus/visibilitychange with 3000ms throttling when FileSystemObserver is unavailable', async () => {
+  it('uses Engine B active-only foreground probing with 3000ms throttling and zero scanDirectory calls', async () => {
     const clock = new FakeClock(20_000);
     const fakeWindow = new FakeEventTarget();
     const fakeDocument = new FakeEventTarget();
     let scanCalls = 0;
+    let probeGetFileCalls = 0;
 
     const initialIndex = buildSnapshotIndex([
       { path: 'Mn/ISPIN2/dos/DOSCAR', size: 10_000, lastModified: 100 },
     ]);
+    const virtualFiles: Record<string, VirtualFileMeta> = {
+      'Mn/ISPIN2/dos/DOSCAR': { size: 10_000, lastModified: 100 },
+    };
 
     const watcher = new ProjectFolderWatcher({
-      source: { kind: 'directory', handle: makeFakeDirHandle('VASP_CsPbBr3') },
+      source: {
+        kind: 'directory',
+        handle: makeVirtualDirHandle('VASP_CsPbBr3', virtualFiles, {
+          onGetFile: () => {
+            probeGetFileCalls += 1;
+          },
+        }),
+      },
       projectName: 'VASP_CsPbBr3',
       initialIndex,
       clock,
       observerHost: {}, // No FileSystemObserver (e.g. Chrome Android)
       windowTarget: fakeWindow,
       documentTarget: fakeDocument,
+      getActivePaths: () => ['Mn/ISPIN2/dos/DOSCAR'],
       scanDirectory: async () => {
         scanCalls += 1;
         return {
@@ -442,20 +561,23 @@ describe('liveFolderSync', () => {
     fakeDocument.visibilityState = 'visible';
     fakeDocument.emit('visibilitychange');
     await flushMicrotasks();
+    expect(probeGetFileCalls).toBe(0);
     expect(scanCalls).toBe(0);
 
-    // Hidden visibility change should never trigger a scan even after cooldown
+    // Hidden visibility change should never trigger a probe even after cooldown
     clock.advanceBy(DEFAULT_FOREGROUND_THROTTLE_MS);
     fakeDocument.visibilityState = 'hidden';
     fakeDocument.emit('visibilitychange');
     await flushMicrotasks();
+    expect(probeGetFileCalls).toBe(0);
     expect(scanCalls).toBe(0);
 
-    // Becoming visible after cooldown triggers scan #1
+    // Becoming visible after cooldown triggers active-only probe #1 (never scanDirectory)
     fakeDocument.visibilityState = 'visible';
     fakeDocument.emit('visibilitychange');
     await flushMicrotasks();
-    expect(scanCalls).toBe(1);
+    expect(probeGetFileCalls).toBe(1);
+    expect(scanCalls).toBe(0);
 
     // Rapid focus & visibility events within 3000ms are throttled
     clock.advanceBy(1200);
@@ -463,13 +585,15 @@ describe('liveFolderSync', () => {
     clock.advanceBy(1500);
     fakeDocument.emit('visibilitychange');
     await flushMicrotasks();
-    expect(scanCalls).toBe(1);
+    expect(probeGetFileCalls).toBe(1);
+    expect(scanCalls).toBe(0);
 
-    // Once total elapsed >= 3000ms, next focus triggers scan #2
+    // Once total elapsed >= 3000ms, next focus triggers active-only probe #2 (still 0 scanDirectory)
     clock.advanceBy(DEFAULT_FOREGROUND_THROTTLE_MS - 2700);
     fakeWindow.emit('focus');
     await flushMicrotasks();
-    expect(scanCalls).toBe(2);
+    expect(probeGetFileCalls).toBe(2);
+    expect(scanCalls).toBe(0);
 
     watcher.stop();
   });
@@ -803,7 +927,7 @@ describe('liveFolderSync', () => {
     expect(diffModified.modifiedPaths).toEqual(['Sn/relax/CONTCAR']);
   });
 
-  it('probes only active paths on Engine B foreground sync and emits staleActiveResource on in-place modification', async () => {
+  it('probes only active files directly on Engine B foreground sync without scanDirectory and emits staleActiveResource on modification', async () => {
     const clock = new FakeClock(30_000);
     const fakeWindow = new FakeEventTarget();
     const fakeDocument = new FakeEventTarget();
@@ -818,38 +942,34 @@ describe('liveFolderSync', () => {
       { projectName: 'VASP', sourceType: 'folder', projectId: 'p-fast', importedAt: 1000 },
     );
 
-    const diskMeta: Record<string, { size: number; lastModified: number }> = {
+    const diskMeta: Record<string, VirtualFileMeta> = {
       'Sn/relax/CONTCAR': { size: 1024, lastModified: 500 },
       'Sn/dos/DOSCAR': { size: 8192, lastModified: 500 },
       'K/relax/CONTCAR': { size: 900, lastModified: 500 },
     };
 
-    const seenProbePathLists: string[][] = [];
+    const probedPaths: string[] = [];
+    let scanCalls = 0;
     const syncEvents: LiveFolderSyncEvent[] = [];
 
     const watcher = new ProjectFolderWatcher({
-      source: { kind: 'directory', handle: makeFakeDirHandle('VASP') },
+      source: {
+        kind: 'directory',
+        handle: makeVirtualDirHandle('VASP', diskMeta, {
+          onGetFile: (p) => probedPaths.push(p),
+        }),
+      },
       projectName: 'VASP',
       initialIndex: initialFastIndex,
       clock,
       observerHost: {},
       windowTarget: fakeWindow,
       documentTarget: fakeDocument,
-      getProbePaths: () => ['Sn/relax/CONTCAR', 'Sn/dos/DOSCAR'],
-      scanDirectory: async (_handle, opts) => {
-        const probed = Array.from(opts?.probePaths ?? []).sort();
-        seenProbePathLists.push(probed);
-        const probeSet = new Set(probed);
-        const nextIndex = scanProjectFiles(
-          Object.entries(diskMeta).map(([path, meta]) =>
-            probeSet.has(path)
-              ? { path, size: meta.size, sizeKnown: true, lastModified: meta.lastModified }
-              : { path, size: 0, sizeKnown: false },
-          ),
-          { projectName: 'VASP', sourceType: 'folder', projectId: 'p-fast', importedAt: 1000 },
-        );
+      getActivePaths: () => ['Sn/relax/CONTCAR', 'Sn/dos/DOSCAR'],
+      scanDirectory: async () => {
+        scanCalls += 1;
         return {
-          index: nextIndex,
+          index: initialFastIndex,
           rawFiles: [],
           skippedErrorCount: 0,
           ignoredLargeFileCount: 0,
@@ -859,13 +979,14 @@ describe('liveFolderSync', () => {
     });
 
     await watcher.start();
-    // Simulate workspace opening Sn/relax/CONTCAR and recording its observed File metadata
-    watcher.recordObservedFileMeta('Sn/relax/CONTCAR', 1024, 500);
+    // Simulate workspace opening Sn/relax/CONTCAR and recording its known File stat
+    watcher.recordKnownFileStat('Sn/relax/CONTCAR', 1024, 500);
 
     // Immediate focus right after start() must be throttled
     fakeWindow.emit('focus');
     await flushMicrotasks();
-    expect(seenProbePathLists).toHaveLength(0);
+    expect(probedPaths).toEqual([]);
+    expect(scanCalls).toBe(0);
 
     // Disk modifies Sn/relax/CONTCAR in place while user is in another app
     diskMeta['Sn/relax/CONTCAR'] = { size: 1280, lastModified: 1500 };
@@ -874,8 +995,13 @@ describe('liveFolderSync', () => {
     fakeWindow.emit('focus');
     await flushMicrotasks();
 
-    expect(seenProbePathLists).toEqual([['Sn/dos/DOSCAR', 'Sn/relax/CONTCAR']]);
+    // Only active paths were probed via direct getFile(); scanDirectory was never called
+    expect(scanCalls).toBe(0);
+    expect([...probedPaths].sort()).toEqual(['Sn/dos/DOSCAR', 'Sn/relax/CONTCAR']);
     expect(syncEvents).toHaveLength(1);
+    expect(syncEvents[0]!.scope).toBe('active-only');
+    expect(syncEvents[0]!.trigger).toBe('foreground');
+    // Sn/dos/DOSCAR silently hydrated baseline without false positive; Sn/relax/CONTCAR flagged
     expect(syncEvents[0]!.diff.modifiedPaths).toEqual(['Sn/relax/CONTCAR']);
 
     const stale = detectStaleActiveResource(syncEvents[0]!.diff, {
@@ -891,6 +1017,229 @@ describe('liveFolderSync', () => {
       paths: ['Sn/relax/CONTCAR'],
       isRemoved: false,
     });
+
+    // Next foreground return with no disk changes must NOT emit onSync (preserves lastSyncedAt)
+    clock.advanceBy(DEFAULT_FOREGROUND_THROTTLE_MS);
+    fakeWindow.emit('focus');
+    await flushMicrotasks();
+    expect(scanCalls).toBe(0);
+    expect(syncEvents).toHaveLength(1);
+
+    watcher.stop();
+  });
+
+  it('returns early with zero getFile and zero scanDirectory calls when getActivePaths is empty on Engine B foreground', async () => {
+    const clock = new FakeClock(35_000);
+    const fakeWindow = new FakeEventTarget();
+    const fakeDocument = new FakeEventTarget();
+
+    const initialIndex = buildSnapshotIndex([
+      { path: 'Sn/relax/CONTCAR', size: 1024, lastModified: 500 },
+    ]);
+    let getFileCalls = 0;
+    let scanCalls = 0;
+    const syncEvents: LiveFolderSyncEvent[] = [];
+
+    const watcher = new ProjectFolderWatcher({
+      source: {
+        kind: 'directory',
+        handle: makeVirtualDirHandle(
+          'VASP',
+          { 'Sn/relax/CONTCAR': { size: 2048, lastModified: 999 } },
+          {
+            onGetFile: () => {
+              getFileCalls += 1;
+            },
+          },
+        ),
+      },
+      projectName: 'VASP',
+      initialIndex,
+      clock,
+      observerHost: {},
+      windowTarget: fakeWindow,
+      documentTarget: fakeDocument,
+      getActivePaths: () => [],
+      scanDirectory: async () => {
+        scanCalls += 1;
+        return {
+          index: initialIndex,
+          rawFiles: [],
+          skippedErrorCount: 0,
+          ignoredLargeFileCount: 0,
+        };
+      },
+      onSync: (ev) => syncEvents.push(ev),
+    });
+
+    await watcher.start();
+    clock.advanceBy(DEFAULT_FOREGROUND_THROTTLE_MS);
+    fakeWindow.emit('focus');
+    await flushMicrotasks();
+
+    expect(getFileCalls).toBe(0);
+    expect(scanCalls).toBe(0);
+    expect(syncEvents).toHaveLength(0);
+
+    watcher.stop();
+  });
+
+  it('reports removedPaths and isRemoved staleActiveResource on NotFoundError while preserving existing tree in active-only mode', async () => {
+    const clock = new FakeClock(40_000);
+    const fakeWindow = new FakeEventTarget();
+    const fakeDocument = new FakeEventTarget();
+
+    const initialIndex = buildSnapshotIndex([
+      { path: 'Sn/relax/CONTCAR', size: 1024, lastModified: 500 },
+      { path: 'K/relax/CONTCAR', size: 900, lastModified: 500 },
+    ]);
+    const diskMeta: Record<string, VirtualFileMeta> = {
+      'Sn/relax/CONTCAR': { size: 1024, lastModified: 500 },
+      'K/relax/CONTCAR': { size: 900, lastModified: 500 },
+    };
+    let scanCalls = 0;
+    const syncEvents: LiveFolderSyncEvent[] = [];
+
+    const watcher = new ProjectFolderWatcher({
+      source: {
+        kind: 'directory',
+        handle: makeVirtualDirHandle('VASP', diskMeta),
+      },
+      projectName: 'VASP',
+      initialIndex,
+      clock,
+      observerHost: {},
+      windowTarget: fakeWindow,
+      documentTarget: fakeDocument,
+      getActivePaths: () => ['Sn/relax/CONTCAR'],
+      scanDirectory: async () => {
+        scanCalls += 1;
+        return {
+          index: initialIndex,
+          rawFiles: [],
+          skippedErrorCount: 0,
+          ignoredLargeFileCount: 0,
+        };
+      },
+      onSync: (ev) => syncEvents.push(ev),
+    });
+
+    await watcher.start();
+
+    // Remove the active file from disk
+    delete diskMeta['Sn/relax/CONTCAR'];
+
+    clock.advanceBy(DEFAULT_FOREGROUND_THROTTLE_MS);
+    fakeWindow.emit('focus');
+    await flushMicrotasks();
+
+    expect(scanCalls).toBe(0);
+    expect(syncEvents).toHaveLength(1);
+    expect(syncEvents[0]!.scope).toBe('active-only');
+    expect(syncEvents[0]!.hasChanges).toBe(true);
+    expect(syncEvents[0]!.diff.removedPaths).toEqual(['Sn/relax/CONTCAR']);
+    expect(syncEvents[0]!.diff.hasTreeStructuralChange).toBe(false);
+    // Sidebar tree snapshot stays intact until manual full syncNow()
+    expect(syncEvents[0]!.nextIndex).toBe(initialIndex);
+
+    const stale = detectStaleActiveResource(syncEvents[0]!.diff, {
+      activeView: 'structure',
+      structureFilePath: 'Sn/relax/CONTCAR',
+      structureLabel: 'Sn/relax/CONTCAR',
+      electronicSourcePaths: [],
+      electronicLabel: null,
+    });
+    expect(stale).toEqual({
+      target: 'structure',
+      label: 'Sn/relax/CONTCAR',
+      paths: ['Sn/relax/CONTCAR'],
+      isRemoved: true,
+    });
+
+    watcher.stop();
+  });
+
+  it('skips foreground active-only probe while manual full syncNow is in flight, and manual syncNow still runs full directory scan', async () => {
+    const clock = new FakeClock(45_000);
+    const fakeWindow = new FakeEventTarget();
+    const fakeDocument = new FakeEventTarget();
+
+    const initialIndex = buildSnapshotIndex([
+      { path: 'Sn/relax/CONTCAR', size: 1024, lastModified: 500 },
+      { path: 'K/relax/CONTCAR', size: 900, lastModified: 500 },
+    ]);
+    const expandedIndex = buildSnapshotIndex([
+      { path: 'Sn/relax/CONTCAR', size: 1024, lastModified: 500 },
+      { path: 'K/relax/CONTCAR', size: 900, lastModified: 500 },
+      { path: 'Rb/relax/CONTCAR', size: 1100, lastModified: 700 },
+    ]);
+
+    let probeGetFileCalls = 0;
+    let scanCalls = 0;
+    let resolveFullScan: (() => void) | null = null;
+    const syncEvents: LiveFolderSyncEvent[] = [];
+
+    const watcher = new ProjectFolderWatcher({
+      source: {
+        kind: 'directory',
+        handle: makeVirtualDirHandle(
+          'VASP',
+          {
+            'Sn/relax/CONTCAR': { size: 1024, lastModified: 500 },
+            'K/relax/CONTCAR': { size: 900, lastModified: 500 },
+          },
+          {
+            onGetFile: () => {
+              probeGetFileCalls += 1;
+            },
+          },
+        ),
+      },
+      projectName: 'VASP',
+      initialIndex,
+      clock,
+      observerHost: {},
+      windowTarget: fakeWindow,
+      documentTarget: fakeDocument,
+      getActivePaths: () => ['Sn/relax/CONTCAR'],
+      scanDirectory: async () => {
+        scanCalls += 1;
+        await new Promise<void>((resolve) => {
+          resolveFullScan = resolve;
+        });
+        return {
+          index: expandedIndex,
+          rawFiles: [],
+          skippedErrorCount: 0,
+          ignoredLargeFileCount: 0,
+        };
+      },
+      onSync: (ev) => syncEvents.push(ev),
+    });
+
+    await watcher.start();
+
+    // Advance past initial cooldown, then kick off a slow manual full syncNow()
+    clock.advanceBy(DEFAULT_FOREGROUND_THROTTLE_MS);
+    const manualSyncPromise = watcher.syncNow();
+    await flushMicrotasks(2);
+    expect(scanCalls).toBe(1);
+
+    // While manual full sync is in flight, foreground focus must be skipped cleanly
+    fakeWindow.emit('focus');
+    await flushMicrotasks();
+    expect(probeGetFileCalls).toBe(0);
+
+    // Complete manual full sync and verify tree-wide addition is captured
+    resolveFullScan!();
+    const manualEvent = await manualSyncPromise;
+    expect(manualEvent).not.toBeNull();
+    expect(manualEvent!.scope).toBe('full');
+    expect(manualEvent!.trigger).toBe('manual');
+    expect(manualEvent!.diff.addedPaths).toEqual(['Rb/relax/CONTCAR']);
+    expect(manualEvent!.diff.hasTreeStructuralChange).toBe(true);
+    expect(syncEvents).toHaveLength(1);
+    expect(syncEvents[0]!.scope).toBe('full');
 
     watcher.stop();
   });
@@ -915,6 +1264,7 @@ describe('liveFolderSync', () => {
     );
 
     const probedCalls: string[][] = [];
+    const syncEvents: LiveFolderSyncEvent[] = [];
     const watcher = new ProjectFolderWatcher({
       source: { kind: 'directory', handle: makeFakeDirHandle('VASP') },
       projectName: 'VASP',
@@ -923,7 +1273,7 @@ describe('liveFolderSync', () => {
       observerHost: { FileSystemObserver: MockObserver },
       windowTarget: null,
       documentTarget: null,
-      getProbePaths: () => ['Sn/relax/CONTCAR'],
+      getActivePaths: () => ['Sn/relax/CONTCAR'],
       scanDirectory: async (_handle, opts) => {
         probedCalls.push(Array.from(opts?.probePaths ?? []).sort());
         return {
@@ -933,7 +1283,7 @@ describe('liveFolderSync', () => {
           ignoredLargeFileCount: 0,
         };
       },
-      onSync: () => {},
+      onSync: (ev) => syncEvents.push(ev),
     });
 
     await watcher.start();
@@ -945,6 +1295,8 @@ describe('liveFolderSync', () => {
     await flushMicrotasks();
 
     expect(probedCalls).toEqual([['K/dos/DOSCAR', 'Sn/relax/CONTCAR']]);
+    expect(syncEvents).toHaveLength(1);
+    expect(syncEvents[0]!.scope).toBe('full');
     watcher.stop();
   });
 });
