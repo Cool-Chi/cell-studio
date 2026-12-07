@@ -42,8 +42,11 @@ import { normalizeArchivePath, readZipIndex } from './zipReader';
 
 export const DEFAULT_OBSERVER_DEBOUNCE_MS = 400;
 export const DEFAULT_FOREGROUND_THROTTLE_MS = 3000;
+export const ACTIVE_PROBE_CONCURRENCY = 4;
 
 export type LiveSyncEngineMode = 'observer' | 'foreground' | 'manual' | 'inactive';
+
+export type LiveSyncScope = 'full' | 'active-only';
 
 export type LiveSyncTrigger =
   | 'observer'
@@ -152,6 +155,7 @@ export interface ZipFileSignature {
 
 export interface LiveFolderSyncEvent {
   readonly trigger: LiveSyncTrigger;
+  readonly scope: LiveSyncScope;
   readonly nextIndex: ProjectIndex;
   readonly diff: ProjectSnapshotDiff;
   readonly hasChanges: boolean;
@@ -179,8 +183,13 @@ export interface ProjectFolderWatcherOptions {
   ) => Promise<ScanDirectoryHandleResult>;
   readonly readZip?: (file: FileSystemFileLike) => Promise<ZipIndexResult>;
   /**
-   * Optional dynamic provider returning currently active project-relative (or source)
-   * file paths to probe via `getFile()` during directory rescans.
+   * Dynamic provider returning currently active project-relative (or source) file paths
+   * (typically 0-6 files) used by Engine B `'active-only'` foreground probing and `'full'`
+   * directory rescans.
+   */
+  readonly getActivePaths?: () => Iterable<string> | null | undefined;
+  /**
+   * Backwards-compatible alias for `getActivePaths`.
    */
   readonly getProbePaths?: () => Iterable<string> | null | undefined;
   readonly onSync: (event: LiveFolderSyncEvent) => void;
@@ -267,6 +276,75 @@ export function isHandlePermissionError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
   const name = (err as { name?: unknown }).name;
   return name === 'NotAllowedError' || name === 'SecurityError';
+}
+
+function isHandleNotFoundError(err: unknown): boolean {
+  if (err instanceof HandleStorageError) {
+    return err.code === 'ENTRY_NOT_FOUND';
+  }
+  if (!err || typeof err !== 'object') return false;
+  return (err as { name?: unknown }).name === 'NotFoundError';
+}
+
+type DirectFileProbeResult =
+  | {
+      readonly status: 'ok';
+      readonly size: number;
+      readonly lastModified?: number;
+    }
+  | { readonly status: 'not-found' }
+  | { readonly status: 'error'; readonly error: unknown };
+
+async function probeDirectoryFileStat(
+  dirHandle: FileSystemDirectoryHandleLike,
+  sourcePath: string,
+): Promise<DirectFileProbeResult> {
+  const normalized = normalizeArchivePath(sourcePath);
+  if (!normalized) {
+    return { status: 'not-found' };
+  }
+  const segments = normalized.split('/');
+  let currentDir = dirHandle;
+  try {
+    for (let i = 0; i < segments.length - 1; i++) {
+      currentDir = await currentDir.getDirectoryHandle(segments[i]!);
+    }
+    const fileHandle = await currentDir.getFileHandle(segments[segments.length - 1]!);
+    const file = await fileHandle.getFile();
+    const safeSize = Number.isFinite(file.size) && file.size >= 0 ? file.size : 0;
+    const safeLastModified =
+      Number.isFinite(file.lastModified) && file.lastModified >= 0
+        ? file.lastModified
+        : undefined;
+    return {
+      status: 'ok',
+      size: safeSize,
+      ...(safeLastModified !== undefined ? { lastModified: safeLastModified } : {}),
+    };
+  } catch (err) {
+    if (isHandlePermissionError(err)) {
+      throw err;
+    }
+    if (isHandleNotFoundError(err)) {
+      return { status: 'not-found' };
+    }
+    return { status: 'error', error: err };
+  }
+}
+
+function buildRelativeToSourcePathMap(index: ProjectIndex | null): Map<string, string> {
+  const map = new Map<string, string>();
+  if (!index) return map;
+  for (const node of collectCalculationNodes(index.rootNodes)) {
+    const bundle = node.calculation;
+    if (!bundle) continue;
+    for (const file of bundle.files) {
+      if (!map.has(file.relativePath)) {
+        map.set(file.relativePath, file.sourcePath);
+      }
+    }
+  }
+  return map;
 }
 
 function isIgnoredPathComponents(components: readonly string[] | null | undefined): boolean {
@@ -507,7 +585,7 @@ export class ProjectFolderWatcher {
     options?: ScanDirectoryHandleOptions,
   ) => Promise<ScanDirectoryHandleResult>;
   private readonly readZipFn: (file: FileSystemFileLike) => Promise<ZipIndexResult>;
-  private readonly getProbePaths?: () => Iterable<string> | null | undefined;
+  private readonly getActivePaths?: () => Iterable<string> | null | undefined;
   private readonly onSync: (event: LiveFolderSyncEvent) => void;
   private readonly onEngineModeChange?: (mode: LiveSyncEngineMode) => void;
   private readonly onPermissionLost?: (reason: 'not-allowed' | 'revoked') => void;
@@ -528,7 +606,12 @@ export class ProjectFolderWatcher {
   private foregroundListenersAttached = false;
   private lastForegroundCheckAt: number | null = null;
   private inFlightSync: Promise<LiveFolderSyncEvent | null> | null = null;
-  private pendingTrigger: LiveSyncTrigger | null = null;
+  private inFlightScope: LiveSyncScope | null = null;
+  private pendingRequest: {
+    readonly trigger: LiveSyncTrigger;
+    readonly scope: LiveSyncScope;
+    readonly force: boolean;
+  } | null = null;
 
   private readonly boundFocusHandler: () => void;
   private readonly boundVisibilityHandler: () => void;
@@ -559,7 +642,7 @@ export class ProjectFolderWatcher {
     this.clock = options.clock ?? DEFAULT_CLOCK;
     this.scanDirectoryFn = options.scanDirectory ?? scanDirectoryHandle;
     this.readZipFn = options.readZip ?? readZipIndex;
-    this.getProbePaths = options.getProbePaths;
+    this.getActivePaths = options.getActivePaths ?? options.getProbePaths;
     this.onSync = options.onSync;
     this.onEngineModeChange = options.onEngineModeChange;
     this.onPermissionLost = options.onPermissionLost;
@@ -609,10 +692,11 @@ export class ProjectFolderWatcher {
   }
 
   /**
-   * Record real `(size, lastModified)` metadata observed when the workspace opens a file
-   * via its native handle, upgrading the watcher baseline with zero extra `getFile()` IPC.
+   * Record real `(size, lastModified)` baseline metadata observed when the workspace opens
+   * an active structure or electronic file via its native handle, enabling immediate
+   * modification detection on the very first foreground return with zero extra `getFile()`.
    */
-  recordObservedFileMeta(
+  recordKnownFileStat(
     relativePath: string,
     size: number,
     lastModified?: number,
@@ -630,6 +714,17 @@ export class ProjectFolderWatcher {
       size: safeSize,
       ...(safeLastModified !== undefined ? { lastModified: safeLastModified } : {}),
     });
+  }
+
+  /**
+   * Backwards-compatible alias for `recordKnownFileStat`.
+   */
+  recordObservedFileMeta(
+    relativePath: string,
+    size: number,
+    lastModified?: number,
+  ): void {
+    this.recordKnownFileStat(relativePath, size, lastModified);
   }
 
   private setMode(nextMode: LiveSyncEngineMode): void {
@@ -704,8 +799,14 @@ export class ProjectFolderWatcher {
     ) {
       return;
     }
+    const scope: LiveSyncScope =
+      this.source.kind === 'directory' ? 'active-only' : 'full';
+    // Skip foreground active-only probe while a manual/observer full sync is already running
+    if (scope === 'active-only' && this.inFlightScope === 'full') {
+      return;
+    }
     this.lastForegroundCheckAt = now;
-    void this.syncNow({ trigger: 'foreground' });
+    void this.syncNow({ trigger: 'foreground', scope });
   }
 
   private handleObserverRecords(records: readonly FileSystemChangeRecordLike[]): void {
@@ -719,7 +820,7 @@ export class ProjectFolderWatcher {
       this.disconnectObserver();
       this.lastForegroundCheckAt = this.clock.now();
       this.attachForegroundListeners();
-      void this.syncNow({ trigger: 'observer-recovery' });
+      void this.syncNow({ trigger: 'observer-recovery', scope: 'full' });
       return;
     }
 
@@ -752,7 +853,7 @@ export class ProjectFolderWatcher {
     this.debounceTimer = this.clock.setTimeout(() => {
       this.debounceTimer = null;
       if (!this.isRunning()) return;
-      void this.syncNow({ trigger: 'observer' });
+      void this.syncNow({ trigger: 'observer', scope: 'full' });
     }, this.debounceMs);
   }
 
@@ -819,7 +920,7 @@ export class ProjectFolderWatcher {
   stop(): void {
     this.stopped = true;
     this.started = false;
-    this.pendingTrigger = null;
+    this.pendingRequest = null;
     this.pendingObserverChangedPaths.clear();
     this.clearDebounceTimer();
     this.disconnectObserver();
@@ -828,31 +929,54 @@ export class ProjectFolderWatcher {
   }
 
   /**
-   * Execute an immediate lightweight rescan and snapshot diff (works across all platforms
-   * and for both directory handles and mounted local `.zip` handles).
+   * Execute an immediate synchronization pass.
+   *
+   * - Manual `syncNow()` and Engine A (`observer` / `observer-recovery`) default to `'full'`.
+   * - Engine B foreground triggers on `'directory'` handles run `'active-only'` probing
+   *   without calling `scanDirectoryHandle`, while `'zip-file'` handles keep fingerprint sync.
    */
   async syncNow(options?: {
     readonly force?: boolean;
     readonly trigger?: LiveSyncTrigger;
+    readonly scope?: LiveSyncScope;
   }): Promise<LiveFolderSyncEvent | null> {
     const trigger: LiveSyncTrigger = options?.trigger ?? 'manual';
+    const scope: LiveSyncScope =
+      options?.scope ??
+      (trigger === 'foreground' && this.source.kind === 'directory'
+        ? 'active-only'
+        : 'full');
+    const force = Boolean(options?.force);
 
     if (this.inFlightSync) {
-      this.pendingTrigger = trigger;
+      // Never queue a redundant foreground active-only probe while a full sync is running
+      if (scope === 'active-only' && this.inFlightScope === 'full') {
+        return this.inFlightSync;
+      }
+      if (
+        !this.pendingRequest ||
+        this.pendingRequest.scope !== 'full' ||
+        scope === 'full'
+      ) {
+        this.pendingRequest = { trigger, scope, force };
+      }
       return this.inFlightSync;
     }
 
     const run = async (): Promise<LiveFolderSyncEvent | null> => {
       try {
-        const event = await this.performSingleSync(trigger, Boolean(options?.force));
-        if (this.pendingTrigger !== null && !this.stopped) {
-          const nextTrigger = this.pendingTrigger;
-          this.pendingTrigger = null;
-          return await this.performSingleSync(nextTrigger, false);
+        this.inFlightScope = scope;
+        const event = await this.performSingleSync(trigger, scope, force);
+        if (this.pendingRequest !== null && !this.stopped) {
+          const next = this.pendingRequest;
+          this.pendingRequest = null;
+          this.inFlightScope = next.scope;
+          return await this.performSingleSync(next.trigger, next.scope, next.force);
         }
         return event;
       } finally {
         this.inFlightSync = null;
+        this.inFlightScope = null;
       }
     };
 
@@ -860,10 +984,164 @@ export class ProjectFolderWatcher {
     return this.inFlightSync;
   }
 
+  private collectNormalizedActivePaths(): string[] {
+    const rawIterable = this.getActivePaths?.();
+    if (!rawIterable) return [];
+    const seen = new Set<string>();
+    const paths: string[] = [];
+    for (const rawPath of rawIterable) {
+      const normalized = normalizeArchivePath(rawPath) ?? rawPath.trim();
+      if (!normalized || seen.has(normalized)) continue;
+      seen.add(normalized);
+      paths.push(normalized);
+    }
+    return paths;
+  }
+
+  /**
+   * Lightweight Engine B foreground probe for `'directory'` handles:
+   * - Never invokes `scanDirectoryHandle`.
+   * - Exits immediately with 0 `getFile()` calls when active paths are empty.
+   * - Directly resolves and probes only the 0-6 active files with concurrency bounded to 4.
+   * - Preserves the existing project tree (`nextIndex = this.currentIndex`) and emits
+   *   `modifiedPaths` / `removedPaths` only when known active files changed or disappeared.
+   */
+  private async performActiveOnlyDirectoryProbe(
+    dirHandle: FileSystemDirectoryHandleLike,
+    trigger: LiveSyncTrigger,
+  ): Promise<LiveFolderSyncEvent | null> {
+    const activePaths = this.collectNormalizedActivePaths();
+    if (activePaths.length === 0) {
+      return null;
+    }
+
+    const permission = await queryHandlePermission(dirHandle);
+    if (this.stopped) return null;
+    if (permission !== 'granted') {
+      this.pauseForPermissionLoss('revoked');
+      return null;
+    }
+
+    const syncedAt = this.clock.now();
+    const relToSource = buildRelativeToSourcePathMap(this.currentIndex);
+    const indexFingerprints = toFingerprintMap(this.currentIndex);
+
+    const modifiedPaths: string[] = [];
+    const removedPaths: string[] = [];
+    let skippedErrorCount = 0;
+    let permissionLost = false;
+    let cursor = 0;
+
+    const workerCount = Math.min(ACTIVE_PROBE_CONCURRENCY, activePaths.length);
+    await Promise.all(
+      Array.from({ length: workerCount }, async () => {
+        while (cursor < activePaths.length && !permissionLost && !this.stopped) {
+          const relativePath = activePaths[cursor++]!;
+          const sourcePath = relToSource.get(relativePath) ?? relativePath;
+          try {
+            const probed = await probeDirectoryFileStat(dirHandle, sourcePath);
+            if (permissionLost || this.stopped) return;
+
+            if (probed.status === 'not-found') {
+              this.observedMetaByPath.delete(relativePath);
+              removedPaths.push(relativePath);
+              continue;
+            }
+            if (probed.status === 'error') {
+              skippedErrorCount += 1;
+              continue;
+            }
+
+            const prevObserved = this.observedMetaByPath.get(relativePath);
+            const prevIndexFp = indexFingerprints.get(relativePath);
+            const knownBaseline = prevObserved
+              ? prevObserved
+              : prevIndexFp && prevIndexFp.sizeKnown !== false
+                ? {
+                    size: prevIndexFp.size,
+                    ...(prevIndexFp.lastModified !== undefined
+                      ? { lastModified: prevIndexFp.lastModified }
+                      : {}),
+                  }
+                : null;
+
+            // Always update baseline stat with the freshly observed metadata
+            this.observedMetaByPath.set(relativePath, {
+              size: probed.size,
+              ...(probed.lastModified !== undefined
+                ? { lastModified: probed.lastModified }
+                : {}),
+            });
+
+            if (!knownBaseline) {
+              // Silent baseline hydration for previously unprobed (`sizeKnown === false`) entries
+              continue;
+            }
+
+            const sizeChanged = knownBaseline.size !== probed.size;
+            const mtimeChanged =
+              knownBaseline.lastModified !== undefined &&
+              probed.lastModified !== undefined &&
+              knownBaseline.lastModified !== probed.lastModified;
+
+            if (sizeChanged || mtimeChanged) {
+              modifiedPaths.push(relativePath);
+            }
+          } catch (err) {
+            if (isHandlePermissionError(err)) {
+              permissionLost = true;
+              return;
+            }
+            skippedErrorCount += 1;
+          }
+        }
+      }),
+    );
+
+    if (permissionLost) {
+      this.pauseForPermissionLoss('not-allowed');
+      return null;
+    }
+    if (this.stopped) return null;
+
+    modifiedPaths.sort();
+    removedPaths.sort();
+
+    if (modifiedPaths.length === 0 && removedPaths.length === 0) {
+      return null;
+    }
+    if (!this.currentIndex) {
+      return null;
+    }
+
+    const diff: ProjectSnapshotDiff = {
+      addedPaths: [],
+      removedPaths,
+      modifiedPaths,
+      hasTreeStructuralChange: false,
+    };
+    const event: LiveFolderSyncEvent = {
+      trigger,
+      scope: 'active-only',
+      nextIndex: this.currentIndex,
+      diff,
+      hasChanges: true,
+      syncedAt,
+      skippedErrorCount,
+    };
+    this.onSync(event);
+    return event;
+  }
+
   private async performSingleSync(
     trigger: LiveSyncTrigger,
+    scope: LiveSyncScope,
     force: boolean,
   ): Promise<LiveFolderSyncEvent | null> {
+    if (this.source.kind === 'directory' && scope === 'active-only') {
+      return this.performActiveOnlyDirectoryProbe(this.source.handle, trigger);
+    }
+
     const permission = await queryHandlePermission(this.source.handle);
     if (this.stopped && trigger !== 'manual') {
       return null;
@@ -876,16 +1154,7 @@ export class ProjectFolderWatcher {
     const syncedAt = this.clock.now();
 
     if (this.source.kind === 'directory') {
-      const probePaths = new Set<string>();
-      const activePaths = this.getProbePaths?.();
-      if (activePaths) {
-        for (const rawPath of activePaths) {
-          const normalized = normalizeArchivePath(rawPath) ?? rawPath.trim();
-          if (normalized) {
-            probePaths.add(normalized);
-          }
-        }
-      }
+      const probePaths = new Set<string>(this.collectNormalizedActivePaths());
       if (trigger === 'observer' || trigger === 'observer-recovery') {
         for (const changedPath of this.pendingObserverChangedPaths) {
           probePaths.add(changedPath);
@@ -943,6 +1212,7 @@ export class ProjectFolderWatcher {
 
         const event: LiveFolderSyncEvent = {
           trigger,
+          scope: 'full',
           nextIndex: scanned.index,
           diff,
           hasChanges,
@@ -980,6 +1250,7 @@ export class ProjectFolderWatcher {
       if (signatureUnchanged) {
         const unchangedEvent: LiveFolderSyncEvent = {
           trigger,
+          scope: 'full',
           nextIndex: this.currentIndex!,
           diff: EMPTY_DIFF,
           hasChanges: false,
@@ -1019,6 +1290,7 @@ export class ProjectFolderWatcher {
 
       const event: LiveFolderSyncEvent = {
         trigger,
+        scope: 'full',
         nextIndex,
         diff,
         hasChanges,
