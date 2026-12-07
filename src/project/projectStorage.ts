@@ -20,7 +20,12 @@ import {
 } from './electronicCacheCodec';
 import type { PersistedProjectHandleRecord } from './handleStorage';
 import { collectCalculationNodes } from './projectScanner';
-import type { ProjectFileEntry, ProjectIndex, ProjectTreeNode } from './types';
+import type {
+  ElectronicGroupOverride,
+  ProjectFileEntry,
+  ProjectIndex,
+  ProjectTreeNode,
+} from './types';
 
 export const PROJECT_CACHE_DB_NAME = 'cellstudio-project-cache';
 export const PROJECT_CACHE_DB_VERSION = 2;
@@ -75,12 +80,15 @@ export interface PersistedProjectState {
   readonly referenceNodeId: string | null;
   readonly expandedNodeIds: readonly string[];
   readonly activeNodeId: string | null;
+  readonly groupOverrides?: Readonly<Record<string, ElectronicGroupOverride>>;
 }
 
 export interface PersistedProjectUiPatch {
+  readonly index?: ProjectIndex;
   readonly referenceNodeId?: string | null;
   readonly expandedNodeIds?: readonly string[];
   readonly activeNodeId?: string | null;
+  readonly groupOverrides?: Readonly<Record<string, ElectronicGroupOverride>>;
 }
 
 export interface CachedProjectFileRecord {
@@ -956,6 +964,7 @@ export async function updatePersistedProjectUiState(
 
   const applyPatch = (current: PersistedProjectState): PersistedProjectState => ({
     ...current,
+    ...(patch.index !== undefined ? { index: patch.index } : {}),
     ...(patch.referenceNodeId !== undefined
       ? { referenceNodeId: patch.referenceNodeId }
       : {}),
@@ -963,6 +972,9 @@ export async function updatePersistedProjectUiState(
       ? { expandedNodeIds: [...patch.expandedNodeIds] }
       : {}),
     ...(patch.activeNodeId !== undefined ? { activeNodeId: patch.activeNodeId } : {}),
+    ...(patch.groupOverrides !== undefined
+      ? { groupOverrides: { ...patch.groupOverrides } }
+      : {}),
   });
 
   if (!primary) {

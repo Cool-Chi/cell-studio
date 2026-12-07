@@ -1,0 +1,737 @@
+import { describe, expect, it } from 'vitest';
+import {
+  DEFAULT_FOREGROUND_THROTTLE_MS,
+  DEFAULT_OBSERVER_DEBOUNCE_MS,
+  ProjectFolderWatcher,
+  createMemoryProjectStorage,
+  detectStaleActiveResource,
+  diffProjectSnapshots,
+  isIgnoredObserverRecord,
+  loadCachedProjectFile,
+  loadPersistedProject,
+  savePersistedProject,
+  scanProjectFiles,
+  updatePersistedProjectUiState,
+  type FileSystemChangeRecordLike,
+  type FileSystemDirectoryHandleLike,
+  type FileSystemFileHandleLike,
+  type FileSystemFileLike,
+  type FileSystemObserverCallbackLike,
+  type FileSystemObserverHostLike,
+  type FileSystemObserverInstanceLike,
+  type FileSystemPermissionState,
+  type FocusEventTargetLike,
+  type LiveFolderSyncEvent,
+  type LiveSyncEngineMode,
+  type ProjectIndex,
+  type VisibilityEventTargetLike,
+  type WatcherClockLike,
+  type ZipIndexResult,
+} from '../../src/project';
+
+class FakeClock implements WatcherClockLike {
+  private currentMs: number;
+  private nextId = 1;
+  private readonly timers = new Map<number, { fireAt: number; cb: () => void }>();
+
+  constructor(startMs = 10_000) {
+    this.currentMs = startMs;
+  }
+
+  now(): number {
+    return this.currentMs;
+  }
+
+  setTimeout(callback: () => void, ms: number): ReturnType<typeof setTimeout> {
+    const id = this.nextId++;
+    this.timers.set(id, { fireAt: this.currentMs + ms, cb: callback });
+    return id as unknown as ReturnType<typeof setTimeout>;
+  }
+
+  clearTimeout(handle: ReturnType<typeof setTimeout>): void {
+    this.timers.delete(handle as unknown as number);
+  }
+
+  advanceBy(ms: number): void {
+    this.currentMs += ms;
+    const due: Array<{ id: number; cb: () => void }> = [];
+    for (const [id, entry] of this.timers.entries()) {
+      if (entry.fireAt <= this.currentMs) {
+        due.push({ id, cb: entry.cb });
+      }
+    }
+    for (const item of due) {
+      this.timers.delete(item.id);
+      item.cb();
+    }
+  }
+
+  pendingCount(): number {
+    return this.timers.size;
+  }
+}
+
+class FakeEventTarget implements FocusEventTargetLike, VisibilityEventTargetLike {
+  visibilityState: string = 'visible';
+  private readonly listeners = new Map<string, Set<() => void>>();
+
+  addEventListener(type: string, listener: () => void): void {
+    let set = this.listeners.get(type);
+    if (!set) {
+      set = new Set();
+      this.listeners.set(type, set);
+    }
+    set.add(listener);
+  }
+
+  removeEventListener(type: string, listener: () => void): void {
+    this.listeners.get(type)?.delete(listener);
+  }
+
+  emit(type: string): void {
+    const set = this.listeners.get(type);
+    if (!set) return;
+    for (const fn of Array.from(set)) {
+      fn();
+    }
+  }
+}
+
+function makeFakeDirHandle(
+  name: string,
+  getPermission: () => FileSystemPermissionState = () => 'granted',
+): FileSystemDirectoryHandleLike {
+  return {
+    kind: 'directory',
+    name,
+    async queryPermission() {
+      return getPermission();
+    },
+    async requestPermission() {
+      return getPermission();
+    },
+    async *entries() {
+      // Directory scan is injected in watcher tests for deterministic snapshots
+    },
+    async getDirectoryHandle() {
+      throw new Error('Not found');
+    },
+    async getFileHandle() {
+      throw new Error('Not found');
+    },
+  };
+}
+
+function makeFakeZipFileHandle(
+  name: string,
+  state: { size: number; lastModified: number; permission: FileSystemPermissionState },
+): FileSystemFileHandleLike {
+  return {
+    kind: 'file',
+    name,
+    async queryPermission() {
+      return state.permission;
+    },
+    async requestPermission() {
+      return state.permission;
+    },
+    async getFile(): Promise<FileSystemFileLike> {
+      const bytes = new Uint8Array(Math.min(64, Math.max(4, state.size)));
+      return {
+        name,
+        size: state.size,
+        lastModified: state.lastModified,
+        async text() {
+          return '';
+        },
+        async arrayBuffer() {
+          return bytes.buffer;
+        },
+        slice(start = 0, end = bytes.byteLength) {
+          const view = bytes.subarray(start, end);
+          return {
+            async arrayBuffer() {
+              return view.slice().buffer;
+            },
+          };
+        },
+      };
+    },
+  };
+}
+
+async function flushMicrotasks(rounds = 6): Promise<void> {
+  for (let i = 0; i < rounds; i++) {
+    await Promise.resolve();
+  }
+}
+
+function buildSnapshotIndex(
+  files: ReadonlyArray<{ path: string; size: number; lastModified?: number }>,
+): ProjectIndex {
+  return scanProjectFiles(files, {
+    projectName: 'VASP_CsPbBr3',
+    sourceType: 'folder',
+    projectId: 'proj-fixed',
+    importedAt: 1000,
+  });
+}
+
+describe('liveFolderSync', () => {
+  it('detects added, removed, size-changed, and lastModified-changed entries via diffProjectSnapshots', () => {
+    const prev = buildSnapshotIndex([
+      { path: 'Sn/relax/CONTCAR', size: 1200, lastModified: 100 },
+      { path: 'Sn/dos/DOSCAR', size: 54000, lastModified: 100 },
+      { path: 'Sn/band/EIGENVAL', size: 12000, lastModified: 100 },
+      { path: 'K/relax/CONTCAR', size: 1100, lastModified: 100 },
+    ]);
+
+    const nextModifyOnly = buildSnapshotIndex([
+      { path: 'Sn/relax/CONTCAR', size: 1250, lastModified: 100 }, // size changed
+      { path: 'Sn/dos/DOSCAR', size: 54000, lastModified: 250 }, // lastModified changed
+      { path: 'Sn/band/EIGENVAL', size: 12000, lastModified: 100 }, // unchanged
+      { path: 'K/relax/CONTCAR', size: 1100, lastModified: 100 }, // unchanged
+    ]);
+
+    const modifyDiff = diffProjectSnapshots(prev, nextModifyOnly);
+    expect(modifyDiff.addedPaths).toEqual([]);
+    expect(modifyDiff.removedPaths).toEqual([]);
+    expect(modifyDiff.modifiedPaths).toEqual(['Sn/dos/DOSCAR', 'Sn/relax/CONTCAR']);
+    expect(modifyDiff.hasTreeStructuralChange).toBe(false);
+
+    const nextStructural = buildSnapshotIndex([
+      { path: 'Sn/relax/CONTCAR', size: 1250, lastModified: 100 },
+      { path: 'Sn/dos/DOSCAR', size: 54000, lastModified: 250 },
+      { path: 'Sn/band/EIGENVAL', size: 12000, lastModified: 100 },
+      { path: 'Rb/relax/CONTCAR', size: 1180, lastModified: 300 }, // added
+    ]);
+
+    const structDiff = diffProjectSnapshots(nextModifyOnly, nextStructural);
+    expect(structDiff.addedPaths).toEqual(['Rb/relax/CONTCAR']);
+    expect(structDiff.removedPaths).toEqual(['K/relax/CONTCAR']);
+    expect(structDiff.modifiedPaths).toEqual([]);
+    expect(structDiff.hasTreeStructuralChange).toBe(true);
+  });
+
+  it('filters blacklisted observer records and coalesces valid burst changes with 400ms debounce', async () => {
+    expect(isIgnoredObserverRecord({ type: 'modified', relativePathComponents: ['Sn', 'scf', 'WAVECAR'] })).toBe(true);
+    expect(isIgnoredObserverRecord({ type: 'modified', relativePathComponents: ['Sn', 'scf', 'CHGCAR'] })).toBe(true);
+    expect(isIgnoredObserverRecord({ type: 'modified', relativePathComponents: ['Sn', 'scf', 'AECCAR0'] })).toBe(true);
+    expect(isIgnoredObserverRecord({ type: 'modified', relativePathComponents: ['.git', 'HEAD'] })).toBe(true);
+    expect(isIgnoredObserverRecord({ type: 'modified', relativePathComponents: ['node_modules', 'a', 'b.js'] })).toBe(true);
+    expect(isIgnoredObserverRecord({ type: 'modified', relativePathComponents: ['Sn', '.DS_Store'] })).toBe(true);
+    expect(isIgnoredObserverRecord({ type: 'modified', relativePathComponents: ['Sn', 'dos', 'DOSCAR'] })).toBe(false);
+
+    const clock = new FakeClock(1000);
+    let observerCallback: FileSystemObserverCallbackLike | null = null;
+    let observeCallCount = 0;
+    let disconnectCallCount = 0;
+
+    class MockFileSystemObserver implements FileSystemObserverInstanceLike {
+      constructor(cb: FileSystemObserverCallbackLike) {
+        observerCallback = cb;
+      }
+      async observe(): Promise<void> {
+        observeCallCount += 1;
+      }
+      disconnect(): void {
+        disconnectCallCount += 1;
+      }
+    }
+
+    const observerHost: FileSystemObserverHostLike = {
+      FileSystemObserver: MockFileSystemObserver,
+    };
+
+    const initialIndex = buildSnapshotIndex([
+      { path: 'K/relax/CONTCAR', size: 900, lastModified: 100 },
+      { path: 'Sn/relax/CONTCAR', size: 1000, lastModified: 100 },
+    ]);
+    let diskIndex = initialIndex;
+    let scanCalls = 0;
+    const syncEvents: LiveFolderSyncEvent[] = [];
+
+    const watcher = new ProjectFolderWatcher({
+      source: { kind: 'directory', handle: makeFakeDirHandle('VASP_CsPbBr3') },
+      projectName: 'VASP_CsPbBr3',
+      initialIndex,
+      clock,
+      observerHost,
+      windowTarget: null,
+      documentTarget: null,
+      scanDirectory: async () => {
+        scanCalls += 1;
+        return {
+          index: diskIndex,
+          rawFiles: [],
+          skippedErrorCount: 0,
+          ignoredLargeFileCount: 0,
+        };
+      },
+      onSync: (ev) => syncEvents.push(ev),
+    });
+
+    const mode = await watcher.start();
+    expect(mode).toBe('observer');
+    expect(observeCallCount).toBe(1);
+    expect(observerCallback).not.toBeNull();
+
+    // Emit blacklisted changes (WAVECAR / CHGCAR / .git) -> zero timers, zero scans
+    observerCallback!(
+      [
+        { type: 'modified', relativePathComponents: ['Sn', 'scf', 'WAVECAR'] },
+        { type: 'modified', relativePathComponents: ['Sn', 'scf', 'CHGCAR'] },
+        { type: 'modified', relativePathComponents: ['.git', 'index'] },
+      ],
+      {} as FileSystemObserverInstanceLike,
+    );
+    expect(clock.pendingCount()).toBe(0);
+    clock.advanceBy(1000);
+    await flushMicrotasks();
+    expect(scanCalls).toBe(0);
+
+    // Emit a burst of legitimate changes within < 400ms -> coalesced into a single scan
+    diskIndex = buildSnapshotIndex([
+      { path: 'K/relax/CONTCAR', size: 900, lastModified: 100 },
+      { path: 'Sn/relax/CONTCAR', size: 1050, lastModified: 200 },
+      { path: 'Sn/dos/DOSCAR', size: 42000, lastModified: 200 },
+    ]);
+
+    const triggerRecord = (components: string[]): FileSystemChangeRecordLike => ({
+      type: 'modified',
+      relativePathComponents: components,
+    });
+
+    observerCallback!([triggerRecord(['Sn', 'relax', 'CONTCAR'])], {} as FileSystemObserverInstanceLike);
+    clock.advanceBy(200);
+    observerCallback!([triggerRecord(['Sn', 'dos', 'DOSCAR'])], {} as FileSystemObserverInstanceLike);
+    clock.advanceBy(200);
+    // 200ms after the second event is still < 400ms -> must not have fired yet
+    expect(scanCalls).toBe(0);
+
+    clock.advanceBy(DEFAULT_OBSERVER_DEBOUNCE_MS - 200);
+    await flushMicrotasks();
+    expect(scanCalls).toBe(1);
+    expect(syncEvents).toHaveLength(1);
+    expect(syncEvents[0]!.trigger).toBe('observer');
+    expect(syncEvents[0]!.diff.addedPaths).toEqual(['Sn/dos/DOSCAR']);
+    expect(syncEvents[0]!.diff.modifiedPaths).toEqual(['Sn/relax/CONTCAR']);
+
+    watcher.stop();
+    expect(disconnectCallCount).toBe(1);
+  });
+
+  it('recovers with a full lightweight rescan and degrades to Engine B on observer errored/unknown events', async () => {
+    const clock = new FakeClock(5000);
+    const fakeWindow = new FakeEventTarget();
+    const fakeDocument = new FakeEventTarget();
+    let observerCallback: FileSystemObserverCallbackLike | null = null;
+    let disconnectCount = 0;
+
+    class MockFileSystemObserver implements FileSystemObserverInstanceLike {
+      constructor(cb: FileSystemObserverCallbackLike) {
+        observerCallback = cb;
+      }
+      async observe(): Promise<void> {
+        // Connected
+      }
+      disconnect(): void {
+        disconnectCount += 1;
+      }
+    }
+
+    const modeHistory: LiveSyncEngineMode[] = [];
+    const syncEvents: LiveFolderSyncEvent[] = [];
+    const initialIndex = buildSnapshotIndex([
+      { path: 'K/relax/CONTCAR', size: 800, lastModified: 100 },
+      { path: 'Sn/relax/CONTCAR', size: 850, lastModified: 100 },
+    ]);
+    let diskIndex = buildSnapshotIndex([
+      { path: 'K/relax/CONTCAR', size: 900, lastModified: 200 },
+      { path: 'Sn/relax/CONTCAR', size: 850, lastModified: 100 },
+    ]);
+
+    const watcher = new ProjectFolderWatcher({
+      source: { kind: 'directory', handle: makeFakeDirHandle('VASP_CsPbBr3') },
+      projectName: 'VASP_CsPbBr3',
+      initialIndex,
+      clock,
+      observerHost: { FileSystemObserver: MockFileSystemObserver },
+      windowTarget: fakeWindow,
+      documentTarget: fakeDocument,
+      scanDirectory: async () => ({
+        index: diskIndex,
+        rawFiles: [],
+        skippedErrorCount: 0,
+        ignoredLargeFileCount: 0,
+      }),
+      onSync: (ev) => syncEvents.push(ev),
+      onEngineModeChange: (m) => modeHistory.push(m),
+    });
+
+    await watcher.start();
+    expect(watcher.getMode()).toBe('observer');
+
+    // Simulate OS watcher buffer overflow (`unknown`)
+    observerCallback!([{ type: 'unknown' }], {} as FileSystemObserverInstanceLike);
+    await flushMicrotasks();
+
+    expect(disconnectCount).toBe(1);
+    expect(watcher.getMode()).toBe('foreground');
+    expect(modeHistory).toEqual(['observer', 'foreground']);
+    expect(syncEvents).toHaveLength(1);
+    expect(syncEvents[0]!.trigger).toBe('observer-recovery');
+    expect(syncEvents[0]!.diff.modifiedPaths).toEqual(['K/relax/CONTCAR']);
+
+    // Now foreground fallback Engine B should respond to focus events
+    diskIndex = buildSnapshotIndex([
+      { path: 'K/relax/CONTCAR', size: 950, lastModified: 300 },
+      { path: 'Sn/relax/CONTCAR', size: 850, lastModified: 100 },
+    ]);
+    fakeWindow.emit('focus');
+    await flushMicrotasks();
+    expect(syncEvents).toHaveLength(2);
+    expect(syncEvents[1]!.trigger).toBe('foreground');
+    expect(syncEvents[1]!.diff.modifiedPaths).toEqual(['K/relax/CONTCAR']);
+
+    watcher.stop();
+  });
+
+  it('uses Engine B foreground focus/visibilitychange with 3000ms throttling when FileSystemObserver is unavailable', async () => {
+    const clock = new FakeClock(20_000);
+    const fakeWindow = new FakeEventTarget();
+    const fakeDocument = new FakeEventTarget();
+    let scanCalls = 0;
+
+    const initialIndex = buildSnapshotIndex([
+      { path: 'Mn/ISPIN2/dos/DOSCAR', size: 10_000, lastModified: 100 },
+    ]);
+
+    const watcher = new ProjectFolderWatcher({
+      source: { kind: 'directory', handle: makeFakeDirHandle('VASP_CsPbBr3') },
+      projectName: 'VASP_CsPbBr3',
+      initialIndex,
+      clock,
+      observerHost: {}, // No FileSystemObserver (e.g. Chrome Android)
+      windowTarget: fakeWindow,
+      documentTarget: fakeDocument,
+      scanDirectory: async () => {
+        scanCalls += 1;
+        return {
+          index: initialIndex,
+          rawFiles: [],
+          skippedErrorCount: 0,
+          ignoredLargeFileCount: 0,
+        };
+      },
+      onSync: () => {},
+    });
+
+    const mode = await watcher.start();
+    expect(mode).toBe('foreground');
+
+    // Hidden visibility change should never trigger a scan
+    fakeDocument.visibilityState = 'hidden';
+    fakeDocument.emit('visibilitychange');
+    await flushMicrotasks();
+    expect(scanCalls).toBe(0);
+
+    // Becoming visible triggers scan #1
+    fakeDocument.visibilityState = 'visible';
+    fakeDocument.emit('visibilitychange');
+    await flushMicrotasks();
+    expect(scanCalls).toBe(1);
+
+    // Rapid focus & visibility events within 3000ms are throttled
+    clock.advanceBy(1200);
+    fakeWindow.emit('focus');
+    clock.advanceBy(1500);
+    fakeDocument.emit('visibilitychange');
+    await flushMicrotasks();
+    expect(scanCalls).toBe(1);
+
+    // Once total elapsed >= 3000ms, next focus triggers scan #2
+    clock.advanceBy(DEFAULT_FOREGROUND_THROTTLE_MS - 2700);
+    fakeWindow.emit('focus');
+    await flushMicrotasks();
+    expect(scanCalls).toBe(2);
+
+    watcher.stop();
+  });
+
+  it('checks ZIP handle size/lastModified on syncNow and re-reads Central Directory only when modified', async () => {
+    const zipState = {
+      size: 2048,
+      lastModified: 1000,
+      permission: 'granted' as FileSystemPermissionState,
+    };
+    const zipHandle = makeFakeZipFileHandle('VASP_CsPbBr3.zip', zipState);
+    let readZipCalls = 0;
+    let currentEntries: ZipIndexResult['entries'] = [
+      {
+        path: 'VASP_CsPbBr3/Sn/relax/CONTCAR',
+        compressionMethod: 0,
+        compressedSize: 400,
+        uncompressedSize: 400,
+        localHeaderOffset: 0,
+        generalPurposeFlags: 0,
+        crc32: 0,
+        readable: true,
+        unreadableReason: null,
+      },
+    ];
+
+    const initialIndex = scanProjectFiles(
+      [{ path: 'VASP_CsPbBr3/Sn/relax/CONTCAR', size: 400, lastModified: 1000 }],
+      { projectName: 'VASP_CsPbBr3', sourceType: 'zip', projectId: 'zip-1', importedAt: 1000 },
+    );
+
+    const events: LiveFolderSyncEvent[] = [];
+    const watcher = new ProjectFolderWatcher({
+      source: { kind: 'zip-file', handle: zipHandle },
+      projectName: 'VASP_CsPbBr3',
+      initialIndex,
+      initialZipSignature: { size: 2048, lastModified: 1000 },
+      observerHost: {},
+      windowTarget: null,
+      documentTarget: null,
+      readZip: async () => {
+        readZipCalls += 1;
+        return {
+          entries: currentEntries,
+          totalEntryCount: currentEntries.length,
+          unreadableEntryCount: 0,
+          skippedUnsafePathCount: 0,
+        };
+      },
+      onSync: (ev) => events.push(ev),
+    });
+
+    await watcher.start();
+
+    // Unchanged ZIP signature -> skips Central Directory read
+    const unchanged = await watcher.syncNow();
+    expect(unchanged?.hasChanges).toBe(false);
+    expect(readZipCalls).toBe(0);
+
+    // Disk ZIP modified (new lastModified + added DOSCAR) -> re-reads Central Directory
+    zipState.size = 4096;
+    zipState.lastModified = 2000;
+    currentEntries = [
+      ...currentEntries,
+      {
+        path: 'VASP_CsPbBr3/Sn/dos/DOSCAR',
+        compressionMethod: 0,
+        compressedSize: 900,
+        uncompressedSize: 900,
+        localHeaderOffset: 500,
+        generalPurposeFlags: 0,
+        crc32: 0,
+        readable: true,
+        unreadableReason: null,
+      },
+    ];
+
+    const changed = await watcher.syncNow();
+    expect(readZipCalls).toBe(1);
+    expect(changed?.hasChanges).toBe(true);
+    expect(changed?.diff.addedPaths).toEqual(['Sn/dos/DOSCAR']);
+    expect(changed?.diff.modifiedPaths).toEqual(['Sn/relax/CONTCAR']);
+    expect(changed?.zipEntriesByPath?.has('VASP_CsPbBr3/Sn/dos/DOSCAR')).toBe(true);
+
+    watcher.stop();
+  });
+
+  it('pauses watcher and downgrades permission state to prompt on NotAllowedError without clearing tree', async () => {
+    let permission: FileSystemPermissionState = 'granted';
+    const permissionLostReasons: string[] = [];
+    const syncEvents: LiveFolderSyncEvent[] = [];
+    const initialIndex = buildSnapshotIndex([
+      { path: 'Sn/relax/CONTCAR', size: 1000, lastModified: 100 },
+    ]);
+
+    let throwPermissionError = false;
+    const watcher = new ProjectFolderWatcher({
+      source: {
+        kind: 'directory',
+        handle: makeFakeDirHandle('VASP_CsPbBr3', () => permission),
+      },
+      projectName: 'VASP_CsPbBr3',
+      initialIndex,
+      observerHost: {},
+      windowTarget: new FakeEventTarget(),
+      documentTarget: new FakeEventTarget(),
+      scanDirectory: async () => {
+        if (throwPermissionError) {
+          const err = new Error('Permission revoked');
+          err.name = 'NotAllowedError';
+          throw err;
+        }
+        return {
+          index: initialIndex,
+          rawFiles: [],
+          skippedErrorCount: 0,
+          ignoredLargeFileCount: 0,
+        };
+      },
+      onSync: (ev) => syncEvents.push(ev),
+      onPermissionLost: (reason) => permissionLostReasons.push(reason),
+    });
+
+    await watcher.start();
+    expect(watcher.isRunning()).toBe(true);
+
+    // Trigger NotAllowedError during sync -> pauses watcher & notifies permission loss
+    throwPermissionError = true;
+    const res = await watcher.syncNow();
+    expect(res).toBeNull();
+    expect(watcher.isRunning()).toBe(false);
+    expect(watcher.getMode()).toBe('inactive');
+    expect(permissionLostReasons).toEqual(['not-allowed']);
+    // Existing tree was never overwritten with an empty index
+    expect(syncEvents).toHaveLength(0);
+
+    // Also verify revoked queryPermission on start
+    permission = 'prompt';
+    const watcher2 = new ProjectFolderWatcher({
+      source: {
+        kind: 'directory',
+        handle: makeFakeDirHandle('VASP_CsPbBr3', () => permission),
+      },
+      projectName: 'VASP_CsPbBr3',
+      initialIndex,
+      observerHost: {},
+      windowTarget: null,
+      documentTarget: null,
+      onSync: () => {},
+      onPermissionLost: (reason) => permissionLostReasons.push(reason),
+    });
+
+    const startMode = await watcher2.start();
+    expect(startMode).toBe('inactive');
+    expect(permissionLostReasons).toEqual(['not-allowed', 'revoked']);
+  });
+
+  it('produces non-disruptive staleActiveResource prioritized by activeView without clearing state', () => {
+    const bothChangedDiff = {
+      addedPaths: ['Rb/relax/CONTCAR'],
+      removedPaths: [],
+      modifiedPaths: ['Sn/dos/DOSCAR', 'Sn/relax/CONTCAR'],
+      hasTreeStructuralChange: true,
+    };
+
+    // Unrelated change -> null
+    expect(
+      detectStaleActiveResource(bothChangedDiff, {
+        activeView: 'structure',
+        structureFilePath: 'K/relax/CONTCAR',
+        structureLabel: 'K/relax/CONTCAR',
+        electronicSourcePaths: ['K/band/EIGENVAL', 'K/dos/DOSCAR'],
+        electronicLabel: 'K',
+      }),
+    ).toBeNull();
+
+    // Both hit + activeView === 'electronic' -> prioritizes electronic
+    const electronicPriority = detectStaleActiveResource(bothChangedDiff, {
+      activeView: 'electronic',
+      structureFilePath: 'Sn/relax/CONTCAR',
+      structureLabel: 'Sn/relax/CONTCAR',
+      electronicSourcePaths: ['Sn/band/EIGENVAL', 'Sn/dos/DOSCAR'],
+      electronicLabel: 'Sn',
+    });
+    expect(electronicPriority).toEqual({
+      target: 'electronic',
+      label: 'Sn',
+      paths: ['Sn/dos/DOSCAR'],
+      isRemoved: false,
+    });
+
+    // Both hit + activeView === 'structure' (or omitted) -> prioritizes structure
+    const structurePriority = detectStaleActiveResource(bothChangedDiff, {
+      structureFilePath: 'Sn/relax/CONTCAR',
+      structureLabel: 'Sn/relax/CONTCAR',
+      electronicSourcePaths: ['Sn/band/EIGENVAL', 'Sn/dos/DOSCAR'],
+      electronicLabel: 'Sn',
+    });
+    expect(structurePriority).toEqual({
+      target: 'structure',
+      label: 'Sn/relax/CONTCAR',
+      paths: ['Sn/relax/CONTCAR'],
+      isRemoved: false,
+    });
+
+    // Removal flag detection
+    const removedDiff = {
+      addedPaths: [],
+      removedPaths: ['Sn/dos/DOSCAR'],
+      modifiedPaths: [],
+      hasTreeStructuralChange: true,
+    };
+    const removedHit = detectStaleActiveResource(removedDiff, {
+      activeView: 'electronic',
+      structureFilePath: 'K/relax/CONTCAR',
+      electronicSourcePaths: ['Sn/band/EIGENVAL', 'Sn/dos/DOSCAR'],
+      electronicLabel: 'Sn',
+    });
+    expect(removedHit).toEqual({
+      target: 'electronic',
+      label: 'Sn',
+      paths: ['Sn/dos/DOSCAR'],
+      isRemoved: true,
+    });
+  });
+
+  it('persists groupOverrides and refreshed index in project meta without wiping cached files', async () => {
+    const backend = createMemoryProjectStorage();
+    const initialIndex = buildSnapshotIndex([
+      { path: 'Sn/relax/CONTCAR', size: 120, lastModified: 100 },
+      { path: 'Sn/band/EIGENVAL', size: 300, lastModified: 100 },
+      { path: 'Sn/dos/DOSCAR', size: 400, lastModified: 100 },
+      { path: 'Rb/relax/CONTCAR', size: 115, lastModified: 100 },
+    ]);
+
+    await savePersistedProject(
+      {
+        index: initialIndex,
+        referenceNodeId: 'Sn/relax',
+        expandedNodeIds: ['Sn'],
+        activeNodeId: 'Sn/relax',
+        groupOverrides: {
+          Sn: { fermiNodeId: 'Sn/relax' },
+        },
+      },
+      new Map([['Sn/relax/CONTCAR', 'CONTCAR_TEXT']]),
+      { backend },
+    );
+
+    const updatedIndex = buildSnapshotIndex([
+      { path: 'Sn/relax/CONTCAR', size: 120, lastModified: 100 },
+      { path: 'Sn/band/EIGENVAL', size: 300, lastModified: 100 },
+      { path: 'Sn/dos/DOSCAR', size: 400, lastModified: 100 },
+      { path: 'Rb/relax/CONTCAR', size: 115, lastModified: 100 },
+      { path: 'K/relax/CONTCAR', size: 110, lastModified: 200 },
+    ]);
+
+    await updatePersistedProjectUiState(
+      {
+        index: updatedIndex,
+        groupOverrides: {
+          Sn: { dosNodeId: 'Sn/dos', fermiNodeId: 'Sn/relax' },
+        },
+      },
+      { backend },
+    );
+
+    const loaded = await loadPersistedProject({ backend });
+    expect(loaded.state?.groupOverrides).toEqual({
+      Sn: { dosNodeId: 'Sn/dos', fermiNodeId: 'Sn/relax' },
+    });
+    expect(loaded.state?.index.calculationCount).toBe(updatedIndex.calculationCount);
+    expect(loaded.state?.referenceNodeId).toBe('Sn/relax');
+    expect(loaded.state?.expandedNodeIds).toEqual(['Sn']);
+
+    // Existing cached structure file remains untouched
+    const cachedText = await loadCachedProjectFile('Sn/relax/CONTCAR', { backend });
+    expect(cachedText).toBe('CONTCAR_TEXT');
+  });
+});

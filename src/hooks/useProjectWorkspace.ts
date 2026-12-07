@@ -7,23 +7,55 @@ import {
   type IoWarning,
 } from '../io';
 import {
+  ProjectFolderWatcher,
   ZipReaderError,
+  applyManualGroupOverride,
+  buildElectronicGroups,
   clearPersistedProject,
   collectCalculationNodesByFolderName,
+  detectStaleActiveResource,
   extractZipEntryStream,
   extractZipEntryTailText,
   extractZipEntryText,
   filterProjectTree,
   findProjectNodeById,
   isBlacklistedDirSegment,
+  isHandlePermissionError,
   loadCachedProjectFile,
   loadPersistedProject,
   normalizeArchivePath,
+  persistActiveProjectHandle,
+  pickProjectDirectoryHandle,
+  pickProjectZipFileHandle,
   planStructureCacheSelection,
+  readHandleFileStream,
+  readHandleFileTailText,
+  readHandleFileText,
   readZipIndex,
+  requestHandlePermission,
+  resolveFileHandleByRelativePath,
+  restorePersistedProjectHandle,
   savePersistedProject,
+  scanDirectoryHandle,
   scanProjectFiles,
+  supportsDirectoryHandlePicker,
+  supportsFileHandlePicker,
   updatePersistedProjectUiState,
+  type ActiveResourceWatchContext,
+  type ElectronicGroup,
+  type ElectronicGroupOverride,
+  type FileSystemDirectoryHandleLike,
+  type FileSystemFileHandleLike,
+  type FileSystemObserverHostLike,
+  type FileSystemPickerHost,
+  type FocusEventTargetLike,
+  type HandleFileSource,
+  type HandlePermissionState,
+  type LiveFolderSource,
+  type LiveFolderSyncEvent,
+  type LiveSyncEngineMode,
+  type PersistedHandleKind,
+  type PersistedProjectHandleRecord,
   type PersistedProjectState,
   type ProjectCacheWarningCode,
   type ProjectFileEntry,
@@ -33,7 +65,12 @@ import {
   type ProjectStorageOptions,
   type ProjectTreeNode,
   type RawProjectFileInput,
+  type StaleActiveResource,
+  type StaleActiveResourceTarget,
+  type VisibilityEventTargetLike,
+  type WatcherClockLike,
   type ZipEntryRecord,
+  type ZipFileSignature,
 } from '../project';
 
 const CACHE_EXTRACTION_BATCH_SIZE = 16;
@@ -126,18 +163,61 @@ export type LoadNodeStructureResult =
       readonly message: string;
     };
 
+export interface ProjectWatcherInjectionOptions {
+  readonly debounceMs?: number;
+  readonly foregroundThrottleMs?: number;
+  readonly observerHost?: FileSystemObserverHostLike | null;
+  readonly windowTarget?: FocusEventTargetLike | null;
+  readonly documentTarget?: VisibilityEventTargetLike | null;
+  readonly clock?: WatcherClockLike;
+}
+
 export interface UseProjectWorkspaceOptions {
   readonly storageOptions?: ProjectStorageOptions;
   readonly xyzVacuumPadding?: number;
+  /** Optional currently focused main workspace view for stale-resource prioritization. */
+  readonly activeView?: StaleActiveResourceTarget;
+  /** Optional project-relative file path currently displayed in the focused 3D tab. */
+  readonly activeStructureFilePath?: string | null;
+  /** Optional display label for the focused 3D structure tab. */
+  readonly activeStructureLabel?: string | null;
+  /** Optional project-relative paths currently backing the electronic structure canvas. */
+  readonly activeElectronicSourcePaths?: readonly string[];
+  /** Optional display label for the currently loaded electronic structure group. */
+  readonly activeElectronicLabel?: string | null;
+  /** Optional picker host override for deterministic testing. */
+  readonly pickerHost?: FileSystemPickerHost | null;
+  /** Optional watcher overrides for deterministic testing. */
+  readonly watcherOptions?: ProjectWatcherInjectionOptions;
 }
 
 export interface UseProjectWorkspaceReturn {
   readonly projectIndex: ProjectIndex | null;
   readonly filteredRootNodes: readonly ProjectTreeNode[];
+  readonly electronicGroups: readonly ElectronicGroup[];
+  readonly groupOverrides: Readonly<Record<string, ElectronicGroupOverride>>;
+  readonly setGroupOverride: (
+    groupId: string,
+    override: ElectronicGroupOverride,
+  ) => void;
+  readonly resetGroupOverride: (groupId: string) => void;
   readonly isHydrating: boolean;
   readonly importProgress: ProjectImportProgress;
   readonly storageMode: ProjectStorageMode;
   readonly storageWarnings: readonly ProjectCacheWarningCode[];
+  readonly supportsDirectoryHandle: boolean;
+  readonly supportsFileHandle: boolean;
+  readonly mountedHandleKind: PersistedHandleKind | null;
+  readonly handlePermission: HandlePermissionState;
+  readonly isHandleMounted: boolean;
+  readonly syncEngineMode: LiveSyncEngineMode;
+  readonly isSyncing: boolean;
+  readonly lastSyncedAt: number | null;
+  readonly staleActiveResource: StaleActiveResource | null;
+  readonly dismissStaleActiveResource: () => void;
+  readonly clearStaleActiveResourceForTarget: (target: StaleActiveResourceTarget) => void;
+  readonly syncNow: () => Promise<LiveFolderSyncEvent | null>;
+  readonly reconnectHandle: () => Promise<boolean>;
   readonly searchQuery: string;
   readonly setSearchQuery: (query: string) => void;
   readonly filterMode: ProjectFilterMode;
@@ -161,6 +241,14 @@ export interface UseProjectWorkspaceReturn {
     projectNameHint?: string,
   ) => Promise<ProjectIndex | null>;
   readonly importProjectFromZip: (file: File) => Promise<ProjectIndex | null>;
+  readonly importProjectFromDirectoryHandle: (
+    dirHandle: FileSystemDirectoryHandleLike,
+  ) => Promise<ProjectIndex | null>;
+  readonly importProjectFromZipHandle: (
+    fileHandle: FileSystemFileHandleLike,
+  ) => Promise<ProjectIndex | null>;
+  readonly pickAndImportDirectoryHandle: () => Promise<ProjectIndex | null>;
+  readonly pickAndImportZipHandle: () => Promise<ProjectIndex | null>;
   readonly clearProject: () => Promise<void>;
   readonly readNodeFileText: (
     nodeId: string,
@@ -392,10 +480,19 @@ function parseStructureFromText(
   };
 }
 
+function mergeWarnings(
+  list: readonly ProjectCacheWarningCode[],
+  extra: ProjectCacheWarningCode | null | undefined,
+): ProjectCacheWarningCode[] {
+  if (!extra) return [...list];
+  return list.includes(extra) ? [...list] : [...list, extra];
+}
+
 /**
- * Manages the active M9.7 VASP project file tree, lightweight IndexedDB structure
- * cache hydration, folder / ZIP batch import, on-demand structure parsing, search /
- * filter / batch multi-selection, and project reference node state.
+ * Manages the active VASP project file tree, native File System Access handle
+ * persistence and dual-engine live folder sync, stage-semantic electronic groups with
+ * persisted manual overrides, non-disruptive stale-resource detection, and on-demand
+ * structure / electronic file reading.
  */
 export function useProjectWorkspace(
   options?: UseProjectWorkspaceOptions,
@@ -411,7 +508,44 @@ export function useProjectWorkspace(
   xyzVacuumPaddingRef.current =
     options?.xyzVacuumPadding ?? DEFAULT_XYZ_VACUUM_PADDING;
 
+  const pickerHostRef = useRef<FileSystemPickerHost | null | undefined>(
+    options?.pickerHost,
+  );
+  pickerHostRef.current = options?.pickerHost;
+
+  const watcherOptionsRef = useRef<ProjectWatcherInjectionOptions | undefined>(
+    options?.watcherOptions,
+  );
+  watcherOptionsRef.current = options?.watcherOptions;
+
+  const watchContextRef = useRef<ActiveResourceWatchContext>({
+    activeView: options?.activeView,
+    structureFilePath: options?.activeStructureFilePath ?? null,
+    structureLabel: options?.activeStructureLabel ?? null,
+    electronicSourcePaths: options?.activeElectronicSourcePaths,
+    electronicLabel: options?.activeElectronicLabel ?? null,
+  });
+  watchContextRef.current = {
+    activeView: options?.activeView,
+    structureFilePath: options?.activeStructureFilePath ?? null,
+    structureLabel: options?.activeStructureLabel ?? null,
+    electronicSourcePaths: options?.activeElectronicSourcePaths,
+    electronicLabel: options?.activeElectronicLabel ?? null,
+  };
+
+  const supportsDirectoryHandle = useMemo(
+    () => supportsDirectoryHandlePicker(options?.pickerHost),
+    [options?.pickerHost],
+  );
+  const supportsFileHandle = useMemo(
+    () => supportsFileHandlePicker(options?.pickerHost),
+    [options?.pickerHost],
+  );
+
   const [projectIndex, setProjectIndex] = useState<ProjectIndex | null>(null);
+  const [groupOverrides, setGroupOverridesState] = useState<
+    Readonly<Record<string, ElectronicGroupOverride>>
+  >({});
   const [isHydrating, setIsHydrating] = useState<boolean>(true);
   const [importProgress, setImportProgress] =
     useState<ProjectImportProgress>(IDLE_PROGRESS);
@@ -419,6 +553,16 @@ export function useProjectWorkspace(
   const [storageWarnings, setStorageWarnings] = useState<
     readonly ProjectCacheWarningCode[]
   >([]);
+
+  const [mountedHandleKind, setMountedHandleKind] = useState<PersistedHandleKind | null>(
+    null,
+  );
+  const [handlePermission, setHandlePermission] = useState<HandlePermissionState>('none');
+  const [syncEngineMode, setSyncEngineMode] = useState<LiveSyncEngineMode>('inactive');
+  const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
+  const [staleActiveResource, setStaleActiveResource] =
+    useState<StaleActiveResource | null>(null);
 
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [filterMode, setFilterMode] = useState<ProjectFilterMode>('all');
@@ -436,37 +580,237 @@ export function useProjectWorkspace(
   const projectIndexRef = useRef<ProjectIndex | null>(projectIndex);
   projectIndexRef.current = projectIndex;
 
-  // Session-only file handles and in-memory text cache for instant reads
+  // Session-only file handles, live native handles, watcher, and in-memory text cache
   const memoryTextCacheRef = useRef<Map<string, string>>(new Map());
   const folderFilesBySourcePathRef = useRef<Map<string, File>>(new Map());
   const activeZipSessionRef = useRef<ActiveZipSession | null>(null);
+  const persistedHandleRecordRef = useRef<PersistedProjectHandleRecord | null>(null);
+  const activeHandleSourceRef = useRef<HandleFileSource | null>(null);
+  const watcherRef = useRef<ProjectFolderWatcher | null>(null);
   const importSeqRef = useRef<number>(0);
 
-  // Hydrate persisted project tree and UI state on mount
+  const stopActiveWatcher = useCallback(() => {
+    if (watcherRef.current) {
+      watcherRef.current.stop();
+      watcherRef.current = null;
+    }
+    setSyncEngineMode('inactive');
+  }, []);
+
+  const handlePermissionDowngradeToPrompt = useCallback(() => {
+    stopActiveWatcher();
+    activeHandleSourceRef.current = null;
+    if (persistedHandleRecordRef.current) {
+      setHandlePermission('prompt');
+    } else {
+      setHandlePermission('none');
+    }
+  }, [stopActiveWatcher]);
+
+  const handleWatcherSyncEvent = useCallback((event: LiveFolderSyncEvent) => {
+    setLastSyncedAt(event.syncedAt);
+
+    if (event.zipEntriesByPath && activeHandleSourceRef.current?.kind === 'zip-file') {
+      activeHandleSourceRef.current = {
+        kind: 'zip-file',
+        handle: activeHandleSourceRef.current.handle,
+        zipEntriesByPath: event.zipEntriesByPath,
+      };
+    }
+
+    if (!event.hasChanges) {
+      return;
+    }
+
+    // Invalidate in-memory text cache only for modified or removed paths
+    for (const path of event.diff.modifiedPaths) {
+      memoryTextCacheRef.current.delete(path);
+    }
+    for (const path of event.diff.removedPaths) {
+      memoryTextCacheRef.current.delete(path);
+    }
+
+    // Update ProjectIndex silently while preserving expanded, selected, reference, and groupOverrides
+    setProjectIndex(event.nextIndex);
+    void updatePersistedProjectUiState(
+      { index: event.nextIndex },
+      storageOptionsRef.current,
+    );
+
+    // Non-disruptive stale-resource notification prioritized by active view
+    const stale = detectStaleActiveResource(event.diff, watchContextRef.current);
+    if (stale) {
+      setStaleActiveResource(stale);
+    }
+  }, []);
+
+  const startLiveWatcher = useCallback(
+    async (
+      source: LiveFolderSource,
+      projectName: string,
+      baselineIndex: ProjectIndex | null,
+      zipSignature?: ZipFileSignature | null,
+    ): Promise<ProjectFolderWatcher> => {
+      stopActiveWatcher();
+      const injected = watcherOptionsRef.current;
+      const watcher = new ProjectFolderWatcher({
+        source,
+        projectName,
+        projectId: baselineIndex?.id,
+        initialIndex: baselineIndex,
+        initialZipSignature: zipSignature ?? null,
+        debounceMs: injected?.debounceMs,
+        foregroundThrottleMs: injected?.foregroundThrottleMs,
+        observerHost: injected?.observerHost,
+        windowTarget: injected?.windowTarget,
+        documentTarget: injected?.documentTarget,
+        clock: injected?.clock,
+        onSync: handleWatcherSyncEvent,
+        onEngineModeChange: (mode) => {
+          setSyncEngineMode(mode);
+        },
+        onPermissionLost: () => {
+          handlePermissionDowngradeToPrompt();
+        },
+      });
+      watcherRef.current = watcher;
+      const mode = await watcher.start();
+      if (watcherRef.current === watcher) {
+        setSyncEngineMode(mode);
+      }
+      return watcher;
+    },
+    [
+      handlePermissionDowngradeToPrompt,
+      handleWatcherSyncEvent,
+      stopActiveWatcher,
+    ],
+  );
+
+  // Stop live watcher cleanly on unmount
+  useEffect(() => {
+    return () => {
+      watcherRef.current?.stop();
+      watcherRef.current = null;
+    };
+  }, []);
+
+  // Hydrate persisted project tree, groupOverrides, and native handle permission on mount
   useEffect(() => {
     let cancelled = false;
 
     const hydrate = async () => {
-      const loaded = await loadPersistedProject(storageOptionsRef.current);
+      const [loaded, restoredHandle] = await Promise.all([
+        loadPersistedProject(storageOptionsRef.current),
+        restorePersistedProjectHandle(storageOptionsRef.current),
+      ]);
       if (cancelled) return;
 
       setStorageMode(loaded.storageMode);
-      setStorageWarnings(loaded.warning ? [loaded.warning] : []);
+      const initialWarnings = mergeWarnings(
+        loaded.warning ? [loaded.warning] : [],
+        restoredHandle.warning,
+      );
+      setStorageWarnings(initialWarnings);
 
+      let hydratedIndex: ProjectIndex | null = null;
       if (loaded.state) {
+        hydratedIndex = loaded.state.index;
         setProjectIndex(loaded.state.index);
         setProjectReferenceNodeIdState(loaded.state.referenceNodeId);
         setExpandedNodeIds(new Set(loaded.state.expandedNodeIds));
         setActiveNodeIdState(loaded.state.activeNodeId);
+        setGroupOverridesState(loaded.state.groupOverrides ?? {});
         setImportProgress({
           status: 'ready',
           processedFiles: 0,
           totalFiles: 0,
           errorMessage: null,
-          warnings: loaded.warning ? [loaded.warning] : [],
+          warnings: initialWarnings,
         });
       }
-      setIsHydrating(false);
+
+      if (restoredHandle.record) {
+        persistedHandleRecordRef.current = restoredHandle.record;
+        setMountedHandleKind(restoredHandle.record.kind);
+        setHandlePermission(restoredHandle.permission);
+
+        if (restoredHandle.permission === 'granted') {
+          if (restoredHandle.record.kind === 'directory') {
+            const dirHandle = restoredHandle.record
+              .handle as FileSystemDirectoryHandleLike;
+            activeHandleSourceRef.current = {
+              kind: 'directory',
+              handle: dirHandle,
+            };
+            const watcher = await startLiveWatcher(
+              { kind: 'directory', handle: dirHandle },
+              hydratedIndex?.name ?? restoredHandle.record.name,
+              hydratedIndex,
+            );
+            if (!cancelled && watcherRef.current === watcher) {
+              setIsSyncing(true);
+              try {
+                const synced = await watcher.syncNow({ trigger: 'manual' });
+                if (!cancelled && synced && !hydratedIndex) {
+                  const defaultExpanded = collectDefaultExpandedIds(
+                    synced.nextIndex.rootNodes,
+                  );
+                  setExpandedNodeIds(new Set(defaultExpanded));
+                  setImportProgress({
+                    status: 'ready',
+                    processedFiles: 0,
+                    totalFiles: 0,
+                    errorMessage: null,
+                    warnings: initialWarnings,
+                  });
+                }
+              } finally {
+                if (!cancelled) setIsSyncing(false);
+              }
+            }
+          } else {
+            const fileHandle = restoredHandle.record
+              .handle as FileSystemFileHandleLike;
+            try {
+              const zipFile = await fileHandle.getFile();
+              if (cancelled) return;
+              const zipIndex = await readZipIndex(zipFile);
+              if (cancelled) return;
+              const zipEntriesByPath = new Map<string, ZipEntryRecord>();
+              for (const entry of zipIndex.entries) {
+                zipEntriesByPath.set(entry.path, entry);
+              }
+              activeHandleSourceRef.current = {
+                kind: 'zip-file',
+                handle: fileHandle,
+                zipEntriesByPath,
+              };
+              const zipSig: ZipFileSignature = {
+                size: zipFile.size,
+                lastModified: zipFile.lastModified,
+              };
+              await startLiveWatcher(
+                { kind: 'zip-file', handle: fileHandle },
+                hydratedIndex?.name ?? stripZipExtension(restoredHandle.record.name),
+                hydratedIndex,
+                hydratedIndex ? zipSig : null,
+              );
+              if (!cancelled && !hydratedIndex && watcherRef.current) {
+                await watcherRef.current.syncNow({ force: true, trigger: 'manual' });
+              }
+            } catch (err) {
+              if (!cancelled && isHandlePermissionError(err)) {
+                handlePermissionDowngradeToPrompt();
+              }
+            }
+          }
+        }
+      }
+
+      if (!cancelled) {
+        setIsHydrating(false);
+      }
     };
 
     void hydrate();
@@ -474,18 +818,51 @@ export function useProjectWorkspace(
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [handlePermissionDowngradeToPrompt, startLiveWatcher]);
 
   const persistUiPatch = useCallback(
     (patch: {
+      readonly index?: ProjectIndex;
       readonly referenceNodeId?: string | null;
       readonly expandedNodeIds?: readonly string[];
       readonly activeNodeId?: string | null;
+      readonly groupOverrides?: Readonly<Record<string, ElectronicGroupOverride>>;
     }) => {
       if (!projectIndexRef.current) return;
       void updatePersistedProjectUiState(patch, storageOptionsRef.current);
     },
     [],
+  );
+
+  const setGroupOverride = useCallback(
+    (groupId: string, override: ElectronicGroupOverride) => {
+      setGroupOverridesState((prev) => {
+        const merged: ElectronicGroupOverride = {
+          ...(prev[groupId] ?? {}),
+          ...override,
+        };
+        const next: Record<string, ElectronicGroupOverride> = {
+          ...prev,
+          [groupId]: merged,
+        };
+        persistUiPatch({ groupOverrides: next });
+        return next;
+      });
+    },
+    [persistUiPatch],
+  );
+
+  const resetGroupOverride = useCallback(
+    (groupId: string) => {
+      setGroupOverridesState((prev) => {
+        if (!(groupId in prev)) return prev;
+        const next: Record<string, ElectronicGroupOverride> = { ...prev };
+        delete next[groupId];
+        persistUiPatch({ groupOverrides: next });
+        return next;
+      });
+    },
+    [persistUiPatch],
   );
 
   const setActiveNodeId = useCallback(
@@ -579,11 +956,103 @@ export function useProjectWorkspace(
     setSelectedNodeIdsState(new Set());
   }, []);
 
+  const dismissStaleActiveResource = useCallback(() => {
+    setStaleActiveResource(null);
+  }, []);
+
+  const clearStaleActiveResourceForTarget = useCallback(
+    (target: StaleActiveResourceTarget) => {
+      setStaleActiveResource((prev) => (prev && prev.target === target ? null : prev));
+    },
+    [],
+  );
+
+  const syncNow = useCallback(async (): Promise<LiveFolderSyncEvent | null> => {
+    const watcher = watcherRef.current;
+    if (!watcher) return null;
+    setIsSyncing(true);
+    try {
+      return await watcher.syncNow({ trigger: 'manual' });
+    } finally {
+      setIsSyncing(false);
+    }
+  }, []);
+
+  const reconnectHandle = useCallback(async (): Promise<boolean> => {
+    const record = persistedHandleRecordRef.current;
+    if (!record) return false;
+
+    const nextPermission = await requestHandlePermission(record.handle);
+    setHandlePermission(nextPermission);
+    if (nextPermission !== 'granted') {
+      return false;
+    }
+
+    const currentIndex = projectIndexRef.current;
+    if (record.kind === 'directory') {
+      const dirHandle = record.handle as FileSystemDirectoryHandleLike;
+      activeHandleSourceRef.current = {
+        kind: 'directory',
+        handle: dirHandle,
+      };
+      const watcher = await startLiveWatcher(
+        { kind: 'directory', handle: dirHandle },
+        currentIndex?.name ?? record.name,
+        currentIndex,
+      );
+      setIsSyncing(true);
+      try {
+        await watcher.syncNow({ trigger: 'manual' });
+      } finally {
+        setIsSyncing(false);
+      }
+      return true;
+    }
+
+    const fileHandle = record.handle as FileSystemFileHandleLike;
+    try {
+      const zipFile = await fileHandle.getFile();
+      const zipIndex = await readZipIndex(zipFile);
+      const zipEntriesByPath = new Map<string, ZipEntryRecord>();
+      for (const entry of zipIndex.entries) {
+        zipEntriesByPath.set(entry.path, entry);
+      }
+      activeHandleSourceRef.current = {
+        kind: 'zip-file',
+        handle: fileHandle,
+        zipEntriesByPath,
+      };
+      const watcher = await startLiveWatcher(
+        { kind: 'zip-file', handle: fileHandle },
+        currentIndex?.name ?? stripZipExtension(record.name),
+        currentIndex,
+        null,
+      );
+      setIsSyncing(true);
+      try {
+        await watcher.syncNow({ force: true, trigger: 'manual' });
+      } finally {
+        setIsSyncing(false);
+      }
+      return true;
+    } catch (err) {
+      if (isHandlePermissionError(err)) {
+        handlePermissionDowngradeToPrompt();
+      }
+      return false;
+    }
+  }, [handlePermissionDowngradeToPrompt, startLiveWatcher]);
+
   const finalizeImportedProject = useCallback(
     async (
       importSeq: number,
       scannedIndex: ProjectIndex,
       extractedTexts: ReadonlyMap<string, string>,
+      saveExtraOptions?: {
+        readonly cacheMode?: 'full' | 'handle-light';
+        readonly preserveHandle?: boolean;
+        readonly extraWarning?: ProjectCacheWarningCode | null;
+      },
     ): Promise<ProjectIndex | null> => {
       const defaultExpanded = collectDefaultExpandedIds(scannedIndex.rootNodes);
       const initialState: PersistedProjectState = {
@@ -591,19 +1060,26 @@ export function useProjectWorkspace(
         referenceNodeId: null,
         expandedNodeIds: defaultExpanded,
         activeNodeId: null,
+        groupOverrides: {},
       };
 
-      const saved = await savePersistedProject(
-        initialState,
-        extractedTexts,
-        storageOptionsRef.current,
-      );
+      const saved = await savePersistedProject(initialState, extractedTexts, {
+        ...storageOptionsRef.current,
+        ...(saveExtraOptions?.cacheMode ? { cacheMode: saveExtraOptions.cacheMode } : {}),
+        ...(saveExtraOptions?.preserveHandle !== undefined
+          ? { preserveHandle: saveExtraOptions.preserveHandle }
+          : {}),
+      });
       if (importSeq !== importSeqRef.current) {
         return null;
       }
 
+      const finalWarnings = mergeWarnings(saved.warnings, saveExtraOptions?.extraWarning);
+
       memoryTextCacheRef.current = new Map(extractedTexts);
       setProjectIndex(saved.state.index);
+      setGroupOverridesState({});
+      setStaleActiveResource(null);
       setProjectReferenceNodeIdState(null);
       setActiveNodeIdState(null);
       setSelectedNodeIdsState(new Set());
@@ -611,13 +1087,13 @@ export function useProjectWorkspace(
       setSearchQuery('');
       setFilterMode('all');
       setStorageMode(saved.storageMode);
-      setStorageWarnings(saved.warnings);
+      setStorageWarnings(finalWarnings);
       setImportProgress({
         status: 'ready',
         processedFiles: saved.cachedFileCount,
         totalFiles: saved.cachedFileCount,
         errorMessage: null,
-        warnings: saved.warnings,
+        warnings: finalWarnings,
       });
 
       return saved.state.index;
@@ -625,12 +1101,319 @@ export function useProjectWorkspace(
     [],
   );
 
+  const importProjectFromDirectoryHandle = useCallback(
+    async (
+      dirHandle: FileSystemDirectoryHandleLike,
+    ): Promise<ProjectIndex | null> => {
+      const importSeq = ++importSeqRef.current;
+      stopActiveWatcher();
+      setImportProgress({
+        status: 'scanning',
+        processedFiles: 0,
+        totalFiles: 0,
+        errorMessage: null,
+        warnings: [],
+      });
+
+      try {
+        const scannedResult = await scanDirectoryHandle(dirHandle, {
+          projectName: dirHandle.name,
+        });
+        if (importSeq !== importSeqRef.current) return null;
+
+        const scannedIndex = scannedResult.index;
+        const plan = planStructureCacheSelection(scannedIndex, {
+          ...storageOptionsRef.current,
+          cacheMode: 'handle-light',
+        });
+        const totalToCache = plan.selected.length;
+
+        setImportProgress({
+          status: 'caching',
+          processedFiles: 0,
+          totalFiles: totalToCache,
+          errorMessage: null,
+          warnings: [],
+        });
+
+        const extractedTexts = new Map<string, string>();
+        for (let i = 0; i < totalToCache; i += CACHE_EXTRACTION_BATCH_SIZE) {
+          if (importSeq !== importSeqRef.current) return null;
+          const batch = plan.selected.slice(i, i + CACHE_EXTRACTION_BATCH_SIZE);
+          const batchResults = await Promise.all(
+            batch.map(async (item) => {
+              try {
+                const text = await readHandleFileText(
+                  { kind: 'directory', handle: dirHandle },
+                  item.entry.sourcePath,
+                );
+                return { path: item.entry.relativePath, text };
+              } catch {
+                return null;
+              }
+            }),
+          );
+          for (const res of batchResults) {
+            if (res) {
+              extractedTexts.set(res.path, res.text);
+            }
+          }
+          const processed = Math.min(i + batch.length, totalToCache);
+          setImportProgress({
+            status: 'caching',
+            processedFiles: processed,
+            totalFiles: totalToCache,
+            errorMessage: null,
+            warnings: [],
+          });
+          if (processed < totalToCache) {
+            await yieldToEventLoop();
+          }
+        }
+
+        if (importSeq !== importSeqRef.current) return null;
+
+        const persistedHandle = await persistActiveProjectHandle(
+          'directory',
+          dirHandle,
+          storageOptionsRef.current,
+        );
+        if (importSeq !== importSeqRef.current) return null;
+
+        folderFilesBySourcePathRef.current = new Map();
+        activeZipSessionRef.current = null;
+        persistedHandleRecordRef.current = persistedHandle.record;
+        activeHandleSourceRef.current = { kind: 'directory', handle: dirHandle };
+        setMountedHandleKind('directory');
+        setHandlePermission('granted');
+
+        const finalized = await finalizeImportedProject(
+          importSeq,
+          scannedIndex,
+          extractedTexts,
+          {
+            cacheMode: 'handle-light',
+            preserveHandle: true,
+            extraWarning: persistedHandle.warning,
+          },
+        );
+        if (!finalized || importSeq !== importSeqRef.current) return null;
+
+        await startLiveWatcher(
+          { kind: 'directory', handle: dirHandle },
+          finalized.name,
+          finalized,
+        );
+        setLastSyncedAt(Date.now());
+        return finalized;
+      } catch (err) {
+        if (importSeq !== importSeqRef.current) return null;
+        const message =
+          err instanceof Error
+            ? err.message
+            : 'Failed to mount local project directory.';
+        setImportProgress({
+          status: 'error',
+          processedFiles: 0,
+          totalFiles: 0,
+          errorMessage: message,
+          warnings: [],
+        });
+        return null;
+      }
+    },
+    [finalizeImportedProject, startLiveWatcher, stopActiveWatcher],
+  );
+
+  const importProjectFromZipHandle = useCallback(
+    async (
+      fileHandle: FileSystemFileHandleLike,
+    ): Promise<ProjectIndex | null> => {
+      const importSeq = ++importSeqRef.current;
+      stopActiveWatcher();
+      setImportProgress({
+        status: 'scanning',
+        processedFiles: 0,
+        totalFiles: 0,
+        errorMessage: null,
+        warnings: [],
+      });
+
+      try {
+        const file = await fileHandle.getFile();
+        if (importSeq !== importSeqRef.current) return null;
+
+        const zipIndex = await readZipIndex(file);
+        if (importSeq !== importSeqRef.current) return null;
+
+        const entryBySourcePath = new Map<string, ZipEntryRecord>();
+        const rawInputs: RawProjectFileInput[] = [];
+        for (const entry of zipIndex.entries) {
+          entryBySourcePath.set(entry.path, entry);
+          rawInputs.push({
+            path: entry.path,
+            size: entry.uncompressedSize,
+            lastModified: file.lastModified,
+          });
+        }
+
+        const scannedIndex = scanProjectFiles(rawInputs, {
+          projectName: stripZipExtension(file.name),
+          sourceType: 'zip',
+        });
+
+        const plan = planStructureCacheSelection(scannedIndex, {
+          ...storageOptionsRef.current,
+          cacheMode: 'handle-light',
+        });
+        const totalToCache = plan.selected.length;
+
+        setImportProgress({
+          status: 'caching',
+          processedFiles: 0,
+          totalFiles: totalToCache,
+          errorMessage: null,
+          warnings: [],
+        });
+
+        const extractedTexts = new Map<string, string>();
+        for (let i = 0; i < totalToCache; i += CACHE_EXTRACTION_BATCH_SIZE) {
+          if (importSeq !== importSeqRef.current) return null;
+          const batch = plan.selected.slice(i, i + CACHE_EXTRACTION_BATCH_SIZE);
+          const batchResults = await Promise.all(
+            batch.map(async (item) => {
+              const zipEntry = entryBySourcePath.get(item.entry.sourcePath);
+              if (!zipEntry || !zipEntry.readable) return null;
+              try {
+                const text = await extractZipEntryText(file, zipEntry);
+                return { path: item.entry.relativePath, text };
+              } catch {
+                return null;
+              }
+            }),
+          );
+          for (const res of batchResults) {
+            if (res) {
+              extractedTexts.set(res.path, res.text);
+            }
+          }
+          const processed = Math.min(i + batch.length, totalToCache);
+          setImportProgress({
+            status: 'caching',
+            processedFiles: processed,
+            totalFiles: totalToCache,
+            errorMessage: null,
+            warnings: [],
+          });
+          if (processed < totalToCache) {
+            await yieldToEventLoop();
+          }
+        }
+
+        if (importSeq !== importSeqRef.current) return null;
+
+        const persistedHandle = await persistActiveProjectHandle(
+          'zip-file',
+          fileHandle,
+          storageOptionsRef.current,
+        );
+        if (importSeq !== importSeqRef.current) return null;
+
+        folderFilesBySourcePathRef.current = new Map();
+        activeZipSessionRef.current = null;
+        persistedHandleRecordRef.current = persistedHandle.record;
+        activeHandleSourceRef.current = {
+          kind: 'zip-file',
+          handle: fileHandle,
+          zipEntriesByPath: entryBySourcePath,
+        };
+        setMountedHandleKind('zip-file');
+        setHandlePermission('granted');
+
+        const finalized = await finalizeImportedProject(
+          importSeq,
+          scannedIndex,
+          extractedTexts,
+          {
+            cacheMode: 'handle-light',
+            preserveHandle: true,
+            extraWarning: persistedHandle.warning,
+          },
+        );
+        if (!finalized || importSeq !== importSeqRef.current) return null;
+
+        await startLiveWatcher(
+          { kind: 'zip-file', handle: fileHandle },
+          finalized.name,
+          finalized,
+          { size: file.size, lastModified: file.lastModified },
+        );
+        setLastSyncedAt(Date.now());
+        return finalized;
+      } catch (err) {
+        if (importSeq !== importSeqRef.current) return null;
+        const message =
+          err instanceof ZipReaderError || err instanceof Error
+            ? err.message
+            : 'Failed to mount local ZIP project handle.';
+        setImportProgress({
+          status: 'error',
+          processedFiles: 0,
+          totalFiles: 0,
+          errorMessage: message,
+          warnings: [],
+        });
+        return null;
+      }
+    },
+    [finalizeImportedProject, startLiveWatcher, stopActiveWatcher],
+  );
+
+  const pickAndImportDirectoryHandle = useCallback(async (): Promise<ProjectIndex | null> => {
+    try {
+      const handle = await pickProjectDirectoryHandle(pickerHostRef.current);
+      if (!handle) return null;
+      return await importProjectFromDirectoryHandle(handle);
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Failed to open directory picker.';
+      setImportProgress({
+        status: 'error',
+        processedFiles: 0,
+        totalFiles: 0,
+        errorMessage: message,
+        warnings: [],
+      });
+      return null;
+    }
+  }, [importProjectFromDirectoryHandle]);
+
+  const pickAndImportZipHandle = useCallback(async (): Promise<ProjectIndex | null> => {
+    try {
+      const handle = await pickProjectZipFileHandle(pickerHostRef.current);
+      if (!handle) return null;
+      return await importProjectFromZipHandle(handle);
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Failed to open ZIP file picker.';
+      setImportProgress({
+        status: 'error',
+        processedFiles: 0,
+        totalFiles: 0,
+        errorMessage: message,
+        warnings: [],
+      });
+      return null;
+    }
+  }, [importProjectFromZipHandle]);
+
   const importProjectFromFolder = useCallback(
     async (
       input: FolderImportInput,
       projectNameHint?: string,
     ): Promise<ProjectIndex | null> => {
       const importSeq = ++importSeqRef.current;
+      stopActiveWatcher();
       setImportProgress({
         status: 'scanning',
         processedFiles: 0,
@@ -649,6 +1432,9 @@ export function useProjectWorkspace(
         const rawInputs: RawProjectFileInput[] = collected.map((item) => ({
           path: item.sourcePath,
           size: item.file.size,
+          ...(Number.isFinite(item.file.lastModified)
+            ? { lastModified: item.file.lastModified }
+            : {}),
         }));
 
         const scannedIndex = scanProjectFiles(rawInputs, {
@@ -720,6 +1506,11 @@ export function useProjectWorkspace(
 
         folderFilesBySourcePathRef.current = fileBySourcePath;
         activeZipSessionRef.current = null;
+        persistedHandleRecordRef.current = null;
+        activeHandleSourceRef.current = null;
+        setMountedHandleKind(null);
+        setHandlePermission('none');
+        setLastSyncedAt(null);
 
         return await finalizeImportedProject(importSeq, scannedIndex, extractedTexts);
       } catch (err) {
@@ -736,12 +1527,13 @@ export function useProjectWorkspace(
         return null;
       }
     },
-    [finalizeImportedProject],
+    [finalizeImportedProject, stopActiveWatcher],
   );
 
   const importProjectFromZip = useCallback(
     async (file: File): Promise<ProjectIndex | null> => {
       const importSeq = ++importSeqRef.current;
+      stopActiveWatcher();
       setImportProgress({
         status: 'scanning',
         processedFiles: 0,
@@ -761,6 +1553,9 @@ export function useProjectWorkspace(
           rawInputs.push({
             path: entry.path,
             size: entry.uncompressedSize,
+            ...(Number.isFinite(file.lastModified)
+              ? { lastModified: file.lastModified }
+              : {}),
           });
         }
 
@@ -828,6 +1623,11 @@ export function useProjectWorkspace(
 
         activeZipSessionRef.current = { file, entryBySourcePath };
         folderFilesBySourcePathRef.current = new Map();
+        persistedHandleRecordRef.current = null;
+        activeHandleSourceRef.current = null;
+        setMountedHandleKind(null);
+        setHandlePermission('none');
+        setLastSyncedAt(null);
 
         return await finalizeImportedProject(importSeq, scannedIndex, extractedTexts);
       } catch (err) {
@@ -846,15 +1646,23 @@ export function useProjectWorkspace(
         return null;
       }
     },
-    [finalizeImportedProject],
+    [finalizeImportedProject, stopActiveWatcher],
   );
 
   const clearProject = useCallback(async () => {
     importSeqRef.current += 1;
+    stopActiveWatcher();
     memoryTextCacheRef.current = new Map();
     folderFilesBySourcePathRef.current = new Map();
     activeZipSessionRef.current = null;
+    persistedHandleRecordRef.current = null;
+    activeHandleSourceRef.current = null;
+    setMountedHandleKind(null);
+    setHandlePermission('none');
+    setLastSyncedAt(null);
+    setStaleActiveResource(null);
     setProjectIndex(null);
+    setGroupOverridesState({});
     setProjectReferenceNodeIdState(null);
     setActiveNodeIdState(null);
     setExpandedNodeIds(new Set());
@@ -864,7 +1672,7 @@ export function useProjectWorkspace(
     setStorageWarnings([]);
     setImportProgress(IDLE_PROGRESS);
     await clearPersistedProject(storageOptionsRef.current);
-  }, []);
+  }, [stopActiveWatcher]);
 
   const readNodeFileText = useCallback(
     async (
@@ -911,13 +1719,36 @@ export function useProjectWorkspace(
         };
       }
 
-      // 1. In-memory session cache hit
+      // 1. In-memory session cache hit (invalidated automatically on live disk changes)
       const fromMemory = memoryTextCacheRef.current.get(fileEntry.relativePath);
       if (fromMemory !== undefined) {
         return { ok: true, text: fromMemory, node, fileEntry };
       }
 
-      // 2. IndexedDB persistent cache hit
+      // 2. Live mounted File System Access handle (preferred over IndexedDB for freshness)
+      const handleSource = activeHandleSourceRef.current;
+      if (handleSource) {
+        try {
+          const text = await readHandleFileText(handleSource, fileEntry.sourcePath);
+          memoryTextCacheRef.current.set(fileEntry.relativePath, text);
+          return { ok: true, text, node, fileEntry };
+        } catch (err) {
+          if (isHandlePermissionError(err)) {
+            handlePermissionDowngradeToPrompt();
+          } else {
+            return {
+              ok: false,
+              code: 'read-failed',
+              message:
+                err instanceof Error
+                  ? err.message
+                  : `Failed to read "${fileEntry.name}" from mounted handle.`,
+            };
+          }
+        }
+      }
+
+      // 3. IndexedDB persistent cache hit
       const fromDb = await loadCachedProjectFile(
         fileEntry.relativePath,
         storageOptionsRef.current,
@@ -927,7 +1758,7 @@ export function useProjectWorkspace(
         return { ok: true, text: fromDb, node, fileEntry };
       }
 
-      // 3. On-demand read from current session folder File handle
+      // 4. On-demand read from current session folder File handle
       const sessionFolderFile = folderFilesBySourcePathRef.current.get(
         fileEntry.sourcePath,
       );
@@ -948,7 +1779,7 @@ export function useProjectWorkspace(
         }
       }
 
-      // 4. On-demand extraction from current session ZIP handle
+      // 5. On-demand extraction from current session ZIP handle
       const zipSession = activeZipSessionRef.current;
       if (zipSession) {
         const zipEntry = zipSession.entryBySourcePath.get(fileEntry.sourcePath);
@@ -973,10 +1804,10 @@ export function useProjectWorkspace(
       return {
         ok: false,
         code: 'uncached-after-reload',
-        message: `File "${fileEntry.relativePath}" was not cached locally. Re-import the project folder or ZIP archive to read it.`,
+        message: `File "${fileEntry.relativePath}" was not cached locally. Re-import or reconnect the project folder to read it.`,
       };
     },
-    [],
+    [handlePermissionDowngradeToPrompt],
   );
 
   const readProjectFileTailText = useCallback(
@@ -1013,7 +1844,33 @@ export function useProjectWorkspace(
         };
       }
 
-      // 1. Check in-memory text cache (for already-loaded small files)
+      // 1. Live mounted native handle: zero-copy tail slice directly from disk / ZIP
+      const handleSource = activeHandleSourceRef.current;
+      if (handleSource) {
+        try {
+          const text = await readHandleFileTailText(
+            handleSource,
+            fileEntry.sourcePath,
+            tailBytes,
+          );
+          return { ok: true, text, node, fileEntry };
+        } catch (err) {
+          if (isHandlePermissionError(err)) {
+            handlePermissionDowngradeToPrompt();
+          } else {
+            return {
+              ok: false,
+              code: 'read-failed',
+              message:
+                err instanceof Error
+                  ? err.message
+                  : `Failed to read tail of "${fileEntry.name}" from mounted handle.`,
+            };
+          }
+        }
+      }
+
+      // 2. Check in-memory text cache (for already-loaded small files)
       const fromMemory = memoryTextCacheRef.current.get(fileEntry.relativePath);
       if (fromMemory !== undefined) {
         const tail =
@@ -1023,7 +1880,7 @@ export function useProjectWorkspace(
         return { ok: true, text: tail, node, fileEntry };
       }
 
-      // 2. Session folder handle: slice only the final `tailBytes` directly
+      // 3. Session folder handle: slice only the final `tailBytes` directly
       const sessionFolderFile = folderFilesBySourcePathRef.current.get(
         fileEntry.sourcePath,
       );
@@ -1046,7 +1903,7 @@ export function useProjectWorkspace(
         }
       }
 
-      // 3. Session ZIP handle: streaming 256 KB sliding tail window
+      // 4. Session ZIP handle: streaming 256 KB sliding tail window
       const zipSession = activeZipSessionRef.current;
       if (zipSession) {
         const zipEntry = zipSession.entryBySourcePath.get(fileEntry.sourcePath);
@@ -1071,7 +1928,7 @@ export function useProjectWorkspace(
         }
       }
 
-      // 4. Fallback to IndexedDB cache if present
+      // 5. Fallback to IndexedDB cache if present
       const fromDb = await loadCachedProjectFile(
         fileEntry.relativePath,
         storageOptionsRef.current,
@@ -1088,7 +1945,7 @@ export function useProjectWorkspace(
         message: `File "${fileEntry.relativePath}" was not cached locally. Re-import the project or drop the file directly.`,
       };
     },
-    [],
+    [handlePermissionDowngradeToPrompt],
   );
 
   const openProjectFileStream = useCallback(
@@ -1124,7 +1981,43 @@ export function useProjectWorkspace(
         };
       }
 
-      // 1. Session folder File stream
+      // 1. Live mounted native handle zero-copy stream
+      const handleSource = activeHandleSourceRef.current;
+      if (handleSource) {
+        try {
+          let totalBytes = fileEntry.size;
+          if (handleSource.kind === 'directory') {
+            const fh = await resolveFileHandleByRelativePath(
+              handleSource.handle,
+              fileEntry.sourcePath,
+            );
+            const liveFile = await fh.getFile();
+            totalBytes = liveFile.size;
+          }
+          return {
+            ok: true,
+            stream: readHandleFileStream(handleSource, fileEntry.sourcePath),
+            totalBytes,
+            node,
+            fileEntry,
+          };
+        } catch (err) {
+          if (isHandlePermissionError(err)) {
+            handlePermissionDowngradeToPrompt();
+          } else {
+            return {
+              ok: false,
+              code: 'read-failed',
+              message:
+                err instanceof Error
+                  ? err.message
+                  : `Failed to stream "${fileEntry.name}" from mounted handle.`,
+            };
+          }
+        }
+      }
+
+      // 2. Session folder File stream
       const sessionFolderFile = folderFilesBySourcePathRef.current.get(
         fileEntry.sourcePath,
       );
@@ -1170,7 +2063,7 @@ export function useProjectWorkspace(
         };
       }
 
-      // 2. Session ZIP stream
+      // 3. Session ZIP stream
       const zipSession = activeZipSessionRef.current;
       if (zipSession) {
         const zipEntry = zipSession.entryBySourcePath.get(fileEntry.sourcePath);
@@ -1185,7 +2078,7 @@ export function useProjectWorkspace(
         }
       }
 
-      // 3. Cached text fallback (in-memory or IndexedDB)
+      // 4. Cached text fallback (in-memory or IndexedDB)
       const cachedText =
         memoryTextCacheRef.current.get(fileEntry.relativePath) ??
         (await loadCachedProjectFile(
@@ -1212,7 +2105,7 @@ export function useProjectWorkspace(
         message: `File "${fileEntry.relativePath}" was not cached locally. Re-import the project or drop the file directly.`,
       };
     },
-    [],
+    [handlePermissionDowngradeToPrompt],
   );
 
   const loadNodeStructure = useCallback(
@@ -1261,13 +2154,44 @@ export function useProjectWorkspace(
     return filterProjectTree(projectIndex.rootNodes, searchQuery, filterMode);
   }, [projectIndex, searchQuery, filterMode]);
 
+  const electronicGroups = useMemo<readonly ElectronicGroup[]>(() => {
+    if (!projectIndex) return [];
+    const baseGroups = buildElectronicGroups(projectIndex);
+    const hasOverrides = Object.keys(groupOverrides).length > 0;
+    if (!hasOverrides) return baseGroups;
+    return baseGroups.map((group) => {
+      const override = groupOverrides[group.id];
+      return override ? applyManualGroupOverride(group, override, projectIndex) : group;
+    });
+  }, [projectIndex, groupOverrides]);
+
+  const isHandleMounted =
+    mountedHandleKind !== null && handlePermission === 'granted';
+
   return {
     projectIndex,
     filteredRootNodes,
+    electronicGroups,
+    groupOverrides,
+    setGroupOverride,
+    resetGroupOverride,
     isHydrating,
     importProgress,
     storageMode,
     storageWarnings,
+    supportsDirectoryHandle,
+    supportsFileHandle,
+    mountedHandleKind,
+    handlePermission,
+    isHandleMounted,
+    syncEngineMode,
+    isSyncing,
+    lastSyncedAt,
+    staleActiveResource,
+    dismissStaleActiveResource,
+    clearStaleActiveResourceForTarget,
+    syncNow,
+    reconnectHandle,
     searchQuery,
     setSearchQuery,
     filterMode,
@@ -1288,6 +2212,10 @@ export function useProjectWorkspace(
     setProjectReferenceNodeId,
     importProjectFromFolder,
     importProjectFromZip,
+    importProjectFromDirectoryHandle,
+    importProjectFromZipHandle,
+    pickAndImportDirectoryHandle,
+    pickAndImportZipHandle,
     clearProject,
     readNodeFileText,
     readProjectFileTailText,
