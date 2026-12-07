@@ -48,6 +48,14 @@ import {
   useTactilePress,
   type SheetAnchorMetrics,
 } from '../../motion';
+import {
+  buildElectronicGroups,
+  findProjectNodeById,
+  type ElectronicGroup,
+  type ElectronicGroupOverride,
+  type ProjectIndex,
+  type ProjectTreeNode,
+} from '../../project';
 import type { MobileSheetSnap } from '../InspectorPanel';
 import {
   Button,
@@ -61,6 +69,15 @@ import {
 
 export interface ElectronicControlPanelProps {
   readonly workspace: UseElectronicWorkspaceReturn;
+  readonly projectIndex?: ProjectIndex | null;
+  readonly electronicGroups?: readonly ElectronicGroup[];
+  readonly groupOverrides?: Readonly<Record<string, ElectronicGroupOverride>>;
+  readonly onSelectElectronicGroup?: (group: ElectronicGroup) => void;
+  readonly onSetGroupOverride?: (
+    groupId: string,
+    override: ElectronicGroupOverride,
+  ) => void;
+  readonly onResetGroupOverride?: (groupId: string) => void;
   readonly desktopOpen: boolean;
   readonly mobileSheetSnap: MobileSheetSnap;
   readonly isCompactLandscape: boolean;
@@ -72,6 +89,66 @@ export interface ElectronicControlPanelProps {
   ) => void;
   readonly sheetAnimateToRef?: MutableRefObject<((next: MobileSheetSnap) => void) | null>;
   readonly onOpenExportModal: () => void;
+}
+
+const OVERRIDE_AUTO_VALUE = '__auto__';
+const OVERRIDE_NONE_VALUE = '__none__';
+
+function collectCalculationNodes(
+  nodes: readonly ProjectTreeNode[],
+  out: ProjectTreeNode[] = [],
+): ProjectTreeNode[] {
+  for (const node of nodes) {
+    if (node.isCalculation && node.calculation) {
+      out.push(node);
+    }
+    if (node.children.length > 0) {
+      collectCalculationNodes(node.children, out);
+    }
+  }
+  return out;
+}
+
+function getParentPrefix(relativePath: string): string {
+  const slash = relativePath.lastIndexOf('/');
+  return slash >= 0 ? relativePath.slice(0, slash) : '';
+}
+
+function isNodeInsideContainer(
+  node: ProjectTreeNode,
+  activeGroup: ElectronicGroup,
+  projectIndex: ProjectIndex,
+): boolean {
+  if (activeGroup.containerNodeId) {
+    const containerNode = findProjectNodeById(
+      projectIndex.rootNodes,
+      activeGroup.containerNodeId,
+    );
+    if (containerNode) {
+      if (node.id === containerNode.id) return true;
+      if (!containerNode.relativePath) return true;
+      return node.relativePath.startsWith(`${containerNode.relativePath}/`);
+    }
+  }
+  const anchorId =
+    activeGroup.bandNodeId ??
+    activeGroup.dosNodeId ??
+    activeGroup.scfNodeId ??
+    activeGroup.relaxNodeId;
+  const anchorNode = anchorId
+    ? findProjectNodeById(projectIndex.rootNodes, anchorId)
+    : null;
+  if (!anchorNode) return false;
+  const anchorParent = getParentPrefix(anchorNode.relativePath);
+  if (!anchorParent) return getParentPrefix(node.relativePath) === '';
+  return (
+    node.relativePath === anchorParent ||
+    node.relativePath.startsWith(`${anchorParent}/`)
+  );
+}
+
+function formatNodeOptionLabel(node: ProjectTreeNode): string {
+  return node.relativePath || node.name || '.';
 }
 
 function formatByteSize(bytes: number): string {
@@ -159,6 +236,12 @@ function resolveCurrentLayout(
 
 export const ElectronicControlPanel = memo(function ElectronicControlPanel({
   workspace,
+  projectIndex = null,
+  electronicGroups = [],
+  groupOverrides = {},
+  onSelectElectronicGroup,
+  onSetGroupOverride,
+  onResetGroupOverride,
   desktopOpen,
   mobileSheetSnap,
   isCompactLandscape,
@@ -170,6 +253,7 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
 }: ElectronicControlPanelProps) {
   const { t } = useI18n();
   const [sourceOpen, setSourceOpen] = useState(true);
+  const [overrideOpen, setOverrideOpen] = useState(false);
   const [gapOpen, setGapOpen] = useState(true);
   const [axesOpen, setAxesOpen] = useState(true);
   const [projectionOpen, setProjectionOpen] = useState(true);
@@ -569,6 +653,145 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
     workspace.resolvedFermi.eFermi,
   ]);
 
+  const activeGroup = useMemo<ElectronicGroup | null>(() => {
+    if (workspace.activeGroup) {
+      const matched = electronicGroups.find((g) => g.id === workspace.activeGroup?.id);
+      return matched ?? workspace.activeGroup;
+    }
+    if (workspace.groupId) {
+      return electronicGroups.find((g) => g.id === workspace.groupId) ?? null;
+    }
+    return null;
+  }, [electronicGroups, workspace.activeGroup, workspace.groupId]);
+
+  const switchableGroups = useMemo<readonly ElectronicGroup[]>(() => {
+    if (electronicGroups.length === 0) return [];
+    const primary = electronicGroups.filter((g) => g.tier === 'primary');
+    if (activeGroup && activeGroup.tier === 'auxiliary') {
+      return [...primary, activeGroup];
+    }
+    return primary.length > 0 ? primary : electronicGroups;
+  }, [electronicGroups, activeGroup]);
+
+  const baseAutoGroup = useMemo<ElectronicGroup | null>(() => {
+    if (!projectIndex || !activeGroup) return null;
+    const autoList = buildElectronicGroups(projectIndex);
+    return autoList.find((g) => g.id === activeGroup.id) ?? null;
+  }, [projectIndex, activeGroup]);
+
+  const activeOverride = activeGroup ? groupOverrides[activeGroup.id] : undefined;
+  const hasActiveOverride =
+    activeOverride !== undefined &&
+    (activeOverride.bandNodeId !== undefined ||
+      activeOverride.dosNodeId !== undefined ||
+      activeOverride.fermiNodeId !== undefined);
+
+  const overrideCandidates = useMemo(() => {
+    if (!projectIndex || !activeGroup) {
+      return {
+        bandSame: [] as ProjectTreeNode[],
+        bandOther: [] as ProjectTreeNode[],
+        dosSame: [] as ProjectTreeNode[],
+        dosOther: [] as ProjectTreeNode[],
+        fermiSame: [] as ProjectTreeNode[],
+        fermiOther: [] as ProjectTreeNode[],
+      };
+    }
+
+    const allCalcs = collectCalculationNodes(projectIndex.rootNodes);
+    const bandSame: ProjectTreeNode[] = [];
+    const bandOther: ProjectTreeNode[] = [];
+    const dosSame: ProjectTreeNode[] = [];
+    const dosOther: ProjectTreeNode[] = [];
+    const fermiSame: ProjectTreeNode[] = [];
+    const fermiOther: ProjectTreeNode[] = [];
+
+    for (const node of allCalcs) {
+      const calc = node.calculation;
+      if (!calc) continue;
+      const inContainer = isNodeInsideContainer(node, activeGroup, projectIndex);
+
+      if (calc.roleFlags.hasBand || node.id === activeOverride?.bandNodeId) {
+        (inContainer ? bandSame : bandOther).push(node);
+      }
+      if (calc.roleFlags.hasDos || node.id === activeOverride?.dosNodeId) {
+        (inContainer ? dosSame : dosOther).push(node);
+      }
+      const hasFermiSource =
+        calc.roleFlags.hasDos ||
+        calc.roleFlags.hasEnergy ||
+        calc.files.some((f) => {
+          const upper = f.name.toUpperCase();
+          return upper === 'OUTCAR' || upper === 'DOSCAR';
+        });
+      if (hasFermiSource || node.id === activeOverride?.fermiNodeId) {
+        (inContainer ? fermiSame : fermiOther).push(node);
+      }
+    }
+
+    return { bandSame, bandOther, dosSame, dosOther, fermiSame, fermiOther };
+  }, [projectIndex, activeGroup, activeOverride]);
+
+  const resolveAutoNodeLabel = useCallback(
+    (nodeId: string | null | undefined): string => {
+      if (!nodeId || !projectIndex) return t('electronic.overrideAutoNone');
+      const node = findProjectNodeById(projectIndex.rootNodes, nodeId);
+      if (!node) return t('electronic.overrideAutoNone');
+      return t('electronic.overrideAutoOption', { label: formatNodeOptionLabel(node) });
+    },
+    [projectIndex, t],
+  );
+
+  const handleOverrideFieldChange = useCallback(
+    (field: 'bandNodeId' | 'dosNodeId' | 'fermiNodeId', rawValue: string) => {
+      if (!activeGroup || !onSetGroupOverride) return;
+      const current = groupOverrides[activeGroup.id] ?? {};
+      const next: {
+        bandNodeId?: string | null;
+        dosNodeId?: string | null;
+        fermiNodeId?: string | null;
+      } = { ...current };
+
+      if (rawValue === OVERRIDE_AUTO_VALUE) {
+        delete next[field];
+      } else if (rawValue === OVERRIDE_NONE_VALUE) {
+        next[field] = null;
+      } else {
+        next[field] = rawValue;
+      }
+
+      if (
+        next.bandNodeId === undefined &&
+        next.dosNodeId === undefined &&
+        next.fermiNodeId === undefined
+      ) {
+        onResetGroupOverride?.(activeGroup.id);
+        return;
+      }
+      onSetGroupOverride(activeGroup.id, next);
+    },
+    [activeGroup, groupOverrides, onSetGroupOverride, onResetGroupOverride],
+  );
+
+  const bandSelectValue =
+    activeOverride?.bandNodeId === undefined
+      ? OVERRIDE_AUTO_VALUE
+      : activeOverride.bandNodeId === null
+        ? OVERRIDE_NONE_VALUE
+        : activeOverride.bandNodeId;
+  const dosSelectValue =
+    activeOverride?.dosNodeId === undefined
+      ? OVERRIDE_AUTO_VALUE
+      : activeOverride.dosNodeId === null
+        ? OVERRIDE_NONE_VALUE
+        : activeOverride.dosNodeId;
+  const fermiSelectValue =
+    activeOverride?.fermiNodeId === undefined
+      ? OVERRIDE_AUTO_VALUE
+      : activeOverride.fermiNodeId === null
+        ? OVERRIDE_NONE_VALUE
+        : activeOverride.fermiNodeId;
+
   const panelBody = (
     <div className="flex h-full min-h-0 flex-col bg-[var(--color-surface)] text-[var(--color-text)]">
       {/* Intentionally zero accept= attribute across all file inputs */}
@@ -610,7 +833,43 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
           onToggle={() => setSourceOpen((prev) => !prev)}
         >
           <div className="space-y-3">
-            {workspace.groupName && (
+            {/* Project Electronic Group Quick-Switcher Dropdown */}
+            {switchableGroups.length > 0 && (
+              <div className="space-y-1">
+                <label
+                  htmlFor="electronic-group-switcher"
+                  className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]"
+                >
+                  {t('electronic.switchGroupLabel')}
+                </label>
+                <select
+                  id="electronic-group-switcher"
+                  value={activeGroup?.id ?? ''}
+                  aria-label={t('electronic.switchGroupAria')}
+                  onChange={(e) => {
+                    const nextGroup = switchableGroups.find((g) => g.id === e.target.value);
+                    if (!nextGroup) return;
+                    if (onSelectElectronicGroup) {
+                      onSelectElectronicGroup(nextGroup);
+                    } else {
+                      void workspace.loadElectronicFromGroup(nextGroup);
+                    }
+                  }}
+                  className="h-8 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
+                >
+                  {!activeGroup && (
+                    <option value="">{t('electronic.switchGroupLabel')}...</option>
+                  )}
+                  {switchableGroups.map((group) => (
+                    <option key={group.id} value={group.id}>
+                      {group.displayName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {workspace.groupName && switchableGroups.length === 0 && (
               <div className="flex items-baseline justify-between gap-2 text-[length:var(--text-sm)] leading-[1.4]">
                 <span className="shrink-0 text-[var(--color-text-muted)]">
                   {t('electronic.activeGroupLabel')}
@@ -621,6 +880,173 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
                 >
                   {workspace.groupName}
                 </span>
+              </div>
+            )}
+
+            {/* Collapsible Manual Pairing Override Sub-Section */}
+            {activeGroup && projectIndex && onSetGroupOverride && (
+              <div className="border-y border-[var(--color-border)] py-2">
+                <button
+                  type="button"
+                  onClick={() => setOverrideOpen((prev) => !prev)}
+                  aria-expanded={overrideOpen}
+                  data-testid="electronic-override-pairing-toggle"
+                  className="flex w-full items-center justify-between gap-2 text-left text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)] transition-[color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:text-[var(--color-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+                >
+                  <span className="min-w-0 truncate">{t('electronic.overrideToggle')}</span>
+                  <span className="inline-flex shrink-0 items-center gap-1.5">
+                    {hasActiveOverride && (
+                      <span className="text-[var(--color-accent)]">
+                        {t('projectTree.manualOverrideMarker')}
+                      </span>
+                    )}
+                    {overrideOpen ? (
+                      <ChevronUp className="h-3.5 w-3.5 text-[var(--color-text-muted)]" aria-hidden="true" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5 text-[var(--color-text-muted)]" aria-hidden="true" />
+                    )}
+                  </span>
+                </button>
+
+                {overrideOpen && (
+                  <div className="mt-2.5 space-y-2.5">
+                    {/* Band Source */}
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="override-band-select"
+                        className="block text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]"
+                      >
+                        {t('electronic.overrideBandLabel')}
+                      </label>
+                      <select
+                        id="override-band-select"
+                        value={bandSelectValue}
+                        onChange={(e) => handleOverrideFieldChange('bandNodeId', e.target.value)}
+                        className="h-8 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2 font-mono text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
+                      >
+                        <option value={OVERRIDE_AUTO_VALUE}>
+                          {resolveAutoNodeLabel(baseAutoGroup?.bandNodeId)}
+                        </option>
+                        <option value={OVERRIDE_NONE_VALUE}>
+                          {t('electronic.overrideDisableOption')}
+                        </option>
+                        {overrideCandidates.bandSame.length > 0 && (
+                          <optgroup label={t('electronic.overrideGroupSameMaterial')}>
+                            {overrideCandidates.bandSame.map((node) => (
+                              <option key={node.id} value={node.id}>
+                                {formatNodeOptionLabel(node)}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        {overrideCandidates.bandOther.length > 0 && (
+                          <optgroup label={t('electronic.overrideGroupOtherProject')}>
+                            {overrideCandidates.bandOther.map((node) => (
+                              <option key={node.id} value={node.id}>
+                                {formatNodeOptionLabel(node)}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                      </select>
+                    </div>
+
+                    {/* DOS Source */}
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="override-dos-select"
+                        className="block text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]"
+                      >
+                        {t('electronic.overrideDosLabel')}
+                      </label>
+                      <select
+                        id="override-dos-select"
+                        value={dosSelectValue}
+                        onChange={(e) => handleOverrideFieldChange('dosNodeId', e.target.value)}
+                        className="h-8 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2 font-mono text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
+                      >
+                        <option value={OVERRIDE_AUTO_VALUE}>
+                          {resolveAutoNodeLabel(baseAutoGroup?.dosNodeId)}
+                        </option>
+                        <option value={OVERRIDE_NONE_VALUE}>
+                          {t('electronic.overrideDisableOption')}
+                        </option>
+                        {overrideCandidates.dosSame.length > 0 && (
+                          <optgroup label={t('electronic.overrideGroupSameMaterial')}>
+                            {overrideCandidates.dosSame.map((node) => (
+                              <option key={node.id} value={node.id}>
+                                {formatNodeOptionLabel(node)}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        {overrideCandidates.dosOther.length > 0 && (
+                          <optgroup label={t('electronic.overrideGroupOtherProject')}>
+                            {overrideCandidates.dosOther.map((node) => (
+                              <option key={node.id} value={node.id}>
+                                {formatNodeOptionLabel(node)}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                      </select>
+                    </div>
+
+                    {/* Fermi Level Source */}
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="override-fermi-select"
+                        className="block text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]"
+                      >
+                        {t('electronic.overrideFermiLabel')}
+                      </label>
+                      <select
+                        id="override-fermi-select"
+                        value={fermiSelectValue}
+                        onChange={(e) => handleOverrideFieldChange('fermiNodeId', e.target.value)}
+                        className="h-8 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2 font-mono text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
+                      >
+                        <option value={OVERRIDE_AUTO_VALUE}>
+                          {resolveAutoNodeLabel(baseAutoGroup?.fermiNodeId)}
+                        </option>
+                        <option value={OVERRIDE_NONE_VALUE}>
+                          {t('electronic.overrideDisableOption')}
+                        </option>
+                        {overrideCandidates.fermiSame.length > 0 && (
+                          <optgroup label={t('electronic.overrideGroupSameMaterial')}>
+                            {overrideCandidates.fermiSame.map((node) => (
+                              <option key={node.id} value={node.id}>
+                                {formatNodeOptionLabel(node)}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        {overrideCandidates.fermiOther.length > 0 && (
+                          <optgroup label={t('electronic.overrideGroupOtherProject')}>
+                            {overrideCandidates.fermiOther.map((node) => (
+                              <option key={node.id} value={node.id}>
+                                {formatNodeOptionLabel(node)}
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                      </select>
+                    </div>
+
+                    {onResetGroupOverride && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={!hasActiveOverride}
+                        onClick={() => onResetGroupOverride(activeGroup.id)}
+                        className="w-full justify-center"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>{t('electronic.overrideReset')}</span>
+                      </Button>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 

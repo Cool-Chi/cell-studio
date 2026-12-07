@@ -7,7 +7,11 @@ import type {
   ImportTarget,
   ProjectImportProgress,
 } from '../hooks';
-import { isZipSignature } from '../project';
+import {
+  isZipSignature,
+  type FileSystemDirectoryHandleLike,
+  type FileSystemFileHandleLike,
+} from '../project';
 import { SAMPLE_STRUCTURES, type SampleStructure } from '../viewer';
 import {
   Button,
@@ -27,6 +31,8 @@ export interface ImportModalProps {
   readonly canAddTab: boolean;
   readonly maxTabs: number;
   readonly projectImportProgress?: ProjectImportProgress;
+  readonly supportsDirectoryHandle?: boolean;
+  readonly supportsFileHandle?: boolean;
   readonly onChangeImportTarget: (target: ImportTarget) => void;
   readonly onChangeXyzVacuumPadding: (value: number) => void;
   readonly onClose: () => void;
@@ -38,6 +44,14 @@ export interface ImportModalProps {
   readonly onSelectSample: (sampleId: string, target: ImportTarget) => boolean;
   readonly onImportProjectZip?: (file: File) => Promise<boolean>;
   readonly onImportProjectFolder?: (input: FolderImportInput) => Promise<boolean>;
+  readonly onPickProjectDirectoryHandle?: () => Promise<boolean>;
+  readonly onPickProjectZipHandle?: () => Promise<boolean>;
+  readonly onImportProjectDirectoryHandle?: (
+    dirHandle: FileSystemDirectoryHandleLike,
+  ) => Promise<boolean>;
+  readonly onImportProjectZipHandle?: (
+    fileHandle: FileSystemFileHandleLike,
+  ) => Promise<boolean>;
 }
 
 type ImportModalMode = 'single' | 'project';
@@ -49,6 +63,30 @@ type LocalImportErrorKey =
 function detectWebkitDirectorySupport(): boolean {
   if (typeof document === 'undefined') return false;
   return 'webkitdirectory' in document.createElement('input');
+}
+
+type DroppedFileSystemHandleLike =
+  | FileSystemDirectoryHandleLike
+  | FileSystemFileHandleLike;
+
+function extractDroppedHandlePromises(
+  dataTransfer: DataTransfer,
+): Promise<DroppedFileSystemHandleLike | null>[] {
+  const promises: Promise<DroppedFileSystemHandleLike | null>[] = [];
+  if (!dataTransfer.items) return promises;
+  for (let i = 0; i < dataTransfer.items.length; i += 1) {
+    const item = dataTransfer.items[i] as DataTransferItem & {
+      getAsFileSystemHandle?: () => Promise<DroppedFileSystemHandleLike | null>;
+    };
+    if (typeof item?.getAsFileSystemHandle === 'function') {
+      try {
+        promises.push(item.getAsFileSystemHandle());
+      } catch {
+        // Ignore unavailable handle promises and rely on webkitGetAsEntry / files fallback
+      }
+    }
+  }
+  return promises;
 }
 
 function extractDroppedEntries(dataTransfer: DataTransfer): FileSystemEntryLike[] {
@@ -76,6 +114,8 @@ export function ImportModal({
   canAddTab,
   maxTabs,
   projectImportProgress,
+  supportsDirectoryHandle = false,
+  supportsFileHandle = false,
   onChangeImportTarget,
   onChangeXyzVacuumPadding,
   onClose,
@@ -83,6 +123,10 @@ export function ImportModal({
   onSelectSample,
   onImportProjectZip,
   onImportProjectFolder,
+  onPickProjectDirectoryHandle,
+  onPickProjectZipHandle,
+  onImportProjectDirectoryHandle,
+  onImportProjectZipHandle,
 }: ImportModalProps) {
   const { t } = useI18n();
   const [mode, setMode] = useState<ImportModalMode>('single');
@@ -94,6 +138,7 @@ export function ImportModal({
   const projectZipInputRef = useRef<HTMLInputElement | null>(null);
   const projectFolderInputRef = useRef<HTMLInputElement | null>(null);
   const folderSupport = useMemo(() => detectWebkitDirectorySupport(), []);
+  const canOpenFolder = supportsDirectoryHandle || folderSupport;
 
   // Configure non-standard webkitdirectory imperatively (no accept attribute)
   useEffect(() => {
@@ -185,6 +230,54 @@ export function ImportModal({
     }
   };
 
+  const triggerProjectDirectoryHandleImport = async (
+    dirHandle: FileSystemDirectoryHandleLike,
+  ) => {
+    if (!onImportProjectDirectoryHandle) return;
+    setLocalErrorKey(null);
+    setMode('project');
+    const ok = await onImportProjectDirectoryHandle(dirHandle);
+    if (ok) {
+      onClose();
+    }
+  };
+
+  const triggerProjectZipHandleImport = async (
+    fileHandle: FileSystemFileHandleLike,
+  ) => {
+    if (!onImportProjectZipHandle) return;
+    setLocalErrorKey(null);
+    setMode('project');
+    const ok = await onImportProjectZipHandle(fileHandle);
+    if (ok) {
+      onClose();
+    }
+  };
+
+  const handleOpenProjectFolderButton = () => {
+    if (supportsDirectoryHandle && onPickProjectDirectoryHandle) {
+      setLocalErrorKey(null);
+      setMode('project');
+      void onPickProjectDirectoryHandle().then((ok) => {
+        if (ok) onClose();
+      });
+      return;
+    }
+    projectFolderInputRef.current?.click();
+  };
+
+  const handleOpenProjectZipButton = () => {
+    if (supportsFileHandle && onPickProjectZipHandle) {
+      setLocalErrorKey(null);
+      setMode('project');
+      void onPickProjectZipHandle().then((ok) => {
+        if (ok) onClose();
+      });
+      return;
+    }
+    projectZipInputRef.current?.click();
+  };
+
   const readFileAndLoad = async (file: File) => {
     setLocalErrorKey(null);
     // Auto-route ZIP archives by filename or Magic Bytes to project import
@@ -237,8 +330,65 @@ export function ImportModal({
     e.stopPropagation();
     setDragOver(false);
 
-    // Must read webkitGetAsEntry synchronously inside the drop handler
+    // Must kick off getAsFileSystemHandle() and webkitGetAsEntry() synchronously during drop tick
+    const handlePromises = extractDroppedHandlePromises(e.dataTransfer);
     const droppedEntries = extractDroppedEntries(e.dataTransfer);
+    const firstFile = e.dataTransfer.files?.[0] ?? null;
+
+    if (
+      handlePromises.length > 0 &&
+      (onImportProjectDirectoryHandle || onImportProjectZipHandle)
+    ) {
+      void (async () => {
+        const settled = await Promise.allSettled(handlePromises);
+        const handles: DroppedFileSystemHandleLike[] = [];
+        for (const res of settled) {
+          if (res.status === 'fulfilled' && res.value) {
+            handles.push(res.value);
+          }
+        }
+
+        const dirHandle = handles.find(
+          (h): h is FileSystemDirectoryHandleLike => h.kind === 'directory',
+        );
+        if (dirHandle && onImportProjectDirectoryHandle) {
+          await triggerProjectDirectoryHandleImport(dirHandle);
+          return;
+        }
+
+        const fileHandle = handles.find(
+          (h): h is FileSystemFileHandleLike => h.kind === 'file',
+        );
+        if (fileHandle && onImportProjectZipHandle) {
+          try {
+            const candidateFile = await fileHandle.getFile();
+            if (
+              candidateFile.name.toLowerCase().endsWith('.zip') ||
+              (await isZipSignature(candidateFile))
+            ) {
+              await triggerProjectZipHandleImport(fileHandle);
+              return;
+            }
+          } catch {
+            // Fall through to standard file reader below
+          }
+        }
+
+        if (
+          onImportProjectFolder &&
+          droppedEntries.some((entry) => entry.isDirectory)
+        ) {
+          await triggerProjectFolderImport(droppedEntries);
+          return;
+        }
+
+        if (firstFile) {
+          await readFileAndLoad(firstFile);
+        }
+      })();
+      return;
+    }
+
     if (
       onImportProjectFolder &&
       droppedEntries.some((entry) => entry.isDirectory)
@@ -247,9 +397,8 @@ export function ImportModal({
       return;
     }
 
-    const file = e.dataTransfer.files?.[0];
-    if (file) {
-      void readFileAndLoad(file);
+    if (firstFile) {
+      void readFileAndLoad(firstFile);
     }
   };
 
@@ -389,26 +538,26 @@ export function ImportModal({
             )}
 
             <div className="flex flex-wrap items-center justify-center gap-2.5">
-              {onImportProjectZip && (
+              {canOpenFolder && (onPickProjectDirectoryHandle || onImportProjectFolder) && (
                 <Button
-                  variant="primary"
+                  variant={supportsDirectoryHandle ? 'primary' : 'secondary'}
                   size="sm"
                   disabled={isProjectImporting}
-                  onClick={() => projectZipInputRef.current?.click()}
-                >
-                  <Archive className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>{t('importModal.projectZipButton')}</span>
-                </Button>
-              )}
-              {folderSupport && onImportProjectFolder && (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={isProjectImporting}
-                  onClick={() => projectFolderInputRef.current?.click()}
+                  onClick={handleOpenProjectFolderButton}
                 >
                   <FolderOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>{t('importModal.projectFolderButton')}</span>
+                </Button>
+              )}
+              {(onPickProjectZipHandle || onImportProjectZip) && (
+                <Button
+                  variant={supportsDirectoryHandle ? 'secondary' : 'primary'}
+                  size="sm"
+                  disabled={isProjectImporting}
+                  onClick={handleOpenProjectZipButton}
+                >
+                  <Archive className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>{t('importModal.projectZipButton')}</span>
                 </Button>
               )}
             </div>
@@ -440,7 +589,9 @@ export function ImportModal({
           )}
 
           <p className="text-[length:var(--text-sm)] leading-[1.5] text-[var(--color-text-muted)]">
-            {t('importModal.projectHint')}
+            {supportsDirectoryHandle
+              ? t('importModal.projectHandleHint')
+              : t('importModal.projectHint')}
           </p>
         </div>
       ) : (
