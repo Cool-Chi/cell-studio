@@ -1046,7 +1046,7 @@ export const en = {
   'electronic.dosAxisTitle': 'DOS (states/eV)',
   'electronic.totalDosLabel': 'Total DOS',
   'electronic.plotSvgAria': 'Interactive electronic band structure and density of states plot',
-  'electronic.crosshairHint': 'Hover or touch plot to inspect energy, band index, and orbital weights',
+  'electronic.crosshairHint': 'Touch or hover plot to inspect energy & orbital weights',
   'electronic.crosshairEnergy': 'E - E_F',
   'electronic.crosshairBand': 'Band',
   'electronic.crosshairSegment': 'Path',

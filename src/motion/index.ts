@@ -149,6 +149,8 @@ export {
 export {
   SWIPE_DRAWER_DISMISS_DISTANCE_RATIO,
   SWIPE_DRAWER_DISMISS_VELOCITY_PX_PER_MS,
+  SWIPE_DRAWER_HORIZONTAL_MIN_RATIO,
+  SWIPE_DRAWER_LEFT_EDGE_GUARD_PX,
   SWIPE_DRAWER_MAX_RUBBER_BAND_PX,
   SWIPE_DRAWER_SETTLE_DISMISS_MS,
   SWIPE_DRAWER_SETTLE_REBOUND_MS,
@@ -159,6 +161,7 @@ export {
   computeDrawerDragOffset,
   computeDrawerScrimOpacity,
   computeHorizontalSwipeVelocity,
+  isSwipeIgnoredTarget,
   resolveDrawerSettleDurationMs,
   resolveDrawerSwipeAxis,
   shouldDismissDrawerOnRelease,

@@ -29,7 +29,6 @@ import {
   getStrokeDasharrayForLineStyle,
   prepareElectronicPlotDataCache,
   resolveOrbitalLineStyle,
-  type BandProjectionStyle,
   type DosOrientation,
   type PlotAspectRatioPreset,
   type PlotLayoutMode,
@@ -528,12 +527,6 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
     { value: 'manual', label: t('electronic.fermiModeManual') },
   ];
 
-  const layoutOptions: readonly SegmentedControlOption<'linked' | 'band' | 'dos'>[] = [
-    { value: 'linked', label: t('electronic.layoutLinked') },
-    { value: 'band', label: t('electronic.layoutBand') },
-    { value: 'dos', label: t('electronic.layoutDos') },
-  ];
-
   const dosOrientationOptions: readonly SegmentedControlOption<DosOrientation>[] = [
     { value: 'horizontal', label: t('electronic.dosOrientHorizontal') },
     { value: 'vertical', label: t('electronic.dosOrientVertical') },
@@ -543,12 +536,6 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
     { value: 'auto', label: t('electronic.aspectAuto') },
     { value: '16:9', label: t('electronic.aspect16x9') },
     { value: '4:3', label: t('electronic.aspect4x3') },
-  ];
-
-  const projectionStyleOptions: readonly SegmentedControlOption<BandProjectionStyle>[] = [
-    { value: 'plain', label: t('electronic.projPlain') },
-    { value: 'colorline', label: t('electronic.projColorline') },
-    { value: 'fatband', label: t('electronic.projFatband') },
   ];
 
   const spinDisplayOptions: readonly SegmentedControlOption<SpinDisplayFilter>[] = [
@@ -568,7 +555,12 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
     ),
   ];
 
-  const headerTitle = workspace.groupName ?? t('electronic.panelTitle');
+  const structureFormula = workspace.structureFormula;
+  const groupDisplayTitle = workspace.groupName ?? t('electronic.panelTitle');
+  const showSecondaryGroupName =
+    Boolean(workspace.groupName) &&
+    Boolean(structureFormula) &&
+    workspace.groupName !== structureFormula;
   const mobileGapText = workspace.bandGap
     ? workspace.bandGap.overall.isMetal
       ? t('electronic.gapMetal')
@@ -875,22 +867,6 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
             onToggle={() => setAxesOpen((prev) => !prev)}
           >
             <div className="space-y-3">
-              {hasBand && hasDos && (
-                <div className="space-y-1.5">
-                  <span className="block text-[length:var(--text-sm)] font-medium text-[var(--color-text)]">
-                    {t('electronic.layoutModeLabel')}
-                  </span>
-                  <SegmentedControl
-                    options={layoutOptions}
-                    value={resolvedLayout}
-                    onChange={(next) => workspace.updatePlotSettings({ layoutMode: next })}
-                    ariaLabel={t('electronic.plotLayoutAria')}
-                    size="sm"
-                    fullWidth
-                  />
-                </div>
-              )}
-
               {resolvedLayout === 'dos' && hasDos && (
                 <div className="space-y-1.5">
                   <span className="block text-[length:var(--text-sm)] font-medium text-[var(--color-text)]">
@@ -1115,38 +1091,27 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
             onToggle={() => setProjectionOpen((prev) => !prev)}
           >
             <div className="space-y-3">
-              {hasProjectedBand && (
-                <div className="space-y-2">
-                  <span className="block text-[length:var(--text-sm)] font-medium text-[var(--color-text)]">
-                    {t('electronic.projectionStyleLabel')}
-                  </span>
-                  <SegmentedControl
-                    options={projectionStyleOptions}
-                    value={workspace.plotSettings.projectionStyle}
-                    onChange={(next) =>
-                      workspace.updatePlotSettings({ projectionStyle: next })
-                    }
-                    ariaLabel={t('electronic.projectionStyleAria')}
-                    size="sm"
-                    fullWidth
+              {hasProjectedBand &&
+                workspace.plotSettings.projectionStyle === 'fatband' && (
+                  <SliderField
+                    label={t('electronic.fatbandScaleLabel')}
+                    value={activeFatbandScale}
+                    min={0.4}
+                    max={2.4}
+                    step={0.1}
+                    formatValue={(v) => `${v.toFixed(1)}x`}
+                    onChange={(v) => schedulePlotSettingsPatch({ fatbandScale: v })}
                   />
-
-                  {workspace.plotSettings.projectionStyle === 'fatband' && (
-                    <SliderField
-                      label={t('electronic.fatbandScaleLabel')}
-                      value={activeFatbandScale}
-                      min={0.4}
-                      max={2.4}
-                      step={0.1}
-                      formatValue={(v) => `${v.toFixed(1)}x`}
-                      onChange={(v) => schedulePlotSettingsPatch({ fatbandScale: v })}
-                    />
-                  )}
-                </div>
-              )}
+                )}
 
               {isSpinPolarized && (
-                <div className="space-y-2 border-t border-[var(--color-border)] pt-2.5">
+                <div
+                  className={`space-y-2 ${
+                    hasProjectedBand && workspace.plotSettings.projectionStyle === 'fatband'
+                      ? 'border-t border-[var(--color-border)] pt-2.5'
+                      : ''
+                  }`}
+                >
                   <span className="block text-[length:var(--text-sm)] font-medium text-[var(--color-text)]">
                     {t('electronic.spinDisplayLabel')}
                   </span>
@@ -1172,7 +1137,15 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
               )}
 
               {workspace.availableSpecies.length > 0 && (
-                <div className="space-y-2.5 border-t border-[var(--color-border)] pt-2.5">
+                <div
+                  className={`space-y-2.5 ${
+                    (hasProjectedBand &&
+                      workspace.plotSettings.projectionStyle === 'fatband') ||
+                    isSpinPolarized
+                      ? 'border-t border-[var(--color-border)] pt-2.5'
+                      : ''
+                  }`}
+                >
                   <div className="flex flex-wrap items-center gap-1.5">
                     <Button
                       variant="secondary"
@@ -1768,10 +1741,18 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
           data-testid="electronic-control-panel"
           className="hidden h-full w-[344px] shrink-0 flex-col border-l border-[var(--color-border)] bg-[var(--color-surface)] md:flex"
         >
-          <div className="flex shrink-0 items-center justify-between border-b border-[var(--color-border)] px-3.5 py-2.5">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--color-border)] px-3.5 py-2.5">
             <h2 className="truncate text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)]">
               {t('electronic.panelTitle')}
             </h2>
+            {structureFormula && (
+              <span
+                data-testid="electronic-panel-formula"
+                className="shrink-0 font-mono text-[length:var(--text-sm)] font-semibold leading-[1.4] text-[var(--color-text)] tabular-nums"
+              >
+                {structureFormula}
+              </span>
+            )}
           </div>
           <div className="min-h-0 flex-1">{panelBody}</div>
         </aside>
@@ -1785,9 +1766,28 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
             className="flex h-full w-[280px] shrink-0 flex-col border-l border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text)] md:hidden"
           >
             <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-[var(--color-border)] px-2.5">
-              <span className="min-w-0 truncate text-[length:var(--text-sm)] font-semibold leading-[1.4] text-[var(--color-text)]">
-                {headerTitle}
-              </span>
+              <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
+                <span
+                  className={`${
+                    structureFormula ? 'shrink-0' : 'min-w-0 truncate'
+                  } text-[length:var(--text-sm)] font-semibold leading-[1.4] text-[var(--color-text)] tabular-nums`}
+                >
+                  {structureFormula ?? groupDisplayTitle}
+                </span>
+                {showSecondaryGroupName && (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className="shrink-0 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]"
+                    >
+                      ·
+                    </span>
+                    <span className="min-w-0 truncate text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
+                      {workspace.groupName}
+                    </span>
+                  </>
+                )}
+              </div>
               <Button
                 variant="ghost"
                 size="sm"
@@ -1830,7 +1830,7 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
             mobileSheetSnap === 'full'
               ? 'h-[78dvh] rounded-t-xl shadow-2xl'
               : mobileSheetSnap === 'half'
-                ? 'h-[min(40dvh,340px)] rounded-t-xl shadow-lg'
+                ? 'h-[min(48dvh,440px)] rounded-t-xl shadow-lg'
                 : magneticSheet.isTransitioning
                   ? 'rounded-t-xl shadow-2xl'
                   : 'h-[calc(48px+env(safe-area-inset-bottom))] shadow-lg'
@@ -1861,10 +1861,28 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
               className="mx-auto mb-1 h-1 w-9 rounded-full bg-[var(--color-border-strong)]"
             />
             <div className="flex items-center justify-between gap-2">
-              <div className="flex min-w-0 items-baseline gap-1.5">
-                <span className="min-w-0 truncate text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)]">
-                  {headerTitle}
+              <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
+                <span
+                  data-testid="electronic-mobile-sheet-title"
+                  className={`${
+                    structureFormula ? 'shrink-0' : 'min-w-0 truncate'
+                  } text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)] tabular-nums`}
+                >
+                  {structureFormula ?? groupDisplayTitle}
                 </span>
+                {showSecondaryGroupName && (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className="shrink-0 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]"
+                    >
+                      ·
+                    </span>
+                    <span className="min-w-0 truncate text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
+                      {workspace.groupName}
+                    </span>
+                  </>
+                )}
                 {mobileGapText && (
                   <>
                     <span
