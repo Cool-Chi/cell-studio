@@ -174,6 +174,8 @@ export const zhTW = {
   // Inspector Panel
   'inspector.desktopAsideAria': '結構檢視與顯示設定',
   'inspector.mobileAsideAria': '行動版檢視抽屜',
+  'inspector.overlayDrawerAria': '結構檢視面板抽屜',
+  'inspector.closeOverlayAria': '關閉檢視面板',
   'inspector.tabsAria': '檢視面板分頁',
   'inspector.tabInspect': '檢視',
   'inspector.tabDisplay': '顯示',
@@ -962,6 +964,8 @@ export const zhTW = {
   'projectTree.plotElectronicTitle': '繪製能帶 / DOS',
   'electronic.panelTitle': '能帶與 DOS',
   'electronic.panelAria': '電子結構控制面板',
+  'electronic.overlayDrawerAria': '電子結構控制面板抽屜',
+  'electronic.closeOverlayAria': '關閉電子結構控制面板',
   'electronic.canvasAria': '電子結構工作區',
   'electronic.emptyTitle': '能帶與態密度工作區',
   'electronic.emptyDesc':

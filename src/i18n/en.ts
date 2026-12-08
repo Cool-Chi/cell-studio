@@ -173,6 +173,8 @@ export const en = {
   // Inspector Panel
   'inspector.desktopAsideAria': 'Structure inspector and display settings',
   'inspector.mobileAsideAria': 'Mobile inspector drawer',
+  'inspector.overlayDrawerAria': 'Structure inspector drawer',
+  'inspector.closeOverlayAria': 'Close inspector panel',
   'inspector.tabsAria': 'Inspector sections',
   'inspector.tabInspect': 'Inspect',
   'inspector.tabDisplay': 'Display',
@@ -971,6 +973,8 @@ export const en = {
   'projectTree.plotElectronicTitle': 'Plot Band & DOS',
   'electronic.panelTitle': 'Band & DOS',
   'electronic.panelAria': 'Electronic structure controls',
+  'electronic.overlayDrawerAria': 'Electronic structure controls drawer',
+  'electronic.closeOverlayAria': 'Close electronic controls panel',
   'electronic.canvasAria': 'Electronic structure workspace',
   'electronic.emptyTitle': 'Band Structure & DOS Workspace',
   'electronic.emptyDesc':
