@@ -1084,6 +1084,7 @@ export const zhTW = {
   'electronic.energyTrackToFullTitle': '展開滑桿軌道至完整資料能量範圍',
   'electronic.energyTrackToFineTitle':
     '切換滑桿軌道至 ±{span} eV 精細範圍（超界視窗將重設為自動）',
+  'electronic.energyWindowResetAutoTitle': '重設回預設自動能量視窗（±8 eV 精細軌道）',
   'electronic.lockEnergyWindowLabel': '鎖定能量視窗',
   'electronic.lockEnergyWindowHint': '切換專案群組時沿用目前能量視窗。',
   'electronic.dosMaxLabel': 'DOS 軸上限 (states/eV)',

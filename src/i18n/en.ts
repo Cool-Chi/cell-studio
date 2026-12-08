@@ -1090,10 +1090,12 @@ export const en = {
   'electronic.energyMaxAria': 'Maximum energy in eV',
   'electronic.presetAuto': 'Auto',
   'electronic.energyTrackFineLabel': '±{span} eV',
-  'electronic.energyTrackFullLabel': 'Full',
+  'electronic.energyTrackFullLabel': 'Full range',
   'electronic.energyTrackToFullTitle': 'Expand slider track to full dataset energy range',
   'electronic.energyTrackToFineTitle':
     'Switch slider track to ±{span} eV fine range (resets out-of-range window to Auto)',
+  'electronic.energyWindowResetAutoTitle':
+    'Reset to default Auto energy window (±8 eV track)',
   'electronic.lockEnergyWindowLabel': 'Lock energy window',
   'electronic.lockEnergyWindowHint':
     'Keep current energy window when switching project groups.',

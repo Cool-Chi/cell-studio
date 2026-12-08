@@ -214,12 +214,16 @@ describe('applyLockEnergyWindowToggle and resolvePlotSettingsForGroupSwitch', ()
     expect(unlocked.energyWindow).toEqual([-2.5, 3.5]);
   });
 
-  it('resets energyWindow and dosMax across group switches when lockEnergyWindow is false, while preserving style prefs', () => {
+  it('defaults dosMax to 120 states/eV (M10.8.2)', () => {
+    expect(DEFAULT_ELECTRONIC_PLOT_SETTINGS.dosMax).toBe(120);
+  });
+
+  it('resets energyWindow when lockEnergyWindow is false while preserving dosMax and style prefs across group switches (M10.8.2 Q4)', () => {
     const prev: ElectronicPlotSettings = {
       ...DEFAULT_ELECTRONIC_PLOT_SETTINGS,
       energyWindow: [-2.0, 3.0],
       lockEnergyWindow: false,
-      dosMax: 12.5,
+      dosMax: 120,
       activeGapPairIndex: 2,
       lineWidth: 2.5,
       dosSmearing: 0.08,
@@ -229,20 +233,24 @@ describe('applyLockEnergyWindowToggle and resolvePlotSettingsForGroupSwitch', ()
 
     const next = resolvePlotSettingsForGroupSwitch(prev, false);
     expect(next.energyWindow).toBeNull();
-    expect(next.dosMax).toBeNull();
+    expect(next.dosMax).toBe(120);
     expect(next.activeGapPairIndex).toBe(0);
     expect(next.lineWidth).toBe(2.5);
     expect(next.dosSmearing).toBe(0.08);
     expect(next.aspectRatioPreset).toBe('16:9');
     expect(next.projectionStyle).toBe('fatband');
+
+    // Auto (null) dosMax is also preserved across group switches
+    const nextAuto = resolvePlotSettingsForGroupSwitch({ ...prev, dosMax: null }, false);
+    expect(nextAuto.dosMax).toBeNull();
   });
 
-  it('preserves energyWindow across group switches when lockEnergyWindow is true while still resetting dosMax', () => {
+  it('preserves both energyWindow and dosMax across group switches when lockEnergyWindow is true', () => {
     const prev: ElectronicPlotSettings = {
       ...DEFAULT_ELECTRONIC_PLOT_SETTINGS,
       energyWindow: [-2.0, 3.0],
       lockEnergyWindow: true,
-      dosMax: 12.5,
+      dosMax: 85,
       activeGapPairIndex: 1,
       fontScale: 1.2,
     };
@@ -250,7 +258,7 @@ describe('applyLockEnergyWindowToggle and resolvePlotSettingsForGroupSwitch', ()
     const next = resolvePlotSettingsForGroupSwitch(prev, false);
     expect(next.energyWindow).toEqual([-2.0, 3.0]);
     expect(next.lockEnergyWindow).toBe(true);
-    expect(next.dosMax).toBeNull();
+    expect(next.dosMax).toBe(85);
     expect(next.activeGapPairIndex).toBe(0);
     expect(next.fontScale).toBe(1.2);
   });
@@ -260,13 +268,13 @@ describe('applyLockEnergyWindowToggle and resolvePlotSettingsForGroupSwitch', ()
       ...DEFAULT_ELECTRONIC_PLOT_SETTINGS,
       energyWindow: [-3.0, 5.0],
       lockEnergyWindow: false,
-      dosMax: 14.0,
+      dosMax: 140,
       activeGapPairIndex: 2,
     };
 
     const next = resolvePlotSettingsForGroupSwitch(prev, true);
     expect(next.energyWindow).toEqual([-3.0, 5.0]);
-    expect(next.dosMax).toBe(14.0);
+    expect(next.dosMax).toBe(140);
     expect(next.activeGapPairIndex).toBe(0);
   });
 });

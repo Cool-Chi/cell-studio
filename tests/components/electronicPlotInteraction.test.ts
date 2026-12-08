@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DOS_MAX_SLIDER_MAX,
+  DOS_MAX_SLIDER_MIN,
+  DOS_MAX_SLIDER_STEP,
+  resolveEnergyWindowActionMode,
+} from '../../src/components/electronic/ElectronicControlPanel';
+import {
   resolveLoupePointerConfig,
   shouldDismissTouchCrosshair,
 } from '../../src/components/electronic/ElectronicPlotCanvas';
@@ -51,5 +57,30 @@ describe('ElectronicPlotCanvas pen vs touch interaction helpers', () => {
       expect(shouldDismissTouchCrosshair(0, false, true)).toBe(false);
       expect(shouldDismissTouchCrosshair(2, false, true)).toBe(false);
     });
+  });
+});
+
+describe('ElectronicControlPanel M10.8.2 DOS axis & energy window single-toggle helpers', () => {
+  it('locks DOS max slider track to fixed 10..200 with integer step 1', () => {
+    expect(DOS_MAX_SLIDER_MIN).toBe(10);
+    expect(DOS_MAX_SLIDER_MAX).toBe(200);
+    expect(DOS_MAX_SLIDER_STEP).toBe(1);
+  });
+
+  it('toggles single energy window action button cleanly between Full range and Auto', () => {
+    // Default Auto on fine track with wider dataset -> offers Full range expansion
+    expect(resolveEnergyWindowActionMode(true, 'fine', true)).toBe('to-full');
+
+    // Dataset already fits inside ±8 eV and still on default Auto -> idle Auto
+    expect(resolveEnergyWindowActionMode(true, 'fine', false)).toBe('auto-idle');
+
+    // Expanded to full track (even before dragging thumbs) -> offers Auto reset back to fine track
+    expect(resolveEnergyWindowActionMode(true, 'full', true)).toBe('to-auto');
+
+    // Manually adjusted window on fine track -> offers Auto reset
+    expect(resolveEnergyWindowActionMode(false, 'fine', true)).toBe('to-auto');
+
+    // Manually adjusted window on full track -> offers Auto reset back to fine track
+    expect(resolveEnergyWindowActionMode(false, 'full', true)).toBe('to-auto');
   });
 });

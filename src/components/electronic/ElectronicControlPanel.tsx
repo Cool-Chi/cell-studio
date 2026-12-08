@@ -102,6 +102,29 @@ export interface ElectronicControlPanelProps {
 const OVERRIDE_AUTO_VALUE = '__auto__';
 const OVERRIDE_NONE_VALUE = '__none__';
 
+export const DOS_MAX_SLIDER_MIN = 10;
+export const DOS_MAX_SLIDER_MAX = 200;
+export const DOS_MAX_SLIDER_STEP = 1;
+
+export type EnergyWindowActionMode = 'to-full' | 'to-auto' | 'auto-idle';
+
+/**
+ * Resolve the single state-toggle button mode for the Energy Window header:
+ * - `'to-full'`: default Auto window on fine (±8 eV) track with a wider dataset -> show "Full range"
+ * - `'to-auto'`: full-range track or manually adjusted energy window -> show "Auto"
+ * - `'auto-idle'`: default Auto window on a dataset already narrower than ±8 eV -> show active "Auto"
+ */
+export function resolveEnergyWindowActionMode(
+  isEnergyAuto: boolean,
+  trackMode: EnergySliderTrackMode,
+  canExpandFull: boolean,
+): EnergyWindowActionMode {
+  if (isEnergyAuto && trackMode === 'fine') {
+    return canExpandFull ? 'to-full' : 'auto-idle';
+  }
+  return 'to-auto';
+}
+
 function collectCalculationNodes(
   nodes: readonly ProjectTreeNode[],
   out: ProjectTreeNode[] = [],
@@ -371,12 +394,9 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
     ],
   );
 
-  const dosMaxSliderMin = Math.max(0.2, Math.round(autoDosMax * 0.2 * 10) / 10);
-  const dosMaxSliderMax = Math.max(
-    dosMaxSliderMin + 1,
-    Math.round(Math.max(autoDosMax * 3.0, 2.0) * 10) / 10,
-  );
-  const dosMaxStep = dosMaxSliderMax > 40 ? 0.5 : dosMaxSliderMax > 10 ? 0.2 : 0.1;
+  const dosMaxSliderMin = DOS_MAX_SLIDER_MIN;
+  const dosMaxSliderMax = DOS_MAX_SLIDER_MAX;
+  const dosMaxStep = DOS_MAX_SLIDER_STEP;
 
   useEffect(() => {
     return () => {
@@ -669,12 +689,11 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
       ),
     [dataBounds.energyBounds, activeEnergyWindow, energyTrackMode],
   );
-  const energyTrackFineSpanText =
-    energySliderTrack.fineHalfSpan !== null
-      ? Number.isInteger(energySliderTrack.fineHalfSpan)
-        ? String(energySliderTrack.fineHalfSpan)
-        : energySliderTrack.fineHalfSpan.toFixed(1)
-      : '8';
+  const energyWindowActionMode = resolveEnergyWindowActionMode(
+    isEnergyAuto,
+    energySliderTrack.mode,
+    energySliderTrack.canExpandFull,
+  );
 
   const clearPendingEnergyWindowDraft = useCallback(() => {
     if (pendingPlotPatchRef.current.energyWindow !== undefined) {
@@ -688,41 +707,25 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
     });
   }, []);
 
-  const handleToggleEnergyTrackMode = useCallback(() => {
-    if (energySliderTrack.mode === 'fine') {
+  const handleEnergyWindowAction = useCallback(() => {
+    if (energyWindowActionMode === 'to-full') {
       setEnergyTrackMode('full');
       return;
     }
-    setEnergyTrackMode('fine');
-    if (energySliderTrack.isAutoExpanded) {
-      clearPendingEnergyWindowDraft();
-      workspace.updatePlotSettings({
-        energyWindow: null,
-        lockEnergyWindow: false,
-      });
-    }
-  }, [
-    clearPendingEnergyWindowDraft,
-    energySliderTrack.isAutoExpanded,
-    energySliderTrack.mode,
-    workspace,
-  ]);
-
-  const handleResetEnergyAuto = useCallback(() => {
     setEnergyTrackMode('fine');
     clearPendingEnergyWindowDraft();
     workspace.updatePlotSettings({
       energyWindow: null,
       lockEnergyWindow: false,
     });
-  }, [clearPendingEnergyWindowDraft, workspace]);
+  }, [clearPendingEnergyWindowDraft, energyWindowActionMode, workspace]);
 
   const activeDosMaxSetting =
     sliderDrafts.dosMax !== undefined ? sliderDrafts.dosMax : workspace.plotSettings.dosMax;
   const isDosMaxAuto = activeDosMaxSetting === null;
   const activeDosMaxValue = Math.max(
     dosMaxSliderMin,
-    Math.min(dosMaxSliderMax, activeDosMaxSetting ?? autoDosMax),
+    Math.min(dosMaxSliderMax, Math.round(activeDosMaxSetting ?? autoDosMax)),
   );
 
   const activeSmearing = sliderDrafts.dosSmearing ?? workspace.plotSettings.dosSmearing;
@@ -1036,40 +1039,23 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
                   minThumbAriaLabel={t('electronic.energyMinThumbAria')}
                   maxThumbAriaLabel={t('electronic.energyMaxThumbAria')}
                   resetAction={
-                    <div className="flex items-center gap-1">
-                      {energySliderTrack.canUseFine && energySliderTrack.canExpandFull && (
-                        <Button
-                          variant={energySliderTrack.mode === 'full' ? 'secondary' : 'ghost'}
-                          size="sm"
-                          aria-pressed={energySliderTrack.mode === 'full'}
-                          title={
-                            energySliderTrack.mode === 'fine'
-                              ? t('electronic.energyTrackToFullTitle')
-                              : t('electronic.energyTrackToFineTitle', {
-                                  span: energyTrackFineSpanText,
-                                })
-                          }
-                          data-testid="electronic-energy-track-toggle"
-                          data-track-mode={energySliderTrack.mode}
-                          onClick={handleToggleEnergyTrackMode}
-                          className="min-h-7! px-2!"
-                        >
-                          {energySliderTrack.mode === 'fine'
-                            ? t('electronic.energyTrackFineLabel', {
-                                span: energyTrackFineSpanText,
-                              })
-                            : t('electronic.energyTrackFullLabel')}
-                        </Button>
-                      )}
-                      <Button
-                        variant={isEnergyAuto ? 'secondary' : 'ghost'}
-                        size="sm"
-                        onClick={handleResetEnergyAuto}
-                        className="min-h-7! px-2!"
-                      >
-                        {t('electronic.presetAuto')}
-                      </Button>
-                    </div>
+                    <Button
+                      variant={energyWindowActionMode === 'auto-idle' ? 'secondary' : 'ghost'}
+                      size="sm"
+                      title={
+                        energyWindowActionMode === 'to-full'
+                          ? t('electronic.energyTrackToFullTitle')
+                          : t('electronic.energyWindowResetAutoTitle')
+                      }
+                      data-testid="electronic-energy-action-btn"
+                      data-action-mode={energyWindowActionMode}
+                      onClick={handleEnergyWindowAction}
+                      className="min-h-7! px-2!"
+                    >
+                      {energyWindowActionMode === 'to-full'
+                        ? t('electronic.energyTrackFullLabel')
+                        : t('electronic.presetAuto')}
+                    </Button>
                   }
                 />
 
@@ -1127,7 +1113,7 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
                   formatValue={(v) =>
                     isDosMaxAuto
                       ? t('electronic.dosMaxAutoReadout', { value: autoDosMax.toFixed(1) })
-                      : `${v.toFixed(1)}`
+                      : `${Math.round(v)}`
                   }
                   onChange={(v) => schedulePlotSettingsPatch({ dosMax: v })}
                   resetAction={

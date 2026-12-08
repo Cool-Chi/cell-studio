@@ -39,8 +39,6 @@ export interface WorkspaceTab {
   readonly interactionMode: InteractionMode;
   readonly measurementKeys: readonly string[];
   readonly activeAxisPreset: AxisPreset | null;
-  /** VS Code-style ephemeral preview slot (at most one active preview tab at a time). */
-  readonly isPreview?: boolean;
   /** Associated M9.7 project calculation node id, if opened from a project tree. */
   readonly projectNodeId?: string;
   /** Associated project-relative structure file path, if opened from a project tree. */
@@ -60,7 +58,6 @@ export interface WorkspaceTabSnapshotPatch {
   readonly interactionMode?: InteractionMode;
   readonly measurementKeys?: readonly string[];
   readonly activeAxisPreset?: AxisPreset | null;
-  readonly isPreview?: boolean;
   readonly projectNodeId?: string;
   readonly projectFilePath?: string;
 }
@@ -85,7 +82,6 @@ export interface CreateWorkspaceTabInput {
   readonly interactionMode?: InteractionMode;
   readonly measurementKeys?: readonly string[];
   readonly activeAxisPreset?: AxisPreset | null;
-  readonly isPreview?: boolean;
   readonly projectNodeId?: string;
   readonly projectFilePath?: string;
 }
@@ -102,28 +98,9 @@ export interface OpenProjectTabInput {
   readonly symprec?: number;
 }
 
-export type OpenPreviewTabOutcome =
-  | 'switched-existing'
-  | 'replaced-preview'
-  | 'replaced-default'
-  | 'created-preview';
-
-export type OpenPreviewTabResult =
-  | {
-      readonly ok: true;
-      readonly outcome: OpenPreviewTabOutcome;
-      readonly state: WorkspaceTabsState;
-      readonly tab: WorkspaceTab;
-    }
-  | {
-      readonly ok: false;
-      readonly reason: 'limit-reached';
-      readonly state: WorkspaceTabsState;
-    };
-
 export type OpenPinnedTabOutcome =
-  | 'promoted-preview'
   | 'switched-existing'
+  | 'replaced-default'
   | 'created-pinned';
 
 export type OpenPinnedTabResult =
@@ -312,7 +289,6 @@ export function createWorkspaceTab(input: CreateWorkspaceTabInput): WorkspaceTab
     interactionMode: input.interactionMode ?? 'inspect',
     measurementKeys: input.measurementKeys ? [...input.measurementKeys] : [],
     activeAxisPreset: input.activeAxisPreset ?? null,
-    ...(input.isPreview !== undefined ? { isPreview: input.isPreview } : {}),
     ...(input.projectNodeId !== undefined ? { projectNodeId: input.projectNodeId } : {}),
     ...(input.projectFilePath !== undefined
       ? { projectFilePath: input.projectFilePath }
@@ -362,16 +338,6 @@ export function updateTabSnapshot(
   const nextTabs = state.tabs.map((tab) => {
     if (tab.id !== tabId) return tab;
     changed = true;
-    const editorEdited =
-      patch.editor !== undefined &&
-      (patch.editor.isDirty || patch.editor.past.length > 0);
-    // Auto-pin preview tab as soon as structural edits occur
-    const resolvedIsPreview =
-      patch.isPreview !== undefined
-        ? patch.isPreview
-        : tab.isPreview && editorEdited
-          ? false
-          : tab.isPreview;
 
     return {
       ...tab,
@@ -395,7 +361,6 @@ export function updateTabSnapshot(
       ...(patch.activeAxisPreset !== undefined
         ? { activeAxisPreset: patch.activeAxisPreset }
         : {}),
-      ...(resolvedIsPreview !== undefined ? { isPreview: resolvedIsPreview } : {}),
       ...(patch.projectNodeId !== undefined ? { projectNodeId: patch.projectNodeId } : {}),
       ...(patch.projectFilePath !== undefined
         ? { projectFilePath: patch.projectFilePath }
@@ -670,7 +635,6 @@ export function hasAnyDirtyTab(
 export function isUntouchedDefaultSampleTab(tab: WorkspaceTab): boolean {
   return (
     tab.activeSampleId === DEFAULT_SAMPLE_ID &&
-    !tab.isPreview &&
     !tab.projectNodeId &&
     !tab.editor.isDirty &&
     tab.editor.past.length === 0 &&
@@ -745,106 +709,45 @@ function buildFreshProjectSettings(
 }
 
 /**
- * Promote a preview tab to a permanent pinned tab (`isPreview = false`).
+ * Single-click project node tab transition (M10.8.2):
+ * 1. If a tab with the exact `(projectNodeId, projectFilePath)` already exists,
+ *    activate it without duplicating.
+ * 2. Else if the workspace has only the untouched startup default sample tab (`CsPbBr3`),
+ *    replace it in place with a permanent tab while inheriting display aesthetics.
+ * 3. Else if `tabs.length < MAX_WORKSPACE_TABS (12)`, append a new permanent tab.
+ * 4. Else return `limit-reached` without overwriting any existing tab.
  */
-export function pinWorkspaceTab(
-  state: WorkspaceTabsState,
-  tabId: string,
-): WorkspaceTabsState {
-  let changed = false;
-  const nextTabs = state.tabs.map((tab) => {
-    if (tab.id !== tabId || !tab.isPreview) return tab;
-    changed = true;
-    return {
-      ...tab,
-      isPreview: false,
-    };
-  });
-  if (!changed) return state;
-  return {
-    ...state,
-    tabs: nextTabs,
-  };
-}
-
-/**
- * VS Code-style single-click preview tab transition:
- * 1. If a tab with the exact `(projectNodeId, projectFilePath)` already exists
- *    (pinned or preview), activate it without duplicating.
- * 2. Else if an existing preview tab exists, overwrite it in place while keeping
- *    its display settings and resetting camera/transient state (Q1).
- * 3. Else if the workspace has only the untouched startup default sample tab,
- *    replace it in place as the preview tab (Q2).
- * 4. Else if `tabs.length < MAX_WORKSPACE_TABS`, append a new preview tab.
- * 5. Else (all 12 tabs are pinned), return `limit-reached` without overwriting.
- */
-export function openPreviewTab(
+export function openPinnedTab(
   state: WorkspaceTabsState,
   input: OpenProjectTabInput,
   options?: {
     readonly leavingSnapshot?: WorkspaceTabSnapshotPatch;
   },
-): OpenPreviewTabResult {
+): OpenPinnedTabResult {
   const baseState = options?.leavingSnapshot
     ? updateTabSnapshot(state, state.activeTabId, options.leavingSnapshot)
     : state;
 
   // 1. Deduplicate against any existing tab for the same node + file path
-  const existingMatch = baseState.tabs.find((tab) =>
+  const existing = baseState.tabs.find((tab) =>
     matchesProjectNodeTab(tab, input.projectNodeId, input.projectFilePath),
   );
-  if (existingMatch) {
+  if (existing) {
     return {
       ok: true,
       outcome: 'switched-existing',
-      tab: existingMatch,
+      tab: existing,
       state:
-        baseState.activeTabId === existingMatch.id
+        baseState.activeTabId === existing.id
           ? baseState
           : {
               ...baseState,
-              activeTabId: existingMatch.id,
+              activeTabId: existing.id,
             },
     };
   }
 
-  // 2. Overwrite existing preview slot in place (Q1: keep display settings, reset camera)
-  const previewIndex = baseState.tabs.findIndex((tab) => tab.isPreview === true);
-  if (previewIndex >= 0) {
-    const prevTab = baseState.tabs[previewIndex]!;
-    const replacedTab: WorkspaceTab = {
-      id: prevTab.id,
-      sourceLabel: input.sourceLabel,
-      activeSampleId: null,
-      editor: input.editor,
-      settings: buildFreshProjectSettings(input, prevTab.settings),
-      vectorField: null,
-      cameraState: null,
-      symprec: input.symprec ?? DEFAULT_TAB_SYMPREC,
-      symmetryAnalysis: null,
-      ioWarnings: input.ioWarnings ? [...input.ioWarnings] : [],
-      interactionMode: 'inspect',
-      measurementKeys: [],
-      activeAxisPreset: null,
-      isPreview: true,
-      projectNodeId: input.projectNodeId,
-      projectFilePath: input.projectFilePath,
-    };
-    const nextTabs = baseState.tabs.map((t, idx) =>
-      idx === previewIndex ? replacedTab : t,
-    );
-    return {
-      ok: true,
-      outcome: 'replaced-preview',
-      tab: replacedTab,
-      state: {
-        tabs: nextTabs,
-        activeTabId: replacedTab.id,
-      },
-    };
-  }
-
-  // 3. Replace untouched startup default sample tab in place (Q2)
+  // 2. Replace untouched startup default sample tab in place on first project open
   if (baseState.tabs.length === 1 && isUntouchedDefaultSampleTab(baseState.tabs[0]!)) {
     const defaultTab = baseState.tabs[0]!;
     const replacedTab: WorkspaceTab = {
@@ -861,7 +764,6 @@ export function openPreviewTab(
       interactionMode: 'inspect',
       measurementKeys: [],
       activeAxisPreset: null,
-      isPreview: true,
       projectNodeId: input.projectNodeId,
       projectFilePath: input.projectFilePath,
     };
@@ -876,7 +778,7 @@ export function openPreviewTab(
     };
   }
 
-  // 4. Enforce 12-tab limit without overwriting pinned tabs
+  // 3. Enforce 12-tab limit without overwriting existing tabs
   if (baseState.tabs.length >= MAX_WORKSPACE_TABS) {
     return {
       ok: false,
@@ -904,105 +806,6 @@ export function openPreviewTab(
     interactionMode: 'inspect',
     measurementKeys: [],
     activeAxisPreset: null,
-    isPreview: true,
-    projectNodeId: input.projectNodeId,
-    projectFilePath: input.projectFilePath,
-  });
-
-  return {
-    ok: true,
-    outcome: 'created-preview',
-    tab: newTab,
-    state: {
-      tabs: [...baseState.tabs, newTab],
-      activeTabId: newTab.id,
-    },
-  };
-}
-
-/**
- * VS Code-style double-click or "+" pinned tab transition:
- * 1. If the target `(projectNodeId, projectFilePath)` is currently open in the
- *    preview tab, promote it in place to a pinned tab (`isPreview = false`).
- * 2. Else if already open as a pinned tab, activate it without duplicating.
- * 3. Else create a new pinned tab (subject to `MAX_WORKSPACE_TABS = 12`).
- */
-export function openPinnedTab(
-  state: WorkspaceTabsState,
-  input: OpenProjectTabInput,
-  options?: {
-    readonly leavingSnapshot?: WorkspaceTabSnapshotPatch;
-  },
-): OpenPinnedTabResult {
-  const baseState = options?.leavingSnapshot
-    ? updateTabSnapshot(state, state.activeTabId, options.leavingSnapshot)
-    : state;
-
-  const existingIndex = baseState.tabs.findIndex((tab) =>
-    matchesProjectNodeTab(tab, input.projectNodeId, input.projectFilePath),
-  );
-  if (existingIndex >= 0) {
-    const existing = baseState.tabs[existingIndex]!;
-    if (existing.isPreview) {
-      const promoted: WorkspaceTab = {
-        ...existing,
-        isPreview: false,
-      };
-      const nextTabs = baseState.tabs.map((t, idx) =>
-        idx === existingIndex ? promoted : t,
-      );
-      return {
-        ok: true,
-        outcome: 'promoted-preview',
-        tab: promoted,
-        state: {
-          tabs: nextTabs,
-          activeTabId: promoted.id,
-        },
-      };
-    }
-    return {
-      ok: true,
-      outcome: 'switched-existing',
-      tab: existing,
-      state:
-        baseState.activeTabId === existing.id
-          ? baseState
-          : {
-              ...baseState,
-              activeTabId: existing.id,
-            },
-    };
-  }
-
-  if (baseState.tabs.length >= MAX_WORKSPACE_TABS) {
-    return {
-      ok: false,
-      reason: 'limit-reached',
-      state,
-    };
-  }
-
-  const existingIds = new Set(baseState.tabs.map((t) => t.id));
-  const newTab = createWorkspaceTab({
-    id:
-      input.id && !existingIds.has(input.id)
-        ? input.id
-        : generateWorkspaceTabId(existingIds),
-    sourceLabel: input.sourceLabel,
-    activeSampleId: null,
-    editor: input.editor,
-    settings: buildFreshProjectSettings(input),
-    theme: input.theme,
-    vectorField: null,
-    cameraState: null,
-    symprec: input.symprec,
-    symmetryAnalysis: null,
-    ioWarnings: input.ioWarnings,
-    interactionMode: 'inspect',
-    measurementKeys: [],
-    activeAxisPreset: null,
-    isPreview: false,
     projectNodeId: input.projectNodeId,
     projectFilePath: input.projectFilePath,
   });

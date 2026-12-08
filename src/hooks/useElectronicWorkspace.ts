@@ -141,7 +141,7 @@ export const DEFAULT_ELECTRONIC_PLOT_SETTINGS: ElectronicPlotSettings = {
   dosOrientation: 'horizontal',
   energyWindow: null,
   lockEnergyWindow: false,
-  dosMax: null,
+  dosMax: 120,
   dosSmearing: 0.05,
   dosFillOpacity: 0.22,
   projectionStyle: 'colorline',
@@ -305,7 +305,6 @@ export function resolvePlotSettingsForGroupSwitch(
   const nextEnergyWindow = prev.lockEnergyWindow ? prev.energyWindow : null;
   if (
     prev.energyWindow === nextEnergyWindow &&
-    prev.dosMax === null &&
     prev.activeGapPairIndex === 0
   ) {
     return prev;
@@ -313,7 +312,6 @@ export function resolvePlotSettingsForGroupSwitch(
   return {
     ...prev,
     energyWindow: nextEnergyWindow,
-    dosMax: null,
     activeGapPairIndex: 0,
   };
 }
@@ -2150,7 +2148,7 @@ export function useElectronicWorkspace(
     setPlotSettings((prev) => ({
       ...prev,
       energyWindow: null,
-      dosMax: null,
+      dosMax: DEFAULT_ELECTRONIC_PLOT_SETTINGS.dosMax,
       activeGapPairIndex: 0,
     }));
   }, []);
