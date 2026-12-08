@@ -1309,7 +1309,7 @@ export interface MagnifierViewBoxResult {
 
 /**
  * Compute cropped SVG viewBox centered precisely on (focusSvgX, focusSvgY)
- * for a circular vector Magnifier Loupe at exact visual zoom factor (default 2.8x).
+ * for a circular vector Magnifier Loupe at exact visual zoom factor (default 2.5x).
  */
 export function computeMagnifierViewBox(
   focusSvgX: number,
@@ -1318,7 +1318,7 @@ export function computeMagnifierViewBox(
   renderedWidthPx: number,
   renderedHeightPx: number,
   lensDiameterPx: number,
-  zoom = 2.8,
+  zoom = 2.5,
 ): MagnifierViewBoxResult {
   const safeZoom = Math.max(1.2, zoom);
   const safeLens = Math.max(64, lensDiameterPx);
@@ -1347,26 +1347,60 @@ export function computeMagnifierViewBox(
 }
 
 /**
- * Compute clamped top-left screen coordinates for the circular Magnifier Loupe
- * inside its host container (centered on desktop, offset upward on mobile touch).
+ * Compute clamped top-left viewport coordinates for the circular Magnifier Loupe:
+ * - Desktop (`isTouch = false`): centered on pointer and clamped within `[edgeMargin, viewport - edgeMargin]`.
+ * - Mobile touch (`isTouch = true`): defaults to directly above the finger (`centerY = fingerY - (radius + 26)`).
+ *   When top viewport space is insufficient (`fingerY - (radius + 26) - radius < edgeMargin`),
+ *   never pushes the loupe down onto the finger; instead dodges laterally to the opposite
+ *   horizontal side (`fingerX < viewportWidth / 2` -> right `+ (radius + 34)`, else left `- (radius + 34)`)
+ *   and aligns `centerY` with `fingerY` clamped within `[edgeMargin + radius, viewportHeight - edgeMargin - radius]`,
+ *   guaranteeing center-to-finger distance > `radius + 24px` with zero occlusion.
  */
 export function computeMagnifierScreenPosition(
   pointerX: number,
   pointerY: number,
-  containerWidth: number,
-  containerHeight: number,
+  viewportWidth: number,
+  viewportHeight: number,
   lensDiameterPx: number,
   offsetY = 0,
-  padding = 8,
+  edgeMargin = 8,
+  isTouch: boolean = offsetY < 0,
 ): { readonly left: number; readonly top: number } {
-  const half = lensDiameterPx * 0.5;
-  const maxLeft = Math.max(padding, containerWidth - lensDiameterPx - padding);
-  const maxTop = Math.max(padding, containerHeight - lensDiameterPx - padding);
-  const rawLeft = pointerX - half;
-  const rawTop = pointerY + offsetY - half;
+  const radius = lensDiameterPx * 0.5;
+  const minCenterX = edgeMargin + radius;
+  const maxCenterX = Math.max(minCenterX, viewportWidth - edgeMargin - radius);
+  const minCenterY = edgeMargin + radius;
+  const maxCenterY = Math.max(minCenterY, viewportHeight - edgeMargin - radius);
+
+  if (!isTouch) {
+    const centerX = clamp(pointerX, minCenterX, maxCenterX);
+    const centerY = clamp(pointerY + offsetY, minCenterY, maxCenterY);
+    return {
+      left: round2(centerX - radius),
+      top: round2(centerY - radius),
+    };
+  }
+
+  const aboveCenterY = pointerY - (radius + 26);
+  if (aboveCenterY - radius >= edgeMargin) {
+    const centerX = clamp(pointerX, minCenterX, maxCenterX);
+    const centerY = clamp(aboveCenterY, minCenterY, maxCenterY);
+    return {
+      left: round2(centerX - radius),
+      top: round2(centerY - radius),
+    };
+  }
+
+  // Top viewport space insufficient -> dodge laterally to opposite horizontal side
+  const lateralOffset = radius + 34;
+  const targetCenterX =
+    pointerX < viewportWidth * 0.5 ? pointerX + lateralOffset : pointerX - lateralOffset;
+  const centerX = clamp(targetCenterX, minCenterX, maxCenterX);
+  const centerY = clamp(pointerY, minCenterY, maxCenterY);
+
   return {
-    left: round2(clamp(rawLeft, padding, maxLeft)),
-    top: round2(clamp(rawTop, padding, maxTop)),
+    left: round2(centerX - radius),
+    top: round2(centerY - radius),
   };
 }
 

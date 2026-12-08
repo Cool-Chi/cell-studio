@@ -68,20 +68,20 @@ export interface ElectronicPlotCanvasProps {
 const MAJOR_TICK_LEN = 6;
 const MINOR_TICK_LEN = 3.5;
 
-const LOUPE_ZOOM = 2.8;
+const LOUPE_ZOOM = 2.5;
 const DESKTOP_LOUPE_DIAMETER = 176;
 const MOBILE_LOUPE_DIAMETER = 156;
-const MOBILE_LOUPE_OFFSET_Y = -84;
+const MOBILE_LOUPE_OFFSET_Y = -104;
 const LONG_PRESS_DELAY_MS = 320;
 const LONG_PRESS_MOVE_TOLERANCE_PX = 10;
 
 interface LoupeRenderState {
   readonly svgX: number;
   readonly svgY: number;
-  readonly stageX: number;
-  readonly stageY: number;
-  readonly stageWidth: number;
-  readonly stageHeight: number;
+  readonly clientX: number;
+  readonly clientY: number;
+  readonly viewportWidth: number;
+  readonly viewportHeight: number;
   readonly svgWidth: number;
   readonly svgHeight: number;
   readonly isTouch: boolean;
@@ -1065,9 +1065,8 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
   const computeLoupeFromClient = useCallback(
     (clientX: number, clientY: number, isTouch: boolean): LoupeRenderState | null => {
       const svg = svgRef.current;
-      const stage = stageRef.current;
       const currentLayout = layoutRef.current;
-      if (!svg || !stage) return null;
+      if (!svg) return null;
 
       const svgCoords = clientToSvgCoords(
         svg,
@@ -1080,29 +1079,27 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
         return null;
       }
 
-      const stageRect = stage.getBoundingClientRect();
       const svgRect = svg.getBoundingClientRect();
-      if (
-        stageRect.width <= 0 ||
-        stageRect.height <= 0 ||
-        svgRect.width <= 0 ||
-        svgRect.height <= 0
-      ) {
+      if (svgRect.width <= 0 || svgRect.height <= 0) {
         return null;
       }
 
-      const visibleStageHeight = Math.max(
-        MOBILE_LOUPE_DIAMETER + 16,
-        Math.min(stageRect.height, svgRect.bottom - stageRect.top + 8),
-      );
+      const viewportWidth =
+        typeof window !== 'undefined' && window.innerWidth > 0
+          ? window.innerWidth
+          : Math.max(320, Math.round(svgRect.right + 16));
+      const viewportHeight =
+        typeof window !== 'undefined' && window.innerHeight > 0
+          ? window.innerHeight
+          : Math.max(480, Math.round(svgRect.bottom + 16));
 
       return {
         svgX: svgCoords.x,
         svgY: svgCoords.y,
-        stageX: clientX - stageRect.left,
-        stageY: clientY - stageRect.top,
-        stageWidth: stageRect.width,
-        stageHeight: visibleStageHeight,
+        clientX,
+        clientY,
+        viewportWidth,
+        viewportHeight,
         svgWidth: svgRect.width,
         svgHeight: svgRect.height,
         isTouch,
@@ -1271,13 +1268,14 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
       LOUPE_ZOOM,
     );
     const screenPos = computeMagnifierScreenPosition(
-      loupe.stageX,
-      loupe.stageY,
-      loupe.stageWidth,
-      loupe.stageHeight,
+      loupe.clientX,
+      loupe.clientY,
+      loupe.viewportWidth,
+      loupe.viewportHeight,
       diameter,
       loupe.isTouch ? MOBILE_LOUPE_OFFSET_Y : 0,
       8,
+      loupe.isTouch,
     );
     return { diameter, magVb, screenPos };
   }, [loupe, viewBox]);
@@ -1288,10 +1286,11 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
     <div
       ref={stageRef}
       onContextMenu={(e) => e.preventDefault()}
-      className="relative flex h-full w-full min-h-0 min-w-0 select-none items-center justify-center overflow-hidden [container-type:size] [-webkit-touch-callout:none]"
+      className="relative flex h-full w-full min-h-0 min-w-0 select-none items-center justify-center [-webkit-touch-callout:none]"
     >
-      <svg
-        ref={setSvgElementRef}
+      <div className="flex h-full w-full min-h-0 min-w-0 items-center justify-center overflow-hidden [container-type:size]">
+        <svg
+          ref={setSvgElementRef}
         viewBox={`0 0 ${viewBox.width} ${viewBox.height}`}
         preserveAspectRatio="xMidYMid meet"
         role="img"
@@ -1419,15 +1418,16 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
             )}
           </g>
         )}
-      </svg>
+        </svg>
+      </div>
 
-      {/* Circular 2.8x Lossless Vector Magnifier Loupe (Desktop Shift-hold / Mobile Long-press) */}
+      {/* Circular 2.5x Lossless Vector Magnifier Loupe (Desktop Shift-hold / Mobile Long-press, viewport-fixed z-40) */}
       {loupeMetrics && (
         <div
           role="img"
           aria-label={loupeAriaLabel}
           data-testid="electronic-plot-loupe"
-          className="pointer-events-none absolute top-0 left-0 z-20 overflow-hidden rounded-full border-[1.5px] border-[var(--color-border-strong)] bg-[var(--color-canvas)] shadow-2xl ring-1 ring-[var(--color-accent)]/35"
+          className="pointer-events-none fixed top-0 left-0 z-40 overflow-hidden rounded-full border-[1.5px] border-[var(--color-border-strong)] bg-[var(--color-canvas)] shadow-2xl ring-1 ring-[var(--color-accent)]/35"
           style={{
             width: loupeMetrics.diameter,
             height: loupeMetrics.diameter,
@@ -1498,6 +1498,14 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
   const liveBottomInsetPxRef = useRef<number>(getInitialBottomInset?.() ?? 0);
   const resizeRafRef = useRef<number | null>(null);
   const lastCommittedContainerSizeRef = useRef<{ width: number; height: number } | null>(null);
+  const pendingAutoFlipRectRef = useRef<{
+    readonly left: number;
+    readonly top: number;
+    readonly width: number;
+    readonly height: number;
+  } | null>(null);
+  const flipRafRef = useRef<number | null>(null);
+  const flipCleanupTimerRef = useRef<number | null>(null);
   const stageMetricsRef = useRef<{
     hostWidth: number;
     hostHeight: number;
@@ -1814,13 +1822,35 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     [hideHudForMobileSheet, isPortraitMobileSheet, resolveEffectiveSheetInsetPx],
   );
 
+  const cancelActiveFlipTransition = useCallback(() => {
+    if (flipRafRef.current !== null) {
+      window.cancelAnimationFrame(flipRafRef.current);
+      flipRafRef.current = null;
+    }
+    if (flipCleanupTimerRef.current !== null) {
+      window.clearTimeout(flipCleanupTimerRef.current);
+      flipCleanupTimerRef.current = null;
+    }
+    const svgEl = plotSvgRef.current;
+    if (svgEl) {
+      svgEl.style.transition = '';
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      cancelActiveFlipTransition();
+    };
+  }, [cancelActiveFlipTransition]);
+
   const applyMobileStageTransformToDom = useCallback(
     (explicitInsetPx?: number) => {
+      cancelActiveFlipTransition();
       const stageResult = computeCurrentStageMetrics(explicitInsetPx);
 
       const svgEl = plotSvgRef.current;
       if (svgEl) {
-        svgEl.style.transitionDuration = '0ms';
+        svgEl.style.transition = 'none';
         svgEl.style.transform = stageResult.plotTransformCss;
         svgEl.setAttribute(
           'data-mobile-reframed',
@@ -1841,7 +1871,7 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
         }
       }
     },
-    [computeCurrentStageMetrics],
+    [cancelActiveFlipTransition, computeCurrentStageMetrics],
   );
 
   const setPreviewContainerSizeRef = useRef(workspace.setPreviewContainerSize);
@@ -1860,6 +1890,22 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
         return false;
       }
 
+      // Snapshot pre-commit visual bounding box for 220ms GPU FLIP when Auto aspect ratio changes
+      if (prev && isPortraitMobileSheet && aspectRatioPresetRef.current === 'auto') {
+        const svgEl = plotSvgRef.current;
+        if (svgEl) {
+          const rect = svgEl.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0) {
+            pendingAutoFlipRectRef.current = {
+              left: rect.left,
+              top: rect.top,
+              width: rect.width,
+              height: rect.height,
+            };
+          }
+        }
+      }
+
       lastCommittedContainerSizeRef.current = { width: availW, height: availH };
       if (options?.flush) {
         flushSync(() => {
@@ -1868,9 +1914,9 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
         return true;
       }
       setPreviewContainerSizeRef.current({ width: availW, height: availH });
-      return false;
+      return true;
     },
-    [computeCurrentStageMetrics],
+    [computeCurrentStageMetrics, isPortraitMobileSheet],
   );
 
   // Subscribe to 60fps magnetic sheet visual height updates:
@@ -1881,7 +1927,10 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     registerBottomInsetListener((insetPx: number, phase: 'frame' | 'commit' = 'frame') => {
       liveBottomInsetPxRef.current = insetPx;
       if (phase === 'commit' && aspectRatioPresetRef.current === 'auto') {
-        syncPreviewContainerSize(insetPx, { flush: false });
+        const willRecomputeViewBox = syncPreviewContainerSize(insetPx, { flush: false });
+        if (willRecomputeViewBox) {
+          return;
+        }
       }
       applyMobileStageTransformToDom(insetPx);
     });
@@ -1899,8 +1948,67 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     }
     measureStageMetrics();
     const targetInset = resolveEffectiveSheetInsetPx();
-    syncPreviewContainerSize(targetInset, { flush: false });
+    const willRecomputeViewBox = syncPreviewContainerSize(targetInset, { flush: false });
+    if (willRecomputeViewBox) {
+      return;
+    }
     applyMobileStageTransformToDom(targetInset);
+
+    // Execute 220ms GPU FLIP transition when Auto viewBox has just updated after settle or snap toggle
+    const firstRect = pendingAutoFlipRectRef.current;
+    if (firstRect && isPortraitMobileSheet && aspectRatioPresetRef.current === 'auto') {
+      pendingAutoFlipRectRef.current = null;
+      const reducedMotion =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const svgEl = plotSvgRef.current;
+      if (!reducedMotion && svgEl) {
+        const lastRect = svgEl.getBoundingClientRect();
+        if (lastRect.width > 0 && lastRect.height > 0) {
+          const firstCx = firstRect.left + firstRect.width * 0.5;
+          const firstCy = firstRect.top + firstRect.height * 0.5;
+          const lastCx = lastRect.left + lastRect.width * 0.5;
+          const lastCy = lastRect.top + lastRect.height * 0.5;
+          const dx = Math.round((firstCx - lastCx) * 100) / 100;
+          const dy = Math.round((firstCy - lastCy) * 100) / 100;
+          const sx =
+            Math.round(
+              Math.min(2.8, Math.max(0.35, firstRect.width / lastRect.width)) * 10000,
+            ) / 10000;
+          const sy =
+            Math.round(
+              Math.min(2.8, Math.max(0.35, firstRect.height / lastRect.height)) * 10000,
+            ) / 10000;
+
+          if (
+            Math.abs(dx) > 0.5 ||
+            Math.abs(dy) > 0.5 ||
+            Math.abs(sx - 1) > 0.01 ||
+            Math.abs(sy - 1) > 0.01
+          ) {
+            const settledMetrics = computeCurrentStageMetrics(targetInset);
+            const invertedY = Math.round((settledMetrics.shiftYPx + dy) * 100) / 100;
+            svgEl.style.transition = 'none';
+            svgEl.style.transform = `translate3d(${dx}px, ${invertedY}px, 0) scale(${sx}, ${sy})`;
+
+            flipRafRef.current = window.requestAnimationFrame(() => {
+              flipRafRef.current = null;
+              const currentSvg = plotSvgRef.current;
+              if (!currentSvg) return;
+              currentSvg.style.transition = 'transform 220ms var(--ease-instrument)';
+              currentSvg.style.transform = settledMetrics.plotTransformCss;
+              flipCleanupTimerRef.current = window.setTimeout(() => {
+                flipCleanupTimerRef.current = null;
+                if (plotSvgRef.current) {
+                  plotSvgRef.current.style.transition = '';
+                }
+              }, 235);
+            });
+          }
+        }
+      }
+    }
   }, [
     hasData,
     isPortraitMobileSheet,
@@ -1914,6 +2022,7 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     resolveEffectiveSheetInsetPx,
     syncPreviewContainerSize,
     applyMobileStageTransformToDom,
+    computeCurrentStageMetrics,
   ]);
 
   // Track stage container resize via ResizeObserver with requestAnimationFrame throttling
