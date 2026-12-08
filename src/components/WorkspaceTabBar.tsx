@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Copy, Plus, X } from 'lucide-react';
+import { Copy, Pin, Plus, X } from 'lucide-react';
 import type { WorkspaceTabDisplayItem } from '../hooks';
 import { useI18n } from '../i18n';
 import { useExpandingTabs, useTactilePress } from '../motion';
@@ -9,6 +9,7 @@ export interface WorkspaceTabBarProps {
   readonly tabs: readonly WorkspaceTabDisplayItem[];
   readonly maxTabs: number;
   readonly canAddTab: boolean;
+  readonly useTouchTargetSizing?: boolean;
   readonly onSelectTab: (tabId: string) => void;
   readonly onCloseTab: (tabId: string) => void;
   readonly onNewTab: () => void;
@@ -21,6 +22,7 @@ interface WorkspaceTabItemProps {
   readonly index: number;
   readonly totalTabs: number;
   readonly showCloseButton: boolean;
+  readonly useTouchTargetSizing: boolean;
   readonly onRegisterTab: (tabId: string, node: HTMLElement | null) => void;
   readonly onSelectTab: (tabId: string) => void;
   readonly onCloseTab: (tabId: string) => void;
@@ -32,6 +34,7 @@ function WorkspaceTabItem({
   index,
   totalTabs,
   showCloseButton,
+  useTouchTargetSizing,
   onRegisterTab,
   onSelectTab,
   onCloseTab,
@@ -46,7 +49,7 @@ function WorkspaceTabItem({
     ? `${baseTooltip} · ${t('tabs.previewTabHint')}`
     : baseTooltip;
 
-  // Q1: Only expand and push neighbors apart by 4px when >= 2 tabs exist
+  // Only expand and push neighbors apart by 4px when >= 2 tabs exist
   const isExpandedActive = totalTabs >= 2 && tab.isActive;
   const neighborSpacingClass = isExpandedActive
     ? index === 0
@@ -56,11 +59,19 @@ function WorkspaceTabItem({
         : 'mx-1'
     : '';
 
-  // Inner buttons own tactile press (70ms horizontal scroll yield); outer div owns FLIP + 1.05x scale
+  const showPinButton = Boolean(tab.isPreview && tab.isActive && onPinTab);
+  const hasTrailingAction = showPinButton || showCloseButton;
+  const iconButtonSizeClass = useTouchTargetSizing ? 'h-9 w-9' : 'h-7 w-7';
+
+  // Inner buttons own tactile press (70ms dual-axis scroll yield); outer div owns FLIP + 1.05x scale
   const tabTactile = useTactilePress<HTMLButtonElement>({
     sinkScale: 0.96,
     sinkTranslateY: 1,
     onClick: () => onSelectTab(tab.id),
+  });
+
+  const pinTactile = useTactilePress<HTMLButtonElement>({
+    onClick: () => onPinTab?.(tab.id),
   });
 
   const closeTactile = useTactilePress<HTMLButtonElement>({
@@ -97,7 +108,7 @@ function WorkspaceTabItem({
           tab.isPreview && onPinTab ? () => onPinTab(tab.id) : undefined
         }
         className={`tactile-press-surface flex h-full min-w-0 items-center gap-0.5 rounded-t-sm text-left text-[length:var(--text-sm)] leading-[1.4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${
-          showCloseButton ? 'pl-3 pr-1' : 'px-3'
+          hasTrailingAction ? 'pl-3 pr-1' : 'px-3'
         } ${tab.isActive ? 'font-semibold' : 'font-medium'}`}
       >
         <span
@@ -117,6 +128,27 @@ function WorkspaceTabItem({
         )}
       </button>
 
+      {showPinButton && (
+        <button
+          ref={pinTactile.ref}
+          type="button"
+          data-testid={`workspace-tab-pin-${tab.id}`}
+          onPointerDown={pinTactile.onPointerDown}
+          onPointerMove={pinTactile.onPointerMove}
+          onPointerUp={pinTactile.onPointerUp}
+          onPointerCancel={pinTactile.onPointerCancel}
+          onLostPointerCapture={pinTactile.onLostPointerCapture}
+          onClick={pinTactile.onClick}
+          aria-label={t('tabs.pinTabAria', { name: tooltip })}
+          title={t('tabs.pinTabTitle')}
+          className={`tactile-press-surface ${
+            showCloseButton ? 'mr-0.5' : 'mr-1'
+          } inline-flex ${iconButtonSizeClass} shrink-0 items-center justify-center rounded-md text-[var(--color-accent)] transition-[background-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-accent-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]`}
+        >
+          <Pin className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+      )}
+
       {showCloseButton && (
         <button
           ref={closeTactile.ref}
@@ -129,7 +161,7 @@ function WorkspaceTabItem({
           onClick={closeTactile.onClick}
           aria-label={t('tabs.closeTabAria', { name: tooltip })}
           title={t('tabs.closeTabTitle')}
-          className="tactile-press-surface mr-1 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--color-text-muted)] transition-[background-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+          className={`tactile-press-surface mr-1 inline-flex ${iconButtonSizeClass} shrink-0 items-center justify-center rounded-md text-[var(--color-text-muted)] transition-[background-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]`}
         >
           <X className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
@@ -142,6 +174,7 @@ export function WorkspaceTabBar({
   tabs,
   maxTabs,
   canAddTab,
+  useTouchTargetSizing = false,
   onSelectTab,
   onCloseTab,
   onNewTab,
@@ -150,6 +183,7 @@ export function WorkspaceTabBar({
 }: WorkspaceTabBarProps) {
   const { t } = useI18n();
   const showCloseButton = tabs.length > 1;
+  const actionButtonClass = useTouchTargetSizing ? 'h-9! w-9!' : 'h-7! w-7!';
 
   const tabIds = useMemo(() => tabs.map((tab) => tab.id), [tabs]);
   const activeTabId = useMemo(
@@ -165,7 +199,9 @@ export function WorkspaceTabBar({
   return (
     <nav
       aria-label={t('tabs.barAria')}
-      className="z-10 flex h-10 shrink-0 items-stretch border-b border-[var(--color-border)] bg-[var(--color-surface)] md:h-9"
+      className={`z-10 flex ${
+        useTouchTargetSizing ? 'h-10' : 'h-9'
+      } shrink-0 items-stretch border-b border-[var(--color-border)] bg-[var(--color-surface)]`}
     >
       {/* Horizontally scrollable tab strip with bidirectional 32px fade mask & FLIP reflow */}
       <div
@@ -181,6 +217,7 @@ export function WorkspaceTabBar({
             index={index}
             totalTabs={tabs.length}
             showCloseButton={showCloseButton}
+            useTouchTargetSizing={useTouchTargetSizing}
             onRegisterTab={registerTab}
             onSelectTab={onSelectTab}
             onCloseTab={onCloseTab}
@@ -202,7 +239,7 @@ export function WorkspaceTabBar({
               ? t('tabs.newTabTitle')
               : t('tabs.limitReachedShort', { max: maxTabs })
           }
-          className="h-7! w-7!"
+          className={actionButtonClass}
         >
           <Plus className="h-4 w-4" aria-hidden="true" />
         </Button>
@@ -218,7 +255,7 @@ export function WorkspaceTabBar({
               ? t('tabs.duplicateTabTitle')
               : t('tabs.limitReachedShort', { max: maxTabs })
           }
-          className="h-7! w-7!"
+          className={actionButtonClass}
         >
           <Copy className="h-3.5 w-3.5" aria-hidden="true" />
         </Button>

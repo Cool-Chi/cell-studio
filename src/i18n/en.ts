@@ -74,7 +74,9 @@ export const en = {
   'tabs.limitReachedShort': 'Maximum {max} tabs open',
   'tabs.limitReachedNotice':
     'Maximum {max} workspace tabs are open. Close an idle tab first to open or duplicate another structure.',
-  'tabs.previewTabHint': 'Preview tab (double-click to pin)',
+  'tabs.previewTabHint': 'Preview tab (double-click or tap pin to keep open)',
+  'tabs.pinTabAria': 'Pin preview tab {name}',
+  'tabs.pinTabTitle': 'Pin tab to keep open',
 
   // Camera Control Bar
   'camera.barAria': 'Camera and crystallographic view controls',
@@ -173,6 +175,8 @@ export const en = {
   // Inspector Panel
   'inspector.desktopAsideAria': 'Structure inspector and display settings',
   'inspector.mobileAsideAria': 'Mobile inspector drawer',
+  'inspector.overlayDrawerAria': 'Structure inspector drawer',
+  'inspector.closeOverlayAria': 'Close inspector panel',
   'inspector.tabsAria': 'Inspector sections',
   'inspector.tabInspect': 'Inspect',
   'inspector.tabDisplay': 'Display',
@@ -971,6 +975,8 @@ export const en = {
   'projectTree.plotElectronicTitle': 'Plot Band & DOS',
   'electronic.panelTitle': 'Band & DOS',
   'electronic.panelAria': 'Electronic structure controls',
+  'electronic.overlayDrawerAria': 'Electronic structure controls drawer',
+  'electronic.closeOverlayAria': 'Close electronic controls panel',
   'electronic.canvasAria': 'Electronic structure workspace',
   'electronic.emptyTitle': 'Band Structure & DOS Workspace',
   'electronic.emptyDesc':

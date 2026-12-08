@@ -34,7 +34,11 @@ import {
   type PlotProjectionChannel,
   type SpinGapInfo,
 } from '../../analysis/electronic';
-import type { UseElectronicWorkspaceReturn } from '../../hooks';
+import type {
+  ElectronicPlotPipeline,
+  HeaderTier,
+  UseElectronicWorkspaceReturn,
+} from '../../hooks';
 import { useI18n } from '../../i18n';
 import {
   buildElectronicGroups,
@@ -57,6 +61,8 @@ export interface ElectronicPlotCanvasProps {
   readonly onOpenExportModal?: () => void;
   readonly onResetWindowDrag?: () => void;
   readonly mobileSheetSnap?: MobileSheetSnap;
+  readonly plotPipeline?: ElectronicPlotPipeline;
+  readonly headerTier?: HeaderTier;
   readonly isPortraitMobileSheet?: boolean;
   readonly getInitialBottomInset?: () => number;
   readonly registerBottomInsetListener?: (
@@ -68,12 +74,52 @@ export interface ElectronicPlotCanvasProps {
 const MAJOR_TICK_LEN = 6;
 const MINOR_TICK_LEN = 3.5;
 
+export type PlotPointerKind = 'mouse' | 'pen' | 'touch';
+
+export interface LoupePointerConfig {
+  readonly diameter: number;
+  readonly offsetY: number;
+  readonly avoidFingerOcclusion: boolean;
+}
+
 const LOUPE_ZOOM = 2.5;
 const DESKTOP_LOUPE_DIAMETER = 176;
 const MOBILE_LOUPE_DIAMETER = 156;
+const PEN_LOUPE_OFFSET_Y = -36;
 const MOBILE_LOUPE_OFFSET_Y = -104;
 const LONG_PRESS_DELAY_MS = 320;
 const LONG_PRESS_MOVE_TOLERANCE_PX = 10;
+const TOUCH_DISMISS_TAP_THRESHOLD_PX = 8;
+
+export function resolveLoupePointerConfig(pointerKind: PlotPointerKind): LoupePointerConfig {
+  if (pointerKind === 'mouse') {
+    return {
+      diameter: DESKTOP_LOUPE_DIAMETER,
+      offsetY: 0,
+      avoidFingerOcclusion: false,
+    };
+  }
+  if (pointerKind === 'pen') {
+    return {
+      diameter: MOBILE_LOUPE_DIAMETER,
+      offsetY: PEN_LOUPE_OFFSET_Y,
+      avoidFingerOcclusion: false,
+    };
+  }
+  return {
+    diameter: MOBILE_LOUPE_DIAMETER,
+    offsetY: MOBILE_LOUPE_OFFSET_Y,
+    avoidFingerOcclusion: true,
+  };
+}
+
+export function shouldDismissTouchCrosshair(
+  travelPx: number,
+  insidePlotFrame: boolean,
+  loupeTriggered: boolean,
+): boolean {
+  return !loupeTriggered && !insidePlotFrame && travelPx < TOUCH_DISMISS_TAP_THRESHOLD_PX;
+}
 
 interface LoupeRenderState {
   readonly svgX: number;
@@ -84,7 +130,7 @@ interface LoupeRenderState {
   readonly viewportHeight: number;
   readonly svgWidth: number;
   readonly svgHeight: number;
-  readonly isTouch: boolean;
+  readonly pointerKind: PlotPointerKind;
 }
 
 function formatGapSummary(
@@ -1030,7 +1076,13 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
   );
 
   const activeTouchPointerRef = useRef<number | null>(null);
+  const activePointerKindRef = useRef<'pen' | 'touch' | null>(null);
   const touchStartClientRef = useRef<{ readonly x: number; readonly y: number } | null>(null);
+  const stageTouchStartRef = useRef<{
+    readonly pointerId: number;
+    readonly x: number;
+    readonly y: number;
+  } | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
   const touchLoupeActiveRef = useRef<boolean>(false);
   const lastMouseClientRef = useRef<{ readonly x: number; readonly y: number } | null>(null);
@@ -1063,7 +1115,7 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
   }, [clearLongPressTimer, onLoupeActiveChange]);
 
   const computeLoupeFromClient = useCallback(
-    (clientX: number, clientY: number, isTouch: boolean): LoupeRenderState | null => {
+    (clientX: number, clientY: number, pointerKind: PlotPointerKind): LoupeRenderState | null => {
       const svg = svgRef.current;
       const currentLayout = layoutRef.current;
       if (!svg) return null;
@@ -1102,7 +1154,7 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
         viewportHeight,
         svgWidth: svgRect.width,
         svgHeight: svgRect.height,
-        isTouch,
+        pointerKind,
       };
     },
     [],
@@ -1115,7 +1167,7 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
       shiftHeldRef.current = true;
       const last = lastMouseClientRef.current;
       if (!last) return;
-      const nextLoupe = computeLoupeFromClient(last.x, last.y, false);
+      const nextLoupe = computeLoupeFromClient(last.x, last.y, 'mouse');
       if (nextLoupe) {
         onPointerSvgLeave();
         setLoupe(nextLoupe);
@@ -1125,7 +1177,7 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
     const handleKeyUp = (event: KeyboardEvent) => {
       if (event.key !== 'Shift') return;
       shiftHeldRef.current = false;
-      setLoupe((prev) => (prev && !prev.isTouch ? null : prev));
+      setLoupe((prev) => (prev && prev.pointerKind === 'mouse' ? null : prev));
     };
 
     const handleBlur = () => {
@@ -1162,9 +1214,25 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
     [layout.viewBox.height, layout.viewBox.width, onPointerSvgMove],
   );
 
+  const isClientInsidePlotFrame = useCallback((clientX: number, clientY: number): boolean => {
+    const svg = svgRef.current;
+    const currentLayout = layoutRef.current;
+    if (!svg) return false;
+    const coords = clientToSvgCoords(
+      svg,
+      clientX,
+      clientY,
+      currentLayout.viewBox.width,
+      currentLayout.viewBox.height,
+    );
+    return coords !== null && isPointInActivePlotFrame(coords.x, coords.y, currentLayout);
+  }, []);
+
   const handlePointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
     if (event.pointerType === 'touch' || event.pointerType === 'pen') {
+      const pointerKind: 'pen' | 'touch' = event.pointerType === 'pen' ? 'pen' : 'touch';
       activeTouchPointerRef.current = event.pointerId;
+      activePointerKindRef.current = pointerKind;
       touchStartClientRef.current = { x: event.clientX, y: event.clientY };
       touchLoupeActiveRef.current = false;
       clearLongPressTimer();
@@ -1180,7 +1248,7 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
       longPressTimerRef.current = window.setTimeout(() => {
         longPressTimerRef.current = null;
         if (activeTouchPointerRef.current !== event.pointerId) return;
-        const nextLoupe = computeLoupeFromClient(startX, startY, true);
+        const nextLoupe = computeLoupeFromClient(startX, startY, pointerKind);
         if (nextLoupe) {
           touchLoupeActiveRef.current = true;
           onPointerSvgLeave();
@@ -1188,7 +1256,9 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
         }
       }, LONG_PRESS_DELAY_MS);
 
-      emitCrosshairFromClient(event.clientX, event.clientY);
+      if (pointerKind === 'pen' || isClientInsidePlotFrame(event.clientX, event.clientY)) {
+        emitCrosshairFromClient(event.clientX, event.clientY);
+      }
     }
   };
 
@@ -1198,26 +1268,49 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
       shiftHeldRef.current = event.shiftKey;
 
       if (event.shiftKey) {
-        const nextLoupe = computeLoupeFromClient(event.clientX, event.clientY, false);
+        const nextLoupe = computeLoupeFromClient(event.clientX, event.clientY, 'mouse');
         if (nextLoupe) {
           onPointerSvgLeave();
           setLoupe(nextLoupe);
         } else {
-          setLoupe((prev) => (prev && !prev.isTouch ? null : prev));
+          setLoupe((prev) => (prev && prev.pointerKind === 'mouse' ? null : prev));
         }
         return;
       }
 
-      if (loupe && !loupe.isTouch) {
+      if (loupe && loupe.pointerKind === 'mouse') {
         setLoupe(null);
       }
       emitCrosshairFromClient(event.clientX, event.clientY);
       return;
     }
 
+    if (event.pointerType === 'pen') {
+      if (activeTouchPointerRef.current === event.pointerId) {
+        if (touchLoupeActiveRef.current) {
+          const nextLoupe = computeLoupeFromClient(event.clientX, event.clientY, 'pen');
+          if (nextLoupe) {
+            setLoupe(nextLoupe);
+          }
+          return;
+        }
+
+        const start = touchStartClientRef.current;
+        if (start && longPressTimerRef.current !== null) {
+          const dist = Math.hypot(event.clientX - start.x, event.clientY - start.y);
+          if (dist > LONG_PRESS_MOVE_TOLERANCE_PX) {
+            clearLongPressTimer();
+          }
+        }
+      }
+      // Stylus hover and drag both update the crosshair readout in real time
+      emitCrosshairFromClient(event.clientX, event.clientY);
+      return;
+    }
+
     if (activeTouchPointerRef.current === event.pointerId) {
       if (touchLoupeActiveRef.current) {
-        const nextLoupe = computeLoupeFromClient(event.clientX, event.clientY, true);
+        const nextLoupe = computeLoupeFromClient(event.clientX, event.clientY, 'touch');
         if (nextLoupe) {
           setLoupe(nextLoupe);
         }
@@ -1237,10 +1330,15 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
 
   const handlePointerUpOrCancel = (event: ReactPointerEvent<SVGSVGElement>) => {
     if (activeTouchPointerRef.current === event.pointerId) {
+      const start = touchStartClientRef.current;
+      const pointerKind = activePointerKindRef.current;
+      const wasLoupeActive = touchLoupeActiveRef.current;
+
       activeTouchPointerRef.current = null;
+      activePointerKindRef.current = null;
       touchStartClientRef.current = null;
       clearLongPressTimer();
-      if (touchLoupeActiveRef.current) {
+      if (wasLoupeActive) {
         dismissLoupe();
       }
       try {
@@ -1250,6 +1348,35 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
       } catch {
         // Ignore capture release failure
       }
+
+      if (event.type === 'pointerup' && pointerKind === 'touch' && start) {
+        const travelPx = Math.hypot(event.clientX - start.x, event.clientY - start.y);
+        const insideFrame = isClientInsidePlotFrame(event.clientX, event.clientY);
+        if (shouldDismissTouchCrosshair(travelPx, insideFrame, wasLoupeActive)) {
+          onPointerSvgLeave();
+        }
+      }
+    }
+  };
+
+  const handleStagePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerType !== 'touch') return;
+    if (svgRef.current && svgRef.current.contains(event.target as Node)) return;
+    stageTouchStartRef.current = {
+      pointerId: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+    };
+  };
+
+  const handleStagePointerUpOrCancel = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const start = stageTouchStartRef.current;
+    if (!start || start.pointerId !== event.pointerId) return;
+    stageTouchStartRef.current = null;
+    if (event.type !== 'pointerup' || event.pointerType !== 'touch') return;
+    const travelPx = Math.hypot(event.clientX - start.x, event.clientY - start.y);
+    if (shouldDismissTouchCrosshair(travelPx, false, false)) {
+      onPointerSvgLeave();
     }
   };
 
@@ -1257,14 +1384,14 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
 
   const loupeMetrics = useMemo(() => {
     if (!loupe) return null;
-    const diameter = loupe.isTouch ? MOBILE_LOUPE_DIAMETER : DESKTOP_LOUPE_DIAMETER;
+    const config = resolveLoupePointerConfig(loupe.pointerKind);
     const magVb = computeMagnifierViewBox(
       loupe.svgX,
       loupe.svgY,
       viewBox,
       loupe.svgWidth,
       loupe.svgHeight,
-      diameter,
+      config.diameter,
       LOUPE_ZOOM,
     );
     const screenPos = computeMagnifierScreenPosition(
@@ -1272,12 +1399,12 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
       loupe.clientY,
       loupe.viewportWidth,
       loupe.viewportHeight,
-      diameter,
-      loupe.isTouch ? MOBILE_LOUPE_OFFSET_Y : 0,
+      config.diameter,
+      config.offsetY,
       8,
-      loupe.isTouch,
+      config.avoidFingerOcclusion,
     );
-    return { diameter, magVb, screenPos };
+    return { diameter: config.diameter, magVb, screenPos };
   }, [loupe, viewBox]);
 
   const aspectRatio = viewBox.width / Math.max(1, viewBox.height);
@@ -1285,6 +1412,9 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
   return (
     <div
       ref={stageRef}
+      onPointerDown={handleStagePointerDown}
+      onPointerUp={handleStagePointerUpOrCancel}
+      onPointerCancel={handleStagePointerUpOrCancel}
       onContextMenu={(e) => e.preventDefault()}
       className="relative flex h-full w-full min-h-0 min-w-0 select-none items-center justify-center [-webkit-touch-callout:none]"
     >
@@ -1301,9 +1431,14 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUpOrCancel}
         onPointerCancel={handlePointerUpOrCancel}
-        onPointerLeave={() => {
+        onPointerLeave={(event) => {
+          if (event.pointerType === 'touch') {
+            // Preserve touch crosshair after finger lift; blank-area taps dismiss it explicitly.
+            return;
+          }
           lastMouseClientRef.current = null;
           activeTouchPointerRef.current = null;
+          activePointerKindRef.current = null;
           clearLongPressTimer();
           dismissLoupe();
           onPointerSvgLeave();
@@ -1476,12 +1611,20 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
   onSelectElectronicGroup,
   onResetWindowDrag,
   mobileSheetSnap = 'collapsed',
+  plotPipeline,
+  headerTier = 'wide',
   isPortraitMobileSheet = false,
   getInitialBottomInset,
   registerBottomInsetListener,
   zenMode = false,
 }: ElectronicPlotCanvasProps) {
   const { t } = useI18n();
+  const isMobileSheetFlip = plotPipeline
+    ? plotPipeline === 'mobile-sheet-flip'
+    : isPortraitMobileSheet;
+  const resolvedPlotPipeline: ElectronicPlotPipeline = isMobileSheetFlip
+    ? 'mobile-sheet-flip'
+    : 'desktop-resize';
   const [dragActive, setDragActive] = useState(false);
   const [crosshair, setCrosshair] = useState<PlotCrosshairHit | null>(null);
   const [loupeActive, setLoupeActive] = useState(false);
@@ -1498,7 +1641,7 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
   const liveBottomInsetPxRef = useRef<number>(getInitialBottomInset?.() ?? 0);
   const resizeRafRef = useRef<number | null>(null);
   const lastCommittedContainerSizeRef = useRef<{ width: number; height: number } | null>(null);
-  const prevIsPortraitMobileRef = useRef<boolean>(isPortraitMobileSheet);
+  const prevMobileSheetFlipRef = useRef<boolean>(isMobileSheetFlip);
   const prevAspectRatioPresetRef = useRef(workspace.plotSettings.aspectRatioPreset);
   const pendingMobileFlipRef = useRef<{
     readonly firstRect: {
@@ -1527,7 +1670,7 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     innerHeight: 624,
   });
 
-  const hideHudForMobileSheet = isPortraitMobileSheet && mobileSheetSnap !== 'collapsed';
+  const hideHudForMobileSheet = isMobileSheetFlip && mobileSheetSnap !== 'collapsed';
 
   const resetLocalDragState = useCallback(() => {
     dragCounterRef.current = 0;
@@ -1757,10 +1900,10 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
   const aspectRatioPresetRef = useRef(workspace.plotSettings.aspectRatioPreset);
   aspectRatioPresetRef.current = workspace.plotSettings.aspectRatioPreset;
 
-  // Resolve effective extra sheet inset above the 48px collapsed bar (mobile portrait only)
+  // Resolve effective extra sheet inset above the 48px collapsed bar (Pipeline B mobile-sheet-flip only)
   const resolveEffectiveSheetInsetPx = useCallback(
     (explicitInsetPx?: number): number => {
-      if (!isPortraitMobileSheet) return 0;
+      if (!isMobileSheetFlip) return 0;
       if (explicitInsetPx !== undefined) {
         return Number.isFinite(explicitInsetPx) ? Math.max(0, explicitInsetPx) : 0;
       }
@@ -1773,7 +1916,7 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
       }
       return 0;
     },
-    [getInitialBottomInset, isPortraitMobileSheet, mobileSheetSnap],
+    [getInitialBottomInset, isMobileSheetFlip, mobileSheetSnap],
   );
 
   const measureStageMetrics = useCallback(() => {
@@ -1795,9 +1938,9 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
             return;
           }
         }
-        const padBottom = isPortraitMobileSheet ? 8 : 48;
-        const padSide = isPortraitMobileSheet ? 8 : 16;
-        const padTop = isPortraitMobileSheet ? 8 : 10;
+        const padBottom = isMobileSheetFlip ? 8 : 48;
+        const padSide = isMobileSheetFlip ? 8 : 16;
+        const padTop = isMobileSheetFlip ? 8 : 10;
         stageMetricsRef.current = {
           hostWidth: hostRect.width,
           hostHeight: hostRect.height,
@@ -1807,14 +1950,14 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
         };
       }
     }
-  }, [isPortraitMobileSheet]);
+  }, [isMobileSheetFlip]);
 
   const computeCurrentStageMetrics = useCallback(
     (explicitInsetPx?: number) => {
       const insetPx = resolveEffectiveSheetInsetPx(explicitInsetPx);
       const metrics = stageMetricsRef.current;
       return computeMobilePlotStageMetrics({
-        isPortraitMobile: isPortraitMobileSheet,
+        isPortraitMobile: isMobileSheetFlip,
         aspectRatioPreset: aspectRatioPresetRef.current,
         extraSheetInsetPx: insetPx,
         isHudHiddenForSheet: hideHudForMobileSheet,
@@ -1826,7 +1969,7 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
         viewBox: latestViewBoxRef.current,
       });
     },
-    [hideHudForMobileSheet, isPortraitMobileSheet, resolveEffectiveSheetInsetPx],
+    [hideHudForMobileSheet, isMobileSheetFlip, resolveEffectiveSheetInsetPx],
   );
 
   const cancelActiveFlipAnimation = useCallback(() => {
@@ -1923,8 +2066,8 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
 
       let availW: number;
       let availH: number;
-      if (!isPortraitMobileSheet) {
-        // Desktop & compact landscape path: directly use measured inner stage dimensions
+      if (!isMobileSheetFlip) {
+        // Pipeline A (desktop-resize): directly use measured inner stage dimensions
         availW = Math.round(stageMetricsRef.current.innerWidth);
         availH = Math.round(stageMetricsRef.current.innerHeight);
       } else {
@@ -1945,11 +2088,11 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
         return false;
       }
 
-      // Mobile portrait Auto mode: snapshot pre-commit visual bounding box and viewBox for 240ms WAAPI FLIP
+      // Pipeline B (mobile-sheet-flip) Auto mode: snapshot pre-commit bounding box for 240ms WAAPI FLIP
       if (
         !options?.skipFlipSnapshot &&
         prev &&
-        isPortraitMobileSheet &&
+        isMobileSheetFlip &&
         aspectRatioPresetRef.current === 'auto'
       ) {
         const svgEl = plotSvgRef.current;
@@ -1982,14 +2125,14 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
       setPreviewContainerSizeRef.current({ width: availW, height: availH });
       return true;
     },
-    [computeCurrentStageMetrics, isPortraitMobileSheet],
+    [computeCurrentStageMetrics, isMobileSheetFlip],
   );
 
-  // Subscribe to 60fps magnetic sheet visual height updates (strictly mobile portrait only):
+  // Subscribe to 60fps magnetic sheet visual height updates (strictly Pipeline B mobile-sheet-flip only):
   // Zero React re-renders during 'frame' phase and immediate .cancel() of any active WAAPI FLIP;
   // commit new previewContainerSize only once when the sheet settles ('commit' phase).
   useEffect(() => {
-    if (!registerBottomInsetListener || !isPortraitMobileSheet) return;
+    if (!registerBottomInsetListener || !isMobileSheetFlip) return;
     registerBottomInsetListener((insetPx: number, phase: 'frame' | 'commit' = 'frame') => {
       liveBottomInsetPxRef.current = insetPx;
       if (phase === 'frame') {
@@ -2012,20 +2155,20 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     };
   }, [
     registerBottomInsetListener,
-    isPortraitMobileSheet,
+    isMobileSheetFlip,
     applyMobileStageTransformToDom,
     syncPreviewContainerSize,
   ]);
 
   // Synchronously apply desktop reset or mobile stage transform + 240ms WAAPI FLIP morph before paint
   useLayoutEffect(() => {
-    const breakpointChanged = prevIsPortraitMobileRef.current !== isPortraitMobileSheet;
+    const breakpointChanged = prevMobileSheetFlipRef.current !== isMobileSheetFlip;
     const presetChanged =
       prevAspectRatioPresetRef.current !== workspace.plotSettings.aspectRatioPreset;
-    prevIsPortraitMobileRef.current = isPortraitMobileSheet;
+    prevMobileSheetFlipRef.current = isMobileSheetFlip;
     prevAspectRatioPresetRef.current = workspace.plotSettings.aspectRatioPreset;
 
-    if (!isPortraitMobileSheet) {
+    if (!isMobileSheetFlip) {
       liveBottomInsetPxRef.current = 0;
       measureStageMetrics();
       applyDesktopStageResetToDom();
@@ -2148,7 +2291,7 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     });
   }, [
     hasData,
-    isPortraitMobileSheet,
+    isMobileSheetFlip,
     mobileSheetSnap,
     hideHudForMobileSheet,
     workspace.plotSettings.aspectRatioPreset,
@@ -2172,8 +2315,8 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     if (!host || typeof ResizeObserver === 'undefined') return;
     measureStageMetrics();
     const observer = new ResizeObserver(() => {
-      if (!isPortraitMobileSheet) {
-        // Pipeline A (Desktop / Tall Monitor / Compact Landscape):
+      if (!isMobileSheetFlip) {
+        // Pipeline A (desktop-resize):
         // immediate rAF-throttled container size update, transform strictly 'none'
         measureStageMetrics();
         applyDesktopStageResetToDom();
@@ -2190,7 +2333,7 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
         return;
       }
 
-      // Portrait mobile path: guard against interrupting active WAAPI FLIP on <= 1px jitter
+      // Pipeline B (mobile-sheet-flip): guard against interrupting active WAAPI FLIP on <= 1px jitter
       const prevHostW = stageMetricsRef.current.hostWidth;
       const prevHostH = stageMetricsRef.current.hostHeight;
       measureStageMetrics();
@@ -2232,7 +2375,7 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     };
   }, [
     hasData,
-    isPortraitMobileSheet,
+    isMobileSheetFlip,
     mobileSheetSnap,
     measureStageMetrics,
     resolveEffectiveSheetInsetPx,
@@ -2243,7 +2386,7 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
   ]);
 
   const initialStageTransform = useMemo(() => {
-    if (!isPortraitMobileSheet) {
+    if (!isMobileSheetFlip) {
       return {
         active: false,
         plotTransformCss: 'none',
@@ -2253,7 +2396,7 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
       };
     }
     return computeCurrentStageMetrics();
-  }, [computeCurrentStageMetrics, isPortraitMobileSheet]);
+  }, [computeCurrentStageMetrics, isMobileSheetFlip]);
 
   const handlePointerSvgMove = useCallback(
     (svgX: number, svgY: number) => {
@@ -2379,13 +2522,14 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     <section
       aria-label={t('electronic.canvasAria')}
       data-testid="electronic-workspace-canvas"
+      data-plot-pipeline={resolvedPlotPipeline}
       onDragEnter={handleDragEnter}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      className={`relative z-10 flex h-full w-full min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--color-canvas)] pb-12 text-[var(--color-text)] md:pb-0 ${
-        dragActive ? 'ring-2 ring-inset ring-[var(--color-accent)]' : ''
-      }`}
+      className={`relative z-10 flex h-full w-full min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--color-canvas)] text-[var(--color-text)] ${
+        isMobileSheetFlip ? 'pb-12' : 'pb-0'
+      } ${dragActive ? 'ring-2 ring-inset ring-[var(--color-accent)]' : ''}`}
     >
       {/* Intentionally zero accept= attribute across all file inputs */}
       <input
@@ -2611,25 +2755,25 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
       {/* Loaded Interactive Plot Workspace */}
       {hasData && layout && (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          {/* Compact Top Instrument Bar (Desktop single row + Mobile strict h-10 horizontal scroll) */}
-          {!zenMode && (
-            <>
+          {/* Top Instrument Bar: wide single row vs compact/medium strict h-10 horizontal scroll bar */}
+          {!zenMode &&
+            (headerTier === 'wide' ? (
               <div
                 data-testid="electronic-desktop-top-bar"
-                className="hidden shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-[var(--color-border)] bg-[var(--color-surface)] px-5 py-2 md:flex"
+                className="flex shrink-0 flex-nowrap items-center justify-between gap-2.5 overflow-x-auto border-b border-[var(--color-border)] bg-[var(--color-surface)] px-5 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
               >
-                <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                <div className="flex min-w-0 flex-nowrap items-baseline gap-2.5">
                   <h1 className="truncate text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)]">
                     {workspace.groupName ?? t('electronic.panelTitle')}
                   </h1>
                   {workspace.bandGap && (
-                    <span className="shrink-0 font-mono text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-accent)] tabular-nums">
+                    <span className="shrink-0 whitespace-nowrap font-mono text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-accent)] tabular-nums">
                       {formatGapSummary(workspace.bandGap.overall, gapLabels)}
                     </span>
                   )}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex shrink-0 flex-nowrap items-center gap-2">
                   {hasBand && hasDos && (
                     <SegmentedControl
                       options={layoutOptions}
@@ -2656,6 +2800,7 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
                       size="sm"
                       aria-pressed={workspace.plotSettings.showGapMarkers}
                       onClick={workspace.cycleGapMarkerPair}
+                      className="shrink-0"
                     >
                       <Crosshair className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                       <span>{t('electronic.gapMarkersToggle')}</span>
@@ -2671,16 +2816,17 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
                     variant="secondary"
                     size="sm"
                     onClick={() => fileInputRef.current?.click()}
+                    className="shrink-0"
                   >
                     <Upload className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     <span>{t('electronic.addFiles')}</span>
                   </Button>
                 </div>
               </div>
-
+            ) : (
               <div
                 data-testid="electronic-mobile-top-bar"
-                className="flex h-10 shrink-0 flex-nowrap items-center gap-2 overflow-x-auto border-b border-[var(--color-border)] bg-[var(--color-surface)] px-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:hidden"
+                className="flex h-10 shrink-0 flex-nowrap items-center gap-2 overflow-x-auto border-b border-[var(--color-border)] bg-[var(--color-surface)] px-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
               >
                 <span
                   title={workspace.groupName ?? t('electronic.panelTitle')}
@@ -2721,9 +2867,27 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
                     />
                   </div>
                 )}
+                {activeSpinGap && !activeSpinGap.isMetal && (
+                  <Button
+                    variant={workspace.plotSettings.showGapMarkers ? 'secondary' : 'ghost'}
+                    size="sm"
+                    aria-pressed={workspace.plotSettings.showGapMarkers}
+                    aria-label={t('electronic.gapMarkersToggle')}
+                    title={t('electronic.gapMarkersToggle')}
+                    data-testid="electronic-compact-gap-markers-btn"
+                    onClick={workspace.cycleGapMarkerPair}
+                    className="h-7! shrink-0 gap-1! px-2!"
+                  >
+                    <Crosshair className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span className="font-mono text-[length:var(--text-sm)] tabular-nums">
+                      {workspace.plotSettings.showGapMarkers
+                        ? `${activeGapPairIdx + 1}/${totalGapPairs}`
+                        : t('electronic.gapMarkersOff')}
+                    </span>
+                  </Button>
+                )}
               </div>
-            </>
-          )}
+            ))}
 
           {/* Uncached Large Files Gentle Notice */}
           {workspace.uncachedFiles.length > 0 && (
@@ -2741,7 +2905,9 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
           <div
             ref={plotStageHostRef}
             data-testid="electronic-plot-stage"
-            className="relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden p-2 md:px-4 md:pt-2.5 md:pb-12"
+            className={`relative flex min-h-0 min-w-0 flex-1 items-center justify-center overflow-hidden ${
+              isMobileSheetFlip ? 'p-2' : 'px-4 pt-2.5 pb-12'
+            }`}
           >
             <div
               ref={plotInnerStageRef}
@@ -2771,7 +2937,9 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
                 transform: initialStageTransform.hudTransformCss,
                 visibility: initialStageTransform.hudHidden ? 'hidden' : 'visible',
               }}
-              className="pointer-events-none absolute inset-x-2 bottom-2 z-10 flex justify-center md:inset-x-6"
+              className={`pointer-events-none absolute bottom-2 z-10 flex justify-center ${
+                isMobileSheetFlip ? 'inset-x-2' : 'inset-x-6'
+              }`}
             >
               <PlotCrosshairHud
                 hit={crosshair}

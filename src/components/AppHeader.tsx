@@ -20,6 +20,7 @@ import {
   Sun,
 } from 'lucide-react';
 import type { InteractionMode } from '../editor';
+import type { HeaderTier, InspectorMode } from '../hooks';
 import { useI18n } from '../i18n';
 import {
   getElementCenterOrigin,
@@ -39,6 +40,47 @@ export interface CrossViewJumpTarget {
   readonly onJump: () => void;
 }
 
+export interface AppHeaderLayoutFlags {
+  readonly showLeftContext: boolean;
+  readonly showInlineCrossViewJump: boolean;
+  readonly showInlineInteractionMode: boolean;
+  readonly showInteractionModeLabels: boolean;
+  readonly showInlineSnapshot: boolean;
+  readonly showInlineUtilities: boolean;
+  readonly showMoreMenu: boolean;
+  readonly showInteractionModeInMore: boolean;
+  readonly showInlineInspectorToggle: boolean;
+  readonly useShortElectronicLabel: boolean;
+  readonly showImportLabel: boolean;
+}
+
+/**
+ * Pure layout allocation helper for the three-tier overflow-proof AppHeader.
+ * Decouples header density from CSS width breakpoints so tablets and narrow
+ * desktop windows never overflow or hide required drawer toggles.
+ */
+export function resolveAppHeaderLayout(
+  headerTier: HeaderTier,
+  inspectorMode: InspectorMode,
+): AppHeaderLayoutFlags {
+  const isCompact = headerTier === 'compact';
+  const isWide = headerTier === 'wide';
+  return {
+    showLeftContext: isWide,
+    showInlineCrossViewJump: isWide,
+    showInlineInteractionMode: !isCompact,
+    showInteractionModeLabels: isWide,
+    showInlineSnapshot: isWide,
+    showInlineUtilities: isWide,
+    showMoreMenu: !isWide,
+    showInteractionModeInMore: isCompact,
+    showInlineInspectorToggle:
+      inspectorMode === 'docked' || inspectorMode === 'overlay-drawer',
+    useShortElectronicLabel: isCompact,
+    showImportLabel: !isCompact,
+  };
+}
+
 export interface AppHeaderProps {
   readonly formula: string;
   readonly sourceLabel: string;
@@ -51,7 +93,10 @@ export interface AppHeaderProps {
   readonly zenMode?: boolean;
   readonly interactionMode: InteractionMode;
   readonly theme: ThemeMode;
-  readonly desktopInspectorOpen: boolean;
+  readonly headerTier: HeaderTier;
+  readonly inspectorMode: InspectorMode;
+  readonly useTouchTargetSizing?: boolean;
+  readonly inspectorOpen: boolean;
   readonly projectTreeOpen: boolean;
   readonly hasActiveProject: boolean;
   readonly onChangeMainView: (view: MainCanvasView) => void;
@@ -66,7 +111,7 @@ export interface AppHeaderProps {
     origin: ThemeTransitionOrigin | null,
     beforeCommit?: () => void,
   ) => void;
-  readonly onToggleDesktopInspector: () => void;
+  readonly onToggleInspector: () => void;
 }
 
 export function AppHeader({
@@ -81,7 +126,10 @@ export function AppHeader({
   zenMode = false,
   interactionMode,
   theme,
-  desktopInspectorOpen,
+  headerTier,
+  inspectorMode,
+  useTouchTargetSizing = false,
+  inspectorOpen,
   projectTreeOpen,
   hasActiveProject,
   onChangeMainView,
@@ -93,17 +141,27 @@ export function AppHeader({
   onOpenSnapshot,
   onOpenExport,
   onToggleTheme,
-  onToggleDesktopInspector,
+  onToggleInspector,
 }: AppHeaderProps) {
   const { locale, toggleLocale, t } = useI18n();
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const moreTriggerRef = useRef<HTMLButtonElement | null>(null);
+
+  const layout = resolveAppHeaderLayout(headerTier, inspectorMode);
+  const effectiveMoreOpen = layout.showMoreMenu && moreMenuOpen;
+
   const { isRendered: moreMenuRendered, popoverRef: morePopoverRef } =
-    usePopoverMotion<HTMLDivElement>(moreMenuOpen);
+    usePopoverMotion<HTMLDivElement>(effectiveMoreOpen);
 
   useEffect(() => {
-    if (!moreMenuOpen) return;
+    if (!layout.showMoreMenu && moreMenuOpen) {
+      setMoreMenuOpen(false);
+    }
+  }, [layout.showMoreMenu, moreMenuOpen]);
+
+  useEffect(() => {
+    if (!effectiveMoreOpen) return;
 
     const handlePointerDown = (event: PointerEvent) => {
       if (moreMenuRef.current && !moreMenuRef.current.contains(event.target as Node)) {
@@ -126,7 +184,11 @@ export function AppHeader({
       window.removeEventListener('pointerdown', handlePointerDown);
       window.removeEventListener('keydown', handleKeyDown, true);
     };
-  }, [moreMenuOpen]);
+  }, [effectiveMoreOpen]);
+
+  const iconButtonSizeClass = useTouchTargetSizing
+    ? 'h-9! min-w-9! w-9!'
+    : 'h-8! min-w-8! w-8!';
 
   const viewOptions: readonly SegmentedControlOption<MainCanvasView>[] = [
     {
@@ -135,7 +197,9 @@ export function AppHeader({
       title: t('header.view3d'),
       label: (
         <span className="inline-flex items-center gap-1">
-          <Box className="hidden h-3.5 w-3.5 shrink-0 sm:inline" aria-hidden="true" />
+          {!layout.useShortElectronicLabel && (
+            <Box className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          )}
           <span>{t('header.view3d')}</span>
         </span>
       ),
@@ -146,9 +210,14 @@ export function AppHeader({
       title: t('header.viewElectronic'),
       label: (
         <span className="inline-flex items-center gap-1">
-          <Activity className="hidden h-3.5 w-3.5 shrink-0 sm:inline" aria-hidden="true" />
-          <span className="sm:hidden">{t('header.viewElectronicShort')}</span>
-          <span className="hidden sm:inline">{t('header.viewElectronic')}</span>
+          {!layout.useShortElectronicLabel && (
+            <Activity className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          )}
+          <span>
+            {layout.useShortElectronicLabel
+              ? t('header.viewElectronicShort')
+              : t('header.viewElectronic')}
+          </span>
         </span>
       ),
     },
@@ -161,8 +230,8 @@ export function AppHeader({
       title: t('header.inspectTitle'),
       label: (
         <span className="inline-flex items-center gap-1.5">
-          <MousePointerClick className="h-4 w-4 shrink-0 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
-          <span className="hidden md:inline">{t('header.inspect')}</span>
+          <MousePointerClick className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          {layout.showInteractionModeLabels && <span>{t('header.inspect')}</span>}
         </span>
       ),
     },
@@ -173,12 +242,12 @@ export function AppHeader({
       label: (
         <span className="inline-flex items-center gap-1.5">
           <Ruler
-            className={`h-4 w-4 shrink-0 sm:h-3.5 sm:w-3.5 ${
+            className={`h-3.5 w-3.5 shrink-0 ${
               interactionMode === 'measure' ? 'text-[var(--color-warning)]' : ''
             }`}
             aria-hidden="true"
           />
-          <span className="hidden md:inline">{t('header.measure')}</span>
+          {layout.showInteractionModeLabels && <span>{t('header.measure')}</span>}
         </span>
       ),
     },
@@ -192,10 +261,31 @@ export function AppHeader({
   const zenButtonTitle = zenMode ? t('header.zenModeExitTitle') : t('header.zenModeEnterTitle');
   const zenButtonLabel = zenMode ? t('header.zenModeExit') : t('header.zenModeEnter');
 
+  const viewSegmentedClass = useTouchTargetSizing
+    ? layout.useShortElectronicLabel
+      ? '[&>button]:min-h-9! [&>button]:min-w-9! [&>button]:px-2!'
+      : '[&>button]:min-h-9! [&>button]:min-w-9! [&>button]:px-2.5!'
+    : layout.useShortElectronicLabel
+      ? '[&>button]:min-h-7! [&>button]:min-w-0! [&>button]:px-2!'
+      : '[&>button]:min-h-7! [&>button]:min-w-0! [&>button]:px-2.5!';
+
+  const modeSegmentedClass = useTouchTargetSizing
+    ? '[&>button]:min-h-9! [&>button]:min-w-9! [&>button]:px-2.5!'
+    : '[&>button]:min-h-7! [&>button]:px-2.5!';
+
   return (
-    <header className="relative z-40 flex h-13 shrink-0 items-center justify-between gap-1.5 border-b border-[var(--color-border)] bg-[var(--color-surface)] px-2 sm:gap-2.5 sm:px-4">
-      {/* Left: Project Tree toggle + Brand wordmark + view-adaptive typographic context (>= lg) */}
-      <div className="flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-2.5">
+    <header
+      data-header-tier={headerTier}
+      className={`relative z-40 flex h-13 shrink-0 items-center justify-between border-b border-[var(--color-border)] bg-[var(--color-surface)] ${
+        headerTier === 'compact' ? 'gap-1.5 px-2' : 'gap-2.5 px-3 lg:px-4'
+      }`}
+    >
+      {/* Left: Project Tree toggle + Brand wordmark + wide-only typographic context (flex-1 min-w-0 prevents right-side overflow) */}
+      <div
+        className={`flex min-w-0 flex-1 items-center ${
+          headerTier === 'compact' ? 'gap-1.5' : 'gap-2.5'
+        }`}
+      >
         <Button
           variant="ghost"
           size="sm"
@@ -205,7 +295,7 @@ export function AppHeader({
           aria-label={t('header.projectTreeAria')}
           title={t('header.projectTreeTitle')}
           data-testid="project-tree-toggle"
-          className={`relative h-9! min-w-9! w-9! sm:h-8! sm:min-w-8! sm:w-8! ${
+          className={`relative shrink-0 ${iconButtonSizeClass} ${
             !zenMode && projectTreeOpen
               ? 'bg-[var(--color-accent-subtle)] text-[var(--color-accent)]'
               : 'text-[var(--color-text)]'
@@ -220,137 +310,171 @@ export function AppHeader({
           )}
         </Button>
 
-        <span className="shrink-0 whitespace-nowrap text-[1rem] font-semibold leading-none tracking-[-0.03em] text-[var(--color-text)] sm:text-[1.125rem]">
+        <span
+          className={`shrink-0 whitespace-nowrap font-semibold leading-none tracking-[-0.03em] text-[var(--color-text)] ${
+            headerTier === 'compact' ? 'text-[1rem]' : 'text-[1.125rem]'
+          }`}
+        >
           CellStudio
         </span>
 
-        {mainView === '3d' ? (
-          <>
-            <div className="hidden min-w-0 items-center gap-1.5 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] lg:flex">
-              <span className="max-w-[130px] truncate font-medium text-[var(--color-text)] tabular-nums">
-                {formula}
-              </span>
-              <span aria-hidden="true" className="hidden xl:inline">
-                ·
-              </span>
-              <span title={sourceLabel} className="hidden max-w-[150px] truncate xl:inline">
-                {sourceLabel}
-              </span>
-            </div>
-
-            {isDirty && (
-              <span
-                data-testid="modified-badge"
-                className="hidden shrink-0 whitespace-nowrap text-[length:var(--text-sm)] font-semibold leading-[1.4] text-[var(--color-warning)] lg:inline"
-              >
-                {t('header.modified')}
-              </span>
-            )}
-          </>
-        ) : (
-          <div
-            data-testid="header-electronic-context"
-            className="hidden min-w-0 items-center gap-1.5 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] lg:flex"
-          >
-            <span
-              title={electronicGroupName ?? t('header.electronicEmptyContext')}
-              className={`max-w-[150px] truncate font-medium ${
-                electronicGroupName
-                  ? 'text-[var(--color-text)]'
-                  : 'text-[var(--color-text-muted)]'
-              }`}
-            >
-              {electronicGroupName ?? t('header.electronicEmptyContext')}
-            </span>
-            {electronicGapSummary && (
-              <>
+        {layout.showLeftContext &&
+          (mainView === '3d' ? (
+            <>
+              <div className="flex min-w-0 items-center gap-1.5 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
+                <span className="max-w-[130px] truncate font-medium text-[var(--color-text)] tabular-nums">
+                  {formula}
+                </span>
                 <span aria-hidden="true" className="hidden xl:inline">
                   ·
                 </span>
-                <span className="hidden shrink-0 whitespace-nowrap font-medium text-[var(--color-accent)] tabular-nums xl:inline">
-                  {electronicGapSummary}
+                <span title={sourceLabel} className="hidden max-w-[150px] truncate xl:inline">
+                  {sourceLabel}
                 </span>
-              </>
-            )}
-          </div>
-        )}
+              </div>
+
+              {isDirty && (
+                <span
+                  data-testid="modified-badge"
+                  className="shrink-0 whitespace-nowrap text-[length:var(--text-sm)] font-semibold leading-[1.4] text-[var(--color-warning)]"
+                >
+                  {t('header.modified')}
+                </span>
+              )}
+            </>
+          ) : (
+            <div
+              data-testid="header-electronic-context"
+              className="flex min-w-0 items-center gap-1.5 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]"
+            >
+              <span
+                title={electronicGroupName ?? t('header.electronicEmptyContext')}
+                className={`max-w-[150px] truncate font-medium ${
+                  electronicGroupName
+                    ? 'text-[var(--color-text)]'
+                    : 'text-[var(--color-text-muted)]'
+                }`}
+              >
+                {electronicGroupName ?? t('header.electronicEmptyContext')}
+              </span>
+              {electronicGapSummary && (
+                <>
+                  <span aria-hidden="true" className="hidden xl:inline">
+                    ·
+                  </span>
+                  <span className="hidden shrink-0 whitespace-nowrap font-medium text-[var(--color-accent)] tabular-nums xl:inline">
+                    {electronicGapSummary}
+                  </span>
+                </>
+              )}
+            </div>
+          ))}
       </div>
 
-      {/* Center: Main View switcher (3D / Band & DOS) + same-material jump (>= sm) + 3D Inspect / Measure (>= sm) */}
-      <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+      {/* Center: Main View switcher (3D / Band & DOS) + wide same-material jump + medium/wide Inspect / Measure */}
+      <div
+        className={`flex shrink-0 items-center ${
+          headerTier === 'compact' ? 'gap-1.5' : 'gap-2'
+        }`}
+      >
         <SegmentedControl
           options={viewOptions}
           value={mainView}
           onChange={onChangeMainView}
           ariaLabel={t('header.viewSwitchAria')}
           size="sm"
-          className="[&>button]:min-h-9! [&>button]:min-w-9! [&>button]:px-2! sm:[&>button]:min-h-7! sm:[&>button]:min-w-0! sm:[&>button]:px-2.5!"
+          className={viewSegmentedClass}
         />
 
-        {crossViewJumpTarget && (
-          <div className="hidden shrink-0 sm:flex">
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={crossViewJumpTarget.onJump}
-              aria-label={crossViewJumpTarget.title}
-              title={crossViewJumpTarget.title}
-              data-testid="cross-view-jump-btn"
-              className="max-w-[152px] gap-1! px-2.5!"
-            >
-              {crossViewJumpTarget.targetView === 'electronic' ? (
-                <Activity className="h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" aria-hidden="true" />
-              ) : (
-                <Box className="h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" aria-hidden="true" />
-              )}
-              <span className="truncate">{crossViewJumpTarget.label}</span>
-              <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)]" aria-hidden="true" />
-            </Button>
-          </div>
+        {layout.showInlineCrossViewJump && crossViewJumpTarget && (
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={crossViewJumpTarget.onJump}
+            aria-label={crossViewJumpTarget.title}
+            title={crossViewJumpTarget.title}
+            data-testid="cross-view-jump-btn"
+            className={`max-w-[136px] shrink-0 gap-1! px-2.5! xl:max-w-[152px] ${
+              useTouchTargetSizing ? 'h-9!' : ''
+            }`}
+          >
+            {crossViewJumpTarget.targetView === 'electronic' ? (
+              <Activity
+                className="h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]"
+                aria-hidden="true"
+              />
+            ) : (
+              <Box
+                className="h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]"
+                aria-hidden="true"
+              />
+            )}
+            <span className="truncate">{crossViewJumpTarget.label}</span>
+            <ArrowUpRight
+              className="h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)]"
+              aria-hidden="true"
+            />
+          </Button>
         )}
 
-        {mainView === '3d' && (
-          <div className="hidden shrink-0 sm:block">
-            <SegmentedControl
-              options={modeOptions}
-              value={interactionMode}
-              onChange={onToggleMode}
-              ariaLabel={t('header.interactionModeAria')}
-              size="sm"
-              className="[&>button]:min-h-7! [&>button]:px-2.5!"
-            />
-          </div>
+        {mainView === '3d' && layout.showInlineInteractionMode && (
+          <SegmentedControl
+            options={modeOptions}
+            value={interactionMode}
+            onChange={onToggleMode}
+            ariaLabel={t('header.interactionModeAria')}
+            size="sm"
+            className={modeSegmentedClass}
+          />
         )}
       </div>
 
-      {/* Right: Secondary utilities + single Primary Export CTA + Zen/Locale/Theme / mobile More menu */}
-      <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+      {/* Right: Import + wide Snapshot + primary Export + wide utilities or compact/medium More menu + inspector toggle */}
+      <div
+        className={`flex shrink-0 items-center ${
+          headerTier === 'compact' ? 'gap-1' : 'gap-1.5'
+        }`}
+      >
         <Button
           variant="secondary"
           size="sm"
+          iconOnly={!layout.showImportLabel}
           onClick={onOpenImport}
           aria-label={t('header.importAria')}
           title={t('header.importAria')}
-          className="h-9! min-w-9! w-9! px-0! sm:h-auto! sm:min-w-0! sm:w-auto! sm:px-3!"
+          data-testid="header-import-btn"
+          className={
+            layout.showImportLabel
+              ? useTouchTargetSizing
+                ? 'h-9! px-3!'
+                : 'px-3!'
+              : `${iconButtonSizeClass} px-0!`
+          }
         >
-          <FolderOpen className="h-4 w-4 shrink-0 sm:h-3.5 sm:w-3.5" aria-hidden="true" />
-          <span className="hidden sm:inline">{t('header.import')}</span>
+          <FolderOpen
+            className={layout.showImportLabel ? 'h-3.5 w-3.5 shrink-0' : 'h-4 w-4 shrink-0'}
+            aria-hidden="true"
+          />
+          {layout.showImportLabel && <span>{t('header.import')}</span>}
         </Button>
 
-        {mainView === '3d' && (
-          <div className="hidden shrink-0 sm:flex">
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={onOpenSnapshot}
-              aria-label={t('header.snapshotAria')}
-              title={t('header.snapshotAria')}
-              className="w-8! px-0! lg:w-auto! lg:px-3!"
-            >
-              <Camera className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span className="hidden lg:inline">{t('header.snapshot')}</span>
-            </Button>
-          </div>
+        {mainView === '3d' && layout.showInlineSnapshot && (
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={onOpenSnapshot}
+            aria-label={t('header.snapshotAria')}
+            title={t('header.snapshotAria')}
+            data-testid="header-snapshot-btn"
+            className={
+              useTouchTargetSizing
+                ? 'h-9! w-9! px-0! xl:w-auto! xl:px-3!'
+                : 'w-8! px-0! xl:w-auto! xl:px-3!'
+            }
+          >
+            <Camera className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="hidden xl:inline">{t('header.snapshot')}</span>
+          </Button>
         )}
 
         <Button
@@ -361,136 +485,153 @@ export function AppHeader({
           aria-label={exportAriaLabel}
           title={exportAriaLabel}
           data-testid="header-export-btn"
-          className="h-9! min-w-9! px-2.5! sm:h-auto! sm:min-w-0! sm:px-3!"
+          className={
+            useTouchTargetSizing
+              ? layout.showImportLabel
+                ? 'h-9! min-w-9! px-3!'
+                : 'h-9! min-w-9! px-2.5!'
+              : layout.showImportLabel
+                ? 'px-3!'
+                : 'h-8! min-w-8! px-2.5!'
+          }
         >
-          <Download className="hidden h-3.5 w-3.5 shrink-0 sm:block" aria-hidden="true" />
+          {layout.showImportLabel && (
+            <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          )}
           <span>{t('header.export')}</span>
         </Button>
 
-        <div className="hidden shrink-0 items-center gap-1 sm:flex">
-          {onToggleZenMode && (
-            <Button
-              variant="ghost"
-              size="sm"
-              iconOnly
-              onClick={onToggleZenMode}
-              aria-pressed={zenMode}
-              aria-label={zenButtonTitle}
-              title={zenButtonTitle}
-              data-testid="zen-mode-toggle"
-              className={`w-8! ${
-                zenMode
-                  ? 'bg-[var(--color-accent-subtle)] text-[var(--color-accent)]'
-                  : 'text-[var(--color-text)]'
-              }`}
-            >
-              {zenMode ? (
-                <Minimize2 className="h-4 w-4" aria-hidden="true" />
-              ) : (
-                <Maximize2 className="h-4 w-4" aria-hidden="true" />
-              )}
-            </Button>
-          )}
-
-          {onOpenShortcuts && (
-            <Button
-              variant="ghost"
-              size="sm"
-              iconOnly
-              onClick={onOpenShortcuts}
-              aria-label={t('header.shortcutsAria')}
-              title={t('header.shortcutsTitle')}
-              data-testid="shortcuts-modal-trigger"
-              className="w-8! text-[var(--color-text)]"
-            >
-              <HelpCircle className="h-4 w-4" aria-hidden="true" />
-            </Button>
-          )}
-
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={toggleLocale}
-            data-testid="locale-toggle"
-            data-locale={locale}
-            aria-label={t('header.switchLocaleAria')}
-            title={t('header.switchLocaleTitle')}
-            className="min-w-8! px-2! font-medium text-[var(--color-text)]"
-          >
-            {t('header.localeLabel')}
-          </Button>
-
-          <Button
-            variant="ghost"
-            size="sm"
-            iconOnly
-            onClick={(event) => onToggleTheme(getMouseEventOrigin(event))}
-            aria-label={themeToggleLabel}
-            title={themeToggleLabel}
-            className="w-8!"
-          >
-            {theme === 'dark' ? (
-              <Sun className="h-4 w-4" aria-hidden="true" />
-            ) : (
-              <Moon className="h-4 w-4" aria-hidden="true" />
+        {layout.showInlineUtilities && (
+          <div className="flex shrink-0 items-center gap-1">
+            {onToggleZenMode && (
+              <Button
+                variant="ghost"
+                size="sm"
+                iconOnly
+                onClick={onToggleZenMode}
+                aria-pressed={zenMode}
+                aria-label={zenButtonTitle}
+                title={zenButtonTitle}
+                data-testid="zen-mode-toggle"
+                className={`${iconButtonSizeClass} ${
+                  zenMode
+                    ? 'bg-[var(--color-accent-subtle)] text-[var(--color-accent)]'
+                    : 'text-[var(--color-text)]'
+                }`}
+              >
+                {zenMode ? (
+                  <Minimize2 className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <Maximize2 className="h-4 w-4" aria-hidden="true" />
+                )}
+              </Button>
             )}
-          </Button>
-        </div>
 
-        {/* Mobile (< 640px): Accessible More popup menu for Jump, Mode, Snapshot, Zen, Language, and Theme */}
-        <div ref={moreMenuRef} className="relative shrink-0 sm:hidden">
-          <Button
-            ref={moreTriggerRef}
-            variant="ghost"
-            size="sm"
-            iconOnly
-            onClick={() => setMoreMenuOpen((prev) => !prev)}
-            aria-haspopup="menu"
-            aria-expanded={moreMenuOpen}
-            aria-label={t('header.moreActionsAria')}
-            title={t('header.moreActionsAria')}
-            className="h-9! min-w-9! w-9! text-[var(--color-text)]"
-          >
-            <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
-          </Button>
+            {onOpenShortcuts && (
+              <Button
+                variant="ghost"
+                size="sm"
+                iconOnly
+                onClick={onOpenShortcuts}
+                aria-label={t('header.shortcutsAria')}
+                title={t('header.shortcutsTitle')}
+                data-testid="shortcuts-modal-trigger"
+                className={`${iconButtonSizeClass} text-[var(--color-text)]`}
+              >
+                <HelpCircle className="h-4 w-4" aria-hidden="true" />
+              </Button>
+            )}
 
-          {moreMenuRendered && (
-            <div
-              ref={morePopoverRef}
-              role="menu"
-              aria-label={t('header.moreActionsAria')}
-              aria-hidden={!moreMenuOpen || undefined}
-              className={`absolute right-0 top-full z-40 mt-1.5 w-56 origin-top-right rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-1 shadow-xl ${
-                moreMenuOpen ? '' : 'pointer-events-none'
-              }`.trim()}
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={toggleLocale}
+              data-testid="locale-toggle"
+              data-locale={locale}
+              aria-label={t('header.switchLocaleAria')}
+              title={t('header.switchLocaleTitle')}
+              className={
+                useTouchTargetSizing
+                  ? 'h-9! min-w-9! px-2! font-medium text-[var(--color-text)]'
+                  : 'h-8! min-w-8! px-2! font-medium text-[var(--color-text)]'
+              }
             >
-              {crossViewJumpTarget && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    crossViewJumpTarget.onJump();
-                  }}
-                  className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[length:var(--text-body)] font-medium leading-[1.4] text-[var(--color-text)] transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]"
-                >
-                  {crossViewJumpTarget.targetView === 'electronic' ? (
-                    <Activity
-                      className="h-4 w-4 shrink-0 text-[var(--color-accent)]"
-                      aria-hidden="true"
-                    />
-                  ) : (
-                    <Box
-                      className="h-4 w-4 shrink-0 text-[var(--color-accent)]"
-                      aria-hidden="true"
-                    />
-                  )}
-                  <span className="truncate">{crossViewJumpTarget.title}</span>
-                </button>
-              )}
+              {t('header.localeLabel')}
+            </Button>
 
-              {mainView === '3d' && (
-                <>
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
+              onClick={(event) => onToggleTheme(getMouseEventOrigin(event))}
+              aria-label={themeToggleLabel}
+              title={themeToggleLabel}
+              className={iconButtonSizeClass}
+            >
+              {theme === 'dark' ? (
+                <Sun className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Moon className="h-4 w-4" aria-hidden="true" />
+              )}
+            </Button>
+          </div>
+        )}
+
+        {/* Compact / Medium tiers (< 1024px): Overflow-proof More popup menu */}
+        {layout.showMoreMenu && (
+          <div ref={moreMenuRef} className="relative shrink-0">
+            <Button
+              ref={moreTriggerRef}
+              variant="ghost"
+              size="sm"
+              iconOnly
+              onClick={() => setMoreMenuOpen((prev) => !prev)}
+              aria-haspopup="menu"
+              aria-expanded={effectiveMoreOpen}
+              aria-label={t('header.moreActionsAria')}
+              title={t('header.moreActionsAria')}
+              data-testid="header-more-btn"
+              className={`${iconButtonSizeClass} text-[var(--color-text)]`}
+            >
+              <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+            </Button>
+
+            {moreMenuRendered && (
+              <div
+                ref={morePopoverRef}
+                role="menu"
+                aria-label={t('header.moreActionsAria')}
+                aria-hidden={!effectiveMoreOpen || undefined}
+                className={`absolute right-0 top-full z-40 mt-1.5 w-56 origin-top-right rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-1 shadow-xl ${
+                  effectiveMoreOpen ? '' : 'pointer-events-none'
+                }`.trim()}
+              >
+                {crossViewJumpTarget && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      crossViewJumpTarget.onJump();
+                    }}
+                    className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[length:var(--text-body)] font-medium leading-[1.4] text-[var(--color-text)] transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]"
+                  >
+                    {crossViewJumpTarget.targetView === 'electronic' ? (
+                      <Activity
+                        className="h-4 w-4 shrink-0 text-[var(--color-accent)]"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <Box
+                        className="h-4 w-4 shrink-0 text-[var(--color-accent)]"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="truncate">{crossViewJumpTarget.title}</span>
+                  </button>
+                )}
+
+                {mainView === '3d' && layout.showInteractionModeInMore && (
                   <button
                     type="button"
                     role="menuitem"
@@ -517,7 +658,9 @@ export function AppHeader({
                         : t('header.measure')}
                     </span>
                   </button>
+                )}
 
+                {mainView === '3d' && (
                   <button
                     type="button"
                     role="menuitem"
@@ -527,120 +670,137 @@ export function AppHeader({
                     }}
                     className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[length:var(--text-body)] font-medium leading-[1.4] text-[var(--color-text)] transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]"
                   >
-                    <Camera className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]" aria-hidden="true" />
+                    <Camera
+                      className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]"
+                      aria-hidden="true"
+                    />
                     <span>{t('header.snapshot')}</span>
                   </button>
-                </>
-              )}
+                )}
 
-              {onToggleZenMode && (
+                {onToggleZenMode && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      onToggleZenMode();
+                    }}
+                    className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[length:var(--text-body)] font-medium leading-[1.4] text-[var(--color-text)] transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]"
+                  >
+                    {zenMode ? (
+                      <Minimize2
+                        className="h-4 w-4 shrink-0 text-[var(--color-accent)]"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <Maximize2
+                        className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span>{zenButtonLabel}</span>
+                  </button>
+                )}
+
+                {onOpenShortcuts && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      onOpenShortcuts();
+                    }}
+                    className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[length:var(--text-body)] font-medium leading-[1.4] text-[var(--color-text)] transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]"
+                  >
+                    <HelpCircle
+                      className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]"
+                      aria-hidden="true"
+                    />
+                    <span>{t('header.shortcutsLabel')}</span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   role="menuitem"
                   onClick={() => {
                     setMoreMenuOpen(false);
-                    onToggleZenMode();
+                    toggleLocale();
                   }}
                   className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[length:var(--text-body)] font-medium leading-[1.4] text-[var(--color-text)] transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]"
                 >
-                  {zenMode ? (
-                    <Minimize2
-                      className="h-4 w-4 shrink-0 text-[var(--color-accent)]"
+                  <Languages
+                    className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]"
+                    aria-hidden="true"
+                  />
+                  <span>{t('header.moreSwitchLocale')}</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const origin = getElementCenterOrigin(moreTriggerRef.current);
+                    onToggleTheme(origin, () => {
+                      if (morePopoverRef.current) {
+                        morePopoverRef.current.style.visibility = 'hidden';
+                      }
+                      setMoreMenuOpen(false);
+                    });
+                  }}
+                  className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[length:var(--text-body)] font-medium leading-[1.4] text-[var(--color-text)] transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]"
+                >
+                  {theme === 'dark' ? (
+                    <Sun
+                      className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]"
                       aria-hidden="true"
                     />
                   ) : (
-                    <Maximize2
+                    <Moon
                       className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]"
                       aria-hidden="true"
                     />
                   )}
-                  <span>{zenButtonLabel}</span>
+                  <span>{themeToggleLabel}</span>
                 </button>
-              )}
+              </div>
+            )}
+          </div>
+        )}
 
-              {onOpenShortcuts && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    onOpenShortcuts();
-                  }}
-                  className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[length:var(--text-body)] font-medium leading-[1.4] text-[var(--color-text)] transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]"
-                >
-                  <HelpCircle
-                    className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]"
-                    aria-hidden="true"
-                  />
-                  <span>{t('header.shortcutsLabel')}</span>
-                </button>
-              )}
-
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setMoreMenuOpen(false);
-                  toggleLocale();
-                }}
-                className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[length:var(--text-body)] font-medium leading-[1.4] text-[var(--color-text)] transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]"
-              >
-                <Languages
-                  className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]"
-                  aria-hidden="true"
-                />
-                <span>{t('header.moreSwitchLocale')}</span>
-              </button>
-
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  const origin = getElementCenterOrigin(moreTriggerRef.current);
-                  onToggleTheme(origin, () => {
-                    if (morePopoverRef.current) {
-                      morePopoverRef.current.style.visibility = 'hidden';
-                    }
-                    setMoreMenuOpen(false);
-                  });
-                }}
-                className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[length:var(--text-body)] font-medium leading-[1.4] text-[var(--color-text)] transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]"
-              >
-                {theme === 'dark' ? (
-                  <Sun className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]" aria-hidden="true" />
-                ) : (
-                  <Moon className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]" aria-hidden="true" />
-                )}
-                <span>{themeToggleLabel}</span>
-              </button>
-            </div>
-          )}
-        </div>
-
-        <div className="hidden shrink-0 md:flex">
+        {/* Right Inspector Toggle: strictly driven by inspectorMode (docked / overlay-drawer), never md:hidden */}
+        {layout.showInlineInspectorToggle && (
           <Button
             variant="ghost"
             size="sm"
             iconOnly
-            onClick={onToggleDesktopInspector}
+            onClick={onToggleInspector}
+            aria-pressed={!zenMode && inspectorOpen}
             aria-label={
-              !zenMode && desktopInspectorOpen
+              !zenMode && inspectorOpen
                 ? t('header.collapseInspectorAria')
                 : t('header.expandInspectorAria')
             }
             title={
-              !zenMode && desktopInspectorOpen
+              !zenMode && inspectorOpen
                 ? t('header.hideInspectorTitle')
                 : t('header.showInspectorTitle')
             }
+            data-testid="inspector-toggle"
+            className={`shrink-0 ${iconButtonSizeClass} ${
+              !zenMode && inspectorOpen && inspectorMode === 'overlay-drawer'
+                ? 'bg-[var(--color-accent-subtle)] text-[var(--color-accent)]'
+                : 'text-[var(--color-text)]'
+            }`}
           >
-            {!zenMode && desktopInspectorOpen ? (
+            {!zenMode && inspectorOpen ? (
               <PanelRightClose className="h-4 w-4" aria-hidden="true" />
             ) : (
               <PanelRightOpen className="h-4 w-4" aria-hidden="true" />
             )}
           </Button>
-        </div>
+        )}
       </div>
     </header>
   );

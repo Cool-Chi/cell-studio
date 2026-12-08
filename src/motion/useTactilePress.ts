@@ -25,6 +25,23 @@ export const DEFAULT_CANCEL_RADIUS_PX = 44;
 export const HOLD_LOCK_DELAY_MS = 70;
 export const TOUCH_SLOP_PX = 8;
 
+/**
+ * Dual-axis touch scroll-yield check during the unlocked hold-delay window (< 70ms).
+ * Yields to native scrolling whenever radial finger travel exceeds `touchSlopPx`.
+ */
+export function shouldYieldTactilePressToScroll(
+  dx: number,
+  dy: number,
+  touchSlopPx: number = TOUCH_SLOP_PX,
+): boolean {
+  if (!Number.isFinite(dx) || !Number.isFinite(dy)) return false;
+  const slop =
+    Number.isFinite(touchSlopPx) && touchSlopPx >= 0
+      ? touchSlopPx
+      : TOUCH_SLOP_PX;
+  return Math.hypot(dx, dy) > slop;
+}
+
 export const TACTILE_PRESS_SPRING: SpringConfig = {
   dampingRatio: 0.85,
   stiffness: 920,
@@ -373,8 +390,9 @@ export function useTactilePress<T extends HTMLElement = HTMLElement>(
 
       const touchSlop = opts.touchSlopPx ?? TOUCH_SLOP_PX;
       if (!gesture.locked && gesture.pointerType === 'touch') {
-        const dx = Math.abs(e.clientX - gesture.startX);
-        if (dx > touchSlop) {
+        const dx = e.clientX - gesture.startX;
+        const dy = e.clientY - gesture.startY;
+        if (shouldYieldTactilePressToScroll(dx, dy, touchSlop)) {
           clearHoldTimer();
           gesture.yieldedToScroll = true;
           gestureRef.current = null;
