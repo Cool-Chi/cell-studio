@@ -6,37 +6,42 @@
 
 ## 繁體中文
 
-CellStudio 是給 VASP 計算材料研究使用的跨平台晶體結構檢視與互動編輯器，採純前端 Web App 與離線 PWA 架構，可在 Windows 桌面與行動裝置瀏覽器流暢執行。
+CellStudio 是專為 VASP 計算材料研究設計的跨平台晶體結構檢視、編輯與電子結構分析工作站，採純前端 Web App 與離線 PWA 架構，無須後端伺服器即可於 Windows 桌面與行動裝置流暢運行。
 
 - **線上 PWA**：https://cool-chi.github.io/cell-studio/
 
-### 目前已完成功能（v0.10.0）
+### 核心功能（v0.12.3）
 
-- **多格式互通與專案存檔（POSCAR / CONTCAR / CIF / XYZ / `.cellstudio.json`）**
-  - 完整支援 VASP 4/5 格式、三種縮放因子（正數、負數目標體積、三軸獨立縮放）、非連續重複元素、Fortran `D` 科學記號、`Selective dynamics` 行尾註解，以及 `CONTCAR` 尾端速度截斷。
-  - 匯入支援自動格式偵測、CIF 1.1 對稱展開與 `Cartn` 退回、標準／Extended XYZ 讀寫、`.cellstudio.json` 完整工作區還原（含視角、晶面與向量場），且檔案選擇器不設 `accept` 限制以確保行動裝置可選取無副檔名 `POSCAR` / `CONTCAR`。
-  - 匯出 `POSCAR` 固定採用 Unix `LF`（`\n`）且無 BOM，第 2 行正規化為 `1.0` 並清理 `-0.0`；元素順序與原檔不同時主動提示核對 `POTCAR`。
-- **多晶體分頁工作區（Multi-Crystal Workspace Tabs）**
-  - 支援同時開啟最多 12 個獨立晶體分頁（如塊材與表面切層、摻雜序列對照），完整隔離各分頁的編輯歷史、顯示設定、多面體／晶面／向量場與 3D 相機姿態，並支援一鍵複製分頁與跨分頁未存檔防呆。
-  - 全程共用單一 WebGL Context，切換分頁無縫還原視角且避免行動裝置 GPU 記憶體溢出。
-- **3D 檢視、量測、配位多面體與密勒指數晶面**
-  - 提供 Ball & Stick、Space-Fill、Stick 顯示模式、正交／透視投影切換、實空間與倒空間軸向對齊（`±a, ±b, ±c, ±a*, ±b*, ±c*`）及 2D `AxisGizmo`。
-  - 支援跨週期邊界鍵長與鍵角量測、重疊射線點選消歧、自訂元素對成鍵截斷、雙通道半透明配位多面體（含 Baur 畸變指數 $\Delta d$），以及多組 `(hkl)` 密勒指數晶面剖切與半透明渲染。
-- **結構定量分析與跨分頁批次對照（Structure Analysis & Batch Benchmark）**
-  - 右側檢視面板提供 `檢視 / 顯示 / 分析 / 對稱性` 四分頁架構；「分析」分頁可即時計算基準對照體積與三軸變化（$\Delta V\%$、$\Delta a/\Delta b/\Delta c\%$）、智慧偵測化學式單位數 $Z$ 與擬立方晶格常數 $a_{\mathrm{pc}} = (V/Z)^{1/3}$。
-  - 內建 Shannon (1976) 離子半徑表（含 Sn / Mn 價態預設與自訂半徑覆寫），自動計算鈣鈦礦容忍因子 $t$ 與八面體因子 $\mu$，並提供元素對鍵長／陽離子間距三模式（相鄰自適應、共價半徑、固定截斷）、$BX_6$ 八面體 Baur 畸變指數 $D$、鍵角變異數 $\sigma^2$、傾角 $\phi$ 與 3D 原子一鍵高亮聯動，以及類 LaTeX 數學公式展開檢視。
-  - 內建跨分頁批次對照表（`BatchAnalysisModal`，支援多達 12 個分頁凍結左欄橫向比對），並可一鍵複製 Markdown 報表或匯出 UTF-8 CSV。
-- **圖形化編輯、表面切層建模（Slab Builder）與 3D 向量場**
-  - 支援多原子選取（元素／分數切層／非正交 MIC 半徑）、位點置換、刪除空位、新增間隙原子、相對位移、`Selective dynamics`（`T`/`F`）、`Wrap [0, 1)`，以及一般 $3 \times 3$ 整數矩陣擴胞。
-  - 支援 `(hkl)` 表面切層建模器（自動旋轉對齊 $+z$ 相容 VASP `IDIPOL = 3`、正交化 $c$ 軸、終止面候選偵測、真空層設定與底層固定）及 3D 向量場（`MAGMOM` 壓縮展開、三欄向量表、MIC 弛豫位移差）。
-  - 內建 50 步不可變 Undo / Redo 與超過 `2000` 顆原子自動關閉鍵結／多面體防護。
-- **空間群分析與高解析度 PNG 出圖**
-  - 透過 `@spglib/moyo-wasm` 在本機離線辨識 230 種空間群、Wyckoff 等效軌道、一鍵 `Select Equivalent` 與 Conventional / Primitive 晶胞標準化；並支援最高 4K 透明／白底／畫布背景 PNG 出圖。
-- **行動裝置體驗最佳化與物理交互微動效**
-  - 行動端提供三段式抽屜（收合／半高／展開）搭配 3D 視口動態重框、橫屏自動切換右側欄、頂部寬裕觸控熱區與 `More` 選單、以及 3D 觸控拾取容差強化（多指防誤觸＋小原子近鄰補救）。
-  - 內建零依賴純 TypeScript 阻尼彈簧核心（`src/motion/`），實現液態分段指示器、按鈕按壓微沉與滑出取消、原生 View Transitions 圓形擴散主題切換、行動端虛擬鍵盤（IME）首幀定錨彈窗、分頁 FLIP 彈簧重排與三段式抽屜跟手磁吸，全面支援 `prefers-reduced-motion` 降級。
-- **精密儀器設計系統與雙語介面（`en` / `zh-TW`）**
-  - 採用 Gallery Porcelain（淺色）與 Obsidian Instrument（深色）雙主題、IBM Plex Sans / Mono 排版與 `tabular-nums` 數據對齊，並支援即時 `EN / 繁中` 切換。
+- **多格式互通與專案存檔（`POSCAR` / `CONTCAR` / `CIF` / `XYZ` / `.cellstudio.json`）**
+  - 完整解析 VASP 4/5、三種縮放因子（正數、負數目標體積、三軸獨立縮放）、非連續重複元素、Fortran `D` 記號、`Selective dynamics` 與 `CONTCAR` 尾端速度截斷。
+  - 支援自動格式偵測、CIF 1.1 對稱展開與 `Cartn` 退回、標準／Extended XYZ 讀寫，以及 `.cellstudio.json` 完整工作區快照還原（含相機視角、配色、鍵結規則、晶面與向量場）；全站檔案選擇器不設 `accept` 限制，確保行動端可直接選取無副檔名 `POSCAR` / `CONTCAR`。
+  - 匯出 `POSCAR` 強制 Unix `LF`（`\n`）、無 BOM、第 2 行正規化 `1.0` 與清理 `-0.0`；元素順序異動時主動提示核對 `POTCAR`。
+- **專案檔案樹、原生句柄持久化與類 VS Code 動態同步**
+  - 支援本機計算資料夾（原生 File System Access 句柄）與零依賴惰性 `.zip` 匯入（自動忽略 `WAVECAR` / `CHGCAR` 等巨檔並採 `handle-lazy` 毫秒級索引與 Read-Through 單檔快取）。
+  - 內建階段語意由下而上電子群組分類（精準識別非對稱多層目錄如 `Vanilla/CsPbBr3_222`、`Mn/ISPIN2`、`K/{band, dos, scf}`，自動區分 Primary 與 Auxiliary 輔助計算如 `conv`/`relax`/`scf`/`bulk/*` 並支援手動配對覆寫）。
+  - 支援雙引擎動態資料夾同步（Desktop Chromium 133+ `FileSystemObserver` 即時監聽；Chrome Android 132+ 前景 `'active-only'` 輕量探測＋手動同步），搭配非中斷頂部異動提示條；非句柄環境則透過 IndexedDB v2 儲存緊湊 `Float32Array` 解析二進位 LRU 快取。
+- **VASP 能帶結構（Band Structure）與態密度（DOS）出版級繪圖**
+  - 主畫布無縫切換 `3D 結構` ⇄ `能帶與 DOS`（常駐單一 WebGL Context）並支援同材料 3D ⇄ 電子結構一鍵互跳。
+  - 原生零依賴 SVG 繪圖引擎，支援 `EIGENVAL`、`PROCAR` 串流解析投影能帶（Colorline 漸層著色與 Fatband 粗細映射）、`DOSCAR` Total & PDOS（含高斯展寬與軌域差異線型）、Band + DOS 共 Y 軸並排聯圖、倒晶格 $k$ 路徑距離與斷點 `X|K` 校正、跨目錄自洽費米能階（$E_F$）優先解析與 `ISPIN=2` 自旋極化（鏡像 DOS 與雙自旋能帶）。
+  - 內建自動帶隙（$E_g$）與直接／間接判定、多組簡併 VBM/CBM 循環標註、能隙區斷口（Energy Axis Break `//`）、跨群組鎖定能量視窗與繪圖偏好持久化、桌機懸停／行動觸控十字游標前 3 大軌域佔比讀數、防遮擋 `2.5x` 向量放大鏡，以及預設期刊白底（Publication Light）無損 `.svg` 與 300 / 600 DPI `.png` 出版匯出。
+- **VESTA 級化學鍵引擎、視覺著色風格與元素配色系統**
+  - 內建三層混合化學鍵偵測（動態格層掃描、Cordero 共價／Shannon 離子護欄、Hoppe ECoN 自適應首殼層截斷）、VESTA Boundary Mode 2 邊界配體補齊、單批次 3D 實體實線／偶數分段虛線鍵與鍵結規則表 UI。
+  - 提供 `Standard` / `Glossy` / `Matte` / `Toon` 四種跨原子／鍵結／多面體統一著色風格、外輪廓描邊、景深霧效（透明 PNG 自動隔離）、`CPK` / `VESTA` / `Muted` 三套色盤與三層覆寫優先級（同步連動 3D 結構與能帶／PDOS 曲線色），以及多面體優先模式與螢幕空間等像素選取／量測純輪廓。
+- **定量晶體結構分析與突破 12 分頁上限之批次基準總表**
+  - 檢視側欄 `分析` 分頁採帶等寬摘要之折疊區段，計算基準對照 $\Delta V\%$ 與三軸變化、智慧 $Z$ 值與偽立方常數 $a_{\mathrm{pc}} = (V/Z)^{1/3}$、Shannon (1976) 離子半徑容忍因子 $t$ 與八面體因子 $\mu$（含 Sn/Mn 價態預設）、三模式鍵長／陽離子間距、$BX_6$ 畸變指數 $D$、鍵角變異數 $\sigma^2$、傾角 $\phi$ 與 3D 高亮聯動。
+  - `BatchAnalysisModal` 支援「已開啟分頁」與「專案勾選節點」雙來源批次對照（自動對齊專案基準），一鍵複製 Markdown 報表或匯出 UTF-8 CSV。
+- **互動編輯、表面切層、對稱性與高解析 PNG 出圖**
+  - 多晶體分頁上限 12（含 VS Code 風格斜體預覽分頁與雙擊轉正釘選）；支援批次選取、置換、刪增原子、位移、`Selective dynamics`、$3\times 3$ 擴胞、`(hkl)` 表面切層（自動對齊 $+z$ 相容 `IDIPOL = 3`）、`(hkl)` 密勒晶面與 3D 向量場（`MAGMOM` / 三欄表 / MIC 弛豫位移差）。
+  - 透過 `@spglib/moyo-wasm` 離線偵測 230 種空間群、Wyckoff 等效軌道與慣用／原胞標準化；支援最高 4K 透明／白底／畫布背景 PNG 出圖。
+- **行動雙工體驗、物理動效、純淨展示模式與雙語介面（`en` / `zh-TW`）**
+  - 提供一鍵純淨展示模式（Zen，`F`）、快捷鍵與手勢速查彈窗（`?`）、跨視圖自動消失輕量通知、分層 React `ErrorBoundary` 與完整中英雙語介面（含動態通知與復原標籤）。
+  - 行動端具備三段跟手磁吸底部抽屜（邊看 3D／圖表邊調參）、左側專案檔案樹左滑跟手關閉手勢、無捲軸橫滑工具列與圓形擴散主題切換，全數動效零 React 重渲染並支援 `prefers-reduced-motion` 降級。
+
+### 瀏覽器支援與降級說明
+
+- **Windows / 桌面 Chromium 133+（Chrome / Edge）**：完整支援本機資料夾／`.zip` 句柄持久化與 `FileSystemObserver` 即時動態同步。
+- **Chrome Android 132+**：支援原生本機資料夾／`.zip` 句柄掛載與 `handle-lazy` 快速載入，動態同步自動降級為前景 `'active-only'` 輕量探測＋手動同步按鈕。
+- **Safari / Firefox 等其他現代瀏覽器**：自動無縫降級為傳統資料夾／`.zip` 匯入，搭配 IndexedDB v2 輕量結構快取與電子結構解析二進位 LRU 快取。
 
 ### 不在範圍內的功能
 
@@ -52,46 +57,49 @@ npm install
 npm run dev
 ```
 
-執行完整靜態檢查、單元測試與建置（Windows PowerShell 請使用 `npm.cmd run check`）：
+執行完整型別檢查、單元測試與正式建置（Windows PowerShell 請使用 `npm.cmd run check`）：
 
 ```bash
-npm run check   # tsc --noEmit && vitest run && vite build (31 test files, 255 tests)
+npm run check   # tsc --noEmit && vitest run && vite build
 ```
 
 ---
 
 ## English
 
-CellStudio is a cross-platform crystal structure viewer and interactive editor for VASP workflows. Built as a client-side Web App and offline-capable PWA, it runs on both Windows desktop and mobile browsers without a backend server.
+CellStudio is a cross-platform crystal structure viewer, interactive editor, and electronic-structure plotting workstation for VASP computational materials workflows. Built as a client-side Web App and offline-capable PWA, it runs smoothly on Windows desktop and mobile browsers without a backend server.
 
 - **Live PWA**: https://cool-chi.github.io/cell-studio/
 
-### Features (v0.10.0)
+### Core Features (v0.12.3)
 
-- **Multi-Format I/O & Project Archive (`POSCAR` / `CONTCAR` / `CIF` / `XYZ` / `.cellstudio.json`)**
-  - Parses VASP 4/5 files, positive/negative-volume/per-axis scaling factors, non-contiguous species blocks, Fortran `D` exponents, `Selective dynamics` comments, and trailing `CONTCAR` velocity blocks.
-  - Supports automatic format detection, CIF 1.1 symmetry expansion, standard/Extended XYZ, and `.cellstudio.json` workspace snapshots (restoring camera pose, lattice planes, and vector overlays), with an unrestricted file input for extensionless mobile `POSCAR` / `CONTCAR` files.
-  - Exports Unix `LF`, BOM-free `POSCAR` files with `1.0` scale normalization, `-0.0` cleanup, and `POTCAR` species-order change warnings.
-- **Multi-Crystal Workspace Tabs**
-  - Open up to 12 independent crystal tabs simultaneously (e.g., bulk vs. slab or doping series benchmarks) with isolated Undo/Redo histories, display settings, overlays, and camera poses, plus one-click tab duplication and unsaved-changes guards.
-  - Shares a single WebGL context across all tabs for seamless switching without mobile GPU memory bloat.
-- **3D Visualization, Measurement, Polyhedra & Miller Lattice Planes**
-  - Ball & Stick, Space-Fill, and Stick styles; Orthographic/Perspective switching; crystallographic axis presets (`±a, ±b, ±c, ±a*, ±b*, ±c*`); cross-PBC distance/angle measurement; raycast hit disambiguation; two-pass translucent coordination polyhedra (with Baur distortion $\Delta d$); and `(hkl)` Miller-index lattice planes.
-- **Quantitative Structure Analysis & Cross-Tab Batch Benchmark**
-  - 4-tab Inspector (`Inspect / Display / Analysis / Symmetry`) featuring live reference-tab lattice & volume deltas ($\Delta V\%$, $\Delta a/\Delta b/\Delta c\%$), smart formula-unit $Z$ detection, and pseudocubic lattice constant $a_{\mathrm{pc}} = (V/Z)^{1/3}$.
-  - Built-in Shannon (1976) ionic radii (with Sn/Mn oxidation-state presets and custom radius overrides) for Goldschmidt tolerance factor $t$ and octahedral factor $\mu$, 3-mode pairwise bond & cation distances (adaptive neighbor, covalent radii, fixed cutoff), $BX_6$ octahedral distortion $D$, bond-angle variance $\sigma^2$, tilt angle $\phi$ with 3D atom selection linkage, and LaTeX-style formula breakdowns.
-  - Wide cross-tab comparison table (`BatchAnalysisModal`, up to 12 tabs with sticky-left metric column) plus one-click Markdown report copy and UTF-8 CSV export.
-- **Interactive Editing, Surface Slab Builder & 3D Vector Overlays**
-  - Multi-atom & batch selection (element, fractional slice, non-orthogonal MIC radius), site substitution, vacancy deletion, interstitial insertion, relative shifts, `Selective dynamics` flags, `[0, 1)` wrapping, and $3 \times 3$ integer supercells.
-  - `(hkl)` Surface Slab Builder ($SO(3)$ alignment to $+z$ for VASP `IDIPOL = 3`, $c$-axis orthogonalization, termination detection, vacuum padding, and fixed bottom layers) plus 3D vector overlays (`MAGMOM`, 3-column tables, and MIC relaxation displacement diffs).
-  - 50-step immutable Undo/Redo history and automatic `> 2000`-atom performance guards.
-- **Space-Group Symmetry & Publication PNG Snapshots**
-  - Offline client-side `@spglib/moyo-wasm` detection (230 space groups, Wyckoff orbits, `Select Equivalent`, Conventional / Primitive standardization) and up to 4K PNG export with transparent/white/canvas backgrounds.
-- **Mobile-First Ergonomics & Physics-Driven Micro-Interactions**
-  - Mobile 3-stage bottom sheet (`collapsed / half / full`) with live 3D viewport reframing, automatic landscape side-docking, touch-friendly header targets with an accessible overflow menu, and enhanced 3D touch picking (multi-touch guard and small-atom hit assist).
-  - Zero-dependency pure TypeScript spring engine (`src/motion/`) powering liquid segmented indicators, slide-out cancel tactile presses, native View Transitions radial theme switching, mobile IME-anchored modals, FLIP tab reflow, and magnetic sheet snapping with full `prefers-reduced-motion` fallbacks.
-- **Precision Instrument Design System & Bilingual UI (`en` / `zh-TW`)**
-  - Dual Light (Gallery Porcelain) and Dark (Obsidian Instrument) themes, IBM Plex Sans / Mono with `tabular-nums`, and instant `EN / 繁中` switching.
+- **Multi-Format I/O & Project Archives (`POSCAR` / `CONTCAR` / `CIF` / `XYZ` / `.cellstudio.json`)**
+  - Full VASP 4/5 support (positive/negative-volume/per-axis scale factors, non-contiguous species, Fortran `D` exponents, `Selective dynamics`, and `CONTCAR` velocity truncation), CIF 1.1 symmetry expansion, standard/Extended XYZ, and `.cellstudio.json` workspace snapshots.
+  - Unrestricted file pickers (zero `accept` attributes) for extensionless mobile `POSCAR` / `CONTCAR` files; Unix `LF`, BOM-free `POSCAR` export with `POTCAR` species-order change warnings.
+- **Project File Tree, Native Handle Persistence & VS Code-Style Live Sync**
+  - Supports native File System Access directory/ZIP handles and zero-dependency lazy `.zip` indexing (`handle-lazy` read-through caching, automatic large-file blacklist for `WAVECAR` / `CHGCAR`).
+  - Bottom-up stage-semantic electronic grouping (handles asymmetric nested trees such as `Vanilla/CsPbBr3_222`, `Mn/ISPIN2`, and `K/{band, dos, scf}`, separates Primary vs. Auxiliary `conv`/`relax`/`scf`/`bulk/*` folders, and supports persistent manual pairing overrides).
+  - Dual-engine live folder sync (`FileSystemObserver` on Desktop Chromium 133+, foreground `active-only` probing + manual sync on Chrome Android 132+) with non-disruptive stale-file banners; non-handle sessions fall back to IndexedDB v2 compact `Float32Array` binary LRU caching.
+- **Publication-Grade VASP Band Structure & DOS Plotting**
+  - Seamless `3D` ⇄ `Band & DOS` canvas switching (single persistent WebGL context) with one-click same-material cross-view navigation.
+  - Zero-dependency headless SVG engine supporting `EIGENVAL`, streaming `PROCAR` projections (Colorline & Fatband), `DOSCAR` Total & PDOS (Gaussian smearing + orbital-distinct line styles), linked Band + DOS layouts, reciprocal $k$-path scaling with `X|K` discontinuities, cross-directory SCF Fermi-level resolution, and `ISPIN=2` spin polarization.
+  - Automatic band gap ($E_g$) and direct/indirect detection, degenerate VBM/CBM marker cycling, energy axis break (`//`), cross-group energy-window locking & persisted plot preferences, interactive crosshair with Top-3 orbital readouts, `2.5x` vector magnifier loupe, and Publication Light `.svg` + 300 / 600 DPI `.png` export.
+- **VESTA-Grade Bonding Engine, Unified Shading & Element Color System**
+  - 3-layer hybrid bond detection (dynamic periodic shell search, Cordero covalent / Shannon ionic guards, Hoppe ECoN adaptive first-shell cutoff), VESTA Boundary Mode 2 ligand completion, single-batch 3D solid & segmented dashed bonds, and Bond Rules UI.
+  - Unified `Standard` / `Glossy` / `Matte` / `Toon` shading across atoms, bonds, and polyhedra, silhouette outlines, depth cueing, `CPK` / `VESTA` / `Muted` 3-tier color palettes (synced to Band/PDOS curves), polyhedral-first style, and screen-space selection/measurement outlines.
+- **Quantitative Structure Analysis & Cross-Project Batch Benchmark**
+  - Collapsible `Analysis` sections with live monospace summaries for reference volume/axis deltas, smart $Z$ and pseudocubic $a_{\mathrm{pc}} = (V/Z)^{1/3}$, Shannon (1976) $t/\mu$ factors, 3-mode bond/cation distances, $BX_6$ distortion $D$, bond-angle variance $\sigma^2$, tilt angle $\phi$, and 3D highlight linkage.
+  - Dual-source `BatchAnalysisModal` (open tabs or checked project nodes beyond the 12-tab limit) with Markdown copy and UTF-8 CSV export.
+- **Interactive Editing, Slab Builder, Symmetry & High-Res PNG Export**
+  - Up to 12 independent tabs (with VS Code-style preview tab), batch selection, substitution, vacancy/interstitial edits, $3\times 3$ supercells, `(hkl)` Surface Slab Builder ($+z$ aligned for `IDIPOL = 3`), `(hkl)` lattice planes, 3D vector overlays (`MAGMOM` / tables / MIC diffs), offline `@spglib/moyo-wasm` symmetry analysis, and up to 4K PNG snapshots.
+- **Mobile-First Ergonomics, Physics Motion, Zen Mode & Bilingual UI (`en` / `zh-TW`)**
+  - Zen presentation mode (`F`), shortcuts & gestures modal (`?`), auto-dismissing cross-view notices, layered React `ErrorBoundary`, full `en` / `zh-TW` localization, 3-stage magnetic bottom sheet, swipe-to-dismiss mobile project drawer, and zero-re-render spring motion with `prefers-reduced-motion` support.
+
+### Browser Compatibility
+
+- **Desktop Chromium 133+ (Chrome / Edge)**: Full native directory/ZIP handle persistence and real-time `FileSystemObserver` live sync.
+- **Chrome Android 132+**: Native directory/ZIP handle mounting with `handle-lazy` fast indexing, foreground `active-only` sync check, and manual sync button.
+- **Safari / Firefox & Other Modern Browsers**: Automatic fallback to standard folder/ZIP import with IndexedDB v2 structure + parsed electronic binary LRU caching.
 
 ### Out of Scope
 
@@ -110,5 +118,5 @@ npm run dev
 Run type-checking, unit tests, and production build (use `npm.cmd run check` on Windows PowerShell):
 
 ```bash
-npm run check   # tsc --noEmit && vitest run && vite build (31 test files, 255 tests)
+npm run check   # tsc --noEmit && vitest run && vite build
 ```
