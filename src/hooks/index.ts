@@ -1,3 +1,5 @@
+export * from './deviceProfile';
+export * from './useDeviceProfile';
 export * from './useEditorSession';
 export * from './useElectronicWorkspace';
 export * from './useKeyboardShortcuts';
