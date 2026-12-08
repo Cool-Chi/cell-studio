@@ -1498,6 +1498,8 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
   const liveBottomInsetPxRef = useRef<number>(getInitialBottomInset?.() ?? 0);
   const resizeRafRef = useRef<number | null>(null);
   const lastCommittedContainerSizeRef = useRef<{ width: number; height: number } | null>(null);
+  const prevIsPortraitMobileRef = useRef<boolean>(isPortraitMobileSheet);
+  const prevAspectRatioPresetRef = useRef(workspace.plotSettings.aspectRatioPreset);
   const pendingMobileFlipRef = useRef<{
     readonly firstRect: {
       readonly left: number;
@@ -1880,7 +1882,7 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
 
       const svgEl = plotSvgRef.current;
       if (svgEl && activeFlipAnimationRef.current === null) {
-        svgEl.style.transition = 'none';
+        svgEl.style.transition = '';
         svgEl.style.transform = stageResult.plotTransformCss;
         svgEl.setAttribute(
           'data-mobile-reframed',
@@ -1909,13 +1911,20 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
   setPreviewContainerSizeRef.current = workspace.setPreviewContainerSize;
 
   const syncPreviewContainerSize = useCallback(
-    (explicitInsetPx?: number, options?: { readonly flush?: boolean }): boolean => {
+    (
+      explicitInsetPx?: number,
+      options?: {
+        readonly flush?: boolean;
+        readonly force?: boolean;
+        readonly skipFlipSnapshot?: boolean;
+      },
+    ): boolean => {
       if (!plotStageHostRef.current) return false;
 
       let availW: number;
       let availH: number;
       if (!isPortraitMobileSheet) {
-        // Desktop path: directly use measured inner stage dimensions without bottom-sheet inset or FLIP
+        // Desktop & compact landscape path: directly use measured inner stage dimensions
         availW = Math.round(stageMetricsRef.current.innerWidth);
         availH = Math.round(stageMetricsRef.current.innerHeight);
       } else {
@@ -1927,12 +1936,22 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
       if (availW <= 0 || availH <= 0) return false;
 
       const prev = lastCommittedContainerSizeRef.current;
-      if (prev && Math.abs(prev.width - availW) < 1 && Math.abs(prev.height - availH) < 1) {
+      if (
+        !options?.force &&
+        prev &&
+        Math.abs(prev.width - availW) < 1 &&
+        Math.abs(prev.height - availH) < 1
+      ) {
         return false;
       }
 
       // Mobile portrait Auto mode: snapshot pre-commit visual bounding box and viewBox for 240ms WAAPI FLIP
-      if (prev && isPortraitMobileSheet && aspectRatioPresetRef.current === 'auto') {
+      if (
+        !options?.skipFlipSnapshot &&
+        prev &&
+        isPortraitMobileSheet &&
+        aspectRatioPresetRef.current === 'auto'
+      ) {
         const svgEl = plotSvgRef.current;
         if (svgEl) {
           const rect = svgEl.getBoundingClientRect();
@@ -1984,7 +2003,9 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
           return;
         }
       }
-      applyMobileStageTransformToDom(insetPx);
+      applyMobileStageTransformToDom(insetPx, {
+        forceCancelAnimation: insetPx <= 0.5,
+      });
     });
     return () => {
       registerBottomInsetListener(null);
@@ -1998,19 +2019,47 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
 
   // Synchronously apply desktop reset or mobile stage transform + 240ms WAAPI FLIP morph before paint
   useLayoutEffect(() => {
+    const breakpointChanged = prevIsPortraitMobileRef.current !== isPortraitMobileSheet;
+    const presetChanged =
+      prevAspectRatioPresetRef.current !== workspace.plotSettings.aspectRatioPreset;
+    prevIsPortraitMobileRef.current = isPortraitMobileSheet;
+    prevAspectRatioPresetRef.current = workspace.plotSettings.aspectRatioPreset;
+
     if (!isPortraitMobileSheet) {
       liveBottomInsetPxRef.current = 0;
       measureStageMetrics();
       applyDesktopStageResetToDom();
-      syncPreviewContainerSize(undefined, { flush: false });
+      syncPreviewContainerSize(undefined, {
+        flush: false,
+        force: breakpointChanged || presetChanged,
+        skipFlipSnapshot: true,
+      });
       return;
     }
 
     if (getInitialBottomInset) {
       liveBottomInsetPxRef.current = getInitialBottomInset();
+    } else if (mobileSheetSnap === 'collapsed') {
+      liveBottomInsetPxRef.current = 0;
     }
+
     measureStageMetrics();
     const targetInset = resolveEffectiveSheetInsetPx();
+    const isCollapsedResting = mobileSheetSnap === 'collapsed' && targetInset <= 0.5;
+
+    // Cleanly reset residual WAAPI animation and inline transform/transition on breakpoint or preset switch
+    if (breakpointChanged || presetChanged) {
+      cancelActiveFlipAnimation();
+      pendingMobileFlipRef.current = null;
+      applyMobileStageTransformToDom(targetInset, { forceCancelAnimation: true });
+      syncPreviewContainerSize(targetInset, {
+        flush: false,
+        force: true,
+        skipFlipSnapshot: true,
+      });
+      return;
+    }
+
     const willRecomputeViewBox = syncPreviewContainerSize(targetInset, { flush: false });
     if (willRecomputeViewBox) {
       return;
@@ -2021,6 +2070,7 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
       pendingMobileFlipRef.current = null;
 
       // 1. Cancel any previous WAAPI animation and apply final resting transform
+      //    (when settling back to collapsed, settledMetrics.plotTransformCss is 'none')
       const settledMetrics = applyMobileStageTransformToDom(targetInset, {
         forceCancelAnimation: true,
       });
@@ -2075,6 +2125,11 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
                 if (activeFlipAnimationRef.current === anim) {
                   activeFlipAnimationRef.current = null;
                 }
+                if (!settledMetrics.active && plotSvgRef.current) {
+                  plotSvgRef.current.style.transition = '';
+                  plotSvgRef.current.style.transform = 'none';
+                  plotSvgRef.current.setAttribute('data-mobile-reframed', 'false');
+                }
               };
               anim.onfinish = clearRef;
               anim.oncancel = clearRef;
@@ -2087,8 +2142,10 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
       return;
     }
 
-    // Standard mobile stage update (skipped if an active WAAPI FLIP is currently playing)
-    applyMobileStageTransformToDom(targetInset);
+    // Standard mobile stage update: if collapsed resting and no active WAAPI FLIP is pending, force clean reset to 'none'
+    applyMobileStageTransformToDom(targetInset, {
+      forceCancelAnimation: isCollapsedResting && activeFlipAnimationRef.current === null,
+    });
   }, [
     hasData,
     isPortraitMobileSheet,
@@ -2102,12 +2159,13 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     getInitialBottomInset,
     measureStageMetrics,
     resolveEffectiveSheetInsetPx,
+    cancelActiveFlipAnimation,
     syncPreviewContainerSize,
     applyDesktopStageResetToDom,
     applyMobileStageTransformToDom,
   ]);
 
-  // Track stage container resize via ResizeObserver with strict Desktop vs Mobile separation
+  // Track stage container resize via ResizeObserver with strict Pipeline A vs Pipeline B separation
   useEffect(() => {
     const host = plotStageHostRef.current;
     const inner = plotInnerStageRef.current;
@@ -2115,7 +2173,8 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     measureStageMetrics();
     const observer = new ResizeObserver(() => {
       if (!isPortraitMobileSheet) {
-        // Desktop path: immediate rAF-throttled container size update, transform stays 'none'
+        // Pipeline A (Desktop / Tall Monitor / Compact Landscape):
+        // immediate rAF-throttled container size update, transform strictly 'none'
         measureStageMetrics();
         applyDesktopStageResetToDom();
         if (resizeRafRef.current !== null) {
@@ -2123,12 +2182,15 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
         }
         resizeRafRef.current = window.requestAnimationFrame(() => {
           resizeRafRef.current = null;
-          syncPreviewContainerSize(undefined, { flush: false });
+          syncPreviewContainerSize(undefined, {
+            flush: false,
+            skipFlipSnapshot: true,
+          });
         });
         return;
       }
 
-      // Mobile portrait path: guard against interrupting active WAAPI FLIP on <= 1px jitter
+      // Portrait mobile path: guard against interrupting active WAAPI FLIP on <= 1px jitter
       const prevHostW = stageMetricsRef.current.hostWidth;
       const prevHostH = stageMetricsRef.current.hostHeight;
       measureStageMetrics();
@@ -2143,13 +2205,18 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
         cancelActiveFlipAnimation();
       }
 
-      applyMobileStageTransformToDom(undefined);
+      const currentInset = resolveEffectiveSheetInsetPx();
+      const isCollapsed = mobileSheetSnap === 'collapsed' && currentInset <= 0.5;
+      applyMobileStageTransformToDom(currentInset);
       if (resizeRafRef.current !== null) {
         window.cancelAnimationFrame(resizeRafRef.current);
       }
       resizeRafRef.current = window.requestAnimationFrame(() => {
         resizeRafRef.current = null;
-        syncPreviewContainerSize(undefined, { flush: false });
+        syncPreviewContainerSize(currentInset, {
+          flush: false,
+          skipFlipSnapshot: isCollapsed,
+        });
       });
     });
     observer.observe(host);
@@ -2166,7 +2233,9 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
   }, [
     hasData,
     isPortraitMobileSheet,
+    mobileSheetSnap,
     measureStageMetrics,
+    resolveEffectiveSheetInsetPx,
     applyDesktopStageResetToDom,
     applyMobileStageTransformToDom,
     cancelActiveFlipAnimation,
