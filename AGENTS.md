@@ -14,7 +14,7 @@
 | 核心／演算法／定量分析／電子結構／I/O 任務 | `PROJECT_STATE.md` → `docs/ARCHITECTURE.md` → `docs/DECISIONS.md` |
 | 專案檔案樹／原生句柄／快取／動態同步任務 | `docs/ARCHITECTURE.md` → `docs/DECISIONS.md` |
 | 3D 渲染／化學鍵引擎／新增圖層任務 | `docs/ARCHITECTURE.md` → `docs/DECISIONS.md` → `docs/PLAYBOOKS.md` |
-| UI／元件／動效／多語言任務 | `docs/DESIGN_SYSTEM.md` → `docs/COMPONENTS.md` → `docs/PLAYBOOKS.md` |
+| UI／元件／動效／多語言任務 | `docs/DESIGN_SYSTEM.md` → `docs/COMPONENTS.md` → `docs/PLAYBOOKS.md`（涉及 UI 視覺設計與排版時，可按需讀取 `.agent/skills/gemini-frontend-design/SKILL.md`） |
 
 > **歷史歸檔規則**：`docs/archive/*`（所有已歸檔之歷史里程碑規格）**預設禁止讀取**，僅於使用者明確點名特定歷史規格時才可查閱。
 
@@ -81,6 +81,7 @@
 - **嚴禁寫入 `aistudio`**：`aistudio` 僅作唯讀同步來源，**嚴禁對 `aistudio` 遠端執行任何 `git push` 或寫入操作**（需新增給 AI Studio 的檔案由使用者手動處理）。
 - **白名單回流**：**禁止**執行 `git merge aistudio/main`；回流一律先審核 Diff，只提取白名單檔案（一般 Phase 僅提取 `src/`、`tests/`；收尾 Phase 另含已更新之 `docs/ARCHITECTURE.md`、`docs/COMPONENTS.md`、`docs/DECISIONS.md`、`PROJECT_STATE.md`），並核對本地修正未被覆寫。
 - **分支治理**：所有功能分支（`feat/*`）與修復分支（`fix/*`）合併至 `main` 後**一律保留不刪除**。
+- **回流與發版 SOP**：執行 AI Studio 白名單回流、歷史規格歸檔、合併 `main` 或打標發版前，優先讀取並遵循 `cellstudio-backport-and-release` skill。
 - **提交與推送節奏**：
   - 採用 Conventional Commits，落實原子化提交、說明「為什麼」並執行敏感關鍵字掃描。
   - **同一對話視窗首次**執行 `commit`、`merge` 或 `tag` 前，必須讀取一次 `git-workflow-and-versioning` skill（同一視窗內不重複讀取）。
