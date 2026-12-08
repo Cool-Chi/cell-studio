@@ -29,8 +29,10 @@ import {
   computeElectronicDataBounds,
   getStrokeDasharrayForLineStyle,
   prepareElectronicPlotDataCache,
+  resolveEnergySliderTrack,
   resolveOrbitalLineStyle,
   type DosOrientation,
+  type EnergySliderTrackMode,
   type PlotAspectRatioPreset,
   type PlotLayoutMode,
   type SpinDisplayFilter,
@@ -280,6 +282,7 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
   // Instant local drafts for continuous controls so sliders & swatches never feel sluggish
   const [sliderDrafts, setSliderDrafts] = useState<Partial<ElectronicPlotSettings>>({});
   const [colorDrafts, setColorDrafts] = useState<Readonly<Record<string, string>>>({});
+  const [energyTrackMode, setEnergyTrackMode] = useState<EnergySliderTrackMode>('fine');
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const copyTimerRef = useRef<number | null>(null);
@@ -657,6 +660,63 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
       ? sliderDrafts.energyWindow
       : workspace.plotSettings.energyWindow) === null;
 
+  const energySliderTrack = useMemo(
+    () =>
+      resolveEnergySliderTrack(
+        dataBounds.energyBounds,
+        activeEnergyWindow,
+        energyTrackMode,
+      ),
+    [dataBounds.energyBounds, activeEnergyWindow, energyTrackMode],
+  );
+  const energyTrackFineSpanText =
+    energySliderTrack.fineHalfSpan !== null
+      ? Number.isInteger(energySliderTrack.fineHalfSpan)
+        ? String(energySliderTrack.fineHalfSpan)
+        : energySliderTrack.fineHalfSpan.toFixed(1)
+      : '8';
+
+  const clearPendingEnergyWindowDraft = useCallback(() => {
+    if (pendingPlotPatchRef.current.energyWindow !== undefined) {
+      const { energyWindow: _discarded, ...restPending } = pendingPlotPatchRef.current;
+      pendingPlotPatchRef.current = restPending;
+    }
+    setSliderDrafts((prev) => {
+      if (prev.energyWindow === undefined) return prev;
+      const { energyWindow: _discarded, ...rest } = prev;
+      return rest;
+    });
+  }, []);
+
+  const handleToggleEnergyTrackMode = useCallback(() => {
+    if (energySliderTrack.mode === 'fine') {
+      setEnergyTrackMode('full');
+      return;
+    }
+    setEnergyTrackMode('fine');
+    if (energySliderTrack.isAutoExpanded) {
+      clearPendingEnergyWindowDraft();
+      workspace.updatePlotSettings({
+        energyWindow: null,
+        lockEnergyWindow: false,
+      });
+    }
+  }, [
+    clearPendingEnergyWindowDraft,
+    energySliderTrack.isAutoExpanded,
+    energySliderTrack.mode,
+    workspace,
+  ]);
+
+  const handleResetEnergyAuto = useCallback(() => {
+    setEnergyTrackMode('fine');
+    clearPendingEnergyWindowDraft();
+    workspace.updatePlotSettings({
+      energyWindow: null,
+      lockEnergyWindow: false,
+    });
+  }, [clearPendingEnergyWindowDraft, workspace]);
+
   const activeDosMaxSetting =
     sliderDrafts.dosMax !== undefined ? sliderDrafts.dosMax : workspace.plotSettings.dosMax;
   const isDosMaxAuto = activeDosMaxSetting === null;
@@ -961,8 +1021,8 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
                 <DualRangeSlider
                   label={t('electronic.energyWindowLabel')}
                   value={activeEnergyWindow}
-                  min={dataBounds.energyBounds[0]}
-                  max={dataBounds.energyBounds[1]}
+                  min={energySliderTrack.trackBounds[0]}
+                  max={energySliderTrack.trackBounds[1]}
                   step={0.1}
                   minGap={0.5}
                   onChange={(next) => schedulePlotSettingsPatch({ energyWindow: next })}
@@ -976,19 +1036,40 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
                   minThumbAriaLabel={t('electronic.energyMinThumbAria')}
                   maxThumbAriaLabel={t('electronic.energyMaxThumbAria')}
                   resetAction={
-                    <Button
-                      variant={isEnergyAuto ? 'secondary' : 'ghost'}
-                      size="sm"
-                      onClick={() =>
-                        workspace.updatePlotSettings({
-                          energyWindow: null,
-                          lockEnergyWindow: false,
-                        })
-                      }
-                      className="min-h-7! px-2!"
-                    >
-                      {t('electronic.presetAuto')}
-                    </Button>
+                    <div className="flex items-center gap-1">
+                      {energySliderTrack.canUseFine && energySliderTrack.canExpandFull && (
+                        <Button
+                          variant={energySliderTrack.mode === 'full' ? 'secondary' : 'ghost'}
+                          size="sm"
+                          aria-pressed={energySliderTrack.mode === 'full'}
+                          title={
+                            energySliderTrack.mode === 'fine'
+                              ? t('electronic.energyTrackToFullTitle')
+                              : t('electronic.energyTrackToFineTitle', {
+                                  span: energyTrackFineSpanText,
+                                })
+                          }
+                          data-testid="electronic-energy-track-toggle"
+                          data-track-mode={energySliderTrack.mode}
+                          onClick={handleToggleEnergyTrackMode}
+                          className="min-h-7! px-2!"
+                        >
+                          {energySliderTrack.mode === 'fine'
+                            ? t('electronic.energyTrackFineLabel', {
+                                span: energyTrackFineSpanText,
+                              })
+                            : t('electronic.energyTrackFullLabel')}
+                        </Button>
+                      )}
+                      <Button
+                        variant={isEnergyAuto ? 'secondary' : 'ghost'}
+                        size="sm"
+                        onClick={handleResetEnergyAuto}
+                        className="min-h-7! px-2!"
+                      >
+                        {t('electronic.presetAuto')}
+                      </Button>
+                    </div>
                   }
                 />
 
@@ -1139,7 +1220,10 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
                 <Button
                   variant="ghost"
                   size="sm"
-                  onClick={workspace.resetPlotSettings}
+                  onClick={() => {
+                    setEnergyTrackMode('fine');
+                    workspace.resetPlotSettings();
+                  }}
                 >
                   <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>{t('electronic.resetPlotSettings')}</span>
@@ -1813,31 +1897,49 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
     </div>
   );
 
-  // 1. Docked right rail (344px, zero md: visibility overrides)
+  // 1. Docked right rail (344px, asymmetric 220ms/150ms width + GPU translate3d/opacity slide; zero md: visibility overrides)
   if (isDockedMode) {
-    if (!open) return null;
+    const dockedDurationClass = reducedMotion
+      ? 'duration-0'
+      : open
+        ? 'duration-[220ms]'
+        : 'duration-[150ms]';
+
     return (
-      <aside
-        aria-label={t('electronic.panelAria')}
+      <div
         data-testid="electronic-control-panel"
         data-inspector-mode="docked"
-        className="flex h-full w-[344px] shrink-0 flex-col border-l border-[var(--color-border)] bg-[var(--color-surface)]"
+        data-open={open ? 'true' : 'false'}
+        aria-hidden={!open || undefined}
+        inert={!open}
+        className={`h-full shrink-0 overflow-hidden transition-[width] ${dockedDurationClass} [transition-timing-function:var(--ease-instrument)] ${
+          open ? 'w-[344px]' : 'w-0'
+        }`}
       >
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--color-border)] px-3.5 py-2.5">
-          <h2 className="truncate text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)]">
-            {t('electronic.panelTitle')}
-          </h2>
-          {structureFormula && (
-            <span
-              data-testid="electronic-panel-formula"
-              className="shrink-0 font-mono text-[length:var(--text-sm)] font-semibold leading-[1.4] text-[var(--color-text)] tabular-nums"
-            >
-              {structureFormula}
-            </span>
-          )}
-        </div>
-        <div className="min-h-0 flex-1">{panelBody}</div>
-      </aside>
+        <aside
+          aria-label={t('electronic.panelAria')}
+          className={`flex h-full w-[344px] flex-col bg-[var(--color-surface)] will-change-[transform,opacity] transition-[transform,opacity] ${dockedDurationClass} [transition-timing-function:var(--ease-instrument)] ${
+            open
+              ? 'border-l border-[var(--color-border)] [transform:translate3d(0,0,0)] opacity-100'
+              : 'pointer-events-none border-l border-transparent [transform:translate3d(100%,0,0)] opacity-0'
+          }`}
+        >
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--color-border)] px-3.5 py-2.5">
+            <h2 className="truncate text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)]">
+              {t('electronic.panelTitle')}
+            </h2>
+            {structureFormula && (
+              <span
+                data-testid="electronic-panel-formula"
+                className="shrink-0 font-mono text-[length:var(--text-sm)] font-semibold leading-[1.4] text-[var(--color-text)] tabular-nums"
+              >
+                {structureFormula}
+              </span>
+            )}
+          </div>
+          <div className="min-h-0 flex-1">{panelBody}</div>
+        </aside>
+      </div>
     );
   }
 

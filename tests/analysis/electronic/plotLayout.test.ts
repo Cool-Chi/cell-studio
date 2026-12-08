@@ -16,6 +16,7 @@ import {
   getPartialDosIndex,
   getProjectedWeightIndex,
   prepareElectronicPlotDataCache,
+  resolveEnergySliderTrack,
   resolvePlotDimensions,
   type BandStructureData,
   type DosData,
@@ -1033,14 +1034,14 @@ describe('plotLayout (headless SVG geometry, projection & XML serializer)', () =
       expect(syncedMetrics.scale).toBe(1);
       expect(syncedMetrics.availableWidthPx).toBe(374);
       if (inset === 0) {
-        expect(syncedMetrics.active).toBe(false);
-        expect(syncedMetrics.plotTransformCss).toBe('none');
-        expect(syncedMetrics.hudClearancePx).toBe(0);
-        expect(syncedMetrics.bottomOccupancyPx).toBe(0);
-        expect(syncedMetrics.availableHeightPx).toBe(668);
+        expect(syncedMetrics.active).toBe(true);
+        expect(syncedMetrics.plotTransformCss).toBe('translate3d(0px, -24px, 0) scale(1)');
+        expect(syncedMetrics.hudClearancePx).toBe(48);
+        expect(syncedMetrics.bottomOccupancyPx).toBe(48);
+        expect(syncedMetrics.availableHeightPx).toBe(620);
         expect(syncedMetrics.hudOpacity).toBe(1);
         expect(syncedMetrics.hudHidden).toBe(false);
-        expect(syncedMetrics.shiftYPx).toBe(0);
+        expect(syncedMetrics.shiftYPx).toBe(-24);
       } else if (inset >= 72) {
         expect(syncedMetrics.active).toBe(true);
         expect(syncedMetrics.hudClearancePx).toBe(0);
@@ -1165,9 +1166,10 @@ describe('plotLayout (headless SVG geometry, projection & XML serializer)', () =
       }
 
       // 2. Portrait mobile in collapsed resting state (extraSheetInsetPx = 0, isHudHiddenForSheet = false)
+      // Retains 48px HUD clearance above the floating absolute PlotCrosshairHud so x-axis labels are never occluded
       const mobileCollapsedViewBox = resolvePlotDimensions('linked', preset, {
         width: 374,
-        height: 668,
+        height: 620,
       });
       const mobileCollapsedMetrics = computeMobilePlotStageMetrics({
         isPortraitMobile: true,
@@ -1182,14 +1184,18 @@ describe('plotLayout (headless SVG geometry, projection & XML serializer)', () =
         viewBox: mobileCollapsedViewBox,
       });
 
-      expect(mobileCollapsedMetrics.active).toBe(false);
-      expect(mobileCollapsedMetrics.plotTransformCss).toBe('none');
+      expect(mobileCollapsedMetrics.active).toBe(true);
+      expect(mobileCollapsedMetrics.hudClearancePx).toBe(48);
+      expect(mobileCollapsedMetrics.bottomOccupancyPx).toBe(48);
+      expect(mobileCollapsedMetrics.plotTransformCss).toBe(
+        'translate3d(0px, -24px, 0) scale(1)',
+      );
       expect(mobileCollapsedMetrics.scale).toBe(1);
-      expect(mobileCollapsedMetrics.shiftYPx).toBe(0);
+      expect(mobileCollapsedMetrics.shiftYPx).toBe(-24);
       expect(mobileCollapsedMetrics.hudHidden).toBe(false);
       expect(mobileCollapsedMetrics.hudOpacity).toBe(1);
       expect(mobileCollapsedMetrics.availableWidthPx).toBe(374);
-      expect(mobileCollapsedMetrics.availableHeightPx).toBe(668);
+      expect(mobileCollapsedMetrics.availableHeightPx).toBe(620);
 
       // 3. Portrait mobile in expanded half-sheet state (extraSheetInsetPx = 292, isHudHiddenForSheet = true)
       const mobileExpandedMetrics = computeMobilePlotStageMetrics({
@@ -1212,5 +1218,59 @@ describe('plotLayout (headless SVG geometry, projection & XML serializer)', () =
       expect(mobileExpandedMetrics.hudOpacity).toBe(0);
       expect(mobileExpandedMetrics.availableHeightPx).toBe(376);
     }
+  });
+
+  it('resolves symmetric ±8 eV fine energy slider track, auto-expands on out-of-range windows, and clamps narrow or one-sided datasets', () => {
+    // 1. Typical wide VASP dataset with default [-4, +4] eV window -> symmetric [-8, +8] eV track
+    const wideFine = resolveEnergySliderTrack([-22.5, 16], [-4, 4], 'fine');
+    expect(wideFine.mode).toBe('fine');
+    expect(wideFine.trackBounds).toEqual([-8, 8]);
+    expect(wideFine.fineBounds).toEqual([-8, 8]);
+    expect(wideFine.fineHalfSpan).toBe(8);
+    expect(wideFine.canUseFine).toBe(true);
+    expect(wideFine.canExpandFull).toBe(true);
+    expect(wideFine.isAutoExpanded).toBe(false);
+    // Default [-4, +4] sits centered at 25% to 75% along [-8, +8]
+    const span = wideFine.trackBounds[1] - wideFine.trackBounds[0];
+    expect((-4 - wideFine.trackBounds[0]) / span).toBeCloseTo(0.25, 6);
+    expect((4 - wideFine.trackBounds[0]) / span).toBeCloseTo(0.75, 6);
+
+    // 2. Narrower asymmetric dataset [-6, 5.5] -> clamped symmetrically to [-5.5, 5.5]
+    const narrowAsym = resolveEnergySliderTrack([-6, 5.5], [-4, 4], 'fine');
+    expect(narrowAsym.mode).toBe('fine');
+    expect(narrowAsym.trackBounds).toEqual([-5.5, 5.5]);
+    expect(narrowAsym.fineHalfSpan).toBe(5.5);
+    expect(narrowAsym.canUseFine).toBe(true);
+    expect(narrowAsym.canExpandFull).toBe(true);
+    expect(narrowAsym.isAutoExpanded).toBe(false);
+
+    // 3. Already symmetric narrow dataset [-5, 5] -> fine equals full, toggle not needed
+    const narrowSym = resolveEnergySliderTrack([-5, 5], [-4, 4], 'fine');
+    expect(narrowSym.mode).toBe('fine');
+    expect(narrowSym.trackBounds).toEqual([-5, 5]);
+    expect(narrowSym.canUseFine).toBe(true);
+    expect(narrowSym.canExpandFull).toBe(false);
+
+    // 4. Out-of-range active/locked window [-12, 4] auto-expands to full dataset bounds
+    const autoExpanded = resolveEnergySliderTrack([-22.5, 16], [-12, 4], 'fine');
+    expect(autoExpanded.mode).toBe('full');
+    expect(autoExpanded.trackBounds).toEqual([-22.5, 16]);
+    expect(autoExpanded.isAutoExpanded).toBe(true);
+    expect(autoExpanded.canUseFine).toBe(true);
+    expect(autoExpanded.canExpandFull).toBe(true);
+
+    // 5. Explicit full mode keeps full bounds even when window is inside [-8, 8]
+    const manualFull = resolveEnergySliderTrack([-22.5, 16], [-4, 4], 'full');
+    expect(manualFull.mode).toBe('full');
+    expect(manualFull.trackBounds).toEqual([-22.5, 16]);
+    expect(manualFull.isAutoExpanded).toBe(false);
+
+    // 6. One-sided dataset [1, 10] does not cross 0 eV -> falls back to full bounds
+    const oneSided = resolveEnergySliderTrack([1, 10], [2, 8], 'fine');
+    expect(oneSided.mode).toBe('full');
+    expect(oneSided.canUseFine).toBe(false);
+    expect(oneSided.canExpandFull).toBe(false);
+    expect(oneSided.fineBounds).toBeNull();
+    expect(oneSided.trackBounds).toEqual([1, 10]);
   });
 });

@@ -149,7 +149,7 @@ export interface MobilePlotStageMetricsResult {
 }
 
 const MOBILE_STAGE_SAFE_MARGIN_PX = 8;
-const MOBILE_HUD_RESERVE_PX = 40;
+const MOBILE_HUD_RESERVE_PX = 48;
 const MOBILE_HUD_FADE_SPAN_PX = 56;
 const MOBILE_HUD_RESERVE_DECAY_SPAN_PX = 72;
 
@@ -157,11 +157,11 @@ const MOBILE_HUD_RESERVE_DECAY_SPAN_PX = 72;
  * Pure portrait-mobile stage reframing & HUD clearance solver.
  *
  * Keeps the SVG stage wrapper box-model constant (`p-2`) so switching between
- * `collapsed` and `half` never triggers CSS padding reflows. Reserves `40px`
- * below the plot for the permanently-mounted `position: absolute` HUD pill at
+ * `collapsed` and `half` never triggers CSS padding reflows. Reserves `48px`
+ * below the plot for the permanently-mounted `position: absolute` HUD bar at
  * `collapsed` (`extraSheetInsetPx = 0`), then linearly decays that reserve to `0`
  * over the first `72px` of sheet rise while fading the HUD to `0` by `56px`.
- * Because `72 > 40`, `bottomOccupancyPx = hudClearancePx + extraSheetInsetPx`
+ * Because `72 > 48`, `bottomOccupancyPx = hudClearancePx + extraSheetInsetPx`
  * is strictly monotonically increasing for all `extraSheetInsetPx >= 0`, preventing
  * any direction reversal or bounce in `availableHeightPx` / `'auto'` `viewBox`.
  */
@@ -193,7 +193,7 @@ export function computeMobilePlotStageMetrics(
     ? Math.max(0, input.extraSheetInsetPx)
     : 0;
 
-  if (!input.isPortraitMobile || (safeInset <= 0.5 && !input.isHudHiddenForSheet)) {
+  if (!input.isPortraitMobile) {
     return {
       active: false,
       availableWidthPx: Math.max(160, Math.round(innerW)),
@@ -1086,6 +1086,85 @@ export function computeElectronicDataBounds(
   return {
     energyBounds: [round2(boundMin), round2(boundMax)],
     defaultEnergyRange,
+  };
+}
+
+export type EnergySliderTrackMode = 'fine' | 'full';
+
+export interface EnergySliderTrackResult {
+  readonly mode: EnergySliderTrackMode;
+  readonly trackBounds: readonly [number, number];
+  readonly fineBounds: readonly [number, number] | null;
+  readonly fineHalfSpan: number | null;
+  readonly canUseFine: boolean;
+  readonly canExpandFull: boolean;
+  readonly isAutoExpanded: boolean;
+}
+
+export const DEFAULT_FINE_ENERGY_HALF_SPAN_EV = 8;
+
+/**
+ * Resolve the effective energy-window DualRangeSlider track bounds.
+ *
+ * Defaults to a symmetric 0 eV-centered fine range `[-8, +8]` eV (clamped symmetrically
+ * when the dataset itself is narrower) so the default `-4 to +4 eV` window sits cleanly
+ * centered at 25% to 75% of the track for high-precision 0.1 eV adjustment. Automatically
+ * expands to full dataset bounds whenever the active or locked energy window exceeds
+ * the symmetric fine limits.
+ */
+export function resolveEnergySliderTrack(
+  energyBounds: readonly [number, number],
+  currentWindow: readonly [number, number],
+  preferredMode: EnergySliderTrackMode = 'fine',
+  fineHalfSpanCap: number = DEFAULT_FINE_ENERGY_HALF_SPAN_EV,
+  minGap: number = 0.5,
+): EnergySliderTrackResult {
+  const fullMin = round2(Math.min(energyBounds[0], energyBounds[1]));
+  const fullMax = round2(Math.max(energyBounds[0], energyBounds[1]));
+  const fullBounds: readonly [number, number] = [fullMin, fullMax];
+
+  const safeCap = Number.isFinite(fineHalfSpanCap) && fineHalfSpanCap > 0
+    ? fineHalfSpanCap
+    : DEFAULT_FINE_ENERGY_HALF_SPAN_EV;
+  const safeMinGap = Number.isFinite(minGap) && minGap > 0 ? minGap : 0.5;
+
+  let fineHalfSpan: number | null = null;
+  let fineBounds: readonly [number, number] | null = null;
+
+  if (fullMin < 0 && fullMax > 0) {
+    const rawHalf = Math.min(safeCap, Math.abs(fullMin), fullMax);
+    const quantizedHalf = rawHalf >= 1 ? Math.floor(rawHalf * 2) / 2 : round2(rawHalf);
+    if (quantizedHalf * 2 >= safeMinGap) {
+      fineHalfSpan = round2(quantizedHalf);
+      fineBounds = [round2(-quantizedHalf), round2(quantizedHalf)];
+    }
+  }
+
+  const canUseFine = fineBounds !== null;
+  const canExpandFull =
+    canUseFine &&
+    fineBounds !== null &&
+    (fullMin < fineBounds[0] - 1e-6 || fullMax > fineBounds[1] + 1e-6);
+
+  const winMin = Math.min(currentWindow[0], currentWindow[1]);
+  const winMax = Math.max(currentWindow[0], currentWindow[1]);
+  const exceedsFine =
+    fineBounds !== null &&
+    (winMin < fineBounds[0] - 1e-6 || winMax > fineBounds[1] + 1e-6);
+
+  const isAutoExpanded = canUseFine && exceedsFine;
+  const mode: EnergySliderTrackMode =
+    !canUseFine || exceedsFine || preferredMode === 'full' ? 'full' : 'fine';
+  const trackBounds = mode === 'fine' && fineBounds ? fineBounds : fullBounds;
+
+  return {
+    mode,
+    trackBounds,
+    fineBounds,
+    fineHalfSpan,
+    canUseFine,
+    canExpandFull,
+    isAutoExpanded,
   };
 }
 
