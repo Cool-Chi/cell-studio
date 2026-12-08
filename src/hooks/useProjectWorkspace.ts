@@ -723,7 +723,10 @@ export function useProjectWorkspace(
   }, [stopActiveWatcher]);
 
   const handleWatcherSyncEvent = useCallback((event: LiveFolderSyncEvent) => {
-    setLastSyncedAt(event.syncedAt);
+    // Only update lastSyncedAt for full syncs or when an active-only probe detects real changes
+    if (event.scope !== 'active-only' || event.hasChanges) {
+      setLastSyncedAt(event.syncedAt);
+    }
 
     if (activeHandleSourceRef.current?.kind === 'zip-file') {
       const nextCachedFile = event.zipFile ?? activeHandleSourceRef.current.cachedFile;
@@ -754,12 +757,15 @@ export function useProjectWorkspace(
       memoryTextCacheRef.current.delete(path);
     }
 
-    // Update ProjectIndex silently while preserving expanded, selected, reference, and groupOverrides
-    setProjectIndex(event.nextIndex);
-    void updatePersistedProjectUiState(
-      { index: event.nextIndex },
-      storageOptionsRef.current,
-    );
+    // Full syncs refresh the project tree index; active-only probes preserve the sidebar tree
+    // until the user explicitly triggers a manual full sync.
+    if (event.scope !== 'active-only') {
+      setProjectIndex(event.nextIndex);
+      void updatePersistedProjectUiState(
+        { index: event.nextIndex },
+        storageOptionsRef.current,
+      );
+    }
 
     // Non-disruptive stale-resource notification prioritized by active view
     const stale = detectStaleActiveResource(event.diff, watchContextRef.current);
@@ -789,7 +795,7 @@ export function useProjectWorkspace(
         windowTarget: injected?.windowTarget,
         documentTarget: injected?.documentTarget,
         clock: injected?.clock,
-        getProbePaths: () => {
+        getActivePaths: () => {
           const ctx = watchContextRef.current;
           const paths: string[] = [];
           if (ctx.structureFilePath) {
@@ -1776,7 +1782,7 @@ export function useProjectWorkspace(
             readHandleFileTextWithMeta(handleSource, fileEntry.sourcePath),
           );
           const { text, size, lastModified } = readWithMeta;
-          watcherRef.current?.recordObservedFileMeta(
+          watcherRef.current?.recordKnownFileStat(
             fileEntry.relativePath,
             size,
             lastModified,
@@ -1924,7 +1930,7 @@ export function useProjectWorkspace(
             ),
           );
           const { text, size, lastModified } = readWithMeta;
-          watcherRef.current?.recordObservedFileMeta(
+          watcherRef.current?.recordKnownFileStat(
             fileEntry.relativePath,
             size,
             lastModified,
@@ -2092,7 +2098,7 @@ export function useProjectWorkspace(
             });
             totalBytes = meta.size;
             observedLastModified = meta.lastModified;
-            watcherRef.current?.recordObservedFileMeta(
+            watcherRef.current?.recordKnownFileStat(
               fileEntry.relativePath,
               meta.size,
               meta.lastModified,
