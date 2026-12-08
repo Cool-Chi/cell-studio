@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, AlertTriangle, ChevronDown, ChevronUp, Info, X } from 'lucide-react';
 import type { ParseWarning } from '../core';
 import { useI18n, type TranslateFn } from '../i18n';
 import type { ImportFormat, IoWarning } from '../io';
+import { useExitPresence } from '../motion';
 import { Button } from './ui';
 
 export type StructureNotice = ParseWarning | IoWarning;
@@ -20,8 +21,13 @@ export interface WarningBannerProps {
   readonly operationError?: string | null;
   readonly onDismissOperationError?: () => void;
   readonly infoNotice?: string | null;
+  readonly infoNoticeKey?: number;
+  readonly infoAutoDismissMs?: number;
   readonly onDismissInfoNotice?: () => void;
 }
+
+const DEFAULT_INFO_AUTO_DISMISS_MS = 3500;
+const INFO_NOTICE_EXIT_DURATION_MS = 150;
 
 const INFO_NOTICE_CODES = new Set<string>([
   'VELOCITY_BLOCK_STRIPPED',
@@ -49,11 +55,106 @@ export function WarningBanner({
   operationError = null,
   onDismissOperationError,
   infoNotice = null,
+  infoNoticeKey = 0,
+  infoAutoDismissMs = DEFAULT_INFO_AUTO_DISMISS_MS,
   onDismissInfoNotice,
 }: WarningBannerProps) {
   const { t } = useI18n();
   const [expanded, setExpanded] = useState(false);
   const [dismissedWarnings, setDismissedWarnings] = useState(false);
+
+  const infoVisible = Boolean(infoNotice);
+  const infoPresent = useExitPresence(infoVisible, INFO_NOTICE_EXIT_DURATION_MS);
+  const [infoEntered, setInfoEntered] = useState<boolean>(infoVisible);
+  const lastInfoNoticeRef = useRef<string | null>(infoNotice);
+  if (infoNotice) {
+    lastInfoNoticeRef.current = infoNotice;
+  }
+  const displayedInfoNotice = infoNotice ?? lastInfoNoticeRef.current;
+
+  const timerIdRef = useRef<number | null>(null);
+  const timerStartedAtRef = useRef<number | null>(null);
+  const remainingMsRef = useRef<number>(infoAutoDismissMs);
+  const hoveredRef = useRef<boolean>(false);
+  const focusedRef = useRef<boolean>(false);
+  const onDismissInfoRef = useRef(onDismissInfoNotice);
+  onDismissInfoRef.current = onDismissInfoNotice;
+
+  const clearAutoDismissTimer = useCallback(() => {
+    if (timerIdRef.current !== null) {
+      window.clearTimeout(timerIdRef.current);
+      timerIdRef.current = null;
+    }
+    timerStartedAtRef.current = null;
+  }, []);
+
+  const scheduleAutoDismiss = useCallback(
+    (delayMs: number) => {
+      clearAutoDismissTimer();
+      if (!onDismissInfoRef.current || delayMs <= 0) return;
+      timerStartedAtRef.current = Date.now();
+      timerIdRef.current = window.setTimeout(() => {
+        timerIdRef.current = null;
+        timerStartedAtRef.current = null;
+        remainingMsRef.current = 0;
+        onDismissInfoRef.current?.();
+      }, delayMs);
+    },
+    [clearAutoDismissTimer],
+  );
+
+  const pauseAutoDismiss = useCallback(() => {
+    if (timerStartedAtRef.current !== null) {
+      const elapsed = Math.max(0, Date.now() - timerStartedAtRef.current);
+      remainingMsRef.current = Math.max(0, remainingMsRef.current - elapsed);
+    }
+    clearAutoDismissTimer();
+  }, [clearAutoDismissTimer]);
+
+  const resumeAutoDismissIfIdle = useCallback(() => {
+    if (!infoVisible || hoveredRef.current || focusedRef.current) return;
+    if (infoAutoDismissMs <= 0 || !onDismissInfoRef.current) return;
+    scheduleAutoDismiss(Math.max(150, remainingMsRef.current));
+  }, [infoVisible, infoAutoDismissMs, scheduleAutoDismiss]);
+
+  useEffect(() => {
+    clearAutoDismissTimer();
+    if (!infoNotice || !onDismissInfoNotice || infoAutoDismissMs <= 0) {
+      remainingMsRef.current = infoAutoDismissMs;
+      return;
+    }
+
+    remainingMsRef.current = infoAutoDismissMs;
+    if (!hoveredRef.current && !focusedRef.current) {
+      scheduleAutoDismiss(infoAutoDismissMs);
+    }
+
+    return () => {
+      clearAutoDismissTimer();
+    };
+  }, [
+    infoNotice,
+    infoNoticeKey,
+    infoAutoDismissMs,
+    onDismissInfoNotice,
+    scheduleAutoDismiss,
+    clearAutoDismissTimer,
+  ]);
+
+  // Smooth compositor enter transition on mount/appear
+  useEffect(() => {
+    if (!infoVisible) {
+      setInfoEntered(false);
+      return;
+    }
+    let rafId = 0;
+    rafId = window.requestAnimationFrame(() => {
+      setInfoEntered(true);
+    });
+    return () => {
+      window.cancelAnimationFrame(rafId);
+    };
+  }, [infoVisible, infoNoticeKey]);
 
   useEffect(() => {
     setDismissedWarnings(false);
@@ -61,7 +162,7 @@ export function WarningBanner({
   }, [warnings]);
 
   const showWarnings = warnings.length > 0 && !dismissedWarnings;
-  if (!parseError && !operationError && !infoNotice && !showWarnings) return null;
+  if (!parseError && !operationError && !infoPresent && !showWarnings) return null;
 
   const isInfoOnly =
     warnings.length > 0 && warnings.every((w) => INFO_NOTICE_CODES.has(w.code));
@@ -138,24 +239,53 @@ export function WarningBanner({
         </div>
       )}
 
-      {infoNotice && (
+      {infoPresent && displayedInfoNotice && (
         <div
           role="status"
-          className="flex items-start justify-between gap-3 rounded-lg border border-[var(--color-accent)]/40 bg-[var(--color-accent-subtle)] px-3 py-2 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)] shadow-sm"
+          aria-live="polite"
+          data-testid="info-notice-banner"
+          onMouseEnter={() => {
+            hoveredRef.current = true;
+            pauseAutoDismiss();
+          }}
+          onMouseLeave={() => {
+            hoveredRef.current = false;
+            resumeAutoDismissIfIdle();
+          }}
+          onFocusCapture={() => {
+            focusedRef.current = true;
+            pauseAutoDismiss();
+          }}
+          onBlurCapture={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+              focusedRef.current = false;
+              resumeAutoDismissIfIdle();
+            }
+          }}
+          className={`flex items-start justify-between gap-3 rounded-lg border border-[var(--color-accent)]/40 bg-[var(--color-accent-subtle)] px-3 py-2 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)] shadow-sm transition-[opacity,transform] duration-150 [transition-timing-function:var(--ease-instrument)] motion-reduce:transition-none ${
+            infoVisible && infoEntered
+              ? 'translate-y-0 opacity-100'
+              : 'pointer-events-none -translate-y-1 opacity-0'
+          }`}
         >
           <div className="flex min-w-0 items-start gap-2">
             <Info
               className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-accent)]"
               aria-hidden="true"
             />
-            <span className="min-w-0">{infoNotice}</span>
+            <span className="min-w-0">{displayedInfoNotice}</span>
           </div>
           {onDismissInfoNotice && (
             <Button
               variant="ghost"
               size="sm"
               iconOnly
-              onClick={onDismissInfoNotice}
+              onClick={() => {
+                hoveredRef.current = false;
+                focusedRef.current = false;
+                clearAutoDismissTimer();
+                onDismissInfoNotice();
+              }}
               aria-label={t('warning.dismissInfoNoticeAria')}
               className="-mr-1 -mt-0.5 h-7 w-7 text-[var(--color-text)]"
             >

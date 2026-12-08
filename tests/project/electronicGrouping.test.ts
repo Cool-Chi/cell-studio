@@ -5,6 +5,8 @@ import {
   classifyCalculationStage,
   classifyStageName,
   extractStageVariantSuffix,
+  findElectronicGroupForStructureNode,
+  findPrimaryStructureNodeForElectronicGroup,
   findProjectNodeById,
   resolveElectronicBundleForGroup,
   scanProjectFiles,
@@ -492,5 +494,153 @@ describe('electronicGrouping (stage-semantic two-tier VASP electronic structure 
     expect(bundle!.doscar?.entry.relativePath).toBe('Rb/dos/DOSCAR');
     expect(bundle!.primaryFermiCandidate?.kind).toBe('outcar');
     expect(bundle!.primaryFermiCandidate?.source.entry.relativePath).toBe('K/scf/OUTCAR');
+  });
+
+  it('pairs 3D structure nodes and electronic groups bidirectionally across asymmetric depth and bulk fallback', () => {
+    const files: RawProjectFileInput[] = [];
+    addFullMaterialStages(files, 'VASP_CsPbBr3/Sn', { includeConv: true });
+    addFullMaterialStages(files, 'VASP_CsPbBr3/Mn/ISPIN2', { includeConv: false });
+    // Deep nested substep under Sn/relax and non-standard sibling under Mn/ISPIN2
+    files.push(
+      { path: 'VASP_CsPbBr3/Sn/relax/substep/CONTCAR', size: 800 },
+      { path: 'VASP_CsPbBr3/Mn/ISPIN2/opt_fine/CONTCAR', size: 800 },
+      // Auxiliary bulk element calculation
+      { path: 'VASP_CsPbBr3/bulk/Cs/POSCAR', size: 420 },
+      { path: 'VASP_CsPbBr3/bulk/Cs/DOSCAR', size: 95_000 },
+      // Material with only relax structure and no electronic group
+      { path: 'VASP_CsPbBr3/PureRelaxOnly/relax/CONTCAR', size: 800 },
+    );
+
+    const index = scanProjectFiles(files, {
+      projectName: 'VASP_CsPbBr3',
+      sourceType: 'zip',
+    });
+    const groups = buildElectronicGroups(index);
+
+    // 3D -> Electronic: direct stage match & asymmetric depth
+    const snFromRelax = findElectronicGroupForStructureNode(groups, index, 'Sn/relax');
+    expect(snFromRelax?.displayName).toBe('Sn');
+    expect(snFromRelax?.tier).toBe('primary');
+
+    const mnFromRelax = findElectronicGroupForStructureNode(groups, index, 'Mn/ISPIN2/relax');
+    expect(mnFromRelax?.displayName).toBe('Mn / ISPIN2');
+    expect(mnFromRelax?.tier).toBe('primary');
+
+    // Shared container match (non-standard sibling folder under Mn/ISPIN2)
+    const mnFromSibling = findElectronicGroupForStructureNode(
+      groups,
+      index,
+      'Mn/ISPIN2/opt_fine',
+    );
+    expect(mnFromSibling?.displayName).toBe('Mn / ISPIN2');
+
+    // Nearest unique ancestor match (nested substep under Sn/relax)
+    const snFromSubstep = findElectronicGroupForStructureNode(
+      groups,
+      index,
+      'Sn/relax/substep',
+    );
+    expect(snFromSubstep?.displayName).toBe('Sn');
+
+    // Auxiliary fallback for bulk/Cs
+    const bulkCsGroup = findElectronicGroupForStructureNode(groups, index, 'bulk/Cs');
+    expect(bulkCsGroup?.displayName).toBe('bulk / Cs');
+    expect(bulkCsGroup?.tier).toBe('auxiliary');
+
+    // Convergence subtree and unrelated material must not falsely match
+    expect(findElectronicGroupForStructureNode(groups, index, 'Sn/conv')).toBeNull();
+    expect(
+      findElectronicGroupForStructureNode(groups, index, 'PureRelaxOnly/relax'),
+    ).toBeNull();
+
+    // Electronic -> 3D: resolves relax structure first, and bulk/Cs resolves itself
+    expect(findPrimaryStructureNodeForElectronicGroup(snFromRelax, index)?.id).toBe('Sn/relax');
+    expect(findPrimaryStructureNodeForElectronicGroup(mnFromRelax, index)?.id).toBe(
+      'Mn/ISPIN2/relax',
+    );
+    expect(findPrimaryStructureNodeForElectronicGroup(bulkCsGroup, index)?.id).toBe('bulk/Cs');
+  });
+
+  it('resolves Electronic -> 3D primary structure strictly in relax -> scf -> band -> dos -> fallback order and handles task-first & multi-variant', () => {
+    // 1. Stage fallback cascade: no relax -> scf; no relax/scf -> band; band has no structure -> dos
+    const cascadeIndex = scanProjectFiles(
+      [
+        // MatScf: has scf/POSCAR, band/POSCAR, dos/POSCAR -> prefers scf
+        { path: 'Cascade/MatScf/scf/POSCAR', size: 800 },
+        { path: 'Cascade/MatScf/scf/OUTCAR', size: 90_000 },
+        { path: 'Cascade/MatScf/band/POSCAR', size: 800 },
+        { path: 'Cascade/MatScf/band/EIGENVAL', size: 70_000 },
+        { path: 'Cascade/MatScf/dos/POSCAR', size: 800 },
+        { path: 'Cascade/MatScf/dos/DOSCAR', size: 200_000 },
+        // MatBand: only band/POSCAR and dos/POSCAR -> prefers band
+        { path: 'Cascade/MatBand/band/POSCAR', size: 800 },
+        { path: 'Cascade/MatBand/band/EIGENVAL', size: 70_000 },
+        { path: 'Cascade/MatBand/dos/POSCAR', size: 800 },
+        { path: 'Cascade/MatBand/dos/DOSCAR', size: 200_000 },
+        // MatDos: band has no structure file, dos has CONTCAR -> falls back to dos
+        { path: 'Cascade/MatDos/band/EIGENVAL', size: 70_000 },
+        { path: 'Cascade/MatDos/dos/CONTCAR', size: 800 },
+        { path: 'Cascade/MatDos/dos/DOSCAR', size: 200_000 },
+      ],
+      { projectName: 'Cascade', sourceType: 'folder' },
+    );
+    const cascadeGroups = buildElectronicGroups(cascadeIndex);
+    const matScf = cascadeGroups.find((g) => g.displayName === 'MatScf')!;
+    const matBand = cascadeGroups.find((g) => g.displayName === 'MatBand')!;
+    const matDos = cascadeGroups.find((g) => g.displayName === 'MatDos')!;
+
+    expect(findPrimaryStructureNodeForElectronicGroup(matScf, cascadeIndex)?.id).toBe(
+      'MatScf/scf',
+    );
+    expect(findPrimaryStructureNodeForElectronicGroup(matBand, cascadeIndex)?.id).toBe(
+      'MatBand/band',
+    );
+    expect(findPrimaryStructureNodeForElectronicGroup(matDos, cascadeIndex)?.id).toBe(
+      'MatDos/dos',
+    );
+
+    // 2. Task-first layout: no cross-sample leakage between Sn and Rb
+    const taskIndex = scanProjectFiles(
+      [
+        { path: 'TaskProj/relax/Sn/CONTCAR', size: 800 },
+        { path: 'TaskProj/band/Sn/POSCAR', size: 800 },
+        { path: 'TaskProj/band/Sn/EIGENVAL', size: 80_000 },
+        { path: 'TaskProj/dos/Sn/DOSCAR', size: 250_000 },
+        { path: 'TaskProj/band/Rb/POSCAR', size: 800 },
+        { path: 'TaskProj/band/Rb/EIGENVAL', size: 80_000 },
+        { path: 'TaskProj/dos/Rb/DOSCAR', size: 250_000 },
+      ],
+      { projectName: 'TaskProj', sourceType: 'folder' },
+    );
+    const taskGroups = buildElectronicGroups(taskIndex);
+    const taskSn = taskGroups.find((g) => g.displayName === 'Sn')!;
+    const taskRb = taskGroups.find((g) => g.displayName === 'Rb')!;
+
+    expect(findElectronicGroupForStructureNode(taskGroups, taskIndex, 'relax/Sn')?.id).toBe(
+      taskSn.id,
+    );
+    expect(findPrimaryStructureNodeForElectronicGroup(taskSn, taskIndex)?.id).toBe('relax/Sn');
+    expect(findPrimaryStructureNodeForElectronicGroup(taskRb, taskIndex)?.id).toBe('band/Rb');
+
+    // 3. Multi-variant container picks highest-ranked complete primary variant
+    const variantIndex = scanProjectFiles(
+      [
+        { path: 'Study/Sn/relax/CONTCAR', size: 800 },
+        { path: 'Study/Sn/band_HSE/EIGENVAL', size: 80_000 },
+        { path: 'Study/Sn/band_PBE/EIGENVAL', size: 80_000 },
+        { path: 'Study/Sn/dos_PBE/DOSCAR', size: 250_000 },
+      ],
+      { projectName: 'Study', sourceType: 'folder' },
+    );
+    const variantGroups = buildElectronicGroups(variantIndex);
+    const matchedVariant = findElectronicGroupForStructureNode(
+      variantGroups,
+      variantIndex,
+      'Sn/relax',
+    );
+    expect(matchedVariant?.displayName).toBe('Sn / PBE');
+    expect(findPrimaryStructureNodeForElectronicGroup(matchedVariant, variantIndex)?.id).toBe(
+      'Sn/relax',
+    );
   });
 });

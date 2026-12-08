@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  ArrowUpRight,
   Box,
   Camera,
   Download,
   FolderOpen,
   FolderTree,
   Languages,
+  Maximize2,
+  Minimize2,
   Moon,
   MoreHorizontal,
   MousePointerClick,
@@ -28,11 +31,23 @@ import { Button, SegmentedControl, type SegmentedControlOption } from './ui';
 
 export type MainCanvasView = '3d' | 'electronic';
 
+export interface CrossViewJumpTarget {
+  readonly label: string;
+  readonly title: string;
+  readonly targetView: MainCanvasView;
+  readonly onJump: () => void;
+}
+
 export interface AppHeaderProps {
   readonly formula: string;
   readonly sourceLabel: string;
   readonly isDirty: boolean;
   readonly mainView: MainCanvasView;
+  readonly electronicGroupName?: string | null;
+  readonly electronicGapSummary?: string | null;
+  readonly hasElectronicData?: boolean;
+  readonly crossViewJumpTarget?: CrossViewJumpTarget | null;
+  readonly zenMode?: boolean;
   readonly interactionMode: InteractionMode;
   readonly theme: ThemeMode;
   readonly desktopInspectorOpen: boolean;
@@ -41,6 +56,7 @@ export interface AppHeaderProps {
   readonly onChangeMainView: (view: MainCanvasView) => void;
   readonly onToggleMode: (mode: InteractionMode) => void;
   readonly onToggleProjectTree: () => void;
+  readonly onToggleZenMode?: () => void;
   readonly onOpenImport: () => void;
   readonly onOpenSnapshot: () => void;
   readonly onOpenExport: () => void;
@@ -56,6 +72,11 @@ export function AppHeader({
   sourceLabel,
   isDirty,
   mainView,
+  electronicGroupName = null,
+  electronicGapSummary = null,
+  hasElectronicData = false,
+  crossViewJumpTarget = null,
+  zenMode = false,
   interactionMode,
   theme,
   desktopInspectorOpen,
@@ -64,6 +85,7 @@ export function AppHeader({
   onChangeMainView,
   onToggleMode,
   onToggleProjectTree,
+  onToggleZenMode,
   onOpenImport,
   onOpenSnapshot,
   onOpenExport,
@@ -161,22 +183,27 @@ export function AppHeader({
 
   const themeToggleLabel =
     theme === 'dark' ? t('header.switchToLightAria') : t('header.switchToDarkAria');
+  const exportDisabled = mainView === 'electronic' && !hasElectronicData;
+  const exportAriaLabel =
+    mainView === 'electronic' ? t('header.exportElectronicAria') : t('header.exportAria');
+  const zenButtonTitle = zenMode ? t('header.zenModeExitTitle') : t('header.zenModeEnterTitle');
+  const zenButtonLabel = zenMode ? t('header.zenModeExit') : t('header.zenModeEnter');
 
   return (
     <header className="relative z-40 flex h-13 shrink-0 items-center justify-between gap-1.5 border-b border-[var(--color-border)] bg-[var(--color-surface)] px-2 sm:gap-2.5 sm:px-4">
-      {/* Left: Project Tree toggle + Brand wordmark + plain typographic structure & source (>= lg) */}
+      {/* Left: Project Tree toggle + Brand wordmark + view-adaptive typographic context (>= lg) */}
       <div className="flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-2.5">
         <Button
           variant="ghost"
           size="sm"
           iconOnly
           onClick={onToggleProjectTree}
-          aria-pressed={projectTreeOpen}
+          aria-pressed={!zenMode && projectTreeOpen}
           aria-label={t('header.projectTreeAria')}
           title={t('header.projectTreeTitle')}
           data-testid="project-tree-toggle"
           className={`relative h-9! min-w-9! w-9! sm:h-8! sm:min-w-8! sm:w-8! ${
-            projectTreeOpen
+            !zenMode && projectTreeOpen
               ? 'bg-[var(--color-accent-subtle)] text-[var(--color-accent)]'
               : 'text-[var(--color-text)]'
           }`}
@@ -194,29 +221,59 @@ export function AppHeader({
           CellStudio
         </span>
 
-        <div className="hidden min-w-0 items-center gap-1.5 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] lg:flex">
-          <span className="max-w-[130px] truncate font-medium text-[var(--color-text)] tabular-nums">
-            {formula}
-          </span>
-          <span aria-hidden="true" className="hidden xl:inline">
-            ·
-          </span>
-          <span title={sourceLabel} className="hidden max-w-[150px] truncate xl:inline">
-            {sourceLabel}
-          </span>
-        </div>
+        {mainView === '3d' ? (
+          <>
+            <div className="hidden min-w-0 items-center gap-1.5 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] lg:flex">
+              <span className="max-w-[130px] truncate font-medium text-[var(--color-text)] tabular-nums">
+                {formula}
+              </span>
+              <span aria-hidden="true" className="hidden xl:inline">
+                ·
+              </span>
+              <span title={sourceLabel} className="hidden max-w-[150px] truncate xl:inline">
+                {sourceLabel}
+              </span>
+            </div>
 
-        {isDirty && (
-          <span
-            data-testid="modified-badge"
-            className="hidden shrink-0 whitespace-nowrap text-[length:var(--text-sm)] font-semibold leading-[1.4] text-[var(--color-warning)] lg:inline"
+            {isDirty && (
+              <span
+                data-testid="modified-badge"
+                className="hidden shrink-0 whitespace-nowrap text-[length:var(--text-sm)] font-semibold leading-[1.4] text-[var(--color-warning)] lg:inline"
+              >
+                {t('header.modified')}
+              </span>
+            )}
+          </>
+        ) : (
+          <div
+            data-testid="header-electronic-context"
+            className="hidden min-w-0 items-center gap-1.5 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] lg:flex"
           >
-            {t('header.modified')}
-          </span>
+            <span
+              title={electronicGroupName ?? t('header.electronicEmptyContext')}
+              className={`max-w-[150px] truncate font-medium ${
+                electronicGroupName
+                  ? 'text-[var(--color-text)]'
+                  : 'text-[var(--color-text-muted)]'
+              }`}
+            >
+              {electronicGroupName ?? t('header.electronicEmptyContext')}
+            </span>
+            {electronicGapSummary && (
+              <>
+                <span aria-hidden="true" className="hidden xl:inline">
+                  ·
+                </span>
+                <span className="hidden shrink-0 whitespace-nowrap font-medium text-[var(--color-accent)] tabular-nums xl:inline">
+                  {electronicGapSummary}
+                </span>
+              </>
+            )}
+          </div>
         )}
       </div>
 
-      {/* Center: Main View switcher (3D / Band & DOS) + 3D Inspect / Measure (>= sm) */}
+      {/* Center: Main View switcher (3D / Band & DOS) + same-material jump (>= sm) + 3D Inspect / Measure (>= sm) */}
       <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
         <SegmentedControl
           options={viewOptions}
@@ -226,6 +283,28 @@ export function AppHeader({
           size="sm"
           className="[&>button]:min-h-9! [&>button]:min-w-9! [&>button]:px-2! sm:[&>button]:min-h-7! sm:[&>button]:min-w-0! sm:[&>button]:px-2.5!"
         />
+
+        {crossViewJumpTarget && (
+          <div className="hidden shrink-0 sm:flex">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={crossViewJumpTarget.onJump}
+              aria-label={crossViewJumpTarget.title}
+              title={crossViewJumpTarget.title}
+              data-testid="cross-view-jump-btn"
+              className="max-w-[152px] gap-1! px-2.5!"
+            >
+              {crossViewJumpTarget.targetView === 'electronic' ? (
+                <Activity className="h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" aria-hidden="true" />
+              ) : (
+                <Box className="h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" aria-hidden="true" />
+              )}
+              <span className="truncate">{crossViewJumpTarget.label}</span>
+              <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)]" aria-hidden="true" />
+            </Button>
+          </div>
+        )}
 
         {mainView === '3d' && (
           <div className="hidden shrink-0 sm:block">
@@ -241,7 +320,7 @@ export function AppHeader({
         )}
       </div>
 
-      {/* Right: Secondary utilities + single Primary Export CTA + desktop toggles / mobile More menu */}
+      {/* Right: Secondary utilities + single Primary Export CTA + Zen/Locale/Theme / mobile More menu */}
       <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
         <Button
           variant="secondary"
@@ -274,15 +353,42 @@ export function AppHeader({
         <Button
           variant="primary"
           size="sm"
+          disabled={exportDisabled}
           onClick={onOpenExport}
-          aria-label={t('header.exportAria')}
+          aria-label={exportAriaLabel}
+          title={exportAriaLabel}
+          data-testid="header-export-btn"
           className="h-9! min-w-9! px-2.5! sm:h-auto! sm:min-w-0! sm:px-3!"
         >
           <Download className="hidden h-3.5 w-3.5 shrink-0 sm:block" aria-hidden="true" />
           <span>{t('header.export')}</span>
         </Button>
 
-        <div className="hidden shrink-0 items-center gap-1.5 sm:flex">
+        <div className="hidden shrink-0 items-center gap-1 sm:flex">
+          {onToggleZenMode && (
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
+              onClick={onToggleZenMode}
+              aria-pressed={zenMode}
+              aria-label={zenButtonTitle}
+              title={zenButtonTitle}
+              data-testid="zen-mode-toggle"
+              className={`w-8! ${
+                zenMode
+                  ? 'bg-[var(--color-accent-subtle)] text-[var(--color-accent)]'
+                  : 'text-[var(--color-text)]'
+              }`}
+            >
+              {zenMode ? (
+                <Minimize2 className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Maximize2 className="h-4 w-4" aria-hidden="true" />
+              )}
+            </Button>
+          )}
+
           <Button
             variant="ghost"
             size="sm"
@@ -313,7 +419,7 @@ export function AppHeader({
           </Button>
         </div>
 
-        {/* Mobile (< 640px): Accessible More popup menu for Snapshot, Language, and Theme */}
+        {/* Mobile (< 640px): Accessible More popup menu for Jump, Mode, Snapshot, Zen, Language, and Theme */}
         <div ref={moreMenuRef} className="relative shrink-0 sm:hidden">
           <Button
             ref={moreTriggerRef}
@@ -336,10 +442,35 @@ export function AppHeader({
               role="menu"
               aria-label={t('header.moreActionsAria')}
               aria-hidden={!moreMenuOpen || undefined}
-              className={`absolute right-0 top-full z-40 mt-1.5 w-52 origin-top-right rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-1 shadow-xl ${
+              className={`absolute right-0 top-full z-40 mt-1.5 w-56 origin-top-right rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-1 shadow-xl ${
                 moreMenuOpen ? '' : 'pointer-events-none'
               }`.trim()}
             >
+              {crossViewJumpTarget && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    crossViewJumpTarget.onJump();
+                  }}
+                  className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[length:var(--text-body)] font-medium leading-[1.4] text-[var(--color-text)] transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]"
+                >
+                  {crossViewJumpTarget.targetView === 'electronic' ? (
+                    <Activity
+                      className="h-4 w-4 shrink-0 text-[var(--color-accent)]"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Box
+                      className="h-4 w-4 shrink-0 text-[var(--color-accent)]"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span className="truncate">{crossViewJumpTarget.title}</span>
+                </button>
+              )}
+
               {mainView === '3d' && (
                 <>
                   <button
@@ -382,6 +513,31 @@ export function AppHeader({
                     <span>{t('header.snapshot')}</span>
                   </button>
                 </>
+              )}
+
+              {onToggleZenMode && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    onToggleZenMode();
+                  }}
+                  className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[length:var(--text-body)] font-medium leading-[1.4] text-[var(--color-text)] transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]"
+                >
+                  {zenMode ? (
+                    <Minimize2
+                      className="h-4 w-4 shrink-0 text-[var(--color-accent)]"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Maximize2
+                      className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span>{zenButtonLabel}</span>
+                </button>
               )}
 
               <button
@@ -432,17 +588,17 @@ export function AppHeader({
             iconOnly
             onClick={onToggleDesktopInspector}
             aria-label={
-              desktopInspectorOpen
+              !zenMode && desktopInspectorOpen
                 ? t('header.collapseInspectorAria')
                 : t('header.expandInspectorAria')
             }
             title={
-              desktopInspectorOpen
+              !zenMode && desktopInspectorOpen
                 ? t('header.hideInspectorTitle')
                 : t('header.showInspectorTitle')
             }
           >
-            {desktopInspectorOpen ? (
+            {!zenMode && desktopInspectorOpen ? (
               <PanelRightClose className="h-4 w-4" aria-hidden="true" />
             ) : (
               <PanelRightOpen className="h-4 w-4" aria-hidden="true" />
