@@ -140,7 +140,7 @@
 - [x] `npm run check`（`tsc --noEmit && vitest run && vite build`）100% 通過（**51 個測試檔、438 項測試**全數通過，設計系統 6 項靜態掃描 0 命中）
 
 ### M10.8：跨裝置全面優化與輸入能力自適應升級（Multi-Device Architecture, Tablet/Hybrid UX & Input Resilience）`[已完成 · v0.13.0]`
-- 規格書：`docs/M10_8_SPEC.md`
+- 規格書：`docs/archive/M10_8_SPEC.md`
 - [x] Phase 1（`src/hooks/deviceProfile.ts`、`src/hooks/useDeviceProfile.ts`、`src/hooks/index.ts`、`src/motion/useSwipeDismissDrawer.ts`、`src/motion/useTactilePress.ts`、`tests/hooks/deviceProfile.test.ts`、`tests/motion/useSwipeDismissDrawer.test.ts`、`tests/motion/spring.test.ts`）：純無頭雙軸裝置與輸入能力決策引擎 `resolveDeviceProfile`（解耦 `inputProfile` 與 `deviceClass`，確保電腦直立窄視窗與平板恆走 `desktop-resize` Pipeline A）、`useDeviceProfile()` 與 `<html>` `data-*` 語意屬性同步、`useSwipeDismissDrawer` 擴充支援 `side?: 'left' | 'right'` 與右緣 `20px` 邊緣保護、`useTactilePress` 升級雙軸 `Math.hypot(dx, dy) > touchSlop` 捲動讓步
 - [x] Phase 2（`src/App.tsx`、`src/components/AppHeader.tsx`、`ProjectTreeSidebar.tsx`、`InspectorPanel.tsx`、`ElectronicControlPanel.tsx`、`ElectronicPlotCanvas.tsx`、`src/i18n/`、`tests/components/appHeaderLayout.test.ts`）：全站接入 `useDeviceProfile()` 統一四態右側面板（`docked` / `overlay-drawer` / `compact-landscape` / `bottom-sheet`）與雙態左側專案樹（統一右側寬度 `344px`、分離 `docked`/`overlay` 開合記憶與左右覆蓋抽屜互斥、專案快取僅於 `docked` 自動展開）、`AppHeader` 三級防溢位收納（`compact` / `medium` / `full`，確保 `Import`/`Export`/面板開關永不溢出）、移除衝突 `md:` 顯隱類別並以 `plotPipeline` 與 `headerTier` 徹底解耦能帶雙管線與單行 `h-10` 緊湊列
 - [x] Phase 3 收尾（`src/components/ProjectTreeSidebar.tsx`、`WorkspaceTabBar.tsx`、`CameraControlBar.tsx`、`EditorToolbar.tsx`、`ElectronicControlPanel.tsx`、`ElectronicPlotCanvas.tsx`、`ui/ModalShell.tsx`、`src/index.css`、`src/App.tsx`、`src/renderer/CrystalViewport.ts`、`src/i18n/`、`tests/components/electronicPlotInteraction.test.ts`、`tests/renderer/crystalViewportPointer.test.ts` + 4 份基準文檔同步）：`supportsHoverReveal` 驅動專案樹節點動作鈕顯隱（無精細指標時柔和 75% 常駐）、全域 `[data-touch-targets="true"]` 放大滑桿／對話框關閉鈕／分頁列／側欄／相機控制條／工具塢／軌域通道列熱區至 `>= 36px`、全裝置活躍預覽分頁一律提供單鍵 `Pin` 釘選鈕、`ElectronicPlotCanvas` 分離 `pen`（即時懸停十字準星＋長按 `-36px` 微距放大鏡）與 `touch`（`-104px` 防遮擋放大鏡＋輕點繪圖框外空白區 `< 8px` 清除準星）、`CrystalViewport` 補齊過期多指自癒／`visibilitychange` 指標清理／`handleResize` 動態 DPR 同步，並同步更新 `ARCHITECTURE.md`、`COMPONENTS.md`、`DECISIONS.md` 與 `PROJECT_STATE.md`
@@ -173,7 +173,7 @@ cell-studio/
 │   ├── DECISIONS.md
 │   ├── DESIGN_SYSTEM.md
 │   ├── PLAYBOOKS.md
-│   ├── archive/    (M1_SPEC.md~M10_7_SPEC.md 歷史規格封存)
+│   ├── archive/    (M1_SPEC.md~M10_8_SPEC.md 歷史規格封存)
 │   └── screenshots/ (M7 Phase 6 Desktop & Mobile visual verification)
 ├── public/
 │   └── icons/ (icon.svg, pwa-192x192.png, pwa-512x512.png, pwa-maskable-512x512.png)
