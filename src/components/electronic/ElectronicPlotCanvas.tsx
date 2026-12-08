@@ -63,6 +63,7 @@ export interface ElectronicPlotCanvasProps {
   readonly registerBottomInsetListener?: (
     listener: ((insetPx: number, phase?: 'frame' | 'commit') => void) | null,
   ) => void;
+  readonly zenMode?: boolean;
 }
 
 const MAJOR_TICK_LEN = 6;
@@ -1480,6 +1481,7 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
   isPortraitMobileSheet = false,
   getInitialBottomInset,
   registerBottomInsetListener,
+  zenMode = false,
 }: ElectronicPlotCanvasProps) {
   const { t } = useI18n();
   const [dragActive, setDragActive] = useState(false);
@@ -2303,6 +2305,7 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
       {hasData && layout && (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {/* Compact Top Instrument Bar */}
+          {!zenMode && (
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-[var(--color-border)] bg-[var(--color-surface)] px-3.5 py-2 md:px-5">
             <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
               <h1 className="truncate text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)]">
@@ -2374,6 +2377,7 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
               )}
             </div>
           </div>
+          )}
 
           {/* Uncached Large Files Gentle Notice */}
           {workspace.uncachedFiles.length > 0 && (

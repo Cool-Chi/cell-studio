@@ -9,7 +9,7 @@ import {
   type Dispatch,
   type SetStateAction,
 } from 'react';
-import { AlertTriangle, RefreshCw, Upload } from 'lucide-react';
+import { AlertTriangle, Minimize2, RefreshCw, Upload } from 'lucide-react';
 import type { StructureState, Vec3 } from './core';
 import { clearSelection, setMultiSelectMode, setSelectedAtomIds } from './editor';
 import {
@@ -44,6 +44,7 @@ import {
   WarningBanner,
   WorkspaceTabBar,
   type BatchAnalysisSourceMode,
+  type CrossViewJumpTarget,
   type MainCanvasView,
   type MobileSheetSnap,
   type ParseErrorState,
@@ -71,6 +72,8 @@ import {
 import {
   applyManualGroupOverride,
   buildElectronicGroups,
+  findElectronicGroupForStructureNode,
+  findPrimaryStructureNodeForElectronicGroup,
   type ElectronicGroup,
   type ElectronicGroupOverride,
   type FileSystemDirectoryHandleLike,
@@ -130,7 +133,28 @@ export function App() {
   });
   const [parseError, setParseError] = useState<ParseErrorState | null>(null);
   const [operationError, setOperationError] = useState<string | null>(null);
-  const [infoNotice, setInfoNotice] = useState<string | null>(null);
+  const [infoNoticeState, setInfoNoticeState] = useState<{
+    readonly text: string;
+    readonly key: number;
+  } | null>(null);
+  const infoNoticeSeqRef = useRef<number>(0);
+  const setInfoNotice = useCallback((next: SetStateAction<string | null>) => {
+    setInfoNoticeState((prev) => {
+      const prevText = prev?.text ?? null;
+      const resolved = typeof next === 'function' ? next(prevText) : next;
+      if (resolved === null) return null;
+      infoNoticeSeqRef.current += 1;
+      return { text: resolved, key: infoNoticeSeqRef.current };
+    });
+  }, []);
+  const infoNotice = infoNoticeState?.text ?? null;
+  const infoNoticeKey = infoNoticeState?.key ?? 0;
+  const [zenMode, setZenMode] = useState<boolean>(false);
+  const preZenLayoutRef = useRef<{
+    readonly desktopProjectTreeOpen: boolean;
+    readonly desktopInspectorOpen: boolean;
+    readonly mobileSheetSnap: MobileSheetSnap;
+  } | null>(null);
   const [isAnalysisTabActive, setIsAnalysisTabActive] = useState<boolean>(false);
 
   useEffect(() => {
@@ -564,7 +588,62 @@ export function App() {
     }
   }, [isMobileViewport, isPortraitMobileSheet, mobileSheetSnap]);
 
+  const handleEnterZenMode = useCallback(() => {
+    if (zenMode) return;
+    preZenLayoutRef.current = {
+      desktopProjectTreeOpen,
+      desktopInspectorOpen,
+      mobileSheetSnap,
+    };
+    setMobileProjectDrawerOpen(false);
+    // Clear mobile bottom sheet insets so both 3D WebGL & SVG stages expand cleanly
+    latestViewportInsetRef.current = 0;
+    latestElectronicExtraInsetRef.current = 0;
+    viewportRef.current?.setViewportBottomInset(0);
+    electronicBottomInsetListenerRef.current?.(0, 'commit');
+    if (mainRef.current) {
+      mainRef.current.style.setProperty('--mobile-sheet-inset', '0px');
+    }
+    setZenMode(true);
+  }, [zenMode, desktopProjectTreeOpen, desktopInspectorOpen, mobileSheetSnap]);
+
+  const handleExitZenMode = useCallback(() => {
+    if (!zenMode) return;
+    const saved = preZenLayoutRef.current;
+    preZenLayoutRef.current = null;
+    setZenMode(false);
+    if (saved) {
+      setDesktopProjectTreeOpen(saved.desktopProjectTreeOpen);
+      setDesktopInspectorOpen(saved.desktopInspectorOpen);
+      setMobileSheetSnap(saved.mobileSheetSnap);
+    }
+  }, [zenMode]);
+
+  const handleToggleZenMode = useCallback(() => {
+    if (zenMode) {
+      handleExitZenMode();
+    } else {
+      handleEnterZenMode();
+    }
+  }, [zenMode, handleEnterZenMode, handleExitZenMode]);
+
   const handleToggleProjectTree = useCallback(() => {
+    if (zenMode) {
+      const saved = preZenLayoutRef.current;
+      preZenLayoutRef.current = null;
+      setZenMode(false);
+      if (saved) {
+        setDesktopInspectorOpen(saved.desktopInspectorOpen);
+        setMobileSheetSnap(saved.mobileSheetSnap);
+      }
+      if (isMobileViewport) {
+        setMobileProjectDrawerOpen(true);
+      } else {
+        setDesktopProjectTreeOpen(true);
+      }
+      return;
+    }
+
     if (isMobileViewport) {
       setMobileProjectDrawerOpen((prev) => {
         const next = !prev;
@@ -576,7 +655,22 @@ export function App() {
     } else {
       setDesktopProjectTreeOpen((prev) => !prev);
     }
-  }, [isMobileViewport, isPortraitMobileSheet, mobileSheetSnap]);
+  }, [zenMode, isMobileViewport, isPortraitMobileSheet, mobileSheetSnap]);
+
+  const handleToggleDesktopInspector = useCallback(() => {
+    if (zenMode) {
+      const saved = preZenLayoutRef.current;
+      preZenLayoutRef.current = null;
+      setZenMode(false);
+      if (saved) {
+        setDesktopProjectTreeOpen(saved.desktopProjectTreeOpen);
+        setMobileSheetSnap(saved.mobileSheetSnap);
+      }
+      setDesktopInspectorOpen(true);
+      return;
+    }
+    setDesktopInspectorOpen((prev) => !prev);
+  }, [zenMode]);
 
   const finalizeProjectImport = useCallback(
     (index: ProjectIndex | null): boolean => {
@@ -1140,6 +1234,8 @@ export function App() {
   }, [setEditor, setLastPickedAtom]);
 
   useKeyboardShortcuts({
+    mainView,
+    zenMode,
     anyModalOpen,
     interactionMode,
     selectedCount: editor.selectedAtomIds.size,
@@ -1149,6 +1245,8 @@ export function App() {
     onDeleteSelected: handleDeleteSelected,
     onDismissDisambiguation: handleDismissDisambiguation,
     onClearSelection: handleClearSelection,
+    onExitZenMode: handleExitZenMode,
+    onToggleZenMode: handleToggleZenMode,
   });
 
   const handleCaptureSnapshot = useCallback(
@@ -1200,14 +1298,109 @@ export function App() {
     ? mobileProjectDrawerOpen
     : desktopProjectTreeOpen;
 
+  const hasElectronicData =
+    electronicWorkspace.bandData !== null || electronicWorkspace.dosData !== null;
+
+  const electronicGapSummary = useMemo<string | null>(() => {
+    const overall = electronicWorkspace.bandGap?.overall;
+    if (!overall) return null;
+    if (overall.isMetal) return t('header.gapMetalShort');
+    const kind = overall.isDirect
+      ? t('header.gapDirectShort')
+      : t('header.gapIndirectShort');
+    return `${overall.gapEv.toFixed(2)} eV · ${kind}`;
+  }, [electronicWorkspace.bandGap, t]);
+
+  const crossViewJumpTarget = useMemo<CrossViewJumpTarget | null>(() => {
+    const index = projectWorkspace.projectIndex;
+    if (!index) return null;
+
+    if (mainView === '3d') {
+      const matchedGroup = findElectronicGroupForStructureNode(
+        projectWorkspace.electronicGroups,
+        index,
+        activeTreeNodeId,
+      );
+      if (!matchedGroup) return null;
+      return {
+        label: t('header.jumpToElectronicLabel', { name: matchedGroup.displayName }),
+        title: t('header.jumpToElectronicTitle', { name: matchedGroup.displayName }),
+        targetView: 'electronic',
+        onJump: () => {
+          handleSelectElectronicGroup(matchedGroup);
+        },
+      };
+    }
+
+    const activeGroup =
+      electronicWorkspace.activeGroup ??
+      (electronicWorkspace.groupId
+        ? projectWorkspace.electronicGroups.find((g) => g.id === electronicWorkspace.groupId) ??
+          null
+        : null);
+    const targetStructureNode = findPrimaryStructureNodeForElectronicGroup(activeGroup, index);
+    if (!targetStructureNode) return null;
+
+    const jumpName = activeGroup?.displayName || targetStructureNode.name;
+    return {
+      label: t('header.jumpToStructureLabel', { name: jumpName }),
+      title: t('header.jumpToStructureTitle', { name: jumpName }),
+      targetView: '3d',
+      onJump: () => {
+        const existingTab = tabItems.find(
+          (tab) => tab.projectNodeId === targetStructureNode.id,
+        );
+        setMainView('3d');
+        if (existingTab) {
+          handleSwitchTab(existingTab.id);
+        } else {
+          void handleOpenProjectNode(targetStructureNode, 'preview');
+        }
+      },
+    };
+  }, [
+    projectWorkspace.projectIndex,
+    projectWorkspace.electronicGroups,
+    mainView,
+    activeTreeNodeId,
+    electronicWorkspace.activeGroup,
+    electronicWorkspace.groupId,
+    tabItems,
+    handleSelectElectronicGroup,
+    handleSwitchTab,
+    handleOpenProjectNode,
+    t,
+  ]);
+
+  const handleHeaderExport = useCallback(() => {
+    if (mainView === 'electronic') {
+      if (hasElectronicData) {
+        handleOpenElectronicExportModal();
+      }
+      return;
+    }
+    setExportOpen(true);
+  }, [mainView, hasElectronicData, handleOpenElectronicExportModal]);
+
+  const warningOverlayTopClass = projectWorkspace.staleActiveResource
+    ? 'top-16 md:top-[4.5rem]'
+    : zenMode
+      ? 'top-2.5 md:top-3'
+      : 'top-14 md:top-16';
+
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-[var(--color-canvas)] text-[var(--color-text)]">
-      {/* Single-Row Top Header */}
+      {/* Single-Row Top Header (always accessible, including Zen presentation mode) */}
       <AppHeader
         formula={formula}
         sourceLabel={sourceLabel}
         isDirty={editor.isDirty}
         mainView={mainView}
+        electronicGroupName={electronicWorkspace.groupName}
+        electronicGapSummary={electronicGapSummary}
+        hasElectronicData={hasElectronicData}
+        crossViewJumpTarget={crossViewJumpTarget}
+        zenMode={zenMode}
         interactionMode={interactionMode}
         theme={settings.theme}
         desktopInspectorOpen={desktopInspectorOpen}
@@ -1216,9 +1409,10 @@ export function App() {
         onChangeMainView={setMainView}
         onToggleMode={handleToggleMode}
         onToggleProjectTree={handleToggleProjectTree}
+        onToggleZenMode={handleToggleZenMode}
         onOpenImport={handleOpenImportReplace}
         onOpenSnapshot={() => setSnapshotOpen(true)}
-        onOpenExport={() => setExportOpen(true)}
+        onOpenExport={handleHeaderExport}
         onToggleTheme={(origin, beforeCommit) =>
           handleChangeThemeWithTransition(
             settings.theme === 'dark' ? 'light' : 'dark',
@@ -1226,11 +1420,11 @@ export function App() {
             beforeCommit,
           )
         }
-        onToggleDesktopInspector={() => setDesktopInspectorOpen((prev) => !prev)}
+        onToggleDesktopInspector={handleToggleDesktopInspector}
       />
 
-      {/* Multi-Crystal Workspace Tab Bar (3D view) */}
-      {mainView === '3d' && (
+      {/* Multi-Crystal Workspace Tab Bar (3D view, hidden during Zen presentation mode) */}
+      {mainView === '3d' && !zenMode && (
         <WorkspaceTabBar
           tabs={tabItems}
           maxTabs={MAX_WORKSPACE_TABS}
@@ -1250,75 +1444,77 @@ export function App() {
           isCompactLandscape ? 'flex-row' : 'flex-col md:flex-row'
         }`}
       >
-        {/* Left Project File Tree (Desktop 268px collapsible sidebar / Mobile slide-over drawer) */}
-        <ProjectTreeSidebar
-          projectIndex={projectWorkspace.projectIndex}
-          filteredRootNodes={projectWorkspace.filteredRootNodes}
-          electronicGroups={projectWorkspace.electronicGroups}
-          importProgress={projectWorkspace.importProgress}
-          storageWarnings={projectWorkspace.storageWarnings}
-          searchQuery={projectWorkspace.searchQuery}
-          filterMode={projectWorkspace.filterMode}
-          expandedNodeIds={projectWorkspace.expandedNodeIds}
-          activeNodeId={activeTreeNodeId}
-          activeFilePath={activeTreeFilePath}
-          selectedNodeIds={projectWorkspace.selectedNodeIds}
-          projectReferenceNodeId={projectWorkspace.projectReferenceNodeId}
-          desktopOpen={desktopProjectTreeOpen}
-          mobileOpen={mobileProjectDrawerOpen}
-          isMobileViewport={isMobileViewport}
-          onCloseMobileDrawer={() => setMobileProjectDrawerOpen(false)}
-          onChangeSearchQuery={projectWorkspace.setSearchQuery}
-          onChangeFilterMode={projectWorkspace.setFilterMode}
-          onToggleNodeExpanded={projectWorkspace.toggleNodeExpanded}
-          onSetNodeExpanded={projectWorkspace.setNodeExpanded}
-          onToggleNodeSelected={projectWorkspace.toggleNodeSelected}
-          onSelectNodesByFolderName={(name) => {
-            projectWorkspace.selectNodesByFolderName(name);
-          }}
-          onClearNodeSelection={projectWorkspace.clearNodeSelection}
-          onSetReferenceNodeId={projectWorkspace.setProjectReferenceNodeId}
-          onOpenNodePreview={(node) => {
-            void handleOpenProjectNode(node, 'preview');
-          }}
-          onOpenNodePinned={(node) => {
-            void handleOpenProjectNode(node, 'pinned');
-          }}
-          onOpenNodeStructureFile={(node, filePath) => {
-            void handleOpenProjectNode(node, 'preview', filePath);
-          }}
-          onImportZipFile={(file) => {
-            void handleImportProjectZip(file);
-          }}
-          onImportFolderFiles={(files) => {
-            void handleImportProjectFolder(files);
-          }}
-          onClearProject={handleClearProject}
-          onOpenBatchAnalysis={handleOpenBatchAnalysisFromSidebar}
-          mainView={mainView}
-          activeElectronicGroupId={electronicWorkspace.groupId}
-          activeElectronicNodeIds={activeElectronicNodeIds}
-          onPlotElectronicNode={handlePlotElectronicNode}
-          onSelectElectronicGroup={handleSelectElectronicGroup}
-          supportsDirectoryHandle={projectWorkspace.supportsDirectoryHandle}
-          supportsFileHandle={projectWorkspace.supportsFileHandle}
-          mountedHandleKind={projectWorkspace.mountedHandleKind}
-          handlePermission={projectWorkspace.handlePermission}
-          syncEngineMode={projectWorkspace.syncEngineMode}
-          isSyncing={projectWorkspace.isSyncing}
-          onSyncNow={() => {
-            void handleSyncNow();
-          }}
-          onReconnectHandle={() => {
-            void handleReconnectHandle();
-          }}
-          onPickDirectoryHandle={() => {
-            void handlePickProjectDirectoryHandle();
-          }}
-          onPickZipHandle={() => {
-            void handlePickProjectZipHandle();
-          }}
-        />
+        {/* Left Project File Tree (Desktop 268px collapsible sidebar / Mobile slide-over drawer; hidden in Zen mode) */}
+        {!zenMode && (
+          <ProjectTreeSidebar
+            projectIndex={projectWorkspace.projectIndex}
+            filteredRootNodes={projectWorkspace.filteredRootNodes}
+            electronicGroups={projectWorkspace.electronicGroups}
+            importProgress={projectWorkspace.importProgress}
+            storageWarnings={projectWorkspace.storageWarnings}
+            searchQuery={projectWorkspace.searchQuery}
+            filterMode={projectWorkspace.filterMode}
+            expandedNodeIds={projectWorkspace.expandedNodeIds}
+            activeNodeId={activeTreeNodeId}
+            activeFilePath={activeTreeFilePath}
+            selectedNodeIds={projectWorkspace.selectedNodeIds}
+            projectReferenceNodeId={projectWorkspace.projectReferenceNodeId}
+            desktopOpen={desktopProjectTreeOpen}
+            mobileOpen={mobileProjectDrawerOpen}
+            isMobileViewport={isMobileViewport}
+            onCloseMobileDrawer={() => setMobileProjectDrawerOpen(false)}
+            onChangeSearchQuery={projectWorkspace.setSearchQuery}
+            onChangeFilterMode={projectWorkspace.setFilterMode}
+            onToggleNodeExpanded={projectWorkspace.toggleNodeExpanded}
+            onSetNodeExpanded={projectWorkspace.setNodeExpanded}
+            onToggleNodeSelected={projectWorkspace.toggleNodeSelected}
+            onSelectNodesByFolderName={(name) => {
+              projectWorkspace.selectNodesByFolderName(name);
+            }}
+            onClearNodeSelection={projectWorkspace.clearNodeSelection}
+            onSetReferenceNodeId={projectWorkspace.setProjectReferenceNodeId}
+            onOpenNodePreview={(node) => {
+              void handleOpenProjectNode(node, 'preview');
+            }}
+            onOpenNodePinned={(node) => {
+              void handleOpenProjectNode(node, 'pinned');
+            }}
+            onOpenNodeStructureFile={(node, filePath) => {
+              void handleOpenProjectNode(node, 'preview', filePath);
+            }}
+            onImportZipFile={(file) => {
+              void handleImportProjectZip(file);
+            }}
+            onImportFolderFiles={(files) => {
+              void handleImportProjectFolder(files);
+            }}
+            onClearProject={handleClearProject}
+            onOpenBatchAnalysis={handleOpenBatchAnalysisFromSidebar}
+            mainView={mainView}
+            activeElectronicGroupId={electronicWorkspace.groupId}
+            activeElectronicNodeIds={activeElectronicNodeIds}
+            onPlotElectronicNode={handlePlotElectronicNode}
+            onSelectElectronicGroup={handleSelectElectronicGroup}
+            supportsDirectoryHandle={projectWorkspace.supportsDirectoryHandle}
+            supportsFileHandle={projectWorkspace.supportsFileHandle}
+            mountedHandleKind={projectWorkspace.mountedHandleKind}
+            handlePermission={projectWorkspace.handlePermission}
+            syncEngineMode={projectWorkspace.syncEngineMode}
+            isSyncing={projectWorkspace.isSyncing}
+            onSyncNow={() => {
+              void handleSyncNow();
+            }}
+            onReconnectHandle={() => {
+              void handleReconnectHandle();
+            }}
+            onPickDirectoryHandle={() => {
+              void handlePickProjectDirectoryHandle();
+            }}
+            onPickZipHandle={() => {
+              void handlePickProjectZipHandle();
+            }}
+          />
+        )}
 
         {/* Main Canvas Stage: keeps 3D WebGL mounted without collapsing dimensions while switching to Band & DOS */}
         <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
@@ -1375,6 +1571,38 @@ export function App() {
               </div>
             </div>
           )}
+          {/* Cross-View System Notices, Errors & 3D Parser Warnings Overlay */}
+          <div
+            className={`pointer-events-none absolute inset-x-0 z-20 max-w-xl ${warningOverlayTopClass}`}
+          >
+            <WarningBanner
+              warnings={mainView === '3d' ? combinedWarnings : []}
+              parseError={parseError}
+              onDismissError={() => setParseError(null)}
+              operationError={operationError}
+              onDismissOperationError={() => setOperationError(null)}
+              infoNotice={infoNotice}
+              infoNoticeKey={infoNoticeKey}
+              onDismissInfoNotice={() => setInfoNotice(null)}
+            />
+          </div>
+
+          {/* Translucent Top-Right Exit Control during Zen Presentation Mode */}
+          {zenMode && (
+            <div className="pointer-events-auto absolute right-3 top-3 z-30">
+              <button
+                type="button"
+                onClick={handleExitZenMode}
+                data-testid="zen-mode-floating-exit"
+                aria-label={t('header.zenModeExitTitle')}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)]/85 px-3 py-1.5 text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)] shadow-sm backdrop-blur-sm transition-[background-color,border-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:border-[var(--color-border-strong)] hover:bg-[var(--color-surface)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+              >
+                <Minimize2 className="h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" aria-hidden="true" />
+                <span>{t('header.zenModeFloatingExit')}</span>
+              </button>
+            </div>
+          )}
+
           <div
             aria-hidden={mainView !== '3d' || undefined}
             className={
@@ -1415,48 +1643,39 @@ export function App() {
               />
             </Suspense>
 
-            {/* Top-Left Floating Camera & Axis Alignment Control Bar */}
-            <CameraControlBar
-              projection={settings.projection}
-              activeAxisPreset={activeAxisPreset}
-              mobileSheetSnap={mobileSheetSnap}
-              onChangeProjection={(projection) => handleUpdateSettings({ projection })}
-              onAxisClick={handleAxisClick}
-              onResetView={handleResetView}
-            />
-
-            {/* Parser Warnings, Operation Errors & Info Notices Overlay */}
-            <div className="pointer-events-none absolute inset-x-0 top-14 z-10 max-w-xl md:top-16">
-              <WarningBanner
-                warnings={combinedWarnings}
-                parseError={parseError}
-                onDismissError={() => setParseError(null)}
-                operationError={operationError}
-                onDismissOperationError={() => setOperationError(null)}
-                infoNotice={infoNotice}
-                onDismissInfoNotice={() => setInfoNotice(null)}
+            {/* Top-Left Floating Camera & Axis Alignment Control Bar (hidden in Zen mode) */}
+            {!zenMode && (
+              <CameraControlBar
+                projection={settings.projection}
+                activeAxisPreset={activeAxisPreset}
+                mobileSheetSnap={mobileSheetSnap}
+                onChangeProjection={(projection) => handleUpdateSettings({ projection })}
+                onAxisClick={handleAxisClick}
+                onResetView={handleResetView}
               />
-            </div>
+            )}
 
-            {/* Desktop Floating Selection Bar + Mobile Context-Switched Bottom Editor Bar */}
-            <ViewportEditorBars
-              {...toolbarSharedProps}
-              interactionMode={interactionMode}
-              selectedAtomIds={editor.selectedAtomIds}
-              mobileSheetSnap={mobileSheetSnap}
-              isCompactLandscape={isCompactLandscape}
-              isPortraitMobileSheet={isPortraitMobileSheet}
-              isSelectingEquivalent={isSelectingEquivalent}
-              onSelectEquivalent={() => void handleSelectEquivalent()}
-              onQuickSubstitute={handleQuickSubstitute}
-              onInsertMidpoint={handleInsertMidpoint}
-              onDeleteSelected={handleDeleteSelected}
-              onClearSelection={() => {
-                setEditor((prev) => clearSelection(prev));
-                setLastPickedAtom(null);
-              }}
-              resolveElementColor={resolveEffectiveElementColor}
-            />
+            {/* Desktop Floating Selection Bar + Mobile Context-Switched Bottom Editor Bar (hidden in Zen mode) */}
+            {!zenMode && (
+              <ViewportEditorBars
+                {...toolbarSharedProps}
+                interactionMode={interactionMode}
+                selectedAtomIds={editor.selectedAtomIds}
+                mobileSheetSnap={mobileSheetSnap}
+                isCompactLandscape={isCompactLandscape}
+                isPortraitMobileSheet={isPortraitMobileSheet}
+                isSelectingEquivalent={isSelectingEquivalent}
+                onSelectEquivalent={() => void handleSelectEquivalent()}
+                onQuickSubstitute={handleQuickSubstitute}
+                onInsertMidpoint={handleInsertMidpoint}
+                onDeleteSelected={handleDeleteSelected}
+                onClearSelection={() => {
+                  setEditor((prev) => clearSelection(prev));
+                  setLastPickedAtom(null);
+                }}
+                resolveElementColor={resolveEffectiveElementColor}
+              />
+            )}
           </div>
 
           {mainView === 'electronic' && (
@@ -1473,12 +1692,13 @@ export function App() {
               isPortraitMobileSheet={isPortraitMobileSheet}
               getInitialBottomInset={getInitialElectronicBottomInset}
               registerBottomInsetListener={handleRegisterElectronicBottomInsetListener}
+              zenMode={zenMode}
             />
           )}
         </div>
 
         {/* Exposed viewport tap zone fading smoothly between half and full (78dvh) mobile sheet */}
-        {isPortraitMobileSheet && (
+        {!zenMode && isPortraitMobileSheet && (
           <button
             ref={mobileBackdropRef}
             type="button"
@@ -1494,8 +1714,8 @@ export function App() {
           />
         )}
 
-        {/* Responsive Right Rail / Mobile Bottom Sheet: swaps cleanly between 3D Inspector & Band/DOS Controls */}
-        {mainView === '3d' ? (
+        {/* Responsive Right Rail / Mobile Bottom Sheet: swaps cleanly between 3D Inspector & Band/DOS Controls (hidden in Zen mode) */}
+        {!zenMode && (mainView === '3d' ? (
           <InspectorPanel
             structure={structure}
             formula={formula}
@@ -1594,7 +1814,7 @@ export function App() {
             sheetAnimateToRef={mobileSheetAnimateToRef}
             onOpenExportModal={handleOpenElectronicExportModal}
           />
-        )}
+        ))}
       </main>
 
       {/* Overlapping Atom Raycast Disambiguation Menu */}

@@ -13,6 +13,8 @@ function isEditableElement(target: EventTarget | null): boolean {
 }
 
 export interface UseKeyboardShortcutsParams {
+  readonly mainView: '3d' | 'electronic';
+  readonly zenMode: boolean;
   readonly anyModalOpen: boolean;
   readonly interactionMode: InteractionMode;
   readonly selectedCount: number;
@@ -22,9 +24,14 @@ export interface UseKeyboardShortcutsParams {
   readonly onDeleteSelected: () => void;
   readonly onDismissDisambiguation: () => void;
   readonly onClearSelection: () => void;
+  readonly onExitZenMode: () => void;
+  readonly onToggleZenMode: () => void;
+  readonly onOpenShortcuts?: () => void;
 }
 
 export function useKeyboardShortcuts({
+  mainView,
+  zenMode,
   anyModalOpen,
   interactionMode,
   selectedCount,
@@ -34,13 +41,48 @@ export function useKeyboardShortcuts({
   onDeleteSelected,
   onDismissDisambiguation,
   onClearSelection,
+  onExitZenMode,
+  onToggleZenMode,
+  onOpenShortcuts,
 }: UseKeyboardShortcutsParams): void {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (anyModalOpen || isEditableElement(event.target)) return;
+      if (anyModalOpen || event.isComposing || isEditableElement(event.target)) return;
 
       const mod = event.ctrlKey || event.metaKey;
       const key = event.key.toLowerCase();
+
+      // Cross-view safe shortcuts
+      if (event.key === 'Escape') {
+        if (zenMode) {
+          event.preventDefault();
+          onExitZenMode();
+          return;
+        }
+        if (mainView === '3d') {
+          if (hasDisambiguation) {
+            onDismissDisambiguation();
+          } else if (selectedCount > 0) {
+            onClearSelection();
+          }
+        }
+        return;
+      }
+
+      if (!mod && !event.altKey && !event.shiftKey && key === 'f') {
+        event.preventDefault();
+        onToggleZenMode();
+        return;
+      }
+
+      if (!mod && !event.altKey && event.key === '?' && onOpenShortcuts) {
+        event.preventDefault();
+        onOpenShortcuts();
+        return;
+      }
+
+      // 3D-only structure editing shortcuts (strictly isolated from Band & DOS view)
+      if (mainView !== '3d') return;
 
       if (mod && key === 'z' && !event.shiftKey) {
         event.preventDefault();
@@ -61,21 +103,14 @@ export function useKeyboardShortcuts({
       ) {
         event.preventDefault();
         onDeleteSelected();
-        return;
-      }
-
-      if (event.key === 'Escape') {
-        if (hasDisambiguation) {
-          onDismissDisambiguation();
-        } else if (selectedCount > 0) {
-          onClearSelection();
-        }
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    mainView,
+    zenMode,
     anyModalOpen,
     interactionMode,
     selectedCount,
@@ -85,5 +120,8 @@ export function useKeyboardShortcuts({
     onDeleteSelected,
     onDismissDisambiguation,
     onClearSelection,
+    onExitZenMode,
+    onToggleZenMode,
+    onOpenShortcuts,
   ]);
 }
