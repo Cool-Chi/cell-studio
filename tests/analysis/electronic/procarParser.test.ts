@@ -66,6 +66,8 @@ describe('procarParser', () => {
     const streamRes = await parseProcarStream(chunkStringToStream(procarText, 23), {
       speciesPerIon: ['Pb', 'Br', 'Br'],
       totalBytes,
+      progressIntervalMs: 0,
+      yieldOnProgress: false,
       onProgress: (read, total) => {
         progressCalls++;
         expect(read).toBeGreaterThan(0);
@@ -161,5 +163,56 @@ describe('procarParser', () => {
         signal: controller.signal,
       }),
     ).rejects.toThrow(/aborted/i);
+  });
+
+  it('emits incremental monotonic progress, yields to the event loop, and preserves bit-exact output', async () => {
+    const procarText = [
+      'PROCAR lm decomposed',
+      '# of k-points:    1         # of bands:   2         # of ions:   2',
+      ' k-point    1 :    0.00000000 0.00000000 0.00000000     weight = 1.00000000',
+      'band   1 # energy   -0.60000000 # occ.  2.00000000',
+      'ion      s      p      d    tot',
+      '  1  0.150  0.050  0.500  0.700',
+      '  2  0.050  0.250  0.000  0.300',
+      'tot  0.200  0.300  0.500  1.000',
+      'band   2 # energy    1.40000000 # occ.  0.00000000',
+      'ion      s      p      d    tot',
+      '  1  0.020  0.580  0.100  0.700',
+      '  2  0.010  0.290  0.000  0.300',
+      'tot  0.030  0.870  0.100  1.000',
+    ].join('\n');
+
+    const syncRes = parseProcarText(procarText, { speciesPerIon: ['Pb', 'Br'] });
+    const totalBytes = new TextEncoder().encode(procarText).byteLength;
+    const progressLog: Array<{ read: number; total: number | null }> = [];
+    let timerRanDuringStream = false;
+    const timer = setTimeout(() => {
+      timerRanDuringStream = true;
+    }, 0);
+
+    const streamRes = await parseProcarStream(chunkStringToStream(procarText, 64), {
+      speciesPerIon: ['Pb', 'Br'],
+      totalBytes,
+      progressIntervalMs: 0,
+      yieldOnProgress: true,
+      onProgress: (read, total) => {
+        progressLog.push({ read, total });
+      },
+    });
+    clearTimeout(timer);
+
+    expect(timerRanDuringStream).toBe(true);
+    expect(progressLog.length).toBeGreaterThanOrEqual(4);
+    for (let i = 1; i < progressLog.length; i++) {
+      expect(progressLog[i]!.read).toBeGreaterThanOrEqual(progressLog[i - 1]!.read);
+      expect(progressLog[i]!.total).toBe(totalBytes);
+    }
+    expect(progressLog[progressLog.length - 1]!.read).toBe(totalBytes);
+    expect(Array.from(streamRes.projected.weightsUp)).toEqual(
+      Array.from(syncRes.projected.weightsUp),
+    );
+    expect(Array.from(streamRes.bandStructure.energiesUp)).toEqual(
+      Array.from(syncRes.bandStructure.energiesUp),
+    );
   });
 });

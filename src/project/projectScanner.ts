@@ -672,6 +672,14 @@ export function detectKpointsLineModeHeader(text: string): boolean {
   return modeLine.length > 0 && (modeLine[0] === 'l' || modeLine[0] === 'L');
 }
 
+export interface DirectoryScanProgress {
+  readonly phase: 'walking' | 'probing';
+  readonly scannedDirs: number;
+  readonly scannedFiles: number;
+  readonly probedFiles: number;
+  readonly totalProbeFiles: number;
+}
+
 export interface ScanDirectoryHandleOptions {
   readonly projectName?: string;
   readonly projectId?: string;
@@ -682,6 +690,10 @@ export interface ScanDirectoryHandleOptions {
    * All other files skip `getFile()` and are emitted with `size: 0, sizeKnown: false`.
    */
   readonly probePaths?: Iterable<string>;
+  /** Optional throttled scan progress callback reporting scanned directories and files. */
+  readonly onProgress?: (progress: DirectoryScanProgress) => void;
+  /** Minimum interval in ms between progress emissions (default: 60). */
+  readonly progressIntervalMs?: number;
 }
 
 export interface ScanDirectoryHandleResult {
@@ -732,6 +744,39 @@ export async function scanDirectoryHandle(
   const dirMetaByPrefix = new Map<string, ScannedDirMeta>();
   let ignoredLargeFileCount = 0;
   let skippedErrorCount = 0;
+  let scannedDirs = 0;
+  const onProgress = options?.onProgress;
+  const progressIntervalMs =
+    typeof options?.progressIntervalMs === 'number' &&
+    Number.isFinite(options.progressIntervalMs) &&
+    options.progressIntervalMs >= 0
+      ? options.progressIntervalMs
+      : 60;
+  let lastProgressEmitMs = -Infinity;
+  const getNowMs = (): number =>
+    typeof performance !== 'undefined' && typeof performance.now === 'function'
+      ? performance.now()
+      : Date.now();
+  const emitProgress = (
+    phase: 'walking' | 'probing',
+    probedFiles: number,
+    totalProbeFiles: number,
+    force: boolean = false,
+  ): void => {
+    if (!onProgress) return;
+    const now = getNowMs();
+    if (!force && now - lastProgressEmitMs < progressIntervalMs) {
+      return;
+    }
+    lastProgressEmitMs = now;
+    onProgress({
+      phase,
+      scannedDirs,
+      scannedFiles: candidates.length,
+      probedFiles,
+      totalProbeFiles,
+    });
+  };
 
   // Step 1: Concurrency-bounded BFS/work-queue directory traversal (zero getFile() calls)
   const dirQueue: Array<{
@@ -854,8 +899,11 @@ export async function scanDirectoryHandle(
                 dirPrefix: task.prefix,
                 handle: handle as FileSystemFileHandleLike,
               });
+              emitProgress('walking', 0, 0);
             }
           } finally {
+            scannedDirs += 1;
+            emitProgress('walking', 0, 0);
             activeWorkers -= 1;
             schedule();
           }
@@ -865,6 +913,8 @@ export async function scanDirectoryHandle(
 
     schedule();
   });
+
+  emitProgress('walking', 0, 0, true);
 
   // Deterministic path sort before probing and tree construction
   candidates.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
@@ -967,6 +1017,9 @@ export async function scanDirectoryHandle(
   // Step 2: Execute targeted getFile() probes (only for probePaths or ambiguous flat KPOINTS)
   if (probeTasks.length > 0) {
     let taskCursor = 0;
+    let probedFiles = 0;
+    const totalProbeFiles = probeTasks.length;
+    emitProgress('probing', 0, totalProbeFiles, true);
     const workerCount = Math.min(DIR_WALK_CONCURRENCY, probeTasks.length);
     await Promise.all(
       Array.from({ length: workerCount }, async () => {
@@ -1018,10 +1071,14 @@ export async function scanDirectoryHandle(
             }
             skippedErrorCount += 1;
             rawFiles[task.index] = null;
+          } finally {
+            probedFiles += 1;
+            emitProgress('probing', probedFiles, totalProbeFiles);
           }
         }
       }),
     );
+    emitProgress('probing', totalProbeFiles, totalProbeFiles, true);
   }
 
   const finalRawFiles: RawProjectFileInput[] = [];

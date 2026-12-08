@@ -1299,4 +1299,50 @@ describe('liveFolderSync', () => {
     expect(syncEvents[0]!.scope).toBe('full');
     watcher.stop();
   });
+
+  it('forwards onScanProgress to scanDirectory during manual full syncNow', async () => {
+    const initialIndex = buildSnapshotIndex([
+      { path: 'Sn/relax/CONTCAR', size: 1200, lastModified: 100 },
+    ]);
+    const progressUpdates: Array<{ phase: string; scannedDirs: number; scannedFiles: number }> = [];
+
+    const watcher = new ProjectFolderWatcher({
+      source: { kind: 'directory', handle: makeFakeDirHandle('VASP_CsPbBr3') },
+      projectName: 'VASP_CsPbBr3',
+      initialIndex,
+      observerHost: {},
+      windowTarget: null,
+      documentTarget: null,
+      onScanProgress: (progress) => {
+        progressUpdates.push({
+          phase: progress.phase,
+          scannedDirs: progress.scannedDirs,
+          scannedFiles: progress.scannedFiles,
+        });
+      },
+      scanDirectory: async (_handle, opts) => {
+        opts?.onProgress?.({
+          phase: 'walking',
+          scannedDirs: 4,
+          scannedFiles: 18,
+          probedFiles: 0,
+          totalProbeFiles: 0,
+        });
+        return {
+          index: initialIndex,
+          rawFiles: [],
+          skippedErrorCount: 0,
+          ignoredLargeFileCount: 0,
+        };
+      },
+      onSync: () => {},
+    });
+
+    await watcher.start();
+    await watcher.syncNow();
+    expect(progressUpdates).toEqual([
+      { phase: 'walking', scannedDirs: 4, scannedFiles: 18 },
+    ]);
+    watcher.stop();
+  });
 });
