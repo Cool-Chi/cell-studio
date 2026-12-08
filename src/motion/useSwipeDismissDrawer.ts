@@ -12,6 +12,7 @@ export const SWIPE_DRAWER_SLOP_PX = 6;
 export const SWIPE_DRAWER_HORIZONTAL_MIN_RATIO = 0.85;
 export const SWIPE_DRAWER_VERTICAL_RATIO = 1.25;
 export const SWIPE_DRAWER_LEFT_EDGE_GUARD_PX = 20;
+export const SWIPE_DRAWER_RIGHT_EDGE_GUARD_PX = 20;
 export const SWIPE_DRAWER_MAX_RUBBER_BAND_PX = 12;
 export const SWIPE_DRAWER_DISMISS_DISTANCE_RATIO = 0.3;
 export const SWIPE_DRAWER_DISMISS_VELOCITY_PX_PER_MS = -0.45;
@@ -20,6 +21,7 @@ export const SWIPE_DRAWER_VELOCITY_STALE_MS = 100;
 export const SWIPE_DRAWER_SETTLE_DISMISS_MS = 150;
 export const SWIPE_DRAWER_SETTLE_REBOUND_MS = 200;
 
+export type DrawerSwipeSide = 'left' | 'right';
 export type DrawerSwipeAxis = 'pending' | 'horizontal' | 'vertical';
 
 export interface HorizontalVelocitySample {
@@ -31,6 +33,7 @@ export interface UseSwipeDismissDrawerOptions {
   readonly enabled: boolean;
   readonly open: boolean;
   readonly onClose: () => void;
+  readonly side?: DrawerSwipeSide;
   readonly maxRubberBandPx?: number;
   readonly dismissDistanceRatio?: number;
   readonly dismissVelocityPxPerMs?: number;
@@ -48,21 +51,24 @@ export interface UseSwipeDismissDrawerReturn {
 
 /**
  * Pure directional intent lock once pointer movement exceeds `SWIPE_DRAWER_SLOP_PX` (6px).
- * - Locks `'horizontal'` immediately for natural thumb-arc left swipes (`dx < 0 && |dx| >= |dy| * 0.85`).
- * - Locks `'vertical'` only when `|dy| > |dx| * 1.25` so native vertical tree scrolling wins.
- * - Otherwise locks `'horizontal'` (e.g. rightward pull rubber-band damping).
+ * - Locks `'horizontal'` immediately for natural thumb-arc dismiss swipes
+ *   (`dx < 0` for `'left'`, `dx > 0` for `'right'`, with `|dx| >= |dy| * 0.85`).
+ * - Locks `'vertical'` only when `|dy| > |dx| * 1.25` so native vertical tree/panel scrolling wins.
+ * - Otherwise locks `'horizontal'` (e.g. opposite pull rubber-band damping).
  */
 export function resolveDrawerSwipeAxis(
   dx: number,
   dy: number,
   slopPx: number = SWIPE_DRAWER_SLOP_PX,
+  side: DrawerSwipeSide = 'left',
 ): DrawerSwipeAxis {
   const absX = Math.abs(dx);
   const absY = Math.abs(dy);
   if (Math.hypot(absX, absY) < slopPx) {
     return 'pending';
   }
-  if (dx < 0 && absX >= absY * SWIPE_DRAWER_HORIZONTAL_MIN_RATIO) {
+  const isDismissDirection = side === 'right' ? dx > 0 : dx < 0;
+  if (isDismissDirection && absX >= absY * SWIPE_DRAWER_HORIZONTAL_MIN_RATIO) {
     return 'horizontal';
   }
   if (absY > absX * SWIPE_DRAWER_VERTICAL_RATIO) {
@@ -73,15 +79,26 @@ export function resolveDrawerSwipeAxis(
 
 /**
  * Pure horizontal drag offset calculation:
- * - Left drag (`dx <= 0`): 1:1 follow clamped to `[-drawerWidth, 0]`
- * - Right pull (`dx > 0`): gentle rubber-band asymptote strictly capped at `<= maxRubberBandPx` (12px)
+ * - `'left'`: left drag (`dx <= 0`) follows 1:1 clamped to `[-drawerWidth, 0]`,
+ *   right pull (`dx > 0`) applies gentle rubber-band capped at `<= maxRubberBandPx` (12px).
+ * - `'right'`: right drag (`dx >= 0`) follows 1:1 clamped to `[0, drawerWidth]`,
+ *   left pull (`dx < 0`) applies gentle rubber-band capped at `>= -maxRubberBandPx` (-12px).
  */
 export function computeDrawerDragOffset(
   dx: number,
   drawerWidthPx: number,
   maxRubberBandPx: number = SWIPE_DRAWER_MAX_RUBBER_BAND_PX,
+  side: DrawerSwipeSide = 'left',
 ): number {
   const safeWidth = Math.max(1, drawerWidthPx);
+  if (side === 'right') {
+    if (dx >= 0) {
+      return Math.min(safeWidth, dx);
+    }
+    const absDx = -dx;
+    const damped = (absDx * maxRubberBandPx) / (absDx + maxRubberBandPx * 2.5);
+    return -Math.min(maxRubberBandPx, damped);
+  }
   if (dx <= 0) {
     return Math.max(-safeWidth, dx);
   }
@@ -95,9 +112,15 @@ export function computeDrawerDragOffset(
 export function computeDrawerScrimOpacity(
   offsetPx: number,
   drawerWidthPx: number,
+  side: DrawerSwipeSide = 'left',
 ): number {
-  if (offsetPx >= 0) return 1;
   const safeWidth = Math.max(1, drawerWidthPx);
+  if (side === 'right') {
+    if (offsetPx <= 0) return 1;
+    const progress = Math.min(1, Math.max(0, 1 - offsetPx / safeWidth));
+    return Number(progress.toFixed(4));
+  }
+  if (offsetPx >= 0) return 1;
   const progress = Math.min(1, Math.max(0, 1 + offsetPx / safeWidth));
   return Number(progress.toFixed(4));
 }
@@ -131,22 +154,62 @@ export function computeHorizontalSwipeVelocity(
 }
 
 /**
- * Pure release decision: dismiss if pulled left by >= 30% of drawer width OR flicked left
- * faster than `-0.45 px/ms` (and never dismiss when offset is positive / pulled right).
+ * Pure release decision:
+ * - `'left'`: dismiss if pulled left by >= 30% of drawer width OR flicked left <= `-0.45 px/ms`
+ *   (never dismiss when offset >= 0).
+ * - `'right'`: dismiss if pulled right by >= 30% of drawer width OR flicked right >= `+0.45 px/ms`
+ *   (never dismiss when offset <= 0).
  */
 export function shouldDismissDrawerOnRelease(
   offsetPx: number,
   velocityPxPerMs: number,
   drawerWidthPx: number,
   distanceRatio: number = SWIPE_DRAWER_DISMISS_DISTANCE_RATIO,
-  velocityThresholdPxPerMs: number = SWIPE_DRAWER_DISMISS_VELOCITY_PX_PER_MS,
+  velocityThresholdPxPerMs?: number,
+  side: DrawerSwipeSide = 'left',
 ): boolean {
-  if (offsetPx >= 0) return false;
   const safeWidth = Math.max(1, drawerWidthPx);
+  if (side === 'right') {
+    if (offsetPx <= 0) return false;
+    if (offsetPx >= safeWidth * distanceRatio) {
+      return true;
+    }
+    const threshold =
+      velocityThresholdPxPerMs !== undefined
+        ? Math.abs(velocityThresholdPxPerMs)
+        : Math.abs(SWIPE_DRAWER_DISMISS_VELOCITY_PX_PER_MS);
+    return velocityPxPerMs >= threshold;
+  }
+  if (offsetPx >= 0) return false;
   if (Math.abs(offsetPx) >= safeWidth * distanceRatio) {
     return true;
   }
-  return velocityPxPerMs <= velocityThresholdPxPerMs;
+  const threshold =
+    velocityThresholdPxPerMs !== undefined
+      ? velocityThresholdPxPerMs
+      : SWIPE_DRAWER_DISMISS_VELOCITY_PX_PER_MS;
+  return velocityPxPerMs <= threshold;
+}
+
+/**
+ * Pure OS back-gesture edge guard check:
+ * - `'left'`: guards leftmost `guardPx` (`clientX < 20`).
+ * - `'right'`: guards rightmost `guardPx` (`clientX > viewportWidth - 20`).
+ */
+export function isWithinDrawerEdgeGuard(
+  clientX: number,
+  viewportWidth: number,
+  side: DrawerSwipeSide = 'left',
+  guardPx: number = side === 'right'
+    ? SWIPE_DRAWER_RIGHT_EDGE_GUARD_PX
+    : SWIPE_DRAWER_LEFT_EDGE_GUARD_PX,
+): boolean {
+  if (!Number.isFinite(clientX)) return false;
+  if (side === 'right') {
+    if (!Number.isFinite(viewportWidth) || viewportWidth <= 0) return false;
+    return clientX > viewportWidth - guardPx;
+  }
+  return clientX < guardPx;
 }
 
 /**
@@ -184,18 +247,20 @@ interface ActiveSwipeSession {
 }
 
 /**
- * Zero-React-re-render left-swipe drawer dismissal gesture (ADR-15 compliant).
- * Mutates only GPU-composited `transform: translate3d(...)` and scrim `opacity` via DOM refs,
- * disables CSS transition immediately upon horizontal lock, and suppresses synthetic post-drag
- * clicks in the capture phase so swiping across tree rows or buttons never triggers accidental clicks.
+ * Zero-React-re-render symmetric swipe drawer dismissal gesture (ADR-15 compliant).
+ * Supports both left-edge (`side: 'left'`, default) and right-edge (`side: 'right'`) overlay
+ * drawers. Mutates only GPU-composited `transform: translate3d(...)` and scrim `opacity` via DOM
+ * refs, disables CSS transition immediately upon horizontal lock, and suppresses synthetic
+ * post-drag clicks in the capture phase so swiping across rows or buttons never triggers clicks.
  */
 export function useSwipeDismissDrawer({
   enabled,
   open,
   onClose,
+  side = 'left',
   maxRubberBandPx = SWIPE_DRAWER_MAX_RUBBER_BAND_PX,
   dismissDistanceRatio = SWIPE_DRAWER_DISMISS_DISTANCE_RATIO,
-  dismissVelocityPxPerMs = SWIPE_DRAWER_DISMISS_VELOCITY_PX_PER_MS,
+  dismissVelocityPxPerMs,
 }: UseSwipeDismissDrawerOptions): UseSwipeDismissDrawerReturn {
   const drawerRef = useRef<HTMLElement | null>(null);
   const scrimRef = useRef<HTMLDivElement | null>(null);
@@ -245,18 +310,23 @@ export function useSwipeDismissDrawer({
     };
   }, [open, enabled, clearClickSuppressionTimer, clearInlineStyles]);
 
-  const applyDragFrame = useCallback((offsetPx: number, drawerWidth: number) => {
-    const drawer = drawerRef.current;
-    const scrim = scrimRef.current;
-    if (drawer) {
-      drawer.style.transition = 'none';
-      drawer.style.transform = `translate3d(${offsetPx.toFixed(2)}px, 0, 0)`;
-    }
-    if (scrim) {
-      scrim.style.transition = 'none';
-      scrim.style.opacity = String(computeDrawerScrimOpacity(offsetPx, drawerWidth));
-    }
-  }, []);
+  const applyDragFrame = useCallback(
+    (offsetPx: number, drawerWidth: number) => {
+      const drawer = drawerRef.current;
+      const scrim = scrimRef.current;
+      if (drawer) {
+        drawer.style.transition = 'none';
+        drawer.style.transform = `translate3d(${offsetPx.toFixed(2)}px, 0, 0)`;
+      }
+      if (scrim) {
+        scrim.style.transition = 'none';
+        scrim.style.opacity = String(
+          computeDrawerScrimOpacity(offsetPx, drawerWidth, side),
+        );
+      }
+    },
+    [side],
+  );
 
   const finishGesture = useCallback(
     (session: ActiveSwipeSession, canceled: boolean, releaseTimeMs: number) => {
@@ -286,6 +356,7 @@ export function useSwipeDismissDrawer({
           session.drawerWidth,
           dismissDistanceRatio,
           dismissVelocityPxPerMs,
+          side,
         );
       const reducedMotion = getPrefersReducedMotion();
       const settleMs = resolveDrawerSettleDurationMs(willDismiss, reducedMotion);
@@ -321,7 +392,13 @@ export function useSwipeDismissDrawer({
         clearInlineStyles();
       }, settleMs + 20);
     },
-    [clearClickSuppressionTimer, clearInlineStyles, dismissDistanceRatio, dismissVelocityPxPerMs],
+    [
+      clearClickSuppressionTimer,
+      clearInlineStyles,
+      dismissDistanceRatio,
+      dismissVelocityPxPerMs,
+      side,
+    ],
   );
 
   const onPointerDown = useCallback(
@@ -329,8 +406,8 @@ export function useSwipeDismissDrawer({
       if (!enabled || !open) return;
       if (event.pointerType === 'mouse' && event.button !== 0) return;
       if (isSwipeIgnoredTarget(event.target)) return;
-      // Only guard the leftmost 20px system back-swipe edge; never block right side of drawer or scrim
-      if (event.clientX < SWIPE_DRAWER_LEFT_EDGE_GUARD_PX) return;
+      // Guard the outer 20px system back-swipe edge corresponding to the drawer side
+      if (isWithinDrawerEdgeGuard(event.clientX, window.innerWidth, side)) return;
 
       const drawer = drawerRef.current;
       if (!drawer) return;
@@ -353,7 +430,7 @@ export function useSwipeDismissDrawer({
         samples: [{ x: event.clientX, t: now }],
       };
     },
-    [clearClickSuppressionTimer, enabled, open],
+    [clearClickSuppressionTimer, enabled, open, side],
   );
 
   const onPointerMove = useCallback(
@@ -365,7 +442,7 @@ export function useSwipeDismissDrawer({
       const dy = event.clientY - session.startY;
 
       if (session.axis === 'pending') {
-        const resolved = resolveDrawerSwipeAxis(dx, dy);
+        const resolved = resolveDrawerSwipeAxis(dx, dy, SWIPE_DRAWER_SLOP_PX, side);
         if (resolved === 'pending') return;
         session.axis = resolved;
         if (resolved === 'vertical') {
@@ -396,11 +473,16 @@ export function useSwipeDismissDrawer({
         session.samples.shift();
       }
 
-      const offset = computeDrawerDragOffset(dx, session.drawerWidth, maxRubberBandPx);
+      const offset = computeDrawerDragOffset(
+        dx,
+        session.drawerWidth,
+        maxRubberBandPx,
+        side,
+      );
       session.lastOffset = offset;
       applyDragFrame(offset, session.drawerWidth);
     },
-    [applyDragFrame, maxRubberBandPx],
+    [applyDragFrame, maxRubberBandPx, side],
   );
 
   const onPointerUp = useCallback(
