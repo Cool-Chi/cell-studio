@@ -1,8 +1,8 @@
 # PROJECT_STATE.md — CellStudio
 
 - **專案名稱**：CellStudio（Repo：`cell-studio`）
-- **目前版本**：`v0.13.2`（M10.8.2 雙向智慧視圖切換、固定頂部列定位與末層名稱、單擊開新固定分頁、電子圖表進度條原地替換、DOS 軸預設 `120` 與能量視窗單鈕切換已於 AI Studio 完成並通過全部檢查）
-- **當前階段**：M10.8.2 已正式結案
+- **目前版本**：`v0.13.2`（M10.8.3 多面體樣式自動啟用與條件式收回、PWA Prompt 模式版本更新檢測、全域基礎色盤與元素色跨分頁選擇性同步修復，以及系統提示與 `CONTCAR` 載入提示穩定自動淡出已於 AI Studio 完成並通過全部檢查）
+- **當前階段**：M10.8.3（發布版號 `v0.13.2`）已正式結案
 - **最後更新**：2026-12-08
 
 ---
@@ -158,6 +158,14 @@
 - [x] **DOS 軸預設 `120`（`10..200` 固定滑桿＋跨群組保留）與能量視窗單鈕狀態切換**（`src/hooks/useElectronicWorkspace.ts`、`src/components/electronic/ElectronicControlPanel.tsx`、`src/i18n/`）：預設 `dosMax: 120`、滑桿固定 `10..200` 整數刻度（`step=1`）保留 `Auto` 峰值適配並跨群組保留使用者設定；能量視窗標題列合併為單一 `Full range / Auto` 狀態切換鈕（`resolveEnergyWindowActionMode`）；同步更新單元測試與 4 份基準文檔至 `v0.13.2`
 - [x] `npm run check`（`tsc --noEmit && vitest run && vite build`）100% 通過（**55 個測試檔、485 項測試**全數通過，設計系統 6 項靜態掃描 0 命中）
 
+### M10.8.3：多面體樣式自動啟用、PWA 版本更新檢測、全域配色同步修復與系統提示自動淡出修復（Polyhedral Style Auto-Enable, PWA Version Update Check, Global Palette Sync & Notice Auto-Dismiss Fix）`[已完成 · v0.13.2]`
+- [x] **3D 多面體顯示樣式自動啟用與條件式收回**（`src/hooks/useViewportSettings.ts`、`src/hooks/workspaceTabs.ts`、`src/hooks/useWorkspaceTabs.ts`、`src/App.tsx`）：新增純狀態機 `applyDisplayStyleTransition` 與每分頁暫態旗標 `polyhedraAutoEnabled`；切換至 `'polyhedral'` 時自動設 `showPolyhedra: true` 並自動偵測（或重新啟用既有停用規則）；若為自動開啟且期間未手動干預多面體開關或規則，切離至球棍等樣式時自動收回隱藏，手動開啟或手動接管則完整保留
+- [x] **PWA Prompt 模式版本更新檢測（`v0.13.2`）**（`vite.config.ts`、`src/vite-env.d.ts`、`src/main.tsx`、`src/hooks/appVersionController.ts`、`src/hooks/useAppVersionCheck.ts`、`src/components/ShortcutsModal.tsx`、`src/App.tsx`）：於 `vite.config.ts` 僅注入編譯期 `__APP_VERSION__ = '0.13.2'` 與 `registerType: 'prompt'`（不更動 `VITE_BASE_PATH`、`manifest` 與 `.wasm` 預快取）；新增純可測 PWA 更新控制器、頂部非中斷浮動更新橫幅（與磁碟異動橫幅堆疊不重疊），並於 `ShortcutsModal` 底部髮絲區呈現版本號 `v0.13.2`、「檢查更新」按鈕與五態即時雙語回饋（`checking` / `up-to-date` / `update-available` / `offline` / `unsupported`）
+- [x] **全域基礎色盤與元素色跨分頁選擇性同步修復**（`src/hooks/useViewportSettings.ts`、`src/hooks/workspaceTabs.ts`、`src/hooks/useWorkspaceTabs.ts`、`src/App.tsx`）：持久化 `globalColorPalette`（`localStorage` 鍵 `cellstudio.globalColorPalette.v1`）並追蹤每分頁 `hasCustomColorPalette`；開啟「全域預設」切換基礎色盤（`CPK / VESTA / Muted`）時透過 `syncWorkspaceColorPalette` 同步未手動覆寫過色盤之已開分頁與後續新分頁，單獨覆寫過色盤或個別元素色之分頁維持獨立設定（嚴守 ADR-23 `Palette < Global < Per-Tab`）；重構全域元素色突變脫離 `setSettings` updater 消除 React 19 StrictMode 競態
+- [x] **系統提示與 `CONTCAR` 載入提示穩定自動淡出修復**（`src/components/warningBannerLogic.ts`、`src/components/WarningBanner.tsx`、`src/App.tsx`）：建立可直測 `createNoticeAutoDismissController` 與 `partitionStructureNotices`，移除 `onDismissInfoNotice` 不穩定依賴並以 `pointerType === 'mouse'` 嚴格限制懸停暫停（杜絕行動端觸控卡死）；將 `VELOCITY_BLOCK_STRIPPED` 與 `XYZ_GENERATED_BBOX` 等資訊型解析提示拆分至獨立 `3500ms` 自動淡出通道（由 `warningsKey = structureKey` 與簽章驅動，支援連續 `CONTCAR` 載入重觸發與 `150ms` 淡出），結構警告與錯誤維持常駐
+- [x] **單元測試、雙語同步與 4 份基準文檔更新**：補齊 `useViewportSettings.test.ts`、`workspaceTabs.test.ts`、`appVersionController.test.ts` 與 `warningBannerLogic.test.ts` 並同步 `en.ts` / `zh-TW.ts` 及 4 份基準文檔至 `v0.13.2`
+- [x] `npm run check`（`tsc --noEmit && vitest run && vite build`）100% 通過（**57 個測試檔、503 項測試**全數通過，設計系統 6 項靜態掃描 0 命中）
+
 ---
 
 ## 3. 目前檔案結構
@@ -196,21 +204,21 @@ cell-studio/
 │   ├── analysis/   (M9 定量結構分析 structure/ + M10/M10.8.1 無頭 VASP 電子結構解析（含 PROCAR 55ms 節流讓步）與 SVG 繪圖幾何 electronic/)
 │   ├── core/       (M1 無頭核心引擎，唯讀穩定)
 │   ├── editor/     (M3/M6 純 TS 編輯狀態、Undo/Redo、批次選取、輔助與 Slab Builder)
-│   ├── hooks/      (M7–M10.8.2 自 App.tsx 拆解之雙軸裝置決策 deviceProfile/useDeviceProfile、電子結構雙軌工作區與全模式快取／繪圖偏好持久化（含預設 dosMax 120 與跨群組保留）、12 分頁固定開啟狀態機、專案工作區與動態同步、鍵結規則協調、三層配色、視口、對稱性、結構分析與雙視圖隔離快捷鍵 Hooks；全數已完成 i18n Phase 3)
-│   ├── i18n/       (零依賴 en / zh-TW 雙語字典與 I18nProvider，含 runtime.* 與 history.*)
+│   ├── hooks/      (M7–M10.8.3 自 App.tsx 拆解之雙軸裝置決策 deviceProfile/useDeviceProfile、PWA 版本更新控制 appVersionController/useAppVersionCheck、電子結構雙軌工作區與全模式快取／繪圖偏好持久化（含預設 dosMax 120 與跨群組保留）、12 分頁固定開啟與選擇性全域基礎色盤同步狀態機、專案工作區與動態同步、多面體樣式聯動與鍵結規則協調、三層配色、視口、對稱性、結構分析與雙視圖隔離快捷鍵 Hooks；全數已完成 i18n Phase 3)
+│   ├── i18n/       (零依賴 en / zh-TW 雙語字典與 I18nProvider，含 runtime.*、history.* 與 appUpdate.*)
 │   ├── io/         (M5/M6/M9.5/M9.9 純 TS 多格式 CIF/XYZ/.cellstudio.json 互通與專案存檔)
 │   ├── motion/     (M8.5/M10.7/M10.8 無頭物理彈簧引擎、雙軸捲動讓步 useTactilePress、液態切換、圓形主題擴散、IME 定錨、底部磁吸抽屜與左右雙向覆蓋抽屜滑動關閉 useSwipeDismissDrawer)
 │   ├── project/    (M9.7–M10.8.1 惰性串流 ZIP 讀取器、階段語意電子群組與同材料雙向匹配、跨目錄電子檔配對、原生句柄持久化與單次解析真實 totalBytes 串流、雙引擎動態資料夾同步含 active-only 前景探測與進度回報、無頭專案掃描器與 IndexedDB v2 handle-lazy／全模式二進位快取與 Diff 精準失效)
 │   ├── symmetry/   (M4 @spglib/moyo-wasm 隔離適配與對稱操作)
 │   ├── viewer/     (M2–M9.9 純 TS 三層混合鍵結引擎、Boundary Mode 2 補齊、三套色盤、多面體優先篩選、3D 凸包、配位多面體、(hkl) 晶面與向量場)
 │   ├── renderer/   (M2–M10.8 Three.js 協調器、實線／分段虛線單批次鍵結、四種著色風格、方案 A 純輪廓、圖層、觸控拾取、過期多指自癒、動態 DPR 同步、Snapshot 與 AxisGizmo)
-│   └── components/ (M2–M10.8.2 跨平台響應式 React UI、位置鎖定與末層名稱 AppHeader、ErrorBoundary、ShortcutsModal、electronic/ 能帶與 DOS 互動畫布（含 48px HUD 淨空、固定頂列原地替換進度條與內聯恢復連線）／控制面板（含單鈕能量視窗、DOS 120 預設與固定 10..200 滑桿、固定側欄滑動）／出版匯出、BondRulesSection、ProjectTreeSidebar、ElementColorSection、AnalysisPanel、BatchAnalysisModal 與 ui/ 原語)
+│   └── components/ (M2–M10.8.3 跨平台響應式 React UI、位置鎖定與末層名稱 AppHeader、ErrorBoundary、含版本更新檢查之 ShortcutsModal、穩定自動淡出 WarningBanner/warningBannerLogic、electronic/ 能帶與 DOS 互動畫布（含 48px HUD 淨空、固定頂列原地替換進度條與內聯恢復連線）／控制面板（含單鈕能量視窗、DOS 120 預設與固定 10..200 滑桿、固定側欄滑動）／出版匯出、BondRulesSection、ProjectTreeSidebar、ElementColorSection、AnalysisPanel、BatchAnalysisModal 與 ui/ 原語)
 └── tests/
     ├── analysis/   (9 test files, 54 tests: structure 3 files/14 tests + electronic 6 files/40 tests)
-    ├── components/ (2 test files, 17 tests: appHeaderLayout, electronicPlotInteraction)
+    ├── components/ (3 test files, 22 tests: appHeaderLayout, electronicPlotInteraction, warningBannerLogic)
     ├── core/       (4 test files, 75 tests, 11 fixtures)
     ├── editor/     (4 test files, 28 tests)
-    ├── hooks/      (6 test files, 54 tests: workspaceTabs, useStructureAnalysis, useViewportSettings, deviceProfile, useElectronicWorkspacePrefs, electronicColors)
+    ├── hooks/      (7 test files, 67 tests: workspaceTabs, useStructureAnalysis, useViewportSettings, deviceProfile, useElectronicWorkspacePrefs, electronicColors, appVersionController)
     ├── i18n/       (1 test file, 7 tests)
     ├── io/         (4 test files, 25 tests, 8 fixtures)
     ├── motion/     (4 test files, 47 tests: spring, phase2, phase3, useSwipeDismissDrawer)
@@ -223,5 +231,5 @@ cell-studio/
 ---
 
 ## 4. 下一步行動（Next Actions）
-1. 完成本地白名單回流（`src/`、`tests/` 與已同步之 4 份基準文檔），核對唯讀邊界（`src/core/`、`src/editor/`、`src/io/`、`src/symmetry/`、`src/viewer/`、`src/renderer/`、`src/analysis/`、`package.json`）無異動後於 `origin` 標記 M10.8.2（`v0.13.2`）發行版本。
-2. 於桌機與行動裝置實機抽查：寬屏下 `3D ⇄ 能帶與 DOS` 切換時右側操作群組 0px 位移與雙向智慧同材料連動、末層資料夾／群組名稱顯示與 `title` 完整路徑、專案樹首點替換預設範例與後續單擊開固定新分頁、電子圖表固定頂列原地替換進度條（含空態與 Zen Mode），以及 DOS 預設 `120`／`10..200` 固定滑桿與能量視窗單鈕切換。
+1. 完成本地白名單回流（`src/`、`tests/`、`vite.config.ts` 與已同步之 4 份基準文檔），核對唯讀邊界（`src/core/`、`src/editor/`、`src/io/`、`src/symmetry/`、`src/analysis/`、`src/project/`、`src/renderer/`、`package.json`）無異動後於 `origin` 標記 M10.8.3（`v0.13.2`）發行版本。
+2. 於桌機與行動裝置實機抽查：切換「多面體優先」樣式自動開啟多面體與切回條件式收回、`ShortcutsModal` 版本號 `v0.13.2` 與「檢查更新」五態回饋及頂部更新橫幅、開啟「全域預設」跨分頁切換基礎色盤保留手動覆寫分頁，以及連續載入 `CONTCAR` 與一般系統提示於 3.5 秒平滑自動淡出。

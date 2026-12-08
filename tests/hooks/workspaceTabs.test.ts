@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { substituteAtoms } from '../../src/core';
 import { applyEdit, createEditorState } from '../../src/editor';
 import type { CameraSnapshotState } from '../../src/io';
-import { DEFAULT_VIEWER_SETTINGS, loadSampleStructure } from '../../src/viewer';
+import {
+  DEFAULT_VIEWER_SETTINGS,
+  loadSampleStructure,
+  resolveElementColor,
+} from '../../src/viewer';
 import {
   MAX_WORKSPACE_TABS,
   addWorkspaceTab,
@@ -15,6 +19,7 @@ import {
   hasAnyDirtyTab,
   openPinnedTab,
   switchWorkspaceTab,
+  syncWorkspaceColorPalette,
   syncWorkspaceTheme,
   updateTabSnapshot,
 } from '../../src/hooks/workspaceTabs';
@@ -552,5 +557,111 @@ describe('workspaceTabs single-click permanent pinned tabs (M10.8.2)', () => {
     expect(opened2.state.tabs[0]?.settings.bondRulesMode).toBe('custom');
   });
 });
+
+describe('workspaceTabs M10.8.3 global base palette sync and transient polyhedra flags', () => {
+  it('syncs global base palette only to tabs without manual per-tab palette overrides (Q3)', () => {
+    const tabA = createDefaultWorkspaceTab({ id: 'tab-a', colorPalette: 'cpk' });
+    let state = createInitialWorkspaceTabsState(tabA);
+
+    const addedB = addWorkspaceTab(state, {
+      id: 'tab-b',
+      sourceLabel: 'Mg HCP',
+      editor: createEditorState(loadSampleStructure('mg-hcp')),
+      colorPalette: 'cpk',
+    });
+    if (!addedB.ok) throw new Error('expected ok');
+    state = addedB.state;
+
+    const addedC = addWorkspaceTab(state, {
+      id: 'tab-c',
+      sourceLabel: 'CaTiO3',
+      editor: createEditorState(loadSampleStructure('catio3-triclinic')),
+      colorPalette: 'muted',
+      hasCustomColorPalette: true,
+    });
+    if (!addedC.ok) throw new Error('expected ok');
+    state = addedC.state;
+
+    // Tab A also has an explicit per-tab element color override for Br (ADR-23: Palette < Global < Per-Tab)
+    state = updateTabSnapshot(state, 'tab-a', {
+      settings: {
+        ...state.tabs[0]!.settings,
+        elementColorOverrides: { Br: '#123456' },
+      },
+    });
+
+    // Global palette switch to 'vesta' initiated from tab-b updates tab-a & tab-b, leaving custom tab-c untouched
+    const synced = syncWorkspaceColorPalette(state, 'vesta', {
+      clearCustomOnTabId: 'tab-b',
+    });
+
+    const nextA = synced.tabs.find((t) => t.id === 'tab-a')!;
+    const nextB = synced.tabs.find((t) => t.id === 'tab-b')!;
+    const nextC = synced.tabs.find((t) => t.id === 'tab-c')!;
+
+    expect(nextA.settings.colorPalette).toBe('vesta');
+    expect(nextA.settings.elementColorOverrides).toEqual({ Br: '#123456' });
+    expect(nextB.settings.colorPalette).toBe('vesta');
+    expect(nextB.hasCustomColorPalette).toBe(false);
+    expect(nextC.settings.colorPalette).toBe('muted');
+    expect(nextC.hasCustomColorPalette).toBe(true);
+
+    // Verify ADR-23 3-tier resolution on tab-a: Per-Tab Br wins, Global Pb wins, Palette Cs updates to VESTA
+    const globalOverrides = { Pb: '#ABCDEF' };
+    expect(
+      resolveElementColor('Br', nextA.settings.colorPalette, globalOverrides, nextA.settings.elementColorOverrides),
+    ).toBe('#123456');
+    expect(
+      resolveElementColor('Pb', nextA.settings.colorPalette, globalOverrides, nextA.settings.elementColorOverrides),
+    ).toBe('#ABCDEF');
+    expect(
+      resolveElementColor('Cs', nextA.settings.colorPalette, globalOverrides, nextA.settings.elementColorOverrides),
+    ).toBe(resolveElementColor('Cs', 'vesta'));
+
+    // Switching globally from the previously custom tab-c clears its custom flag and syncs it back
+    const resyncedFromC = syncWorkspaceColorPalette(synced, 'cpk', {
+      clearCustomOnTabId: 'tab-c',
+    });
+    expect(resyncedFromC.tabs.every((t) => t.settings.colorPalette === 'cpk')).toBe(true);
+    expect(resyncedFromC.tabs.find((t) => t.id === 'tab-c')?.hasCustomColorPalette).toBe(false);
+  });
+
+  it('inherits global colorPalette on new project tabs and rebuilt default tabs, and preserves polyhedraAutoEnabled across switches', () => {
+    const initial = createInitialWorkspaceTabsState(
+      createDefaultWorkspaceTab({ id: 'tab-1', colorPalette: 'vesta' }),
+    );
+    expect(getActiveWorkspaceTab(initial).settings.colorPalette).toBe('vesta');
+
+    const withAutoPoly = updateTabSnapshot(initial, 'tab-1', {
+      settings: {
+        ...getActiveWorkspaceTab(initial).settings,
+        style: 'polyhedral',
+        showPolyhedra: true,
+      },
+      polyhedraAutoEnabled: true,
+    });
+
+    const opened = openPinnedTab(withAutoPoly, {
+      id: 'tab-2',
+      sourceLabel: 'Sn/CONTCAR',
+      editor: createEditorState(loadSampleStructure('mg-hcp')),
+      projectNodeId: 'Sn',
+      projectFilePath: 'Sn/CONTCAR',
+      colorPalette: 'muted',
+    });
+    if (!opened.ok) throw new Error('expected ok');
+    expect(opened.tab.settings.colorPalette).toBe('muted');
+    expect(opened.tab.polyhedraAutoEnabled).toBe(false);
+
+    // Closing the last remaining tab inherits fallbackColorPalette
+    const single = createInitialWorkspaceTabsState(
+      createDefaultWorkspaceTab({ id: 'only', colorPalette: 'vesta' }),
+    );
+    const closed = closeWorkspaceTab(single, 'only', { fallbackColorPalette: 'muted' });
+    expect(closed.rebuiltDefault).toBe(true);
+    expect(getActiveWorkspaceTab(closed.state).settings.colorPalette).toBe('muted');
+  });
+});
+
 
 

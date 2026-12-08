@@ -19,6 +19,7 @@ import type { PickScreenPoint } from '../renderer';
 import {
   DEFAULT_VECTOR_OVERLAY_SETTINGS,
   DEFAULT_VIEWER_SETTINGS,
+  autoDetectPolyhedronRules,
   buildLatticePlanes,
   buildRenderScene,
   buildVectorField,
@@ -29,6 +30,8 @@ import {
   type AxisPreset,
   type BondRulesMode,
   type BondSpec,
+  type ColorPaletteId,
+  type DisplayStyle,
   type HitCandidate,
   type LatticePlaneRule,
   type RenderAtomInstance,
@@ -46,6 +49,9 @@ import { useI18n } from '../i18n';
 export const GLOBAL_ELEMENT_COLORS_STORAGE_KEY = 'cellstudio.globalElementColors.v1';
 export const APPLY_ELEMENT_COLOR_GLOBALLY_STORAGE_KEY =
   'cellstudio.applyElementColorGlobally.v1';
+export const GLOBAL_COLOR_PALETTE_STORAGE_KEY = 'cellstudio.globalColorPalette.v1';
+
+const VALID_COLOR_PALETTES = new Set<ColorPaletteId>(['cpk', 'vesta', 'muted']);
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -114,6 +120,106 @@ export function saveApplyElementColorGlobally(
   } catch {
     // Ignore storage quota or private-browsing write errors
   }
+}
+
+export function loadGlobalColorPalette(
+  storage: StorageLike | null = getBrowserLocalStorage(),
+): ColorPaletteId {
+  if (!storage) return 'cpk';
+  try {
+    const raw = storage.getItem(GLOBAL_COLOR_PALETTE_STORAGE_KEY);
+    if (raw && VALID_COLOR_PALETTES.has(raw as ColorPaletteId)) {
+      return raw as ColorPaletteId;
+    }
+    return 'cpk';
+  } catch {
+    return 'cpk';
+  }
+}
+
+export function saveGlobalColorPalette(
+  palette: ColorPaletteId,
+  storage: StorageLike | null = getBrowserLocalStorage(),
+): void {
+  if (!storage) return;
+  try {
+    if (!VALID_COLOR_PALETTES.has(palette)) return;
+    storage.setItem(GLOBAL_COLOR_PALETTE_STORAGE_KEY, palette);
+  } catch {
+    // Ignore storage quota or private-browsing write errors
+  }
+}
+
+export interface DisplayStyleTransitionResult {
+  readonly settings: ViewerSettings;
+  readonly polyhedraAutoEnabled: boolean;
+}
+
+/**
+ * Pure M10.8.3 display style transition state machine (Q1):
+ * - Switching into `'polyhedral'` automatically enables `showPolyhedra: true`, records
+ *   `polyhedraAutoEnabled: true` when polyhedra were previously hidden, and auto-detects
+ *   (or re-enables disabled) polyhedron rules when zero enabled rules exist.
+ * - Switching away from `'polyhedral'` automatically hides polyhedra ONLY when they were
+ *   auto-enabled and not subsequently taken over manually (`polyhedraAutoEnabled === true`).
+ */
+export function applyDisplayStyleTransition(params: {
+  readonly structure: StructureState;
+  readonly prevSettings: ViewerSettings;
+  readonly nextStyle: DisplayStyle;
+  readonly polyhedraAutoEnabled: boolean;
+}): DisplayStyleTransitionResult {
+  const { structure, prevSettings, nextStyle, polyhedraAutoEnabled } = params;
+
+  if (nextStyle === 'polyhedral') {
+    const wasShowing = Boolean(prevSettings.showPolyhedra);
+    const nextAutoEnabled = wasShowing ? polyhedraAutoEnabled : true;
+    const existingRules = prevSettings.polyhedronRules ?? [];
+    const hasEnabledRule = existingRules.some((rule) => rule.enabled);
+
+    let nextRules = existingRules;
+    if (!hasEnabledRule) {
+      const detected = autoDetectPolyhedronRules(structure, {
+        bondSpecs: prevSettings.bondSpecs,
+        bondTolerance: prevSettings.bondTolerance,
+        customCutoffs: prevSettings.customCutoffs,
+      });
+      if (detected.length > 0) {
+        nextRules = detected;
+      } else if (existingRules.length > 0) {
+        nextRules = existingRules.map((rule) => ({ ...rule, enabled: true }));
+      }
+    }
+
+    return {
+      settings: {
+        ...prevSettings,
+        style: 'polyhedral',
+        showPolyhedra: true,
+        polyhedronRules: nextRules,
+      },
+      polyhedraAutoEnabled: nextAutoEnabled,
+    };
+  }
+
+  if (polyhedraAutoEnabled) {
+    return {
+      settings: {
+        ...prevSettings,
+        style: nextStyle,
+        showPolyhedra: false,
+      },
+      polyhedraAutoEnabled: false,
+    };
+  }
+
+  return {
+    settings: {
+      ...prevSettings,
+      style: nextStyle,
+    },
+    polyhedraAutoEnabled: false,
+  };
 }
 
 function canonicalOverrideSymbol(symbol: string): string {
@@ -365,14 +471,24 @@ export interface HydrateViewportSessionInput {
   readonly interactionMode: InteractionMode;
   readonly measurementKeys: readonly string[];
   readonly activeAxisPreset: AxisPreset | null;
+  readonly polyhedraAutoEnabled?: boolean;
+  readonly hasCustomColorPalette?: boolean;
 }
 
 export interface UseViewportSettingsReturn {
   readonly settings: ViewerSettings;
   readonly setSettings: Dispatch<SetStateAction<ViewerSettings>>;
+  readonly polyhedraAutoEnabled: boolean;
+  readonly setPolyhedraAutoEnabled: (enabled: boolean) => void;
+  readonly globalColorPalette: ColorPaletteId;
+  readonly hasCustomColorPalette: boolean;
+  readonly setHasCustomColorPalette: (custom: boolean) => void;
   readonly globalElementColors: Readonly<Record<string, string>>;
   readonly applyElementColorGlobally: boolean;
   readonly resolveEffectiveElementColor: (symbol: string) => string;
+  readonly handleSetColorPalette: (
+    palette: ColorPaletteId,
+  ) => { readonly syncedGlobally: boolean };
   readonly handleSetApplyElementColorGlobally: (enabled: boolean) => void;
   readonly handleSetElementColor: (symbol: string, hex: string, applyGlobally?: boolean) => void;
   readonly handleResetElementColor: (symbol: string, applyGlobally?: boolean) => void;
@@ -427,12 +543,39 @@ export function useViewportSettings({
   const tRef = useRef(t);
   tRef.current = t;
 
+  const [globalColorPalette, setGlobalColorPalette] = useState<ColorPaletteId>(() =>
+    loadGlobalColorPalette(),
+  );
+  const globalColorPaletteRef = useRef<ColorPaletteId>(globalColorPalette);
+  globalColorPaletteRef.current = globalColorPalette;
+
+  const [hasCustomColorPalette, setHasCustomColorPaletteState] = useState<boolean>(false);
+  const hasCustomColorPaletteRef = useRef<boolean>(hasCustomColorPalette);
+  hasCustomColorPaletteRef.current = hasCustomColorPalette;
+
+  const [polyhedraAutoEnabled, setPolyhedraAutoEnabledState] = useState<boolean>(false);
+  const polyhedraAutoEnabledRef = useRef<boolean>(polyhedraAutoEnabled);
+  polyhedraAutoEnabledRef.current = polyhedraAutoEnabled;
+
+  const setPolyhedraAutoEnabled = useCallback((enabled: boolean) => {
+    polyhedraAutoEnabledRef.current = enabled;
+    setPolyhedraAutoEnabledState(enabled);
+  }, []);
+
+  const setHasCustomColorPalette = useCallback((custom: boolean) => {
+    hasCustomColorPaletteRef.current = custom;
+    setHasCustomColorPaletteState(custom);
+  }, []);
+
   const [settings, setSettings] = useState<ViewerSettings>(() => ({
     ...DEFAULT_VIEWER_SETTINGS,
+    colorPalette: globalColorPaletteRef.current,
     bondSpecs: detectBondSpecs(editor.current),
     bondRulesMode: 'auto',
     completeBoundaryLigands: true,
   }));
+  const settingsRef = useRef<ViewerSettings>(settings);
+  settingsRef.current = settings;
   const [globalElementColors, setGlobalElementColors] = useState<Readonly<Record<string, string>>>(
     () => loadGlobalElementColors(),
   );
@@ -705,6 +848,44 @@ export function useViewportSettings({
   );
 
   const handleUpdateSettings = useCallback((patch: Partial<ViewerSettings>) => {
+    const manualPolyhedraInteraction =
+      patch.showPolyhedra !== undefined || patch.polyhedronRules !== undefined;
+
+    if (manualPolyhedraInteraction) {
+      polyhedraAutoEnabledRef.current = false;
+      setPolyhedraAutoEnabledState(false);
+    }
+
+    if (patch.style !== undefined && !manualPolyhedraInteraction) {
+      const transitioned = applyDisplayStyleTransition({
+        structure: structureRef.current,
+        prevSettings: settingsRef.current,
+        nextStyle: patch.style,
+        polyhedraAutoEnabled: polyhedraAutoEnabledRef.current,
+      });
+      polyhedraAutoEnabledRef.current = transitioned.polyhedraAutoEnabled;
+      setPolyhedraAutoEnabledState(transitioned.polyhedraAutoEnabled);
+
+      const { style: _style, ...restPatch } = patch;
+      const nextMode =
+        restPatch.bondRulesMode !== undefined
+          ? restPatch.bondRulesMode
+          : restPatch.bondSpecs !== undefined
+            ? 'custom'
+            : transitioned.settings.bondRulesMode;
+      const mergedNext: ViewerSettings = {
+        ...transitioned.settings,
+        ...restPatch,
+        ...(nextMode !== undefined ? { bondRulesMode: nextMode } : {}),
+      };
+      settingsRef.current = mergedNext;
+      setSettings((prev) => ({
+        ...prev,
+        ...mergedNext,
+      }));
+      return;
+    }
+
     setSettings((prev) => {
       const nextMode =
         patch.bondRulesMode !== undefined
@@ -811,15 +992,31 @@ export function useViewportSettings({
   const hydrateViewportSession = useCallback((snapshot: HydrateViewportSessionInput) => {
     skipPruneForStructureRef.current = snapshot.structure;
     skipBondReconcileForStructureRef.current = snapshot.structure;
+    const nextAutoEnabled = snapshot.polyhedraAutoEnabled ?? false;
+    const nextCustomPalette = snapshot.hasCustomColorPalette ?? false;
+    polyhedraAutoEnabledRef.current = nextAutoEnabled;
+    setPolyhedraAutoEnabledState(nextAutoEnabled);
+    hasCustomColorPaletteRef.current = nextCustomPalette;
+    setHasCustomColorPaletteState(nextCustomPalette);
+
+    const effectivePalette = nextCustomPalette
+      ? (snapshot.settings.colorPalette ?? globalColorPaletteRef.current)
+      : globalColorPaletteRef.current;
+
     const hydratedSettings: ViewerSettings =
       snapshot.settings.bondSpecs !== undefined
-        ? snapshot.settings
+        ? {
+            ...snapshot.settings,
+            colorPalette: effectivePalette,
+          }
         : {
             ...snapshot.settings,
+            colorPalette: effectivePalette,
             bondSpecs: detectBondSpecs(snapshot.structure),
             bondRulesMode: snapshot.settings.bondRulesMode ?? 'auto',
             completeBoundaryLigands: snapshot.settings.completeBoundaryLigands ?? true,
           };
+    settingsRef.current = hydratedSettings;
     setSettings(hydratedSettings);
     setVectorField(snapshot.vectorField);
     setInteractionMode(snapshot.interactionMode);
@@ -828,6 +1025,30 @@ export function useViewportSettings({
     setLastPickedAtom(null);
     setDisambiguation(null);
   }, []);
+
+  const handleSetColorPalette = useCallback(
+    (palette: ColorPaletteId): { readonly syncedGlobally: boolean } => {
+      const applyGlobally = applyElementColorGloballyRef.current;
+      if (applyGlobally) {
+        globalColorPaletteRef.current = palette;
+        setGlobalColorPalette(palette);
+        saveGlobalColorPalette(palette);
+        hasCustomColorPaletteRef.current = false;
+        setHasCustomColorPaletteState(false);
+        setSettings((prev) =>
+          prev.colorPalette === palette ? prev : { ...prev, colorPalette: palette },
+        );
+        return { syncedGlobally: true };
+      }
+      hasCustomColorPaletteRef.current = true;
+      setHasCustomColorPaletteState(true);
+      setSettings((prev) =>
+        prev.colorPalette === palette ? prev : { ...prev, colorPalette: palette },
+      );
+      return { syncedGlobally: false };
+    },
+    [],
+  );
 
   const handleSetApplyElementColorGlobally = useCallback((enabled: boolean) => {
     applyElementColorGloballyRef.current = enabled;
@@ -838,38 +1059,50 @@ export function useViewportSettings({
   const handleSetElementColor = useCallback(
     (symbol: string, hex: string, applyGloballyOverride?: boolean) => {
       const effectiveGlobal = applyGloballyOverride ?? applyElementColorGloballyRef.current;
-      let nextGlobalToPersist: Record<string, string> | null = null;
+      if (effectiveGlobal) {
+        const globalMutation = applyElementColorOverride({
+          symbol,
+          hex,
+          applyGlobally: true,
+          globalElementColors: globalElementColorsRef.current,
+          tabElementColors: EMPTY_ELEMENT_COLORS,
+        });
+        if (!globalMutation.changed) return;
+        const nextGlobal = globalMutation.globalElementColors;
+        globalElementColorsRef.current = nextGlobal;
+        setGlobalElementColors(nextGlobal);
+        saveGlobalElementColors(nextGlobal);
+
+        setSettings((prev) => {
+          const tabMutation = applyElementColorOverride({
+            symbol,
+            hex,
+            applyGlobally: true,
+            globalElementColors: nextGlobal,
+            tabElementColors: prev.elementColorOverrides ?? EMPTY_ELEMENT_COLORS,
+          });
+          return {
+            ...prev,
+            elementColorOverrides: tabMutation.tabElementColors,
+          };
+        });
+        return;
+      }
+
       setSettings((prev) => {
         const result = applyElementColorOverride({
           symbol,
           hex,
-          applyGlobally: effectiveGlobal,
+          applyGlobally: false,
           globalElementColors: globalElementColorsRef.current,
           tabElementColors: prev.elementColorOverrides ?? EMPTY_ELEMENT_COLORS,
         });
         if (!result.changed) return prev;
-        if (effectiveGlobal) {
-          nextGlobalToPersist = result.globalElementColors;
-        }
         return {
           ...prev,
           elementColorOverrides: result.tabElementColors,
         };
       });
-      if (effectiveGlobal) {
-        const nextGlobal =
-          nextGlobalToPersist ??
-          applyElementColorOverride({
-            symbol,
-            hex,
-            applyGlobally: true,
-            globalElementColors: globalElementColorsRef.current,
-            tabElementColors: EMPTY_ELEMENT_COLORS,
-          }).globalElementColors;
-        globalElementColorsRef.current = nextGlobal;
-        setGlobalElementColors(nextGlobal);
-        saveGlobalElementColors(nextGlobal);
-      }
     },
     [],
   );
@@ -877,10 +1110,38 @@ export function useViewportSettings({
   const handleResetElementColor = useCallback(
     (symbol: string, applyGloballyOverride?: boolean) => {
       const effectiveGlobal = applyGloballyOverride ?? applyElementColorGloballyRef.current;
+      if (effectiveGlobal) {
+        const globalMutation = applyResetElementColor({
+          symbol,
+          applyGlobally: true,
+          globalElementColors: globalElementColorsRef.current,
+          tabElementColors: EMPTY_ELEMENT_COLORS,
+        });
+        const nextGlobal = globalMutation.globalElementColors;
+        globalElementColorsRef.current = nextGlobal;
+        setGlobalElementColors(nextGlobal);
+        saveGlobalElementColors(nextGlobal);
+
+        setSettings((prev) => {
+          const result = applyResetElementColor({
+            symbol,
+            applyGlobally: true,
+            globalElementColors: nextGlobal,
+            tabElementColors: prev.elementColorOverrides ?? EMPTY_ELEMENT_COLORS,
+          });
+          if (!result.changed && !globalMutation.changed) return prev;
+          return {
+            ...prev,
+            elementColorOverrides: result.tabElementColors,
+          };
+        });
+        return;
+      }
+
       setSettings((prev) => {
         const result = applyResetElementColor({
           symbol,
-          applyGlobally: effectiveGlobal,
+          applyGlobally: false,
           globalElementColors: globalElementColorsRef.current,
           tabElementColors: prev.elementColorOverrides ?? EMPTY_ELEMENT_COLORS,
         });
@@ -890,26 +1151,30 @@ export function useViewportSettings({
           elementColorOverrides: result.tabElementColors,
         };
       });
-      if (effectiveGlobal) {
-        const result = applyResetElementColor({
-          symbol,
-          applyGlobally: true,
-          globalElementColors: globalElementColorsRef.current,
-          tabElementColors: EMPTY_ELEMENT_COLORS,
-        });
-        globalElementColorsRef.current = result.globalElementColors;
-        setGlobalElementColors(result.globalElementColors);
-        saveGlobalElementColors(result.globalElementColors);
-      }
     },
     [],
   );
 
   const handleResetAllElementColors = useCallback((applyGloballyOverride?: boolean) => {
     const effectiveGlobal = applyGloballyOverride ?? applyElementColorGloballyRef.current;
+    if (effectiveGlobal) {
+      globalElementColorsRef.current = {};
+      setGlobalElementColors({});
+      saveGlobalElementColors({});
+      setSettings((prev) => {
+        const prevOverrides = prev.elementColorOverrides ?? EMPTY_ELEMENT_COLORS;
+        if (Object.keys(prevOverrides).length === 0) return prev;
+        return {
+          ...prev,
+          elementColorOverrides: {},
+        };
+      });
+      return;
+    }
+
     setSettings((prev) => {
       const result = applyResetAllElementColors({
-        applyGlobally: effectiveGlobal,
+        applyGlobally: false,
         globalElementColors: globalElementColorsRef.current,
         tabElementColors: prev.elementColorOverrides ?? EMPTY_ELEMENT_COLORS,
       });
@@ -919,11 +1184,6 @@ export function useViewportSettings({
         elementColorOverrides: result.tabElementColors,
       };
     });
-    if (effectiveGlobal) {
-      globalElementColorsRef.current = {};
-      setGlobalElementColors({});
-      saveGlobalElementColors({});
-    }
   }, []);
 
   const resolveEffectiveElementColor = useCallback(
@@ -945,9 +1205,15 @@ export function useViewportSettings({
   return {
     settings,
     setSettings,
+    polyhedraAutoEnabled,
+    setPolyhedraAutoEnabled,
+    globalColorPalette,
+    hasCustomColorPalette,
+    setHasCustomColorPalette,
     globalElementColors,
     applyElementColorGlobally,
     resolveEffectiveElementColor,
+    handleSetColorPalette,
     handleSetApplyElementColorGlobally,
     handleSetElementColor,
     handleResetElementColor,

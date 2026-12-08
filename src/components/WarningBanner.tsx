@@ -1,10 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, AlertTriangle, ChevronDown, ChevronUp, Info, X } from 'lucide-react';
 import type { ParseWarning } from '../core';
 import { useI18n, type TranslateFn } from '../i18n';
 import type { ImportFormat, IoWarning } from '../io';
 import { useExitPresence } from '../motion';
 import { Button } from './ui';
+import {
+  DEFAULT_INFO_AUTO_DISMISS_MS,
+  INFO_NOTICE_EXIT_DURATION_MS,
+  buildNoticeSignature,
+  createNoticeAutoDismissController,
+  partitionStructureNotices,
+  type NoticeAutoDismissController,
+} from './warningBannerLogic';
 
 export type StructureNotice = ParseWarning | IoWarning;
 
@@ -16,6 +24,7 @@ export interface ParseErrorState {
 
 export interface WarningBannerProps {
   readonly warnings: readonly StructureNotice[];
+  readonly warningsKey?: number;
   readonly parseError: ParseErrorState | null;
   readonly onDismissError: () => void;
   readonly operationError?: string | null;
@@ -25,14 +34,6 @@ export interface WarningBannerProps {
   readonly infoAutoDismissMs?: number;
   readonly onDismissInfoNotice?: () => void;
 }
-
-const DEFAULT_INFO_AUTO_DISMISS_MS = 3500;
-const INFO_NOTICE_EXIT_DURATION_MS = 150;
-
-const INFO_NOTICE_CODES = new Set<string>([
-  'VELOCITY_BLOCK_STRIPPED',
-  'XYZ_GENERATED_BBOX',
-]);
 
 function formatErrorHeading(parseError: ParseErrorState, t: TranslateFn): string {
   const prefix =
@@ -48,8 +49,23 @@ function formatErrorHeading(parseError: ParseErrorState, t: TranslateFn): string
     : t('warning.errorNoLine', { prefix });
 }
 
+function formatInfoWarningsSummary(
+  notices: readonly StructureNotice[],
+  t: TranslateFn,
+): string {
+  const codes = notices.map((w) => w.code).join(', ');
+  if (notices.length === 1 && notices[0]!.code === 'VELOCITY_BLOCK_STRIPPED') {
+    return t('warning.contcarVelocityStripped');
+  }
+  if (notices.length === 1 && notices[0]!.code === 'XYZ_GENERATED_BBOX') {
+    return t('warning.xyzGeneratedBbox');
+  }
+  return t('warning.loadedInfoNotices', { count: notices.length, codes });
+}
+
 export function WarningBanner({
   warnings,
+  warningsKey = 0,
   parseError,
   onDismissError,
   operationError = null,
@@ -60,9 +76,21 @@ export function WarningBanner({
   onDismissInfoNotice,
 }: WarningBannerProps) {
   const { t } = useI18n();
-  const [expanded, setExpanded] = useState(false);
-  const [dismissedWarnings, setDismissedWarnings] = useState(false);
 
+  const { infoOnlyWarnings, persistentWarnings } = useMemo(
+    () => partitionStructureNotices(warnings),
+    [warnings],
+  );
+  const infoWarningsSignature = useMemo(
+    () => buildNoticeSignature(infoOnlyWarnings),
+    [infoOnlyWarnings],
+  );
+  const persistentWarningsSignature = useMemo(
+    () => buildNoticeSignature(persistentWarnings),
+    [persistentWarnings],
+  );
+
+  // --- Channel 1: Transient system infoNotice (3.5s auto-dismiss + 150ms fade-out) ---
   const infoVisible = Boolean(infoNotice);
   const infoPresent = useExitPresence(infoVisible, INFO_NOTICE_EXIT_DURATION_MS);
   const [infoEntered, setInfoEntered] = useState<boolean>(infoVisible);
@@ -72,83 +100,37 @@ export function WarningBanner({
   }
   const displayedInfoNotice = infoNotice ?? lastInfoNoticeRef.current;
 
-  const timerIdRef = useRef<number | null>(null);
-  const timerStartedAtRef = useRef<number | null>(null);
-  const remainingMsRef = useRef<number>(infoAutoDismissMs);
-  const hoveredRef = useRef<boolean>(false);
-  const focusedRef = useRef<boolean>(false);
   const onDismissInfoRef = useRef(onDismissInfoNotice);
   onDismissInfoRef.current = onDismissInfoNotice;
 
-  const clearAutoDismissTimer = useCallback(() => {
-    if (timerIdRef.current !== null) {
-      window.clearTimeout(timerIdRef.current);
-      timerIdRef.current = null;
-    }
-    timerStartedAtRef.current = null;
-  }, []);
-
-  const scheduleAutoDismiss = useCallback(
-    (delayMs: number) => {
-      clearAutoDismissTimer();
-      if (!onDismissInfoRef.current || delayMs <= 0) return;
-      timerStartedAtRef.current = Date.now();
-      timerIdRef.current = window.setTimeout(() => {
-        timerIdRef.current = null;
-        timerStartedAtRef.current = null;
-        remainingMsRef.current = 0;
-        onDismissInfoRef.current?.();
-      }, delayMs);
-    },
-    [clearAutoDismissTimer],
-  );
-
-  const pauseAutoDismiss = useCallback(() => {
-    if (timerStartedAtRef.current !== null) {
-      const elapsed = Math.max(0, Date.now() - timerStartedAtRef.current);
-      remainingMsRef.current = Math.max(0, remainingMsRef.current - elapsed);
-    }
-    clearAutoDismissTimer();
-  }, [clearAutoDismissTimer]);
-
-  const resumeAutoDismissIfIdle = useCallback(() => {
-    if (!infoVisible || hoveredRef.current || focusedRef.current) return;
-    if (infoAutoDismissMs <= 0 || !onDismissInfoRef.current) return;
-    scheduleAutoDismiss(Math.max(150, remainingMsRef.current));
-  }, [infoVisible, infoAutoDismissMs, scheduleAutoDismiss]);
+  const infoControllerRef = useRef<NoticeAutoDismissController | null>(null);
+  if (infoControllerRef.current === null) {
+    infoControllerRef.current = createNoticeAutoDismissController();
+  }
 
   useEffect(() => {
-    clearAutoDismissTimer();
-    if (!infoNotice || !onDismissInfoNotice || infoAutoDismissMs <= 0) {
-      remainingMsRef.current = infoAutoDismissMs;
+    const controller = infoControllerRef.current;
+    if (!controller) return;
+    if (!infoNotice || infoAutoDismissMs <= 0) {
+      controller.clear();
       return;
     }
 
-    remainingMsRef.current = infoAutoDismissMs;
-    if (!hoveredRef.current && !focusedRef.current) {
-      scheduleAutoDismiss(infoAutoDismissMs);
-    }
+    controller.resetAndStart(infoAutoDismissMs, () => {
+      onDismissInfoRef.current?.();
+    });
 
     return () => {
-      clearAutoDismissTimer();
+      controller.clear();
     };
-  }, [
-    infoNotice,
-    infoNoticeKey,
-    infoAutoDismissMs,
-    onDismissInfoNotice,
-    scheduleAutoDismiss,
-    clearAutoDismissTimer,
-  ]);
+  }, [infoNotice, infoNoticeKey, infoAutoDismissMs]);
 
-  // Smooth compositor enter transition on mount/appear
   useEffect(() => {
     if (!infoVisible) {
       setInfoEntered(false);
       return;
     }
-    let rafId = 0;
-    rafId = window.requestAnimationFrame(() => {
+    const rafId = window.requestAnimationFrame(() => {
       setInfoEntered(true);
     });
     return () => {
@@ -156,24 +138,85 @@ export function WarningBanner({
     };
   }, [infoVisible, infoNoticeKey]);
 
+  // --- Channel 2: Info-only parser notices (CONTCAR velocity stripped, XYZ bbox; 3.5s auto-dismiss + 150ms fade-out) ---
+  const [infoWarningsDismissed, setInfoWarningsDismissed] = useState<boolean>(false);
+  const [infoWarningsExpanded, setInfoWarningsExpanded] = useState<boolean>(false);
+  const lastInfoWarningsRef = useRef<readonly StructureNotice[]>(infoOnlyWarnings);
+  if (infoOnlyWarnings.length > 0) {
+    lastInfoWarningsRef.current = infoOnlyWarnings;
+  }
+  const displayedInfoWarnings =
+    infoOnlyWarnings.length > 0 ? infoOnlyWarnings : lastInfoWarningsRef.current;
+
+  const infoWarningsVisible = infoOnlyWarnings.length > 0 && !infoWarningsDismissed;
+  const infoWarningsPresent = useExitPresence(
+    infoWarningsVisible,
+    INFO_NOTICE_EXIT_DURATION_MS,
+  );
+  const [infoWarningsEntered, setInfoWarningsEntered] = useState<boolean>(infoWarningsVisible);
+
+  const infoWarningsControllerRef = useRef<NoticeAutoDismissController | null>(null);
+  if (infoWarningsControllerRef.current === null) {
+    infoWarningsControllerRef.current = createNoticeAutoDismissController();
+  }
+
   useEffect(() => {
-    setDismissedWarnings(false);
-    setExpanded(false);
-  }, [warnings]);
+    const controller = infoWarningsControllerRef.current;
+    if (!controller) return;
 
-  const showWarnings = warnings.length > 0 && !dismissedWarnings;
-  if (!parseError && !operationError && !infoPresent && !showWarnings) return null;
+    if (!infoWarningsSignature) {
+      controller.clear();
+      setInfoWarningsDismissed(false);
+      setInfoWarningsExpanded(false);
+      return;
+    }
 
-  const isInfoOnly =
-    warnings.length > 0 && warnings.every((w) => INFO_NOTICE_CODES.has(w.code));
+    setInfoWarningsDismissed(false);
+    setInfoWarningsExpanded(false);
 
-  const codes = warnings.map((w) => w.code).join(', ');
-  const infoSummary =
-    warnings.length === 1 && warnings[0]!.code === 'VELOCITY_BLOCK_STRIPPED'
-      ? t('warning.contcarVelocityStripped')
-      : warnings.length === 1 && warnings[0]!.code === 'XYZ_GENERATED_BBOX'
-        ? t('warning.xyzGeneratedBbox')
-        : t('warning.loadedInfoNotices', { count: warnings.length, codes });
+    if (infoAutoDismissMs > 0) {
+      controller.resetAndStart(infoAutoDismissMs, () => {
+        setInfoWarningsDismissed(true);
+      });
+    } else {
+      controller.clear();
+    }
+
+    return () => {
+      controller.clear();
+    };
+  }, [warningsKey, infoWarningsSignature, infoAutoDismissMs]);
+
+  useEffect(() => {
+    if (!infoWarningsVisible) {
+      setInfoWarningsEntered(false);
+      return;
+    }
+    const rafId = window.requestAnimationFrame(() => {
+      setInfoWarningsEntered(true);
+    });
+    return () => {
+      window.cancelAnimationFrame(rafId);
+    };
+  }, [infoWarningsVisible, warningsKey, infoWarningsSignature]);
+
+  // --- Channel 3: Persistent parser warnings (never auto-dismiss) ---
+  const [persistentDismissed, setPersistentDismissed] = useState<boolean>(false);
+  const [persistentExpanded, setPersistentExpanded] = useState<boolean>(false);
+
+  useEffect(() => {
+    setPersistentDismissed(false);
+    setPersistentExpanded(false);
+  }, [warningsKey, persistentWarningsSignature]);
+
+  const showPersistentWarnings = persistentWarnings.length > 0 && !persistentDismissed;
+  const showInfoWarnings = infoWarningsPresent && displayedInfoWarnings.length > 0;
+
+  if (!parseError && !operationError && !infoPresent && !showInfoWarnings && !showPersistentWarnings) {
+    return null;
+  }
+
+  const persistentCodes = persistentWarnings.map((w) => w.code).join(', ');
 
   return (
     <div className="pointer-events-auto flex flex-col gap-1.5 px-3 pt-2 md:px-4">
@@ -244,22 +287,21 @@ export function WarningBanner({
           role="status"
           aria-live="polite"
           data-testid="info-notice-banner"
-          onMouseEnter={() => {
-            hoveredRef.current = true;
-            pauseAutoDismiss();
+          onPointerEnter={(event) => {
+            infoControllerRef.current?.handlePointerEnter(event.pointerType);
           }}
-          onMouseLeave={() => {
-            hoveredRef.current = false;
-            resumeAutoDismissIfIdle();
+          onPointerLeave={(event) => {
+            infoControllerRef.current?.handlePointerLeave(event.pointerType);
+          }}
+          onPointerCancel={() => {
+            infoControllerRef.current?.handlePointerCancel();
           }}
           onFocusCapture={() => {
-            focusedRef.current = true;
-            pauseAutoDismiss();
+            infoControllerRef.current?.setFocused(true);
           }}
           onBlurCapture={(event) => {
             if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-              focusedRef.current = false;
-              resumeAutoDismissIfIdle();
+              infoControllerRef.current?.setFocused(false);
             }
           }}
           className={`flex items-start justify-between gap-3 rounded-lg border border-[var(--color-accent)]/40 bg-[var(--color-accent-subtle)] px-3 py-2 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)] shadow-sm transition-[opacity,transform] duration-150 [transition-timing-function:var(--ease-instrument)] motion-reduce:transition-none ${
@@ -281,9 +323,7 @@ export function WarningBanner({
               size="sm"
               iconOnly
               onClick={() => {
-                hoveredRef.current = false;
-                focusedRef.current = false;
-                clearAutoDismissTimer();
+                infoControllerRef.current?.clear();
                 onDismissInfoNotice();
               }}
               aria-label={t('warning.dismissInfoNoticeAria')}
@@ -295,43 +335,57 @@ export function WarningBanner({
         </div>
       )}
 
-      {showWarnings && (
+      {showInfoWarnings && (
         <div
           role="status"
-          className={`rounded-lg border text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)] shadow-sm ${
-            isInfoOnly
-              ? 'border-[var(--color-accent)]/40 bg-[var(--color-accent-subtle)]'
-              : 'border-[var(--color-warning)]/45 bg-[var(--color-warning-subtle)]'
+          aria-live="polite"
+          data-testid="parser-info-notice-banner"
+          onPointerEnter={(event) => {
+            infoWarningsControllerRef.current?.handlePointerEnter(event.pointerType);
+          }}
+          onPointerLeave={(event) => {
+            infoWarningsControllerRef.current?.handlePointerLeave(event.pointerType);
+          }}
+          onPointerCancel={() => {
+            infoWarningsControllerRef.current?.handlePointerCancel();
+          }}
+          onFocusCapture={() => {
+            infoWarningsControllerRef.current?.setFocused(true);
+          }}
+          onBlurCapture={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+              infoWarningsControllerRef.current?.setFocused(false);
+            }
+          }}
+          className={`rounded-lg border border-[var(--color-accent)]/40 bg-[var(--color-accent-subtle)] text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)] shadow-sm transition-[opacity,transform] duration-150 [transition-timing-function:var(--ease-instrument)] motion-reduce:transition-none ${
+            infoWarningsVisible && infoWarningsEntered
+              ? 'translate-y-0 opacity-100'
+              : 'pointer-events-none -translate-y-1 opacity-0'
           }`}
         >
           <div className="flex items-center justify-between gap-1 px-3 py-2">
             <button
               type="button"
-              onClick={() => setExpanded((prev) => !prev)}
-              aria-expanded={expanded}
+              onClick={() => {
+                setInfoWarningsExpanded((prev) => {
+                  const next = !prev;
+                  infoWarningsControllerRef.current?.setExpanded(next);
+                  return next;
+                });
+              }}
+              aria-expanded={infoWarningsExpanded}
               className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded text-left transition-[color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
             >
               <span className="flex min-w-0 items-center gap-2 font-medium">
-                {isInfoOnly ? (
-                  <Info
-                    className="h-4 w-4 shrink-0 text-[var(--color-accent)]"
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <AlertTriangle
-                    className="h-4 w-4 shrink-0 text-[var(--color-warning)]"
-                    aria-hidden="true"
-                  />
-                )}
+                <Info
+                  className="h-4 w-4 shrink-0 text-[var(--color-accent)]"
+                  aria-hidden="true"
+                />
                 <span className="truncate">
-                  {isInfoOnly
-                    ? infoSummary
-                    : warnings.length === 1
-                      ? t('warning.loadedSingleNotice', { code: warnings[0]!.code })
-                      : t('warning.loadedMultiNotices', { count: warnings.length, codes })}
+                  {formatInfoWarningsSummary(displayedInfoWarnings, t)}
                 </span>
               </span>
-              {expanded ? (
+              {infoWarningsExpanded ? (
                 <ChevronUp className="h-4 w-4 shrink-0" aria-hidden="true" />
               ) : (
                 <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -341,7 +395,10 @@ export function WarningBanner({
               variant="ghost"
               size="sm"
               iconOnly
-              onClick={() => setDismissedWarnings(true)}
+              onClick={() => {
+                infoWarningsControllerRef.current?.clear();
+                setInfoWarningsDismissed(true);
+              }}
               aria-label={t('warning.dismissParserNoticesAria')}
               className="-mr-1 h-7 w-7 text-[var(--color-text)]"
             >
@@ -349,23 +406,71 @@ export function WarningBanner({
             </Button>
           </div>
 
-          {expanded && (
-            <ul
-              className={`space-y-1 border-t px-3 py-2 ${
-                isInfoOnly
-                  ? 'border-[var(--color-accent)]/25'
-                  : 'border-[var(--color-warning)]/25'
-              }`}
-            >
-              {warnings.map((warning, idx) => (
+          {infoWarningsExpanded && (
+            <ul className="space-y-1 border-t border-[var(--color-accent)]/25 px-3 py-2">
+              {displayedInfoWarnings.map((warning, idx) => (
                 <li key={`${warning.code}-${idx}`} className="flex flex-wrap gap-x-2">
-                  <span
-                    className={`font-semibold ${
-                      isInfoOnly
-                        ? 'text-[var(--color-accent)]'
-                        : 'text-[var(--color-warning)]'
-                    }`}
-                  >
+                  <span className="font-semibold text-[var(--color-accent)]">
+                    {warning.code}
+                  </span>
+                  <span>{warning.message}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {showPersistentWarnings && (
+        <div
+          role="status"
+          data-testid="parser-warning-banner"
+          className="rounded-lg border border-[var(--color-warning)]/45 bg-[var(--color-warning-subtle)] text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)] shadow-sm"
+        >
+          <div className="flex items-center justify-between gap-1 px-3 py-2">
+            <button
+              type="button"
+              onClick={() => setPersistentExpanded((prev) => !prev)}
+              aria-expanded={persistentExpanded}
+              className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded text-left transition-[color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+            >
+              <span className="flex min-w-0 items-center gap-2 font-medium">
+                <AlertTriangle
+                  className="h-4 w-4 shrink-0 text-[var(--color-warning)]"
+                  aria-hidden="true"
+                />
+                <span className="truncate">
+                  {persistentWarnings.length === 1
+                    ? t('warning.loadedSingleNotice', { code: persistentWarnings[0]!.code })
+                    : t('warning.loadedMultiNotices', {
+                        count: persistentWarnings.length,
+                        codes: persistentCodes,
+                      })}
+                </span>
+              </span>
+              {persistentExpanded ? (
+                <ChevronUp className="h-4 w-4 shrink-0" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />
+              )}
+            </button>
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
+              onClick={() => setPersistentDismissed(true)}
+              aria-label={t('warning.dismissParserNoticesAria')}
+              className="-mr-1 h-7 w-7 text-[var(--color-text)]"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </Button>
+          </div>
+
+          {persistentExpanded && (
+            <ul className="space-y-1 border-t border-[var(--color-warning)]/25 px-3 py-2">
+              {persistentWarnings.map((warning, idx) => (
+                <li key={`${warning.code}-${idx}`} className="flex flex-wrap gap-x-2">
+                  <span className="font-semibold text-[var(--color-warning)]">
                     {warning.code}
                   </span>
                   <span>{warning.message}</span>

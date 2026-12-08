@@ -1329,4 +1329,19 @@ export const en = {
   'runtime.electronicNoFermiInOutcar': 'No E-fermi line found in tail of "{name}".',
   'runtime.electronicNoRecognizedFiles':
     'No recognized VASP electronic files (EIGENVAL, PROCAR, DOSCAR, KPOINTS, POSCAR, OUTCAR) were selected.',
+
+  // M10.8.3: App Version & PWA Update Detection
+  'shortcutsModal.versionLabel': 'Version',
+  'appUpdate.bannerAria': 'Application update notification',
+  'appUpdate.bannerMessage': 'A new version of CellStudio is available.',
+  'appUpdate.updateNow': 'Update now',
+  'appUpdate.updating': 'Updating...',
+  'appUpdate.later': 'Later',
+  'appUpdate.checkButton': 'Check for updates',
+  'appUpdate.checkingButton': 'Checking...',
+  'appUpdate.statusChecking': 'Checking for updates...',
+  'appUpdate.statusUpToDate': 'You are using the latest version.',
+  'appUpdate.statusUpdateAvailable': 'New version ready. Click Update now to reload.',
+  'appUpdate.statusOffline': 'Offline. Connect to the internet to check for updates.',
+  'appUpdate.statusUnsupported': 'Update checks are unavailable in this browser environment.',
 } as const;

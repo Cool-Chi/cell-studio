@@ -20,6 +20,7 @@ import {
   getSampleById,
   loadSampleStructure,
   type AxisPreset,
+  type ColorPaletteId,
   type ThemeMode,
   type VectorFieldData,
   type ViewerSettings,
@@ -44,6 +45,7 @@ import {
   hasAnyDirtyTab,
   openPinnedTab,
   switchWorkspaceTab,
+  syncWorkspaceColorPalette,
   syncWorkspaceTheme,
   type WorkspaceTab,
   type WorkspaceTabSnapshotPatch,
@@ -85,6 +87,9 @@ export interface UseWorkspaceTabsParams {
   readonly activeSampleId: string | null;
   readonly ioWarnings: readonly IoWarning[];
   readonly settings: ViewerSettings;
+  readonly polyhedraAutoEnabled: boolean;
+  readonly globalColorPalette: ColorPaletteId;
+  readonly hasCustomColorPalette: boolean;
   readonly vectorField: VectorFieldData | null;
   readonly interactionMode: InteractionMode;
   readonly measurementKeys: readonly string[];
@@ -134,6 +139,7 @@ export interface UseWorkspaceTabsReturn {
   readonly handleImportSelectSample: (sampleId: string, target: ImportTarget) => boolean;
   readonly handleWindowDropFile: (content: string, filename: string) => void;
   readonly handleSyncTheme: (theme: ThemeMode) => void;
+  readonly handleSyncColorPalette: (palette: ColorPaletteId) => void;
   readonly handleOpenProjectPinnedTab: (payload: OpenProjectTabPayload) => boolean;
 }
 
@@ -144,6 +150,9 @@ interface LiveSessionSnapshot {
   readonly activeSampleId: string | null;
   readonly ioWarnings: readonly IoWarning[];
   readonly settings: ViewerSettings;
+  readonly polyhedraAutoEnabled: boolean;
+  readonly globalColorPalette: ColorPaletteId;
+  readonly hasCustomColorPalette: boolean;
   readonly vectorField: VectorFieldData | null;
   readonly interactionMode: InteractionMode;
   readonly measurementKeys: readonly string[];
@@ -161,6 +170,9 @@ export function useWorkspaceTabs({
   activeSampleId,
   ioWarnings,
   settings,
+  polyhedraAutoEnabled,
+  globalColorPalette,
+  hasCustomColorPalette,
   vectorField,
   interactionMode,
   measurementKeys,
@@ -197,6 +209,9 @@ export function useWorkspaceTabs({
     activeSampleId,
     ioWarnings,
     settings,
+    polyhedraAutoEnabled,
+    globalColorPalette,
+    hasCustomColorPalette,
     vectorField,
     interactionMode,
     measurementKeys,
@@ -211,6 +226,9 @@ export function useWorkspaceTabs({
     activeSampleId,
     ioWarnings,
     settings,
+    polyhedraAutoEnabled,
+    globalColorPalette,
+    hasCustomColorPalette,
     vectorField,
     interactionMode,
     measurementKeys,
@@ -258,15 +276,23 @@ export function useWorkspaceTabs({
       interactionMode: live.interactionMode,
       measurementKeys: live.measurementKeys,
       activeAxisPreset: live.activeAxisPreset,
+      polyhedraAutoEnabled: live.polyhedraAutoEnabled,
+      hasCustomColorPalette: live.hasCustomColorPalette,
     };
   }, [viewportRef]);
 
   const hydrateFromTab = useCallback(
     (tab: WorkspaceTab, options?: { readonly infoNotice?: string | null }) => {
       const globalTheme = liveRef.current.settings.theme;
+      const globalPalette = liveRef.current.globalColorPalette;
+      const tabHasCustomPalette = tab.hasCustomColorPalette ?? false;
+      const effectivePalette = tabHasCustomPalette
+        ? (tab.settings.colorPalette ?? globalPalette)
+        : globalPalette;
       const effectiveSettings: ViewerSettings = {
         ...tab.settings,
         theme: globalTheme,
+        colorPalette: effectivePalette,
         projection: tab.cameraState?.projection ?? tab.settings.projection,
       };
       hydrateEditorSession({
@@ -283,6 +309,8 @@ export function useWorkspaceTabs({
         interactionMode: tab.interactionMode,
         measurementKeys: tab.measurementKeys,
         activeAxisPreset: tab.activeAxisPreset,
+        polyhedraAutoEnabled: tab.polyhedraAutoEnabled ?? false,
+        hasCustomColorPalette: tabHasCustomPalette,
       });
       hydrateSymmetryState(tab.editor.current, tab.symprec, tab.symmetryAnalysis);
       onInfoNotice(options?.infoNotice ?? null);
@@ -299,6 +327,7 @@ export function useWorkspaceTabs({
 
       const leavingSnapshot = captureLiveSnapshot();
       const globalTheme = liveRef.current.settings.theme;
+      const globalPalette = liveRef.current.globalColorPalette;
 
       let newTab: WorkspaceTab;
       let notice: string | null = null;
@@ -317,12 +346,16 @@ export function useWorkspaceTabs({
         };
         const restoredProjection =
           archive.cameraState?.projection ?? archive.viewerSettings.projection;
+        const archivePalette = archive.viewerSettings.colorPalette;
+        const hasCustomArchivePalette =
+          archivePalette !== undefined && archivePalette !== globalPalette;
         newTab = createWorkspaceTab({
           sourceLabel: archive.sourceLabel || action.label,
           activeSampleId: null,
           editor: restoredEditor,
           settings: {
             ...archive.viewerSettings,
+            colorPalette: archivePalette ?? globalPalette,
             projection: restoredProjection,
             theme: globalTheme,
           },
@@ -332,6 +365,8 @@ export function useWorkspaceTabs({
           symprec: archive.symmetry.symprec,
           symmetryAnalysis: null,
           ioWarnings: action.ioWarnings,
+          polyhedraAutoEnabled: false,
+          hasCustomColorPalette: hasCustomArchivePalette,
         });
         const projectLabel = archive.sourceLabel || action.label;
         notice = archive.cameraState
@@ -346,6 +381,7 @@ export function useWorkspaceTabs({
           settings: {
             ...DEFAULT_VIEWER_SETTINGS,
             theme: globalTheme,
+            colorPalette: globalPalette,
             showBonds: !isLarge,
             showPolyhedra: false,
             polyhedronRules: [],
@@ -358,9 +394,12 @@ export function useWorkspaceTabs({
             completeBoundaryLigands: true,
           },
           theme: globalTheme,
+          colorPalette: globalPalette,
           vectorField: null,
           cameraState: null,
           ioWarnings: action.ioWarnings,
+          polyhedraAutoEnabled: false,
+          hasCustomColorPalette: false,
         });
         notice = isLarge
           ? tRef.current('runtime.largeStructureDisabled', {
@@ -423,6 +462,7 @@ export function useWorkspaceTabs({
     (tabId: string) => {
       const result = closeWorkspaceTab(tabsStateRef.current, tabId, {
         fallbackTheme: liveRef.current.settings.theme,
+        fallbackColorPalette: liveRef.current.globalColorPalette,
       });
       tabsStateRef.current = result.state;
       setTabsState(result.state);
@@ -540,11 +580,22 @@ export function useWorkspaceTabs({
     }
   }, []);
 
+  const handleSyncColorPalette = useCallback((palette: ColorPaletteId) => {
+    const next = syncWorkspaceColorPalette(tabsStateRef.current, palette, {
+      clearCustomOnTabId: tabsStateRef.current.activeTabId,
+    });
+    if (next !== tabsStateRef.current) {
+      tabsStateRef.current = next;
+      setTabsState(next);
+    }
+  }, []);
+
   const handleOpenProjectPinnedTab = useCallback(
     (payload: OpenProjectTabPayload): boolean => {
       const prevActiveId = tabsStateRef.current.activeTabId;
       const leavingSnapshot = captureLiveSnapshot();
       const globalTheme = liveRef.current.settings.theme;
+      const globalPalette = liveRef.current.globalColorPalette;
       const isLarge = payload.structure.atoms.length > LARGE_STRUCTURE_ATOM_THRESHOLD;
 
       const result = openPinnedTab(
@@ -555,6 +606,7 @@ export function useWorkspaceTabs({
           projectNodeId: payload.projectNodeId,
           projectFilePath: payload.projectFilePath,
           theme: globalTheme,
+          colorPalette: globalPalette,
           ioWarnings: payload.ioWarnings ?? [],
         },
         { leavingSnapshot },
@@ -645,6 +697,7 @@ export function useWorkspaceTabs({
     handleImportSelectSample,
     handleWindowDropFile,
     handleSyncTheme,
+    handleSyncColorPalette,
     handleOpenProjectPinnedTab,
   };
 }

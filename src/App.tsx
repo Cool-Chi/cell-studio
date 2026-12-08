@@ -49,6 +49,7 @@ import {
   type MainCanvasView,
   type MobileSheetSnap,
   type ParseErrorState,
+  type StructureNotice,
   type ViewportCanvasHandle,
 } from './components';
 import { Button, ModalShell } from './components/ui';
@@ -56,6 +57,8 @@ import {
   LARGE_STRUCTURE_ATOM_THRESHOLD,
   MAX_WORKSPACE_TABS,
   createDefaultWorkspaceTab,
+  loadGlobalColorPalette,
+  useAppVersionCheck,
   useDeviceProfile,
   useEditorSession,
   useElectronicWorkspace,
@@ -101,6 +104,9 @@ const ViewportCanvas = lazy(() =>
 
 interface SessionBridgeHandlers {
   setSettings: Dispatch<SetStateAction<ViewerSettings>>;
+  setPolyhedraAutoEnabled: (enabled: boolean) => void;
+  setHasCustomColorPalette: (custom: boolean) => void;
+  getGlobalColorPalette: () => ViewerSettings['colorPalette'];
   setVectorField: Dispatch<SetStateAction<VectorFieldData | null>>;
   setLastPickedAtom: Dispatch<SetStateAction<RenderAtomInstance | null>>;
   setMeasurementKeys: Dispatch<SetStateAction<readonly string[]>>;
@@ -111,9 +117,11 @@ interface SessionBridgeHandlers {
 }
 
 const NOOP = () => {};
+const EMPTY_STRUCTURE_NOTICES: readonly StructureNotice[] = [];
 
 export function App() {
   const { t } = useI18n();
+  const appVersion = useAppVersionCheck();
   const deviceProfile = useDeviceProfile();
   const {
     projectTreeMode,
@@ -132,7 +140,9 @@ export function App() {
   const isCompactLandscapeMode = inspectorMode === 'compact-landscape';
   const isElectronicMobileFlip = electronicPlotPipeline === 'mobile-sheet-flip';
 
-  const [initialTab] = useState<WorkspaceTab>(() => createDefaultWorkspaceTab());
+  const [initialTab] = useState<WorkspaceTab>(() =>
+    createDefaultWorkspaceTab({ colorPalette: loadGlobalColorPalette() }),
+  );
   const [mainView, setMainView] = useState<MainCanvasView>('3d');
   const [dockedInspectorOpen, setDockedInspectorOpen] = useState<boolean>(true);
   const [overlayInspectorOpen, setOverlayInspectorOpen] = useState<boolean>(false);
@@ -195,6 +205,7 @@ export function App() {
     useState<BatchAnalysisSourceMode>('open-tabs');
   const reducedMotion = useReducedMotion();
   const [staleBannerVisible, setStaleBannerVisible] = useState<boolean>(false);
+  const [pwaBannerVisibleState, setPwaBannerVisibleState] = useState<boolean>(false);
   const [electronicCanvasEntered, setElectronicCanvasEntered] = useState<boolean>(false);
 
   const viewportRef = useRef<ViewportCanvasHandle | null>(null);
@@ -221,6 +232,9 @@ export function App() {
 
   const sessionBridgeRef = useRef<SessionBridgeHandlers>({
     setSettings: NOOP,
+    setPolyhedraAutoEnabled: NOOP,
+    setHasCustomColorPalette: NOOP,
+    getGlobalColorPalette: () => loadGlobalColorPalette(),
     setVectorField: NOOP,
     setLastPickedAtom: NOOP,
     setMeasurementKeys: NOOP,
@@ -250,6 +264,7 @@ export function App() {
   const handleNewStructureViewportReset = useCallback(
     (isLarge: boolean, nextStructure?: StructureState) => {
       sessionBridgeRef.current.setVectorField(null);
+      sessionBridgeRef.current.setPolyhedraAutoEnabled(false);
       if (nextStructure) {
         sessionBridgeRef.current.markBondSpecsHydrated(nextStructure);
       }
@@ -276,6 +291,12 @@ export function App() {
   const handleProjectArchiveViewportRestore = useCallback((archive: ProjectArchiveV1) => {
     const restoredProjection =
       archive.cameraState?.projection ?? archive.viewerSettings.projection;
+    const globalPalette = sessionBridgeRef.current.getGlobalColorPalette();
+    const archivePalette = archive.viewerSettings.colorPalette;
+    sessionBridgeRef.current.setPolyhedraAutoEnabled(false);
+    sessionBridgeRef.current.setHasCustomColorPalette(
+      archivePalette !== undefined && archivePalette !== globalPalette,
+    );
     sessionBridgeRef.current.markBondSpecsHydrated(archive.structure.current);
     sessionBridgeRef.current.setVectorField(archive.vectorField ?? null);
     sessionBridgeRef.current.setSettings((prev) => ({
@@ -294,6 +315,7 @@ export function App() {
       readonly disableBonds: boolean;
     }) => {
       if (exceedsLimit) {
+        sessionBridgeRef.current.setPolyhedraAutoEnabled(false);
         sessionBridgeRef.current.setSettings((prev) => ({
           ...prev,
           showBonds: false,
@@ -410,6 +432,8 @@ export function App() {
   const {
     settings,
     setSettings,
+    polyhedraAutoEnabled,
+    setPolyhedraAutoEnabled,
     vectorField,
     setVectorField,
     interactionMode,
@@ -427,12 +451,16 @@ export function App() {
     latticePlanesData,
     vectorOverlaySettings,
     vectorFieldRenderData,
+    globalColorPalette,
+    hasCustomColorPalette,
+    setHasCustomColorPalette,
     globalElementColors,
     applyElementColorGlobally,
     resolveEffectiveElementColor,
     hydrateViewportSession,
     markBondSpecsHydrated,
     handleUpdateSettings,
+    handleSetColorPalette,
     handleUpdateBondSpec,
     handleAddBondSpec,
     handleRemoveBondSpec,
@@ -463,11 +491,20 @@ export function App() {
       setActiveAxisPreset(null);
       bumpCameraResetKey();
       if (atomCount > LARGE_STRUCTURE_ATOM_THRESHOLD) {
+        setPolyhedraAutoEnabled(false);
         setSettings((prev) => ({ ...prev, showBonds: false, showPolyhedra: false }));
         setInfoNotice(t('runtime.standardizedLargeCell', { count: atomCount }));
       }
     },
-    [setLastPickedAtom, setActiveAxisPreset, bumpCameraResetKey, setSettings, t],
+    [
+      setLastPickedAtom,
+      setActiveAxisPreset,
+      bumpCameraResetKey,
+      setPolyhedraAutoEnabled,
+      setSettings,
+      setInfoNotice,
+      t,
+    ],
   );
 
   const {
@@ -516,6 +553,7 @@ export function App() {
     handleImportSelectSample,
     handleWindowDropFile,
     handleSyncTheme,
+    handleSyncColorPalette,
     handleOpenProjectPinnedTab,
   } = useWorkspaceTabs({
     initialTab,
@@ -526,6 +564,9 @@ export function App() {
     activeSampleId,
     ioWarnings,
     settings,
+    polyhedraAutoEnabled,
+    globalColorPalette,
+    hasCustomColorPalette,
     vectorField,
     interactionMode,
     measurementKeys,
@@ -1059,6 +1100,9 @@ export function App() {
 
   sessionBridgeRef.current = {
     setSettings,
+    setPolyhedraAutoEnabled,
+    setHasCustomColorPalette,
+    getGlobalColorPalette: () => globalColorPalette,
     setVectorField,
     setLastPickedAtom,
     setMeasurementKeys,
@@ -1070,12 +1114,28 @@ export function App() {
 
   const handleUpdateSettingsWithThemeSync = useCallback(
     (patch: Partial<ViewerSettings>) => {
-      handleUpdateSettings(patch);
+      if (patch.colorPalette !== undefined) {
+        const { colorPalette, ...restPatch } = patch;
+        const { syncedGlobally } = handleSetColorPalette(colorPalette);
+        if (syncedGlobally) {
+          handleSyncColorPalette(colorPalette);
+        }
+        if (Object.keys(restPatch).length > 0) {
+          handleUpdateSettings(restPatch);
+        }
+      } else {
+        handleUpdateSettings(patch);
+      }
       if (patch.theme !== undefined) {
         handleSyncTheme(patch.theme);
       }
     },
-    [handleUpdateSettings, handleSyncTheme],
+    [
+      handleSetColorPalette,
+      handleSyncColorPalette,
+      handleUpdateSettings,
+      handleSyncTheme,
+    ],
   );
 
   const handleChangeThemeWithTransition = useCallback(
@@ -1210,6 +1270,10 @@ export function App() {
   const displayedStaleResource =
     projectWorkspace.staleActiveResource ?? lastStaleResourceRef.current;
 
+  const pwaBannerOpen =
+    appVersion.status === 'update-available' && appVersion.bannerVisible;
+  const pwaBannerPresent = useExitPresence(pwaBannerOpen, reducedMotion ? 0 : 140);
+
   useEffect(() => {
     if (!staleBannerOpen) {
       setStaleBannerVisible(false);
@@ -1226,6 +1290,23 @@ export function App() {
     });
     return () => cancelAnimationFrame(rafId);
   }, [staleBannerOpen, reducedMotion]);
+
+  useEffect(() => {
+    if (!pwaBannerOpen) {
+      setPwaBannerVisibleState(false);
+      return;
+    }
+    if (reducedMotion) {
+      setPwaBannerVisibleState(true);
+      return;
+    }
+    let rafId = requestAnimationFrame(() => {
+      rafId = requestAnimationFrame(() => {
+        setPwaBannerVisibleState(true);
+      });
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [pwaBannerOpen, reducedMotion]);
 
   useEffect(() => {
     if (mainView !== 'electronic') {
@@ -1470,11 +1551,18 @@ export function App() {
     setExportOpen(true);
   }, [mainView, hasElectronicData, handleOpenElectronicExportModal]);
 
-  const warningOverlayTopClass = projectWorkspace.staleActiveResource
-    ? 'top-16 md:top-[4.5rem]'
-    : zenMode
-      ? 'top-2.5 md:top-3'
-      : 'top-14 md:top-16';
+  const handleDismissParseError = useCallback(() => setParseError(null), []);
+  const handleDismissOperationError = useCallback(() => setOperationError(null), []);
+  const handleDismissInfoNotice = useCallback(() => setInfoNotice(null), [setInfoNotice]);
+
+  const warningOverlayTopClass =
+    staleBannerOpen && pwaBannerOpen
+      ? 'top-28 md:top-[7.5rem]'
+      : staleBannerOpen || pwaBannerOpen
+        ? 'top-16 md:top-[4.5rem]'
+        : zenMode
+          ? 'top-2.5 md:top-3'
+          : 'top-14 md:top-16';
 
   const rightPanelBoundaryClassName = isInspectorDocked
     ? inspectorOpen
@@ -1630,71 +1718,135 @@ export function App() {
 
         {/* Main Canvas Stage: keeps 3D WebGL mounted without collapsing dimensions while switching to Band & DOS */}
         <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
-          {/* Non-disruptive Out-of-Flow Top Floating Stale Resource Banner (180ms enter / 140ms exit) */}
-          {staleBannerPresent && displayedStaleResource && (
-            <div
-              role="status"
-              aria-live="polite"
-              aria-label={t('staleBanner.aria')}
-              data-testid="stale-active-resource-banner"
-              className={`pointer-events-none absolute inset-x-0 top-2.5 z-30 flex justify-center px-3 md:top-3 transition-[opacity,transform] [transition-timing-function:var(--ease-instrument)] ${
-                reducedMotion
-                  ? 'duration-0'
-                  : staleBannerOpen && staleBannerVisible
-                    ? 'duration-[180ms]'
-                    : 'duration-[140ms]'
-              } ${
-                staleBannerOpen && staleBannerVisible
-                  ? 'opacity-100 translate-y-0'
-                  : 'opacity-0 -translate-y-1.5'
-              }`}
-            >
-              <div
-                className={`flex max-w-xl items-center gap-2.5 rounded-lg border border-[var(--color-accent)] bg-[var(--color-surface)] px-3.5 py-2 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)] shadow-lg ${
-                  staleBannerOpen ? 'pointer-events-auto' : 'pointer-events-none'
-                }`}
-              >
-                {displayedStaleResource.isRemoved ? (
-                  <AlertTriangle
-                    className="h-4 w-4 shrink-0 text-[var(--color-warning)]"
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <RefreshCw
-                    className="h-4 w-4 shrink-0 text-[var(--color-accent)]"
-                    aria-hidden="true"
-                  />
-                )}
-                <span className="min-w-0 flex-1 truncate font-medium">
-                  {displayedStaleResource.isRemoved
-                    ? t('staleBanner.removedMessage', {
-                        label: displayedStaleResource.label,
-                      })
-                    : t('staleBanner.updatedMessage', {
-                        label: displayedStaleResource.label,
-                      })}
-                </span>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  {!displayedStaleResource.isRemoved && (
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      onClick={() => {
-                        void handleReloadStaleResource();
-                      }}
-                    >
-                      {t('staleBanner.reload')}
-                    </Button>
-                  )}
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={projectWorkspace.dismissStaleActiveResource}
+          {/* Non-disruptive Out-of-Flow Top Floating Banners (PWA Update + Stale Disk Resource) */}
+          {(pwaBannerPresent || (staleBannerPresent && displayedStaleResource)) && (
+            <div className="pointer-events-none absolute inset-x-0 top-2.5 z-30 flex flex-col items-center gap-2 px-3 md:top-3">
+              {pwaBannerPresent && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  aria-label={t('appUpdate.bannerAria')}
+                  data-testid="pwa-update-banner"
+                  className={`flex w-full justify-center transition-[opacity,transform] [transition-timing-function:var(--ease-instrument)] ${
+                    reducedMotion
+                      ? 'duration-0'
+                      : pwaBannerOpen && pwaBannerVisibleState
+                        ? 'duration-[180ms]'
+                        : 'duration-[140ms]'
+                  } ${
+                    pwaBannerOpen && pwaBannerVisibleState
+                      ? 'translate-y-0 opacity-100'
+                      : '-translate-y-1.5 opacity-0'
+                  }`}
+                >
+                  <div
+                    className={`flex max-w-xl items-center gap-2.5 rounded-lg border border-[var(--color-accent)] bg-[var(--color-surface)] px-3.5 py-2 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)] shadow-lg ${
+                      pwaBannerOpen ? 'pointer-events-auto' : 'pointer-events-none'
+                    }`}
                   >
-                    {t('staleBanner.dismiss')}
-                  </Button>
+                    <RefreshCw
+                      className={`h-4 w-4 shrink-0 text-[var(--color-accent)] ${
+                        appVersion.isApplyingUpdate
+                          ? 'animate-spin motion-reduce:animate-none'
+                          : ''
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span className="min-w-0 flex-1 truncate font-medium">
+                      {t('appUpdate.bannerMessage')}
+                    </span>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        disabled={appVersion.isApplyingUpdate}
+                        onClick={() => {
+                          void appVersion.applyUpdate();
+                        }}
+                      >
+                        {appVersion.isApplyingUpdate
+                          ? t('appUpdate.updating')
+                          : t('appUpdate.updateNow')}
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={appVersion.isApplyingUpdate}
+                        onClick={appVersion.dismissBanner}
+                      >
+                        {t('appUpdate.later')}
+                      </Button>
+                    </div>
+                  </div>
                 </div>
-              </div>
+              )}
+
+              {staleBannerPresent && displayedStaleResource && (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  aria-label={t('staleBanner.aria')}
+                  data-testid="stale-active-resource-banner"
+                  className={`flex w-full justify-center transition-[opacity,transform] [transition-timing-function:var(--ease-instrument)] ${
+                    reducedMotion
+                      ? 'duration-0'
+                      : staleBannerOpen && staleBannerVisible
+                        ? 'duration-[180ms]'
+                        : 'duration-[140ms]'
+                  } ${
+                    staleBannerOpen && staleBannerVisible
+                      ? 'translate-y-0 opacity-100'
+                      : '-translate-y-1.5 opacity-0'
+                  }`}
+                >
+                  <div
+                    className={`flex max-w-xl items-center gap-2.5 rounded-lg border border-[var(--color-accent)] bg-[var(--color-surface)] px-3.5 py-2 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)] shadow-lg ${
+                      staleBannerOpen ? 'pointer-events-auto' : 'pointer-events-none'
+                    }`}
+                  >
+                    {displayedStaleResource.isRemoved ? (
+                      <AlertTriangle
+                        className="h-4 w-4 shrink-0 text-[var(--color-warning)]"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <RefreshCw
+                        className="h-4 w-4 shrink-0 text-[var(--color-accent)]"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="min-w-0 flex-1 truncate font-medium">
+                      {displayedStaleResource.isRemoved
+                        ? t('staleBanner.removedMessage', {
+                            label: displayedStaleResource.label,
+                          })
+                        : t('staleBanner.updatedMessage', {
+                            label: displayedStaleResource.label,
+                          })}
+                    </span>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {!displayedStaleResource.isRemoved && (
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          onClick={() => {
+                            void handleReloadStaleResource();
+                          }}
+                        >
+                          {t('staleBanner.reload')}
+                        </Button>
+                      )}
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={projectWorkspace.dismissStaleActiveResource}
+                      >
+                        {t('staleBanner.dismiss')}
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           )}
           {/* Cross-View System Notices, Errors & 3D Parser Warnings Overlay */}
@@ -1702,14 +1854,15 @@ export function App() {
             className={`pointer-events-none absolute inset-x-0 z-20 max-w-xl ${warningOverlayTopClass}`}
           >
             <WarningBanner
-              warnings={mainView === '3d' ? combinedWarnings : []}
+              warnings={mainView === '3d' ? combinedWarnings : EMPTY_STRUCTURE_NOTICES}
+              warningsKey={structureKey}
               parseError={parseError}
-              onDismissError={() => setParseError(null)}
+              onDismissError={handleDismissParseError}
               operationError={operationError}
-              onDismissOperationError={() => setOperationError(null)}
+              onDismissOperationError={handleDismissOperationError}
               infoNotice={infoNotice}
               infoNoticeKey={infoNoticeKey}
-              onDismissInfoNotice={() => setInfoNotice(null)}
+              onDismissInfoNotice={handleDismissInfoNotice}
             />
           </div>
 
@@ -2147,7 +2300,19 @@ export function App() {
 
       {/* Keyboard Shortcuts & Mobile Gestures Reference Modal */}
       {shortcutsPresent && (
-        <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+        <ShortcutsModal
+          open={shortcutsOpen}
+          onClose={() => setShortcutsOpen(false)}
+          appVersion={appVersion.version}
+          updateStatus={appVersion.status}
+          isApplyingUpdate={appVersion.isApplyingUpdate}
+          onCheckForUpdates={() => {
+            void appVersion.checkForUpdates();
+          }}
+          onApplyUpdate={() => {
+            void appVersion.applyUpdate();
+          }}
+        />
       )}
 
       {/* Unsaved Modifications Discard Confirmation Modal */}

@@ -1313,4 +1313,19 @@ export const zhTW = {
   'runtime.electronicNoFermiInOutcar': '在「{name}」尾部內容中找不到 E-fermi 數值。',
   'runtime.electronicNoRecognizedFiles':
     '未選取可辨識的 VASP 電子結構檔案（EIGENVAL、PROCAR、DOSCAR、KPOINTS、POSCAR、OUTCAR）。',
+
+  // M10.8.3: App Version & PWA Update Detection
+  'shortcutsModal.versionLabel': '版本',
+  'appUpdate.bannerAria': '應用程式版本更新通知',
+  'appUpdate.bannerMessage': '偵測到新版本，點擊立即更新。',
+  'appUpdate.updateNow': '立即更新',
+  'appUpdate.updating': '更新中...',
+  'appUpdate.later': '稍後',
+  'appUpdate.checkButton': '檢查更新',
+  'appUpdate.checkingButton': '檢查中...',
+  'appUpdate.statusChecking': '正在檢查更新...',
+  'appUpdate.statusUpToDate': '已是最新版本。',
+  'appUpdate.statusUpdateAvailable': '偵測到新版本，點擊「立即更新」即可重新載入。',
+  'appUpdate.statusOffline': '目前處於離線狀態，請連線後再檢查更新。',
+  'appUpdate.statusUnsupported': '目前瀏覽環境不支援自動檢查更新。',
 } satisfies Record<TranslationKey, string>;
