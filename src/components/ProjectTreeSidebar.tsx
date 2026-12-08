@@ -26,10 +26,10 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { ProjectImportProgress } from '../hooks';
+import type { ProjectImportProgress, ProjectTreeMode } from '../hooks';
 import { useI18n } from '../i18n';
 import {
-  isWithinEdgeSwipeGuard,
+  isWithinDrawerEdgeGuard,
   useExitPresence,
   useReducedMotion,
   useSwipeDismissDrawer,
@@ -63,10 +63,9 @@ export interface ProjectTreeSidebarProps {
   readonly activeFilePath: string | null;
   readonly selectedNodeIds: ReadonlySet<string>;
   readonly projectReferenceNodeId: string | null;
-  readonly desktopOpen: boolean;
-  readonly mobileOpen: boolean;
-  readonly isMobileViewport: boolean;
-  readonly onCloseMobileDrawer: () => void;
+  readonly mode: ProjectTreeMode;
+  readonly open: boolean;
+  readonly onCloseOverlay: () => void;
   readonly onChangeSearchQuery: (query: string) => void;
   readonly onChangeFilterMode: (mode: ProjectFilterMode) => void;
   readonly onToggleNodeExpanded: (nodeId: string) => void;
@@ -158,10 +157,9 @@ export function ProjectTreeSidebar({
   activeFilePath,
   selectedNodeIds,
   projectReferenceNodeId,
-  desktopOpen,
-  mobileOpen,
-  isMobileViewport,
-  onCloseMobileDrawer,
+  mode,
+  open,
+  onCloseOverlay,
   onChangeSearchQuery,
   onChangeFilterMode,
   onToggleNodeExpanded,
@@ -236,19 +234,22 @@ export function ProjectTreeSidebar({
     }
   }, [projectIndex]);
 
-  // Mobile slide-over drawer presence & GPU entrance synchronization
-  const mobileDrawerPresent = useExitPresence(
-    isMobileViewport && mobileOpen,
+  const isOverlayMode = mode === 'overlay-drawer';
+
+  // Overlay slide-over drawer presence & GPU entrance synchronization
+  const overlayDrawerPresent = useExitPresence(
+    isOverlayMode && open,
     reducedMotion ? 0 : 150,
   );
   const swipeDrawer = useSwipeDismissDrawer({
-    enabled: isMobileViewport,
-    open: mobileOpen,
-    onClose: onCloseMobileDrawer,
+    enabled: isOverlayMode,
+    open,
+    side: 'left',
+    onClose: onCloseOverlay,
   });
 
   useEffect(() => {
-    if (!isMobileViewport || !mobileOpen) {
+    if (!isOverlayMode || !open) {
       setMobileEntered(false);
       return;
     }
@@ -266,21 +267,21 @@ export function ProjectTreeSidebar({
       cancelAnimationFrame(raf1);
       cancelAnimationFrame(raf2);
     };
-  }, [isMobileViewport, mobileOpen, reducedMotion]);
+  }, [isOverlayMode, open, reducedMotion]);
 
-  // Close mobile drawer on Escape
+  // Close overlay drawer on Escape
   useEffect(() => {
-    if (!isMobileViewport || !mobileOpen) return;
+    if (!isOverlayMode || !open) return;
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
-        onCloseMobileDrawer();
+        onCloseOverlay();
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [isMobileViewport, mobileOpen, onCloseMobileDrawer]);
+  }, [isOverlayMode, open, onCloseOverlay]);
 
   const forceExpandAll = searchQuery.trim().length > 0 || filterMode !== 'all';
   const visibleRows = useMemo(
@@ -325,21 +326,21 @@ export function ProjectTreeSidebar({
         (row.node.calculation.roleFlags.hasBand || row.node.calculation.roleFlags.hasDos);
       if (mainView === 'electronic' && hasElectronic && onPlotElectronicNode) {
         onPlotElectronicNode(row.node);
-        if (isMobileViewport) {
-          onCloseMobileDrawer();
+        if (isOverlayMode) {
+          onCloseOverlay();
         }
         return;
       }
       onOpenNodePreview(row.node);
-      if (isMobileViewport) {
-        onCloseMobileDrawer();
+      if (isOverlayMode) {
+        onCloseOverlay();
       }
     },
     [
       batchMode,
-      isMobileViewport,
+      isOverlayMode,
       mainView,
-      onCloseMobileDrawer,
+      onCloseOverlay,
       onOpenNodePreview,
       onPlotElectronicNode,
       onToggleNodeExpanded,
@@ -351,11 +352,11 @@ export function ProjectTreeSidebar({
     (row: VisibleTreeRow) => {
       if (!row.node.isCalculation || batchMode) return;
       onOpenNodePinned(row.node);
-      if (isMobileViewport) {
-        onCloseMobileDrawer();
+      if (isOverlayMode) {
+        onCloseOverlay();
       }
     },
-    [batchMode, isMobileViewport, onCloseMobileDrawer, onOpenNodePinned],
+    [batchMode, isOverlayMode, onCloseOverlay, onOpenNodePinned],
   );
 
   const handleRowKeyDown = useCallback(
@@ -518,11 +519,11 @@ export function ProjectTreeSidebar({
 
   const handleScrimClick = (event: ReactMouseEvent<HTMLDivElement>) => {
     if (typeof window !== 'undefined') {
-      if (isWithinEdgeSwipeGuard(event.clientX, window.innerWidth)) {
+      if (isWithinDrawerEdgeGuard(event.clientX, window.innerWidth, 'left')) {
         return;
       }
     }
-    onCloseMobileDrawer();
+    onCloseOverlay();
   };
 
   const sidebarContent = (
@@ -604,12 +605,12 @@ export function ProjectTreeSidebar({
               </Button>
             </>
           )}
-          {isMobileViewport && (
+          {isOverlayMode && (
             <Button
               variant="ghost"
               size="sm"
               iconOnly
-              onClick={onCloseMobileDrawer}
+              onClick={onCloseOverlay}
               aria-label={t('projectTree.closeDrawerAria')}
               title={t('projectTree.closeDrawerAria')}
               className="h-8! w-8!"
@@ -1000,8 +1001,8 @@ export function ProjectTreeSidebar({
                               onClick={(e) => {
                                 e.stopPropagation();
                                 onPlotElectronicNode(node);
-                                if (isMobileViewport) {
-                                  onCloseMobileDrawer();
+                                if (isOverlayMode) {
+                                  onCloseOverlay();
                                 }
                               }}
                               aria-label={t('projectTree.plotElectronicAria', {
@@ -1066,8 +1067,8 @@ export function ProjectTreeSidebar({
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   onPlotElectronicNode(node);
-                                  if (isMobileViewport) {
-                                    onCloseMobileDrawer();
+                                  if (isOverlayMode) {
+                                    onCloseOverlay();
                                   }
                                 }}
                                 aria-label={t('projectTree.plotElectronicAria', {
@@ -1119,8 +1120,8 @@ export function ProjectTreeSidebar({
                               onClick={(e) => {
                                 e.stopPropagation();
                                 onOpenNodePinned(node);
-                                if (isMobileViewport) {
-                                  onCloseMobileDrawer();
+                                if (isOverlayMode) {
+                                  onCloseOverlay();
                                 }
                               }}
                               aria-label={t('projectTree.openInNewTabAria', {
@@ -1152,8 +1153,8 @@ export function ProjectTreeSidebar({
                                   type="button"
                                   onClick={() => {
                                     onOpenNodeStructureFile(node, file.relativePath);
-                                    if (isMobileViewport) {
-                                      onCloseMobileDrawer();
+                                    if (isOverlayMode) {
+                                      onCloseOverlay();
                                     }
                                   }}
                                   aria-label={t('projectTree.switchStructureAria', {
@@ -1205,8 +1206,8 @@ export function ProjectTreeSidebar({
                 title={t('projectTree.batchAnalysisHint')}
                 onClick={() => {
                   if (!onOpenBatchAnalysis || selectedNodeIds.size === 0) return;
-                  if (isMobileViewport) {
-                    onCloseMobileDrawer();
+                  if (isOverlayMode) {
+                    onCloseOverlay();
                   }
                   onOpenBatchAnalysis();
                 }}
@@ -1267,8 +1268,8 @@ export function ProjectTreeSidebar({
                         type="button"
                         onClick={() => {
                           onSelectElectronicGroup?.(group);
-                          if (isMobileViewport) {
-                            onCloseMobileDrawer();
+                          if (isOverlayMode) {
+                            onCloseOverlay();
                           }
                         }}
                         aria-current={isActiveGroup ? 'true' : undefined}
@@ -1345,24 +1346,25 @@ export function ProjectTreeSidebar({
     </div>
   );
 
-  // Desktop (>= 768px): collapsible 268px left panel
-  if (!isMobileViewport) {
-    if (!desktopOpen) return null;
+  // Docked mode: collapsible 268px left rail (no md: visibility overrides)
+  if (!isOverlayMode) {
+    if (!open) return null;
     return (
       <aside
         aria-label={t('projectTree.panelAria')}
         data-testid="project-tree-sidebar"
-        className="hidden h-full w-[268px] shrink-0 flex-col border-r border-[var(--color-border)] bg-[var(--color-surface)] md:flex"
+        data-project-tree-mode="docked"
+        className="flex h-full w-[268px] shrink-0 flex-col border-r border-[var(--color-border)] bg-[var(--color-surface)]"
       >
         {sidebarContent}
       </aside>
     );
   }
 
-  // Mobile (< 768px): GPU slide-over left drawer with asymmetric 220ms/150ms motion & edge-swipe guard
-  if (!mobileDrawerPresent) return null;
+  // Overlay drawer mode: GPU slide-over left drawer with asymmetric 220ms/150ms motion & edge-swipe guard
+  if (!overlayDrawerPresent) return null;
 
-  const drawerVisible = mobileOpen && mobileEntered;
+  const drawerVisible = open && mobileEntered;
   const durationClass = reducedMotion
     ? 'duration-0'
     : drawerVisible
@@ -1371,11 +1373,12 @@ export function ProjectTreeSidebar({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex md:hidden"
+      className="fixed inset-0 z-50 flex"
       role="dialog"
       aria-modal="true"
       aria-label={t('projectTree.drawerAria')}
       data-testid="project-tree-mobile-drawer"
+      data-project-tree-mode="overlay-drawer"
       onPointerDown={swipeDrawer.onPointerDown}
       onPointerMove={swipeDrawer.onPointerMove}
       onPointerUp={swipeDrawer.onPointerUp}

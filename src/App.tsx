@@ -57,6 +57,7 @@ import {
   LARGE_STRUCTURE_ATOM_THRESHOLD,
   MAX_WORKSPACE_TABS,
   createDefaultWorkspaceTab,
+  useDeviceProfile,
   useEditorSession,
   useElectronicWorkspace,
   useKeyboardShortcuts,
@@ -111,29 +112,31 @@ interface SessionBridgeHandlers {
 }
 
 const NOOP = () => {};
-const MOBILE_VIEWPORT_MEDIA_QUERY = '(max-width: 767px)';
-const COMPACT_LANDSCAPE_MEDIA_QUERY = '(max-width: 767px) and (max-height: 520px)';
 
 export function App() {
   const { t } = useI18n();
+  const deviceProfile = useDeviceProfile();
+  const {
+    projectTreeMode,
+    inspectorMode,
+    electronicPlotPipeline,
+    headerTier,
+    useTouchTargetSizing,
+  } = deviceProfile;
+  const isProjectTreeOverlay = projectTreeMode === 'overlay-drawer';
+  const isInspectorDocked = inspectorMode === 'docked';
+  const isInspectorOverlay = inspectorMode === 'overlay-drawer';
+  const isBottomSheetMode = inspectorMode === 'bottom-sheet';
+  const isCompactLandscapeMode = inspectorMode === 'compact-landscape';
+  const isElectronicMobileFlip = electronicPlotPipeline === 'mobile-sheet-flip';
+
   const [initialTab] = useState<WorkspaceTab>(() => createDefaultWorkspaceTab());
   const [mainView, setMainView] = useState<MainCanvasView>('3d');
-  const [desktopInspectorOpen, setDesktopInspectorOpen] = useState<boolean>(true);
-  const [desktopProjectTreeOpen, setDesktopProjectTreeOpen] = useState<boolean>(false);
-  const [mobileProjectDrawerOpen, setMobileProjectDrawerOpen] = useState<boolean>(false);
+  const [dockedInspectorOpen, setDockedInspectorOpen] = useState<boolean>(true);
+  const [overlayInspectorOpen, setOverlayInspectorOpen] = useState<boolean>(false);
+  const [dockedProjectTreeOpen, setDockedProjectTreeOpen] = useState<boolean>(false);
+  const [overlayProjectTreeOpen, setOverlayProjectTreeOpen] = useState<boolean>(false);
   const [mobileSheetSnap, setMobileSheetSnap] = useState<MobileSheetSnap>('collapsed');
-  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-      return false;
-    }
-    return window.matchMedia(MOBILE_VIEWPORT_MEDIA_QUERY).matches;
-  });
-  const [isCompactLandscape, setIsCompactLandscape] = useState<boolean>(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-      return false;
-    }
-    return window.matchMedia(COMPACT_LANDSCAPE_MEDIA_QUERY).matches;
-  });
   const [parseError, setParseError] = useState<ParseErrorState | null>(null);
   const [operationError, setOperationError] = useState<string | null>(null);
   const [infoNoticeState, setInfoNoticeState] = useState<{
@@ -154,38 +157,24 @@ export function App() {
   const infoNoticeKey = infoNoticeState?.key ?? 0;
   const [zenMode, setZenMode] = useState<boolean>(false);
   const preZenLayoutRef = useRef<{
-    readonly desktopProjectTreeOpen: boolean;
-    readonly desktopInspectorOpen: boolean;
+    readonly dockedProjectTreeOpen: boolean;
+    readonly dockedInspectorOpen: boolean;
     readonly mobileSheetSnap: MobileSheetSnap;
   } | null>(null);
   const [isAnalysisTabActive, setIsAnalysisTabActive] = useState<boolean>(false);
 
+  // Close transient overlay drawers when layout transitions back to docked or sheet modes
   useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const mobileMql = window.matchMedia(MOBILE_VIEWPORT_MEDIA_QUERY);
-    const landscapeMql = window.matchMedia(COMPACT_LANDSCAPE_MEDIA_QUERY);
-    const update = () => {
-      setIsMobileViewport(mobileMql.matches);
-      setIsCompactLandscape(landscapeMql.matches);
-    };
-    update();
-    if (typeof mobileMql.addEventListener === 'function') {
-      mobileMql.addEventListener('change', update);
-      landscapeMql.addEventListener('change', update);
-      return () => {
-        mobileMql.removeEventListener('change', update);
-        landscapeMql.removeEventListener('change', update);
-      };
+    if (projectTreeMode === 'docked') {
+      setOverlayProjectTreeOpen(false);
     }
-    mobileMql.addListener(update);
-    landscapeMql.addListener(update);
-    return () => {
-      mobileMql.removeListener(update);
-      landscapeMql.removeListener(update);
-    };
-  }, []);
+  }, [projectTreeMode]);
 
-  const isPortraitMobileSheet = isMobileViewport && !isCompactLandscape;
+  useEffect(() => {
+    if (inspectorMode !== 'overlay-drawer') {
+      setOverlayInspectorOpen(false);
+    }
+  }, [inspectorMode]);
 
   // Modals
   const [importOpen, setImportOpen] = useState<boolean>(false);
@@ -575,34 +564,36 @@ export function App() {
     activeElectronicLabel: electronicWatchContext.label,
   });
 
-  // Auto-open desktop project sidebar once when a cached project restores from IndexedDB
+  // Auto-open docked project sidebar once when a cached project restores from IndexedDB
   useEffect(() => {
     if (projectWorkspace.isHydrating || didAutoExpandRestoredProjectRef.current) return;
     didAutoExpandRestoredProjectRef.current = true;
-    if (projectWorkspace.projectIndex && !isMobileViewport) {
-      setDesktopProjectTreeOpen(true);
+    if (projectWorkspace.projectIndex && projectTreeMode === 'docked') {
+      setDockedProjectTreeOpen(true);
     }
-  }, [projectWorkspace.isHydrating, projectWorkspace.projectIndex, isMobileViewport]);
+  }, [projectWorkspace.isHydrating, projectWorkspace.projectIndex, projectTreeMode]);
 
   const revealProjectTreePanel = useCallback(() => {
-    if (isMobileViewport) {
-      if (isPortraitMobileSheet && mobileSheetSnap !== 'collapsed') {
+    if (isProjectTreeOverlay) {
+      setOverlayInspectorOpen(false);
+      if (isBottomSheetMode && mobileSheetSnap !== 'collapsed') {
         mobileSheetAnimateToRef.current?.('collapsed');
       }
-      setMobileProjectDrawerOpen(true);
+      setOverlayProjectTreeOpen(true);
     } else {
-      setDesktopProjectTreeOpen(true);
+      setDockedProjectTreeOpen(true);
     }
-  }, [isMobileViewport, isPortraitMobileSheet, mobileSheetSnap]);
+  }, [isProjectTreeOverlay, isBottomSheetMode, mobileSheetSnap]);
 
   const handleEnterZenMode = useCallback(() => {
     if (zenMode) return;
     preZenLayoutRef.current = {
-      desktopProjectTreeOpen,
-      desktopInspectorOpen,
+      dockedProjectTreeOpen,
+      dockedInspectorOpen,
       mobileSheetSnap,
     };
-    setMobileProjectDrawerOpen(false);
+    setOverlayProjectTreeOpen(false);
+    setOverlayInspectorOpen(false);
     // Clear mobile bottom sheet insets so both 3D WebGL & SVG stages expand cleanly
     latestViewportInsetRef.current = 0;
     latestElectronicExtraInsetRef.current = 0;
@@ -612,7 +603,7 @@ export function App() {
       mainRef.current.style.setProperty('--mobile-sheet-inset', '0px');
     }
     setZenMode(true);
-  }, [zenMode, desktopProjectTreeOpen, desktopInspectorOpen, mobileSheetSnap]);
+  }, [zenMode, dockedProjectTreeOpen, dockedInspectorOpen, mobileSheetSnap]);
 
   const handleExitZenMode = useCallback(() => {
     if (!zenMode) return;
@@ -620,8 +611,8 @@ export function App() {
     preZenLayoutRef.current = null;
     setZenMode(false);
     if (saved) {
-      setDesktopProjectTreeOpen(saved.desktopProjectTreeOpen);
-      setDesktopInspectorOpen(saved.desktopInspectorOpen);
+      setDockedProjectTreeOpen(saved.dockedProjectTreeOpen);
+      setDockedInspectorOpen(saved.dockedInspectorOpen);
       setMobileSheetSnap(saved.mobileSheetSnap);
     }
   }, [zenMode]);
@@ -640,44 +631,66 @@ export function App() {
       preZenLayoutRef.current = null;
       setZenMode(false);
       if (saved) {
-        setDesktopInspectorOpen(saved.desktopInspectorOpen);
+        setDockedInspectorOpen(saved.dockedInspectorOpen);
         setMobileSheetSnap(saved.mobileSheetSnap);
       }
-      if (isMobileViewport) {
-        setMobileProjectDrawerOpen(true);
+      if (isProjectTreeOverlay) {
+        setOverlayInspectorOpen(false);
+        setOverlayProjectTreeOpen(true);
       } else {
-        setDesktopProjectTreeOpen(true);
+        setDockedProjectTreeOpen(true);
       }
       return;
     }
 
-    if (isMobileViewport) {
-      setMobileProjectDrawerOpen((prev) => {
-        const next = !prev;
-        if (next && isPortraitMobileSheet && mobileSheetSnap !== 'collapsed') {
+    if (isProjectTreeOverlay) {
+      const next = !overlayProjectTreeOpen;
+      setOverlayProjectTreeOpen(next);
+      if (next) {
+        setOverlayInspectorOpen(false);
+        if (isBottomSheetMode && mobileSheetSnap !== 'collapsed') {
           mobileSheetAnimateToRef.current?.('collapsed');
         }
-        return next;
-      });
+      }
     } else {
-      setDesktopProjectTreeOpen((prev) => !prev);
+      setDockedProjectTreeOpen((prev) => !prev);
     }
-  }, [zenMode, isMobileViewport, isPortraitMobileSheet, mobileSheetSnap]);
+  }, [
+    zenMode,
+    isProjectTreeOverlay,
+    overlayProjectTreeOpen,
+    isBottomSheetMode,
+    mobileSheetSnap,
+  ]);
 
-  const handleToggleDesktopInspector = useCallback(() => {
+  const handleToggleInspector = useCallback(() => {
     if (zenMode) {
       const saved = preZenLayoutRef.current;
       preZenLayoutRef.current = null;
       setZenMode(false);
       if (saved) {
-        setDesktopProjectTreeOpen(saved.desktopProjectTreeOpen);
+        setDockedProjectTreeOpen(saved.dockedProjectTreeOpen);
         setMobileSheetSnap(saved.mobileSheetSnap);
       }
-      setDesktopInspectorOpen(true);
+      if (isInspectorOverlay) {
+        setOverlayProjectTreeOpen(false);
+        setOverlayInspectorOpen(true);
+      } else if (isInspectorDocked) {
+        setDockedInspectorOpen(true);
+      }
       return;
     }
-    setDesktopInspectorOpen((prev) => !prev);
-  }, [zenMode]);
+
+    if (isInspectorOverlay) {
+      const next = !overlayInspectorOpen;
+      setOverlayInspectorOpen(next);
+      if (next) {
+        setOverlayProjectTreeOpen(false);
+      }
+    } else if (isInspectorDocked) {
+      setDockedInspectorOpen((prev) => !prev);
+    }
+  }, [zenMode, isInspectorOverlay, isInspectorDocked, overlayInspectorOpen]);
 
   const finalizeProjectImport = useCallback(
     (index: ProjectIndex | null): boolean => {
@@ -918,8 +931,8 @@ export function App() {
     if (electronicWorkspace.sourceMode === 'project') {
       electronicWorkspace.clearElectronicWorkspace();
     }
-    setDesktopProjectTreeOpen(false);
-    setMobileProjectDrawerOpen(false);
+    setDockedProjectTreeOpen(false);
+    setOverlayProjectTreeOpen(false);
   }, [projectWorkspace, electronicWorkspace]);
 
   const handleOpenProjectNode = useCallback(
@@ -1162,12 +1175,12 @@ export function App() {
   );
 
   const getInitialViewportBottomInset = useCallback(
-    () => (isPortraitMobileSheet ? latestViewportInsetRef.current : 0),
-    [isPortraitMobileSheet],
+    () => (isBottomSheetMode ? latestViewportInsetRef.current : 0),
+    [isBottomSheetMode],
   );
   const getInitialElectronicBottomInset = useCallback(
-    () => (isPortraitMobileSheet ? latestElectronicExtraInsetRef.current : 0),
-    [isPortraitMobileSheet],
+    () => (isElectronicMobileFlip ? latestElectronicExtraInsetRef.current : 0),
+    [isElectronicMobileFlip],
   );
 
   const handleRegisterElectronicBottomInsetListener = useCallback(
@@ -1279,7 +1292,8 @@ export function App() {
     electronicExportOpen ||
     batchAnalysisOpen ||
     shortcutsOpen ||
-    mobileProjectDrawerOpen ||
+    (isProjectTreeOverlay && overlayProjectTreeOpen) ||
+    (isInspectorOverlay && overlayInspectorOpen) ||
     pendingLoad !== null ||
     pendingCloseTab !== null;
 
@@ -1347,7 +1361,7 @@ export function App() {
   hasMobileSelectionBarRef.current = hasMobileSelectionBar;
 
   useEffect(() => {
-    if (!isPortraitMobileSheet) {
+    if (!isBottomSheetMode) {
       latestViewportInsetRef.current = 0;
       latestElectronicExtraInsetRef.current = 0;
       viewportRef.current?.setViewportBottomInset(0);
@@ -1360,13 +1374,16 @@ export function App() {
     const latest = latestSheetVisualRef.current;
     if (!latest) return;
     applyMobileSheetChromeVars(latest.visualHeightPx, latest.anchors, hasMobileSelectionBar);
-  }, [hasMobileSelectionBar, isPortraitMobileSheet, applyMobileSheetChromeVars]);
+  }, [hasMobileSelectionBar, isBottomSheetMode, applyMobileSheetChromeVars]);
 
   const activeTreeNodeId =
     activeWorkspaceTabItem?.projectNodeId ?? projectWorkspace.activeNodeId;
-  const projectTreeOpen = isMobileViewport
-    ? mobileProjectDrawerOpen
-    : desktopProjectTreeOpen;
+  const projectTreeOpen = isProjectTreeOverlay
+    ? overlayProjectTreeOpen
+    : dockedProjectTreeOpen;
+  const inspectorOpen = isInspectorOverlay
+    ? overlayInspectorOpen
+    : dockedInspectorOpen;
 
   const hasElectronicData =
     electronicWorkspace.bandData !== null || electronicWorkspace.dosData !== null;
@@ -1458,6 +1475,14 @@ export function App() {
       ? 'top-2.5 md:top-3'
       : 'top-14 md:top-16';
 
+  const rightPanelBoundaryClassName = isInspectorDocked
+    ? 'w-[344px] shrink-0 border-l border-[var(--color-border)]'
+    : isInspectorOverlay
+      ? 'fixed inset-y-0 right-0 z-50 w-[min(88vw,344px)] max-w-full border-l border-[var(--color-border)] shadow-2xl'
+      : isCompactLandscapeMode
+        ? 'w-[min(320px,48vw)] shrink-0 border-l border-[var(--color-border)]'
+        : 'w-full border-t border-[var(--color-border)]';
+
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-[var(--color-canvas)] text-[var(--color-text)]">
       {/* Single-Row Top Header (always accessible, including Zen presentation mode) */}
@@ -1473,7 +1498,10 @@ export function App() {
         zenMode={zenMode}
         interactionMode={interactionMode}
         theme={settings.theme}
-        desktopInspectorOpen={desktopInspectorOpen}
+        headerTier={headerTier}
+        inspectorMode={inspectorMode}
+        useTouchTargetSizing={useTouchTargetSizing}
+        inspectorOpen={inspectorOpen}
         projectTreeOpen={projectTreeOpen}
         hasActiveProject={projectWorkspace.projectIndex !== null}
         onChangeMainView={setMainView}
@@ -1491,7 +1519,7 @@ export function App() {
             beforeCommit,
           )
         }
-        onToggleDesktopInspector={handleToggleDesktopInspector}
+        onToggleInspector={handleToggleInspector}
       />
 
       {/* Multi-Crystal Workspace Tab Bar (3D view, hidden during Zen presentation mode) */}
@@ -1512,16 +1540,16 @@ export function App() {
       <main
         ref={mainRef}
         className={`relative flex min-h-0 flex-1 overflow-hidden ${
-          isCompactLandscape ? 'flex-row' : 'flex-col md:flex-row'
+          isBottomSheetMode ? 'flex-col' : 'flex-row'
         }`}
       >
-        {/* Left Project File Tree (Desktop 268px collapsible sidebar / Mobile slide-over drawer; hidden in Zen mode) */}
+        {/* Left Project File Tree (Docked 268px sidebar or slide-over overlay drawer; hidden in Zen mode) */}
         {!zenMode && (
           <ErrorBoundary
             scopeLabel={t('errorBoundary.scopeProjectTree')}
             resetKey={projectWorkspace.projectIndex?.id ?? 'no-project'}
             className={
-              isMobileViewport
+              isProjectTreeOverlay
                 ? 'fixed inset-y-0 left-0 z-50 w-[min(84vw,312px)] max-w-full border-r border-[var(--color-border)] shadow-2xl'
                 : 'w-[268px] shrink-0 border-r border-[var(--color-border)]'
             }
@@ -1539,10 +1567,9 @@ export function App() {
               activeFilePath={activeTreeFilePath}
               selectedNodeIds={projectWorkspace.selectedNodeIds}
               projectReferenceNodeId={projectWorkspace.projectReferenceNodeId}
-              desktopOpen={desktopProjectTreeOpen}
-              mobileOpen={mobileProjectDrawerOpen}
-              isMobileViewport={isMobileViewport}
-              onCloseMobileDrawer={() => setMobileProjectDrawerOpen(false)}
+              mode={projectTreeMode}
+              open={projectTreeOpen}
+              onCloseOverlay={() => setOverlayProjectTreeOpen(false)}
               onChangeSearchQuery={projectWorkspace.setSearchQuery}
               onChangeFilterMode={projectWorkspace.setFilterMode}
               onToggleNodeExpanded={projectWorkspace.toggleNodeExpanded}
@@ -1738,7 +1765,7 @@ export function App() {
                   measurementAtoms={measurementAtoms}
                   interactionMode={interactionMode}
                   mobileSheetSnap={mobileSheetSnap}
-                  isCompactLandscape={isCompactLandscape}
+                  isCompactLandscape={isCompactLandscapeMode}
                   hasMobileBottomBar={hasMobileSelectionBar}
                   onPick={handleViewportPick}
                   consumePendingCameraState={consumePendingCameraState}
@@ -1766,8 +1793,8 @@ export function App() {
                 interactionMode={interactionMode}
                 selectedAtomIds={editor.selectedAtomIds}
                 mobileSheetSnap={mobileSheetSnap}
-                isCompactLandscape={isCompactLandscape}
-                isPortraitMobileSheet={isPortraitMobileSheet}
+                isCompactLandscape={isCompactLandscapeMode}
+                isPortraitMobileSheet={isBottomSheetMode}
                 isSelectingEquivalent={isSelectingEquivalent}
                 onSelectEquivalent={() => void handleSelectEquivalent()}
                 onQuickSubstitute={handleQuickSubstitute}
@@ -1806,7 +1833,9 @@ export function App() {
                   onOpenExportModal={handleOpenElectronicExportModal}
                   onResetWindowDrag={resetWindowDragState}
                   mobileSheetSnap={mobileSheetSnap}
-                  isPortraitMobileSheet={isPortraitMobileSheet}
+                  plotPipeline={electronicPlotPipeline}
+                  headerTier={headerTier}
+                  isPortraitMobileSheet={isElectronicMobileFlip}
                   getInitialBottomInset={getInitialElectronicBottomInset}
                   registerBottomInsetListener={handleRegisterElectronicBottomInsetListener}
                   zenMode={zenMode}
@@ -1817,7 +1846,7 @@ export function App() {
         </div>
 
         {/* Exposed viewport tap zone fading smoothly between half and full (78dvh) mobile sheet */}
-        {!zenMode && isPortraitMobileSheet && (
+        {!zenMode && isBottomSheetMode && (
           <button
             ref={mobileBackdropRef}
             type="button"
@@ -1825,7 +1854,7 @@ export function App() {
             aria-hidden={mobileSheetSnap !== 'full' || undefined}
             aria-label={t('inspector.backdropReturnHalfAria')}
             onClick={() => mobileSheetAnimateToRef.current?.('half')}
-            className={`absolute inset-0 z-[25] bg-black/25 backdrop-blur-[1px] md:hidden ${
+            className={`absolute inset-0 z-[25] bg-black/25 backdrop-blur-[1px] ${
               mobileSheetSnap === 'full'
                 ? 'pointer-events-auto opacity-100'
                 : 'pointer-events-none opacity-0'
@@ -1833,16 +1862,12 @@ export function App() {
           />
         )}
 
-        {/* Responsive Right Rail / Mobile Bottom Sheet: swaps cleanly between 3D Inspector & Band/DOS Controls (hidden in Zen mode) */}
+        {/* Responsive Right Rail / Overlay Drawer / Compact Landscape / Mobile Bottom Sheet (hidden in Zen mode) */}
         {!zenMode && (
           <ErrorBoundary
             scopeLabel={t('errorBoundary.scopeInspector')}
             resetKey={`${mainView}:${activeTabId}:${electronicWorkspace.groupId ?? ''}`}
-            className={
-              isCompactLandscape
-                ? 'w-[300px] shrink-0 border-l border-[var(--color-border)]'
-                : 'w-full border-t border-[var(--color-border)] md:w-[336px] md:shrink-0 md:border-l md:border-t-0'
-            }
+            className={rightPanelBoundaryClassName}
           >
             {mainView === '3d' ? (
               <InspectorPanel
@@ -1855,10 +1880,10 @@ export function App() {
                 selectedAtomIds={editor.selectedAtomIds}
                 lastPickedAtom={lastPickedAtom}
                 measurementAtoms={measurementAtoms}
-                desktopOpen={desktopInspectorOpen}
+                inspectorMode={inspectorMode}
+                open={inspectorOpen}
+                onCloseOverlay={() => setOverlayInspectorOpen(false)}
                 mobileSheetSnap={mobileSheetSnap}
-                isCompactLandscape={isCompactLandscape}
-                isPortraitMobileSheet={isPortraitMobileSheet}
                 onChangeMobileSheetSnap={setMobileSheetSnap}
                 onMobileSheetVisualHeightChange={handleMobileSheetVisualHeightChange}
                 sheetAnimateToRef={mobileSheetAnimateToRef}
@@ -1934,10 +1959,10 @@ export function App() {
                 onSelectElectronicGroup={handleSelectElectronicGroup}
                 onSetGroupOverride={handleSetGroupOverride}
                 onResetGroupOverride={handleResetGroupOverride}
-                desktopOpen={desktopInspectorOpen}
+                inspectorMode={inspectorMode}
+                open={inspectorOpen}
+                onCloseOverlay={() => setOverlayInspectorOpen(false)}
                 mobileSheetSnap={mobileSheetSnap}
-                isCompactLandscape={isCompactLandscape}
-                isPortraitMobileSheet={isPortraitMobileSheet}
                 onChangeMobileSheetSnap={setMobileSheetSnap}
                 onMobileSheetVisualHeightChange={handleMobileSheetVisualHeightChange}
                 sheetAnimateToRef={mobileSheetAnimateToRef}
