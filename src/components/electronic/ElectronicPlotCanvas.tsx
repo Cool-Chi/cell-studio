@@ -1498,14 +1498,19 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
   const liveBottomInsetPxRef = useRef<number>(getInitialBottomInset?.() ?? 0);
   const resizeRafRef = useRef<number | null>(null);
   const lastCommittedContainerSizeRef = useRef<{ width: number; height: number } | null>(null);
-  const pendingAutoFlipRectRef = useRef<{
-    readonly left: number;
-    readonly top: number;
-    readonly width: number;
-    readonly height: number;
+  const pendingMobileFlipRef = useRef<{
+    readonly firstRect: {
+      readonly left: number;
+      readonly top: number;
+      readonly width: number;
+      readonly height: number;
+    };
+    readonly prevViewBox: {
+      readonly width: number;
+      readonly height: number;
+    };
   } | null>(null);
-  const flipRafRef = useRef<number | null>(null);
-  const flipCleanupTimerRef = useRef<number | null>(null);
+  const activeFlipAnimationRef = useRef<Animation | null>(null);
   const stageMetricsRef = useRef<{
     hostWidth: number;
     hostHeight: number;
@@ -1750,7 +1755,7 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
   const aspectRatioPresetRef = useRef(workspace.plotSettings.aspectRatioPreset);
   aspectRatioPresetRef.current = workspace.plotSettings.aspectRatioPreset;
 
-  // Resolve effective extra sheet inset above the 48px collapsed bar
+  // Resolve effective extra sheet inset above the 48px collapsed bar (mobile portrait only)
   const resolveEffectiveSheetInsetPx = useCallback(
     (explicitInsetPx?: number): number => {
       if (!isPortraitMobileSheet) return 0;
@@ -1822,34 +1827,59 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     [hideHudForMobileSheet, isPortraitMobileSheet, resolveEffectiveSheetInsetPx],
   );
 
-  const cancelActiveFlipTransition = useCallback(() => {
-    if (flipRafRef.current !== null) {
-      window.cancelAnimationFrame(flipRafRef.current);
-      flipRafRef.current = null;
-    }
-    if (flipCleanupTimerRef.current !== null) {
-      window.clearTimeout(flipCleanupTimerRef.current);
-      flipCleanupTimerRef.current = null;
-    }
-    const svgEl = plotSvgRef.current;
-    if (svgEl) {
-      svgEl.style.transition = '';
+  const cancelActiveFlipAnimation = useCallback(() => {
+    const anim = activeFlipAnimationRef.current;
+    if (anim) {
+      activeFlipAnimationRef.current = null;
+      try {
+        anim.cancel();
+      } catch {
+        // Ignore cancellation error on completed or synthetic Animation objects
+      }
     }
   }, []);
 
   useEffect(() => {
     return () => {
-      cancelActiveFlipTransition();
+      cancelActiveFlipAnimation();
     };
-  }, [cancelActiveFlipTransition]);
+  }, [cancelActiveFlipAnimation]);
 
+  // Desktop-only DOM reset: guarantees transform is always 'none' and cancels any residual animation
+  const applyDesktopStageResetToDom = useCallback(() => {
+    cancelActiveFlipAnimation();
+    pendingMobileFlipRef.current = null;
+
+    const svgEl = plotSvgRef.current;
+    if (svgEl) {
+      svgEl.style.transition = '';
+      svgEl.style.transform = 'none';
+      svgEl.setAttribute('data-mobile-reframed', 'false');
+    }
+
+    const hudEl = hudFloatingWrapperRef.current;
+    if (hudEl) {
+      hudEl.style.transitionDuration = '0ms';
+      hudEl.style.opacity = '1.000';
+      hudEl.style.transform = 'translate3d(0px, 0px, 0)';
+      hudEl.style.visibility = 'visible';
+      hudEl.removeAttribute('aria-hidden');
+    }
+  }, [cancelActiveFlipAnimation]);
+
+  // Mobile-only DOM transform application: guards against interrupting active WAAPI FLIP unless forced
   const applyMobileStageTransformToDom = useCallback(
-    (explicitInsetPx?: number) => {
-      cancelActiveFlipTransition();
+    (
+      explicitInsetPx?: number,
+      options?: { readonly forceCancelAnimation?: boolean },
+    ) => {
+      if (options?.forceCancelAnimation) {
+        cancelActiveFlipAnimation();
+      }
       const stageResult = computeCurrentStageMetrics(explicitInsetPx);
 
       const svgEl = plotSvgRef.current;
-      if (svgEl) {
+      if (svgEl && activeFlipAnimationRef.current === null) {
         svgEl.style.transition = 'none';
         svgEl.style.transform = stageResult.plotTransformCss;
         svgEl.setAttribute(
@@ -1870,8 +1900,9 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
           hudEl.removeAttribute('aria-hidden');
         }
       }
+      return stageResult;
     },
-    [cancelActiveFlipTransition, computeCurrentStageMetrics],
+    [cancelActiveFlipAnimation, computeCurrentStageMetrics],
   );
 
   const setPreviewContainerSizeRef = useRef(workspace.setPreviewContainerSize);
@@ -1880,9 +1911,19 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
   const syncPreviewContainerSize = useCallback(
     (explicitInsetPx?: number, options?: { readonly flush?: boolean }): boolean => {
       if (!plotStageHostRef.current) return false;
-      const stageResult = computeCurrentStageMetrics(explicitInsetPx);
-      const availW = stageResult.availableWidthPx;
-      const availH = stageResult.availableHeightPx;
+
+      let availW: number;
+      let availH: number;
+      if (!isPortraitMobileSheet) {
+        // Desktop path: directly use measured inner stage dimensions without bottom-sheet inset or FLIP
+        availW = Math.round(stageMetricsRef.current.innerWidth);
+        availH = Math.round(stageMetricsRef.current.innerHeight);
+      } else {
+        const stageResult = computeCurrentStageMetrics(explicitInsetPx);
+        availW = stageResult.availableWidthPx;
+        availH = stageResult.availableHeightPx;
+      }
+
       if (availW <= 0 || availH <= 0) return false;
 
       const prev = lastCommittedContainerSizeRef.current;
@@ -1890,17 +1931,23 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
         return false;
       }
 
-      // Snapshot pre-commit visual bounding box for 220ms GPU FLIP when Auto aspect ratio changes
+      // Mobile portrait Auto mode: snapshot pre-commit visual bounding box and viewBox for 240ms WAAPI FLIP
       if (prev && isPortraitMobileSheet && aspectRatioPresetRef.current === 'auto') {
         const svgEl = plotSvgRef.current;
         if (svgEl) {
           const rect = svgEl.getBoundingClientRect();
           if (rect.width > 0 && rect.height > 0) {
-            pendingAutoFlipRectRef.current = {
-              left: rect.left,
-              top: rect.top,
-              width: rect.width,
-              height: rect.height,
+            pendingMobileFlipRef.current = {
+              firstRect: {
+                left: rect.left,
+                top: rect.top,
+                width: rect.width,
+                height: rect.height,
+              },
+              prevViewBox: {
+                width: latestViewBoxRef.current.width,
+                height: latestViewBoxRef.current.height,
+              },
             };
           }
         }
@@ -1919,13 +1966,18 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     [computeCurrentStageMetrics, isPortraitMobileSheet],
   );
 
-  // Subscribe to 60fps magnetic sheet visual height updates:
-  // Strictly zero React re-renders and zero DOM layout reads during 'frame' phase;
-  // only update previewContainerSize once when the sheet settles ('commit' phase).
+  // Subscribe to 60fps magnetic sheet visual height updates (strictly mobile portrait only):
+  // Zero React re-renders during 'frame' phase and immediate .cancel() of any active WAAPI FLIP;
+  // commit new previewContainerSize only once when the sheet settles ('commit' phase).
   useEffect(() => {
-    if (!registerBottomInsetListener) return;
+    if (!registerBottomInsetListener || !isPortraitMobileSheet) return;
     registerBottomInsetListener((insetPx: number, phase: 'frame' | 'commit' = 'frame') => {
       liveBottomInsetPxRef.current = insetPx;
+      if (phase === 'frame') {
+        pendingMobileFlipRef.current = null;
+        applyMobileStageTransformToDom(insetPx, { forceCancelAnimation: true });
+        return;
+      }
       if (phase === 'commit' && aspectRatioPresetRef.current === 'auto') {
         const willRecomputeViewBox = syncPreviewContainerSize(insetPx, { flush: false });
         if (willRecomputeViewBox) {
@@ -1937,13 +1989,24 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     return () => {
       registerBottomInsetListener(null);
     };
-  }, [registerBottomInsetListener, applyMobileStageTransformToDom, syncPreviewContainerSize]);
+  }, [
+    registerBottomInsetListener,
+    isPortraitMobileSheet,
+    applyMobileStageTransformToDom,
+    syncPreviewContainerSize,
+  ]);
 
-  // Synchronously re-apply transform and container measurement before paint when snap, preset, or viewBox changes
+  // Synchronously apply desktop reset or mobile stage transform + 240ms WAAPI FLIP morph before paint
   useLayoutEffect(() => {
     if (!isPortraitMobileSheet) {
       liveBottomInsetPxRef.current = 0;
-    } else if (getInitialBottomInset) {
+      measureStageMetrics();
+      applyDesktopStageResetToDom();
+      syncPreviewContainerSize(undefined, { flush: false });
+      return;
+    }
+
+    if (getInitialBottomInset) {
       liveBottomInsetPxRef.current = getInitialBottomInset();
     }
     measureStageMetrics();
@@ -1952,87 +2015,134 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     if (willRecomputeViewBox) {
       return;
     }
-    applyMobileStageTransformToDom(targetInset);
 
-    // Execute 220ms GPU FLIP transition when Auto viewBox has just updated after settle or snap toggle
-    const firstRect = pendingAutoFlipRectRef.current;
-    if (firstRect && isPortraitMobileSheet && aspectRatioPresetRef.current === 'auto') {
-      pendingAutoFlipRectRef.current = null;
+    const pendingFlip = pendingMobileFlipRef.current;
+    if (pendingFlip && aspectRatioPresetRef.current === 'auto') {
+      pendingMobileFlipRef.current = null;
+
+      // 1. Cancel any previous WAAPI animation and apply final resting transform
+      const settledMetrics = applyMobileStageTransformToDom(targetInset, {
+        forceCancelAnimation: true,
+      });
+
       const reducedMotion =
         typeof window !== 'undefined' &&
         typeof window.matchMedia === 'function' &&
         window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       const svgEl = plotSvgRef.current;
-      if (!reducedMotion && svgEl) {
+
+      if (!reducedMotion && svgEl && typeof svgEl.animate === 'function') {
+        // 2. Measure new resting bounding box
         const lastRect = svgEl.getBoundingClientRect();
         if (lastRect.width > 0 && lastRect.height > 0) {
-          const firstCx = firstRect.left + firstRect.width * 0.5;
-          const firstCy = firstRect.top + firstRect.height * 0.5;
-          const lastCx = lastRect.left + lastRect.width * 0.5;
-          const lastCy = lastRect.top + lastRect.height * 0.5;
-          const dx = Math.round((firstCx - lastCx) * 100) / 100;
-          const dy = Math.round((firstCy - lastCy) * 100) / 100;
-          const sx =
-            Math.round(
-              Math.min(2.8, Math.max(0.35, firstRect.width / lastRect.width)) * 10000,
-            ) / 10000;
-          const sy =
-            Math.round(
-              Math.min(2.8, Math.max(0.35, firstRect.height / lastRect.height)) * 10000,
-            ) / 10000;
+          const { firstRect } = pendingFlip;
+          // 3. Compute center offset (dx, dy) and scale ratio (sx, sy)
+          const dx =
+            firstRect.left + firstRect.width / 2 - (lastRect.left + lastRect.width / 2);
+          const dy =
+            firstRect.top + firstRect.height / 2 - (lastRect.top + lastRect.height / 2);
+          const sx = firstRect.width / lastRect.width;
+          const sy = firstRect.height / lastRect.height;
 
+          // 4. Launch 240ms WAAPI FLIP keyframe morph when delta exceeds perceptual threshold
           if (
-            Math.abs(dx) > 0.5 ||
-            Math.abs(dy) > 0.5 ||
-            Math.abs(sx - 1) > 0.01 ||
-            Math.abs(sy - 1) > 0.01
+            Math.abs(dx) > 1 ||
+            Math.abs(dy) > 1 ||
+            Math.abs(sx - 1) > 0.015 ||
+            Math.abs(sy - 1) > 0.015
           ) {
-            const settledMetrics = computeCurrentStageMetrics(targetInset);
-            const invertedY = Math.round((settledMetrics.shiftYPx + dy) * 100) / 100;
-            svgEl.style.transition = 'none';
-            svgEl.style.transform = `translate3d(${dx}px, ${invertedY}px, 0) scale(${sx}, ${sy})`;
-
-            flipRafRef.current = window.requestAnimationFrame(() => {
-              flipRafRef.current = null;
-              const currentSvg = plotSvgRef.current;
-              if (!currentSvg) return;
-              currentSvg.style.transition = 'transform 220ms var(--ease-instrument)';
-              currentSvg.style.transform = settledMetrics.plotTransformCss;
-              flipCleanupTimerRef.current = window.setTimeout(() => {
-                flipCleanupTimerRef.current = null;
-                if (plotSvgRef.current) {
-                  plotSvgRef.current.style.transition = '';
+            const rx = 0;
+            const ry = settledMetrics.shiftYPx;
+            const rs = settledMetrics.scale;
+            try {
+              const anim = svgEl.animate(
+                [
+                  {
+                    transform: `translate3d(${rx + dx}px, ${ry + dy}px, 0) scale(${rs * sx}, ${rs * sy})`,
+                  },
+                  {
+                    transform: `translate3d(${rx}px, ${ry}px, 0) scale(${rs}, ${rs})`,
+                  },
+                ],
+                {
+                  duration: 240,
+                  easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+                  fill: 'none',
+                },
+              );
+              activeFlipAnimationRef.current = anim;
+              const clearRef = () => {
+                if (activeFlipAnimationRef.current === anim) {
+                  activeFlipAnimationRef.current = null;
                 }
-              }, 235);
-            });
+              };
+              anim.onfinish = clearRef;
+              anim.oncancel = clearRef;
+            } catch {
+              activeFlipAnimationRef.current = null;
+            }
           }
         }
       }
+      return;
     }
+
+    // Standard mobile stage update (skipped if an active WAAPI FLIP is currently playing)
+    applyMobileStageTransformToDom(targetInset);
   }, [
     hasData,
     isPortraitMobileSheet,
     mobileSheetSnap,
     hideHudForMobileSheet,
     workspace.plotSettings.aspectRatioPreset,
+    workspace.previewContainerSize?.width,
+    workspace.previewContainerSize?.height,
     layout?.viewBox.width,
     layout?.viewBox.height,
     getInitialBottomInset,
     measureStageMetrics,
     resolveEffectiveSheetInsetPx,
     syncPreviewContainerSize,
+    applyDesktopStageResetToDom,
     applyMobileStageTransformToDom,
-    computeCurrentStageMetrics,
   ]);
 
-  // Track stage container resize via ResizeObserver with requestAnimationFrame throttling
+  // Track stage container resize via ResizeObserver with strict Desktop vs Mobile separation
   useEffect(() => {
     const host = plotStageHostRef.current;
     const inner = plotInnerStageRef.current;
     if (!host || typeof ResizeObserver === 'undefined') return;
     measureStageMetrics();
     const observer = new ResizeObserver(() => {
+      if (!isPortraitMobileSheet) {
+        // Desktop path: immediate rAF-throttled container size update, transform stays 'none'
+        measureStageMetrics();
+        applyDesktopStageResetToDom();
+        if (resizeRafRef.current !== null) {
+          window.cancelAnimationFrame(resizeRafRef.current);
+        }
+        resizeRafRef.current = window.requestAnimationFrame(() => {
+          resizeRafRef.current = null;
+          syncPreviewContainerSize(undefined, { flush: false });
+        });
+        return;
+      }
+
+      // Mobile portrait path: guard against interrupting active WAAPI FLIP on <= 1px jitter
+      const prevHostW = stageMetricsRef.current.hostWidth;
+      const prevHostH = stageMetricsRef.current.hostHeight;
       measureStageMetrics();
+      const hostSizeChanged =
+        Math.abs(stageMetricsRef.current.hostWidth - prevHostW) > 1 ||
+        Math.abs(stageMetricsRef.current.hostHeight - prevHostH) > 1;
+
+      if (activeFlipAnimationRef.current !== null && !hostSizeChanged) {
+        return;
+      }
+      if (hostSizeChanged && activeFlipAnimationRef.current !== null) {
+        cancelActiveFlipAnimation();
+      }
+
       applyMobileStageTransformToDom(undefined);
       if (resizeRafRef.current !== null) {
         window.cancelAnimationFrame(resizeRafRef.current);
@@ -2053,11 +2163,28 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
         resizeRafRef.current = null;
       }
     };
-  }, [hasData, measureStageMetrics, applyMobileStageTransformToDom, syncPreviewContainerSize]);
+  }, [
+    hasData,
+    isPortraitMobileSheet,
+    measureStageMetrics,
+    applyDesktopStageResetToDom,
+    applyMobileStageTransformToDom,
+    cancelActiveFlipAnimation,
+    syncPreviewContainerSize,
+  ]);
 
   const initialStageTransform = useMemo(() => {
+    if (!isPortraitMobileSheet) {
+      return {
+        active: false,
+        plotTransformCss: 'none',
+        hudOpacity: 1,
+        hudHidden: false,
+        hudTransformCss: 'translate3d(0px, 0px, 0)',
+      };
+    }
     return computeCurrentStageMetrics();
-  }, [computeCurrentStageMetrics]);
+  }, [computeCurrentStageMetrics, isPortraitMobileSheet]);
 
   const handlePointerSvgMove = useCallback(
     (svgX: number, svgY: number) => {

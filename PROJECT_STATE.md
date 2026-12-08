@@ -1,8 +1,8 @@
 # PROJECT_STATE.md — CellStudio
 
 - **專案名稱**：CellStudio（Repo：`cell-studio`）
-- **目前版本**：`v0.12.2`（`main` 先前已標記至 `v0.12.1`；M9 至 M10.7 含行動端動效與放大鏡精修已於 AI Studio 完成並通過全部檢查）
-- **當前階段**：M10.7（全站深度 UI/UX 梳理、雙視圖統一、行動端雙工邊看邊調、左滑抽屜手勢、2.5× 防遮擋放大鏡、容錯邊界與 i18n Phase 3）已正式結案
+- **目前版本**：`v0.12.3`（`main` 先前已標記至 `v0.12.2`；M9 至 M10.7 含桌面／行動自適應比例邏輯分離與手機端 WAAPI 順滑變形重寫已於 AI Studio 完成並通過全部檢查）
+- **當前階段**：M10.7（全站深度 UI/UX 梳理、雙視圖統一、行動端雙工邊看邊調、桌面／行動自適應比例分離與 240ms WAAPI 順滑變形、左滑抽屜手勢、2.5× 防遮擋放大鏡、容錯邊界與 i18n Phase 3）已正式結案
 - **最後更新**：2026-12-08
 
 ---
@@ -132,11 +132,11 @@
 - [x] M10.5.1（`src/project/projectStorage.ts`、`handleStorage.ts`、`projectScanner.ts`、`src/hooks/useProjectWorkspace.ts`）：原生句柄匯入全面改採 `cacheMode: 'handle-lazy'`（跳過首次預提取，改採按需讀取與 read-through 單檔快取）、導入目錄掃描並發上限（`DIR_WALK_CONCURRENCY = 6`）與句柄讀取並發限流器（`DEFAULT_HANDLE_READ_CONCURRENCY = 4`）、補齊延遲 0-byte `CONTCAR` 讀取時自動回退同目錄 `POSCAR`，消除手機端句柄耗盡與首次掛載卡頓
 - [x] M10.5.2（`src/project/liveFolderSync.ts`、`src/hooks/useProjectWorkspace.ts`、`tests/project/liveFolderSync.test.ts`）：Engine B 前景 `focus`/`visibilitychange` 同步對原生目錄句柄改採 `scope: 'active-only'`（`ACTIVE_PROBE_CONCURRENCY = 4`，僅輕量探測 0–6 個使用中檔案並於全量同步進行時讓路），避免行動端切回 App 重複全樹掃描
 
-### M10.7：全站深度 UI/UX 梳理、雙視圖統一、行動雙工體驗、物理微動效與 i18n Phase 3`[已完成 · v0.12.2]`
+### M10.7：全站深度 UI/UX 梳理、雙視圖統一、行動雙工體驗、物理微動效與 i18n Phase 3`[已完成 · v0.12.3]`
 - 規格書：`docs/M10_7_SPEC.md`
 - [x] Phase 1（`src/project/electronicGrouping.ts`、`src/components/AppHeader.tsx`、`WarningBanner.tsx`、`ElectronicPlotCanvas.tsx`、`src/hooks/useKeyboardShortcuts.ts`、`src/App.tsx`、`src/i18n/`、`tests/project/electronicGrouping.test.ts`）：新增 `findElectronicGroupForStructureNode` / `findPrimaryStructureNodeForElectronicGroup` 同材料雙向互跳、雙視圖上下文頂部列與單一主匯出 CTA 路由、保留頂部列之純淨展示模式（Zen Mode，`F` 切換且進出還原側欄）、跨視圖 `WarningBanner`（能帶視圖隱藏 3D 解析警示，`infoNotice` `3500ms` 自動消失＋懸停／聚焦暫停＋`useExitPresence`）與雙視圖快捷鍵嚴格隔離
 - [x] Phase 2（`src/components/AnalysisPanel.tsx`、`InspectorPanel.tsx`、`ControlPanel.tsx`、`ElectronicControlPanel.tsx`、`ElectronicPlotCanvas.tsx`、`src/hooks/useElectronicWorkspace.ts`、`tests/hooks/useElectronicWorkspacePrefs.test.ts`）：`AnalysisPanel` 5 大區段全面遷移至 `CollapsibleSection` 附等寬純文字 `summary`（全部收合／展開、記憶手動開合＋智慧預設）、`ControlPanel` 預設僅展開 `geometry` 與 `bondRules`、`ElectronicControlPanel` 移除重複主匯出鈕並重排高頻區段、新增 `lockEnergyWindow` 立即捕獲鎖定與 `cellstudio-electronic-plot-prefs-v1` `localStorage` 持久化（重設預設一併清除）、`ElectronicPlotCanvas` 行動端壓縮為單行 `h-10` 橫滑緊湊列
-- [x] Phase 3 與實機精修（`v0.12.0–v0.12.2`：`src/motion/useSwipeDismissDrawer.ts`、`src/components/ProjectTreeSidebar.tsx`、`ErrorBoundary.tsx`、`ShortcutsModal.tsx`、`AppHeader.tsx`、`ElectronicPlotCanvas.tsx`、`PlotCrosshairHud.tsx`、`src/analysis/electronic/plotLayout.ts`、`src/App.tsx`、`src/hooks/*.ts`、`src/i18n/`、`tests/` + 4 份基準文檔同步）：零 Re-render GPU 左滑關閉側欄手勢（`6px` 起手與大拇指弧線 `0.85` 水平鎖定、按鈕／節點列／遮罩全域起手與捕獲階段合成 `click` 攔截、右拉 `<= 12px` 阻尼、`30%` 距離／`-0.45 px/ms` 速度結算與 `ReducedMotion` 降級）、能帶／DOS 底部抽屜零每幀重繪純 GPU 跟手縮放、定錨／點擊切換檔位 `220ms` GPU FLIP 比例平滑過渡、直立 `half` 態調升至 `min(48dvh, 440px)`、`2.5×` 視口級 `fixed` 向量放大鏡（頂部空間不足自動左右對側閃避防手指遮擋）、`ElectronicControlPanel` 標題同步顯示配對結構化學式（含二進位快取命中自動解析）並移除重複切換器、`PlotCrosshairHud` 全尺寸嚴格單行化（行動端隱藏路徑點與投影態 `#N`、`ISPIN=2` DOS 總和簡寫與整數百分比軌域讀值）、`staleActiveResource` 橫幅 `useExitPresence`（`180ms/140ms`）與 `3D ⇄ Band & DOS` `150ms` 純 `opacity` 淡入（嚴守 ADR-38）、四分區獨立 `ErrorBoundary`、單頁四組 `ShortcutsModal`、完整 i18n Phase 3 並同步 4 份基準文檔
+- [x] Phase 3 與實機精修（`v0.12.0–v0.12.3`：`src/motion/useSwipeDismissDrawer.ts`、`src/components/ProjectTreeSidebar.tsx`、`ErrorBoundary.tsx`、`ShortcutsModal.tsx`、`AppHeader.tsx`、`ElectronicPlotCanvas.tsx`、`PlotCrosshairHud.tsx`、`src/analysis/electronic/plotLayout.ts`、`src/App.tsx`、`src/hooks/*.ts`、`src/i18n/`、`tests/` + 4 份基準文檔同步）：零 Re-render GPU 左滑關閉側欄手勢（`6px` 起手與大拇指弧線 `0.85` 水平鎖定、按鈕／節點列／遮罩全域起手與捕獲階段合成 `click` 攔截、右拉 `<= 12px` 阻尼、`30%` 距離／`-0.45 px/ms` 速度結算與 `ReducedMotion` 降級）、桌面端（`transform: none`＋`ResizeObserver` `rAF` 節流即時響應）與行動直向端（`phase === 'frame'` 60fps 純 GPU 跟手縮放並 `.cancel()` 執行中動畫、定錨／點擊切換檔位 `240ms` WAAPI `Element.animate` FLIP 無縫比例變形與 `<= 1px` `ResizeObserver` 防干擾守衛）徹底分離、直立 `half` 態調升至 `min(48dvh, 440px)`、`2.5×` 視口級 `fixed` 向量放大鏡（頂部空間不足自動左右對側閃避防手指遮擋）、`ElectronicControlPanel` 標題同步顯示配對結構化學式（含二進位快取命中自動解析）並移除重複切換器、`PlotCrosshairHud` 全尺寸嚴格單行化（行動端隱藏路徑點與投影態 `#N`、`ISPIN=2` DOS 總和簡寫與整數百分比軌域讀值）、`staleActiveResource` 橫幅 `useExitPresence`（`180ms/140ms`）與 `3D ⇄ Band & DOS` `150ms` 純 `opacity` 淡入（嚴守 ADR-38）、四分區獨立 `ErrorBoundary`、單頁四組 `ShortcutsModal`、完整 i18n Phase 3 並同步 4 份基準文檔
 - [x] `npm run check`（`tsc --noEmit && vitest run && vite build`）100% 通過（**51 個測試檔、437 項測試**全數通過，設計系統 6 項靜態掃描 0 命中）
 
 ---
@@ -209,5 +209,5 @@ cell-studio/
 ---
 
 ## 4. 下一步行動（Next Actions）
-1. 完成本地白名單回流（`src/`、`tests/` 與已同步之基準文檔），核對唯讀邊界無異動後於 `origin` 標記 M10.7（`v0.12.2`）發行版本。
-2. 於桌面 `1280×720` 與行動端 `390×844`（Light / Dark 雙主題）進行實機回歸抽查：雙視圖頂部列切換與單一主匯出、同材料互跳、Zen Mode、行動端 `half` 抽屜邊看邊調與 `Auto` 220ms FLIP 過渡、2.5× 頂部左右閃避放大鏡、單行十字準星讀數欄、左側檔案樹左滑關閉手勢、`ShortcutsModal` 與繁中動態通知。
+1. 完成本地白名單回流（`src/`、`tests/` 與已同步之基準文檔），核對唯讀邊界無異動後於 `origin` 標記 M10.7（`v0.12.3`）發行版本。
+2. 於桌面 `1280×720` 與行動端 `390×844`（Light / Dark 雙主題）進行實機回歸抽查：雙視圖頂部列切換與單一主匯出、同材料互跳、Zen Mode、桌面端視窗與側欄即時比例更新、行動端 `half` 抽屜邊看邊調與 `Auto` `240ms` WAAPI FLIP 無縫變形、2.5× 頂部左右閃避放大鏡、單行十字準星讀數欄、左側檔案樹左滑關閉手勢、`ShortcutsModal` 與繁中動態通知。
