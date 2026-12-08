@@ -46,7 +46,6 @@ import {
   WarningBanner,
   WorkspaceTabBar,
   type BatchAnalysisSourceMode,
-  type CrossViewJumpTarget,
   type MainCanvasView,
   type MobileSheetSnap,
   type ParseErrorState,
@@ -517,8 +516,6 @@ export function App() {
     handleImportSelectSample,
     handleWindowDropFile,
     handleSyncTheme,
-    handlePinTab,
-    handleOpenProjectPreviewTab,
     handleOpenProjectPinnedTab,
   } = useWorkspaceTabs({
     initialTab,
@@ -949,11 +946,7 @@ export function App() {
   }, [projectWorkspace, electronicWorkspace]);
 
   const handleOpenProjectNode = useCallback(
-    async (
-      node: ProjectTreeNode,
-      mode: 'preview' | 'pinned',
-      overrideFilePath?: string,
-    ) => {
+    async (node: ProjectTreeNode, overrideFilePath?: string) => {
       setOperationError(null);
       const loaded = await projectWorkspace.loadNodeStructure(node.id, overrideFilePath);
       if (!loaded.ok) {
@@ -970,20 +963,13 @@ export function App() {
         projectFilePath: loaded.fileEntry.relativePath,
         ioWarnings: loaded.ioWarnings,
       };
-      const opened =
-        mode === 'pinned'
-          ? handleOpenProjectPinnedTab(payload)
-          : handleOpenProjectPreviewTab(payload);
+      const opened = handleOpenProjectPinnedTab(payload);
       if (opened) {
         projectWorkspace.setActiveNodeId(node.id);
+        setMainView('3d');
       }
     },
-    [
-      projectWorkspace,
-      handleOpenProjectPinnedTab,
-      handleOpenProjectPreviewTab,
-      t,
-    ],
+    [projectWorkspace, handleOpenProjectPinnedTab, t],
   );
 
   const {
@@ -1411,66 +1397,68 @@ export function App() {
     return `${overall.gapEv.toFixed(2)} eV · ${kind}`;
   }, [electronicWorkspace.bandGap, t]);
 
-  const crossViewJumpTarget = useMemo<CrossViewJumpTarget | null>(() => {
-    const index = projectWorkspace.projectIndex;
-    if (!index) return null;
+  const handleChangeMainView = useCallback(
+    (nextView: MainCanvasView) => {
+      if (nextView === mainView) return;
+      const index = projectWorkspace.projectIndex;
 
-    if (mainView === '3d') {
-      const matchedGroup = findElectronicGroupForStructureNode(
-        projectWorkspace.electronicGroups,
-        index,
-        activeTreeNodeId,
-      );
-      if (!matchedGroup) return null;
-      return {
-        label: t('header.jumpToElectronicLabel', { name: matchedGroup.displayName }),
-        title: t('header.jumpToElectronicTitle', { name: matchedGroup.displayName }),
-        targetView: 'electronic',
-        onJump: () => {
-          handleSelectElectronicGroup(matchedGroup);
-        },
-      };
-    }
-
-    const activeGroup =
-      electronicWorkspace.activeGroup ??
-      (electronicWorkspace.groupId
-        ? projectWorkspace.electronicGroups.find((g) => g.id === electronicWorkspace.groupId) ??
-          null
-        : null);
-    const targetStructureNode = findPrimaryStructureNodeForElectronicGroup(activeGroup, index);
-    if (!targetStructureNode) return null;
-
-    const jumpName = activeGroup?.displayName || targetStructureNode.name;
-    return {
-      label: t('header.jumpToStructureLabel', { name: jumpName }),
-      title: t('header.jumpToStructureTitle', { name: jumpName }),
-      targetView: '3d',
-      onJump: () => {
-        const existingTab = tabItems.find(
-          (tab) => tab.projectNodeId === targetStructureNode.id,
+      if (nextView === 'electronic') {
+        setMainView('electronic');
+        if (!index) return;
+        const matchedGroup = findElectronicGroupForStructureNode(
+          projectWorkspace.electronicGroups,
+          index,
+          activeTreeNodeId,
         );
-        setMainView('3d');
-        if (existingTab) {
-          handleSwitchTab(existingTab.id);
-        } else {
-          void handleOpenProjectNode(targetStructureNode, 'preview');
+        if (!matchedGroup) return;
+        const currentGroupId =
+          electronicWorkspace.activeGroup?.id ?? electronicWorkspace.groupId;
+        if (
+          matchedGroup.id === currentGroupId &&
+          (electronicWorkspace.status === 'ready' ||
+            electronicWorkspace.status === 'loading')
+        ) {
+          return;
         }
-      },
-    };
-  }, [
-    projectWorkspace.projectIndex,
-    projectWorkspace.electronicGroups,
-    mainView,
-    activeTreeNodeId,
-    electronicWorkspace.activeGroup,
-    electronicWorkspace.groupId,
-    tabItems,
-    handleSelectElectronicGroup,
-    handleSwitchTab,
-    handleOpenProjectNode,
-    t,
-  ]);
+        projectWorkspace.clearStaleActiveResourceForTarget('electronic');
+        void electronicWorkspace.loadElectronicFromGroup(matchedGroup);
+        return;
+      }
+
+      setMainView('3d');
+      if (!index) return;
+      const activeGroup =
+        electronicWorkspace.activeGroup ??
+        (electronicWorkspace.groupId
+          ? projectWorkspace.electronicGroups.find(
+              (g) => g.id === electronicWorkspace.groupId,
+            ) ?? null
+          : null);
+      const targetStructureNode = findPrimaryStructureNodeForElectronicGroup(
+        activeGroup,
+        index,
+      );
+      if (!targetStructureNode) return;
+
+      const existingTab = tabItems.find(
+        (tab) => tab.projectNodeId === targetStructureNode.id,
+      );
+      if (existingTab) {
+        handleSwitchTab(existingTab.id);
+        return;
+      }
+      void handleOpenProjectNode(targetStructureNode);
+    },
+    [
+      mainView,
+      projectWorkspace,
+      activeTreeNodeId,
+      electronicWorkspace,
+      tabItems,
+      handleSwitchTab,
+      handleOpenProjectNode,
+    ],
+  );
 
   const handleHeaderExport = useCallback(() => {
     if (mainView === 'electronic') {
@@ -1509,7 +1497,6 @@ export function App() {
         electronicGroupName={electronicWorkspace.groupName}
         electronicGapSummary={electronicGapSummary}
         hasElectronicData={hasElectronicData}
-        crossViewJumpTarget={crossViewJumpTarget}
         zenMode={zenMode}
         interactionMode={interactionMode}
         theme={settings.theme}
@@ -1519,7 +1506,7 @@ export function App() {
         inspectorOpen={inspectorOpen}
         projectTreeOpen={projectTreeOpen}
         hasActiveProject={projectWorkspace.projectIndex !== null}
-        onChangeMainView={setMainView}
+        onChangeMainView={handleChangeMainView}
         onToggleMode={handleToggleMode}
         onToggleProjectTree={handleToggleProjectTree}
         onToggleZenMode={handleToggleZenMode}
@@ -1547,7 +1534,6 @@ export function App() {
           onCloseTab={handleRequestCloseTab}
           onNewTab={handleOpenImportNewTab}
           onDuplicateTab={handleDuplicateActiveTab}
-          onPinTab={handlePinTab}
           useTouchTargetSizing={useTouchTargetSizing}
         />
       )}
@@ -1600,14 +1586,11 @@ export function App() {
               }}
               onClearNodeSelection={projectWorkspace.clearNodeSelection}
               onSetReferenceNodeId={projectWorkspace.setProjectReferenceNodeId}
-              onOpenNodePreview={(node) => {
-                void handleOpenProjectNode(node, 'preview');
-              }}
               onOpenNodePinned={(node) => {
-                void handleOpenProjectNode(node, 'pinned');
+                void handleOpenProjectNode(node);
               }}
               onOpenNodeStructureFile={(node, filePath) => {
-                void handleOpenProjectNode(node, 'preview', filePath);
+                void handleOpenProjectNode(node, filePath);
               }}
               onImportZipFile={(file) => {
                 void handleImportProjectZip(file);

@@ -19,7 +19,6 @@ import {
   Folder,
   FolderOpen,
   ListChecks,
-  Plus,
   RefreshCw,
   Search,
   Square,
@@ -77,7 +76,6 @@ export interface ProjectTreeSidebarProps {
   readonly onSelectNodesByFolderName: (folderName: string) => void;
   readonly onClearNodeSelection: () => void;
   readonly onSetReferenceNodeId: (nodeId: string | null) => void;
-  readonly onOpenNodePreview: (node: ProjectTreeNode) => void;
   readonly onOpenNodePinned: (node: ProjectTreeNode) => void;
   readonly onOpenNodeStructureFile: (node: ProjectTreeNode, filePath: string) => void;
   readonly onImportZipFile: (file: File) => void;
@@ -174,7 +172,6 @@ export function ProjectTreeSidebar({
   onSelectNodesByFolderName,
   onClearNodeSelection,
   onSetReferenceNodeId,
-  onOpenNodePreview,
   onOpenNodePinned,
   onOpenNodeStructureFile,
   onImportZipFile,
@@ -338,7 +335,7 @@ export function ProjectTreeSidebar({
         }
         return;
       }
-      onOpenNodePreview(row.node);
+      onOpenNodePinned(row.node);
       if (isOverlayMode) {
         onCloseOverlay();
       }
@@ -348,22 +345,11 @@ export function ProjectTreeSidebar({
       isOverlayMode,
       mainView,
       onCloseOverlay,
-      onOpenNodePreview,
+      onOpenNodePinned,
       onPlotElectronicNode,
       onToggleNodeExpanded,
       onToggleNodeSelected,
     ],
-  );
-
-  const handleNodeDoubleClick = useCallback(
-    (row: VisibleTreeRow) => {
-      if (!row.node.isCalculation || batchMode) return;
-      onOpenNodePinned(row.node);
-      if (isOverlayMode) {
-        onCloseOverlay();
-      }
-    },
-    [batchMode, isOverlayMode, onCloseOverlay, onOpenNodePinned],
   );
 
   const handleRowKeyDown = useCallback(
@@ -975,7 +961,6 @@ export function ProjectTreeSidebar({
                       onFocus={() => setFocusedNodeId(node.id)}
                       onKeyDown={(e) => handleRowKeyDown(e, rowIndex)}
                       onClick={() => handleNodePrimaryClick(row)}
-                      onDoubleClick={() => handleNodeDoubleClick(row)}
                       style={{ paddingLeft: `${8 + depth * 14}px` }}
                       className={`group flex ${treeRowHeightClass} cursor-pointer items-center gap-1 pr-2 text-[length:var(--text-sm)] leading-[1.4] transition-[background-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${
                         isRowHighlighted
@@ -1177,28 +1162,6 @@ export function ProjectTreeSidebar({
                           >
                             <Flag className="h-3 w-3" aria-hidden="true" />
                           </button>
-
-                          {/* Open in new pinned tab (+) */}
-                          {bundle.primaryStructurePath && (
-                            <button
-                              type="button"
-                              tabIndex={-1}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onOpenNodePinned(node);
-                                if (isOverlayMode) {
-                                  onCloseOverlay();
-                                }
-                              }}
-                              aria-label={t('projectTree.openInNewTabAria', {
-                                name: node.name,
-                              })}
-                              title={t('projectTree.openInNewTabTitle')}
-                              className={`inline-flex ${rowActionBtnSizeClass} items-center justify-center rounded text-[var(--color-text-muted)] transition-[opacity,color,background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] ${inactiveActionVisibilityClass}`}
-                            >
-                              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                            </button>
-                          )}
                         </div>
                       )}
                     </div>

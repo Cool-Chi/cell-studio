@@ -1,8 +1,8 @@
 # PROJECT_STATE.md — CellStudio
 
 - **專案名稱**：CellStudio（Repo：`cell-studio`）
-- **目前版本**：`v0.13.1`（`main` 先前已標記至 `v0.13.0`；M10.8.1 Phase 1–2 電子圖表細節精修、固定側欄滑動動效、真實串流進度系統與重開免同步秒開電子圖快取已於 AI Studio 完成並通過全部檢查）
-- **當前階段**：M10.8.1（直立 HUD 防遮擋、`±8 eV` 對稱精細能量軌道、`docked` 固定側欄滑動動效、真實流式載入／掃描進度系統、全模式 Write-Through＋Cache-First 二進位電子快取、同步 Diff 精準失效與重開免重掃秒開）已正式結案
+- **目前版本**：`v0.13.2`（M10.8.2 雙向智慧視圖切換、固定頂部列定位與末層名稱、單擊開新固定分頁、電子圖表進度條原地替換、DOS 軸預設 `120` 與能量視窗單鈕切換已於 AI Studio 完成並通過全部檢查）
+- **當前階段**：M10.8.2 已正式結案
 - **最後更新**：2026-12-08
 
 ---
@@ -151,6 +151,13 @@
 - [x] Phase 2 收尾（`src/project/handleStorage.ts`、`src/analysis/electronic/procarParser.ts`、`src/project/electronicCacheCodec.ts`、`src/project/projectStorage.ts`、`src/project/projectScanner.ts`、`src/project/liveFolderSync.ts`、`src/hooks/useProjectWorkspace.ts`、`src/hooks/useElectronicWorkspace.ts`、`src/components/ProjectTreeSidebar.tsx`、`src/components/electronic/ElectronicPlotCanvas.tsx`、`src/components/BatchAnalysisModal.tsx`、`src/App.tsx`、`src/index.css`、`src/i18n/`、`tests/` + 4 份基準文檔同步）：新增單次解析回傳真實 `totalBytes` 之 `openHandleFileStreamWithMeta()`、`PROCAR` `55ms` 節流進度與無頭 `setTimeout(0)` 讓步、`scanDirectoryHandle`／`ProjectFolderWatcher` 真實掃描與同步計數、移除寫死 `25%` 假進度並新增 GPU `.progress-indeterminate-bar` 不定進度條；全面開放原生句柄 Write-Through＋Cache-First 二進位 `electronic_cache`（含 `structureFormula`、穩定群組路徑鍵、`sourcePaths` 同步 Diff 精準失效）、未快取 `prompt` 句柄內聯「恢復連線」橫幅（授權後自動重載），且 `hydrate()` 與 `reconnectHandle()` 於已有快取索引時跳過阻塞式全量重掃直啟監看器，同步更新 4 份基準文檔至 `v0.13.1`
 - [x] `npm run check`（`tsc --noEmit && vitest run && vite build`）100% 通過（**55 個測試檔、481 項測試**全數通過，設計系統 6 項靜態掃描 0 命中）
 
+### M10.8.2：雙向智慧視圖切換、電子圖表進度條原地替換、DOS 軸預設調整與單擊開新分頁（Smart View Toggle, In-Place Plot Progress, DOS Axis Default & Pinned Single-Click Tabs）`[已完成 · v0.13.2]`
+- [x] **方案 A：單一雙向智慧 `[3D | 能帶與 DOS]` 切換、0px 位置鎖定與末層名稱**（`src/components/AppHeader.tsx`、`src/components/electronic/ElectronicPlotCanvas.tsx`、`src/App.tsx`）：移除獨立跨視圖跳轉鈕（含行動 `More` 選單項）；寬屏下將僅 3D 顯示之 `Snapshot` 移至中央 `Inspect / Measure` 旁，並將 `[3D | Band & DOS]` 鎖定於右側 `Import` 緊鄰左側（雙視圖 0px 水平位移）；`App.tsx` `handleChangeMainView` 實現雙向同材料智慧連動（`3D -> 能帶` 快取優先自動載入對應群組，`能帶 -> 3D` 聚焦已開分頁或開固定新分頁）；新增 `formatLeafGroupName` / `formatLeafStructureFolder` 僅顯示末層名稱並於 `title` 保留完整路徑
+- [x] **單擊專案節點一律開啟固定新分頁**（`src/hooks/workspaceTabs.ts`、`src/hooks/useWorkspaceTabs.ts`、`src/components/WorkspaceTabBar.tsx`、`src/components/ProjectTreeSidebar.tsx`、`src/App.tsx`）：移除斜體預覽分頁、`Pin` 鈕與重複 `+` 按鈕；僅開啟未改動預設 `CsPbBr3` 範例分頁時首次單擊就地替換為正式固定分頁，後續單擊皆開啟正式新分頁（已開則聚焦，達 12 分頁上限則提示不覆寫）
+- [x] **電子圖表進度條固定頂列原地替換**（`src/components/electronic/ElectronicPlotCanvas.tsx`）：移除頂列上方獨立進度區塊，鎖定頂列固定高度（寬屏 `h-11`／中窄屏 `h-10`），載入中原地替換為階段／檔名／真實百分比（或 GPU 不定動畫）與取消鈕，涵蓋空態與 Zen Mode 載入且 0px 垂直跳動
+- [x] **DOS 軸預設 `120`（`10..200` 固定滑桿＋跨群組保留）與能量視窗單鈕狀態切換**（`src/hooks/useElectronicWorkspace.ts`、`src/components/electronic/ElectronicControlPanel.tsx`、`src/i18n/`）：預設 `dosMax: 120`、滑桿固定 `10..200` 整數刻度（`step=1`）保留 `Auto` 峰值適配並跨群組保留使用者設定；能量視窗標題列合併為單一 `Full range / Auto` 狀態切換鈕（`resolveEnergyWindowActionMode`）；同步更新單元測試與 4 份基準文檔至 `v0.13.2`
+- [x] `npm run check`（`tsc --noEmit && vitest run && vite build`）100% 通過（**55 個測試檔、485 項測試**全數通過，設計系統 6 項靜態掃描 0 命中）
+
 ---
 
 ## 3. 目前檔案結構
@@ -189,7 +196,7 @@ cell-studio/
 │   ├── analysis/   (M9 定量結構分析 structure/ + M10/M10.8.1 無頭 VASP 電子結構解析（含 PROCAR 55ms 節流讓步）與 SVG 繪圖幾何 electronic/)
 │   ├── core/       (M1 無頭核心引擎，唯讀穩定)
 │   ├── editor/     (M3/M6 純 TS 編輯狀態、Undo/Redo、批次選取、輔助與 Slab Builder)
-│   ├── hooks/      (M7–M10.8.1 自 App.tsx 拆解之雙軸裝置決策 deviceProfile/useDeviceProfile、電子結構雙軌工作區與全模式快取／繪圖偏好持久化、12 分頁與預覽分頁、專案工作區與動態同步、鍵結規則協調、三層配色、視口、對稱性、結構分析與雙視圖隔離快捷鍵 Hooks；全數已完成 i18n Phase 3)
+│   ├── hooks/      (M7–M10.8.2 自 App.tsx 拆解之雙軸裝置決策 deviceProfile/useDeviceProfile、電子結構雙軌工作區與全模式快取／繪圖偏好持久化（含預設 dosMax 120 與跨群組保留）、12 分頁固定開啟狀態機、專案工作區與動態同步、鍵結規則協調、三層配色、視口、對稱性、結構分析與雙視圖隔離快捷鍵 Hooks；全數已完成 i18n Phase 3)
 │   ├── i18n/       (零依賴 en / zh-TW 雙語字典與 I18nProvider，含 runtime.* 與 history.*)
 │   ├── io/         (M5/M6/M9.5/M9.9 純 TS 多格式 CIF/XYZ/.cellstudio.json 互通與專案存檔)
 │   ├── motion/     (M8.5/M10.7/M10.8 無頭物理彈簧引擎、雙軸捲動讓步 useTactilePress、液態切換、圓形主題擴散、IME 定錨、底部磁吸抽屜與左右雙向覆蓋抽屜滑動關閉 useSwipeDismissDrawer)
@@ -197,10 +204,10 @@ cell-studio/
 │   ├── symmetry/   (M4 @spglib/moyo-wasm 隔離適配與對稱操作)
 │   ├── viewer/     (M2–M9.9 純 TS 三層混合鍵結引擎、Boundary Mode 2 補齊、三套色盤、多面體優先篩選、3D 凸包、配位多面體、(hkl) 晶面與向量場)
 │   ├── renderer/   (M2–M10.8 Three.js 協調器、實線／分段虛線單批次鍵結、四種著色風格、方案 A 純輪廓、圖層、觸控拾取、過期多指自癒、動態 DPR 同步、Snapshot 與 AxisGizmo)
-│   └── components/ (M2–M10.8.1 跨平台響應式 React UI、ErrorBoundary、ShortcutsModal、electronic/ 能帶與 DOS 互動畫布（含 48px HUD 淨空、真實進度條與內聯恢復連線）／控制面板（含 ±8 eV 精細軌道與固定側欄滑動）／出版匯出、BondRulesSection、ProjectTreeSidebar、ElementColorSection、AnalysisPanel、BatchAnalysisModal 與 ui/ 原語)
+│   └── components/ (M2–M10.8.2 跨平台響應式 React UI、位置鎖定與末層名稱 AppHeader、ErrorBoundary、ShortcutsModal、electronic/ 能帶與 DOS 互動畫布（含 48px HUD 淨空、固定頂列原地替換進度條與內聯恢復連線）／控制面板（含單鈕能量視窗、DOS 120 預設與固定 10..200 滑桿、固定側欄滑動）／出版匯出、BondRulesSection、ProjectTreeSidebar、ElementColorSection、AnalysisPanel、BatchAnalysisModal 與 ui/ 原語)
 └── tests/
     ├── analysis/   (9 test files, 54 tests: structure 3 files/14 tests + electronic 6 files/40 tests)
-    ├── components/ (2 test files, 13 tests: appHeaderLayout, electronicPlotInteraction)
+    ├── components/ (2 test files, 17 tests: appHeaderLayout, electronicPlotInteraction)
     ├── core/       (4 test files, 75 tests, 11 fixtures)
     ├── editor/     (4 test files, 28 tests)
     ├── hooks/      (6 test files, 54 tests: workspaceTabs, useStructureAnalysis, useViewportSettings, deviceProfile, useElectronicWorkspacePrefs, electronicColors)
@@ -216,5 +223,5 @@ cell-studio/
 ---
 
 ## 4. 下一步行動（Next Actions）
-1. 完成本地白名單回流（`src/`、`tests/` 與已同步之 4 份基準文檔），核對唯讀邊界（`src/core/`、`src/editor/`、`src/io/`、`src/symmetry/`、`src/viewer/`、`src/renderer/`、`package.json`）無異動後於 `origin` 標記 M10.8.1（`v0.13.1`）發行版本。
-2. 於桌機與行動裝置實機抽查：直立收合態 `PlotCrosshairHud` 零遮擋橫軸、`±8 eV` 與完整範圍能量軌道切換、`docked` 固定側欄平滑滑動、大型 `PROCAR` 與目錄掃描之真實進度條、重開 PWA 免授權秒開已瀏覽電子圖表、未快取群組內聯「恢復連線」自動重載，以及磁碟更新檔案後同步自動失效舊快取。
+1. 完成本地白名單回流（`src/`、`tests/` 與已同步之 4 份基準文檔），核對唯讀邊界（`src/core/`、`src/editor/`、`src/io/`、`src/symmetry/`、`src/viewer/`、`src/renderer/`、`src/analysis/`、`package.json`）無異動後於 `origin` 標記 M10.8.2（`v0.13.2`）發行版本。
+2. 於桌機與行動裝置實機抽查：寬屏下 `3D ⇄ 能帶與 DOS` 切換時右側操作群組 0px 位移與雙向智慧同材料連動、末層資料夾／群組名稱顯示與 `title` 完整路徑、專案樹首點替換預設範例與後續單擊開固定新分頁、電子圖表固定頂列原地替換進度條（含空態與 Zen Mode），以及 DOS 預設 `120`／`10..200` 固定滑桿與能量視窗單鈕切換。
