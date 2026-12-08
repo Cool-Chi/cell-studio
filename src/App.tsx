@@ -1479,7 +1479,9 @@ export function App() {
       : 'top-14 md:top-16';
 
   const rightPanelBoundaryClassName = isInspectorDocked
-    ? 'w-[344px] shrink-0 border-l border-[var(--color-border)]'
+    ? inspectorOpen
+      ? 'w-[344px] shrink-0 border-l border-[var(--color-border)]'
+      : 'hidden'
     : isInspectorOverlay
       ? 'fixed inset-y-0 right-0 z-50 w-[min(88vw,344px)] max-w-full border-l border-[var(--color-border)] shadow-2xl'
       : isCompactLandscapeMode
@@ -1555,7 +1557,9 @@ export function App() {
             className={
               isProjectTreeOverlay
                 ? 'fixed inset-y-0 left-0 z-50 w-[min(84vw,312px)] max-w-full border-r border-[var(--color-border)] shadow-2xl'
-                : 'w-[268px] shrink-0 border-r border-[var(--color-border)]'
+                : projectTreeOpen
+                  ? 'w-[268px] shrink-0 border-r border-[var(--color-border)]'
+                  : 'hidden'
             }
           >
             <ProjectTreeSidebar

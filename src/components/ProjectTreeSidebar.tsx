@@ -1362,18 +1362,36 @@ export function ProjectTreeSidebar({
     </div>
   );
 
-  // Docked mode: collapsible 268px left rail (no md: visibility overrides)
+  // Docked mode: collapsible 268px left rail with asymmetric 220ms/150ms width + GPU slide motion (zero md: visibility overrides)
   if (!isOverlayMode) {
-    if (!open) return null;
+    const dockedDurationClass = reducedMotion
+      ? 'duration-0'
+      : open
+        ? 'duration-[220ms]'
+        : 'duration-[150ms]';
+
     return (
-      <aside
-        aria-label={t('projectTree.panelAria')}
+      <div
         data-testid="project-tree-sidebar"
         data-project-tree-mode="docked"
-        className="flex h-full w-[268px] shrink-0 flex-col border-r border-[var(--color-border)] bg-[var(--color-surface)]"
+        data-open={open ? 'true' : 'false'}
+        aria-hidden={!open || undefined}
+        inert={!open}
+        className={`h-full shrink-0 overflow-hidden transition-[width] ${dockedDurationClass} [transition-timing-function:var(--ease-instrument)] ${
+          open ? 'w-[268px]' : 'w-0'
+        }`}
       >
-        {sidebarContent}
-      </aside>
+        <aside
+          aria-label={t('projectTree.panelAria')}
+          className={`flex h-full w-[268px] flex-col bg-[var(--color-surface)] will-change-[transform,opacity] transition-[transform,opacity] ${dockedDurationClass} [transition-timing-function:var(--ease-instrument)] ${
+            open
+              ? 'border-r border-[var(--color-border)] [transform:translate3d(0,0,0)] opacity-100'
+              : 'pointer-events-none border-r border-transparent [transform:translate3d(-100%,0,0)] opacity-0'
+          }`}
+        >
+          {sidebarContent}
+        </aside>
+      </div>
     );
   }
 

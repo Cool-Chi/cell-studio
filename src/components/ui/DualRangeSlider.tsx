@@ -188,7 +188,7 @@ export function DualRangeSlider({
 
   return (
     <div className={`space-y-1.5 ${className}`.trim()}>
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
         <span
           id={labelId}
           className={`min-w-0 text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)] ${

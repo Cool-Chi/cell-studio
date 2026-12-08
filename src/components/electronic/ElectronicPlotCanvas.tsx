@@ -2213,7 +2213,7 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
       pendingMobileFlipRef.current = null;
 
       // 1. Cancel any previous WAAPI animation and apply final resting transform
-      //    (when settling back to collapsed, settledMetrics.plotTransformCss is 'none')
+      //    (at portrait-mobile collapsed resting, settledMetrics retains the 48px HUD clearance shift)
       const settledMetrics = applyMobileStageTransformToDom(targetInset, {
         forceCancelAnimation: true,
       });
@@ -2285,7 +2285,7 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
       return;
     }
 
-    // Standard mobile stage update: if collapsed resting and no active WAAPI FLIP is pending, force clean reset to 'none'
+    // Standard mobile stage update: apply settled transform (retaining 48px HUD clearance at collapsed resting)
     applyMobileStageTransformToDom(targetInset, {
       forceCancelAnimation: isCollapsedResting && activeFlipAnimationRef.current === null,
     });

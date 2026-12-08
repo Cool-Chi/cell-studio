@@ -806,18 +806,36 @@ export function InspectorPanel({
   const isPortraitBodyVisible = isMobileExpanded || magneticSheet.isTransitioning;
   const isCollapsedAtRest = mobileSheetSnap === 'collapsed' && !magneticSheet.isTransitioning;
 
-  // 1. Docked right rail (344px, zero md: visibility overrides)
+  // 1. Docked right rail (344px, asymmetric 220ms/150ms width + GPU translate3d/opacity slide; zero md: visibility overrides)
   if (isDockedMode) {
-    if (!open) return null;
+    const dockedDurationClass = reducedMotion
+      ? 'duration-0'
+      : open
+        ? 'duration-[220ms]'
+        : 'duration-[150ms]';
+
     return (
-      <aside
-        aria-label={t('inspector.desktopAsideAria')}
+      <div
         data-testid="inspector-panel-docked"
         data-inspector-mode="docked"
-        className="flex h-full w-[344px] shrink-0 flex-col border-l border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text)]"
+        data-open={open ? 'true' : 'false'}
+        aria-hidden={!open || undefined}
+        inert={!open}
+        className={`h-full shrink-0 overflow-hidden transition-[width] ${dockedDurationClass} [transition-timing-function:var(--ease-instrument)] ${
+          open ? 'w-[344px]' : 'w-0'
+        }`}
       >
-        {panelBody}
-      </aside>
+        <aside
+          aria-label={t('inspector.desktopAsideAria')}
+          className={`flex h-full w-[344px] flex-col bg-[var(--color-surface)] text-[var(--color-text)] will-change-[transform,opacity] transition-[transform,opacity] ${dockedDurationClass} [transition-timing-function:var(--ease-instrument)] ${
+            open
+              ? 'border-l border-[var(--color-border)] [transform:translate3d(0,0,0)] opacity-100'
+              : 'pointer-events-none border-l border-transparent [transform:translate3d(100%,0,0)] opacity-0'
+          }`}
+        >
+          {panelBody}
+        </aside>
+      </div>
     );
   }
 
