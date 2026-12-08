@@ -40,9 +40,12 @@ import type {
   OpenProjectFileStreamResult,
   ReadNodeFileTextResult,
 } from './useProjectWorkspace';
+import type { StorageLike } from './useViewportSettings';
 
 const OUTCAR_TAIL_BYTES = 256 * 1024;
 const STANDALONE_FILE_CHUNK_BYTES = 256 * 1024;
+
+export const ELECTRONIC_PLOT_PREFS_STORAGE_KEY = 'cellstudio-electronic-plot-prefs-v1';
 
 export type ElectronicWorkspaceStatus = 'idle' | 'loading' | 'ready' | 'error';
 export type ElectronicSourceMode = 'none' | 'project' | 'standalone';
@@ -111,6 +114,8 @@ export interface ElectronicPlotSettings {
   readonly dosOrientation: DosOrientation;
   /** Explicit [eMin, eMax] relative to E_F (eV), or null for smart default [-4, 4] with auto-fit fallback. */
   readonly energyWindow: readonly [number, number] | null;
+  /** When true, switching project electronic groups preserves the active [eMin, eMax] window. */
+  readonly lockEnergyWindow: boolean;
   readonly dosMax: number | null;
   readonly dosSmearing: number;
   readonly dosFillOpacity: number;
@@ -131,6 +136,7 @@ export const DEFAULT_ELECTRONIC_PLOT_SETTINGS: ElectronicPlotSettings = {
   layoutMode: 'auto',
   dosOrientation: 'horizontal',
   energyWindow: null,
+  lockEnergyWindow: false,
   dosMax: null,
   dosSmearing: 0.05,
   dosFillOpacity: 0.22,
@@ -146,6 +152,187 @@ export const DEFAULT_ELECTRONIC_PLOT_SETTINGS: ElectronicPlotSettings = {
   showLegend: true,
   fontScale: 1.0,
 };
+
+export interface PersistedElectronicPlotPrefs {
+  readonly dosSmearing: number;
+  readonly lineWidth: number;
+  readonly dosFillOpacity: number;
+  readonly aspectRatioPreset: PlotAspectRatioPreset;
+  readonly fontScale: number;
+  readonly showLegend: boolean;
+  readonly projectionStyle: BandProjectionStyle;
+  readonly fatbandScale: number;
+  readonly spinDownDashed: boolean;
+  readonly skipBandGap: boolean;
+  readonly lockEnergyWindow: boolean;
+}
+
+const VALID_ASPECT_RATIO_PRESETS = new Set<PlotAspectRatioPreset>(['auto', '16:9', '4:3']);
+const VALID_PROJECTION_STYLES = new Set<BandProjectionStyle>(['plain', 'colorline', 'fatband']);
+
+function getDefaultPlotPrefsStorage(): StorageLike | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function validateNumberInRange(
+  raw: unknown,
+  min: number,
+  max: number,
+  fallback: number,
+): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return fallback;
+  if (raw < min || raw > max) return fallback;
+  return raw;
+}
+
+function validateBoolean(raw: unknown, fallback: boolean): boolean {
+  return typeof raw === 'boolean' ? raw : fallback;
+}
+
+export function extractPersistedElectronicPlotPrefs(
+  settings: ElectronicPlotSettings,
+): PersistedElectronicPlotPrefs {
+  return {
+    dosSmearing: settings.dosSmearing,
+    lineWidth: settings.lineWidth,
+    dosFillOpacity: settings.dosFillOpacity,
+    aspectRatioPreset: settings.aspectRatioPreset,
+    fontScale: settings.fontScale,
+    showLegend: settings.showLegend,
+    projectionStyle: settings.projectionStyle,
+    fatbandScale: settings.fatbandScale,
+    spinDownDashed: settings.spinDownDashed,
+    skipBandGap: settings.skipBandGap,
+    lockEnergyWindow: settings.lockEnergyWindow,
+  };
+}
+
+export function sanitizePersistedElectronicPlotPrefs(
+  raw: unknown,
+): PersistedElectronicPlotPrefs {
+  const defaults = extractPersistedElectronicPlotPrefs(DEFAULT_ELECTRONIC_PLOT_SETTINGS);
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return defaults;
+  }
+  const obj = raw as Record<string, unknown>;
+  const aspectRaw = obj.aspectRatioPreset;
+  const projRaw = obj.projectionStyle;
+
+  return {
+    dosSmearing: validateNumberInRange(obj.dosSmearing, 0, 0.3, defaults.dosSmearing),
+    lineWidth: validateNumberInRange(obj.lineWidth, 1.0, 3.0, defaults.lineWidth),
+    dosFillOpacity: validateNumberInRange(obj.dosFillOpacity, 0, 0.6, defaults.dosFillOpacity),
+    aspectRatioPreset:
+      typeof aspectRaw === 'string' &&
+      VALID_ASPECT_RATIO_PRESETS.has(aspectRaw as PlotAspectRatioPreset)
+        ? (aspectRaw as PlotAspectRatioPreset)
+        : defaults.aspectRatioPreset,
+    fontScale: validateNumberInRange(obj.fontScale, 1.0, 1.3, defaults.fontScale),
+    showLegend: validateBoolean(obj.showLegend, defaults.showLegend),
+    projectionStyle:
+      typeof projRaw === 'string' &&
+      VALID_PROJECTION_STYLES.has(projRaw as BandProjectionStyle)
+        ? (projRaw as BandProjectionStyle)
+        : defaults.projectionStyle,
+    fatbandScale: validateNumberInRange(obj.fatbandScale, 0.4, 2.4, defaults.fatbandScale),
+    spinDownDashed: validateBoolean(obj.spinDownDashed, defaults.spinDownDashed),
+    skipBandGap: validateBoolean(obj.skipBandGap, defaults.skipBandGap),
+    lockEnergyWindow: validateBoolean(obj.lockEnergyWindow, defaults.lockEnergyWindow),
+  };
+}
+
+export function loadPersistedElectronicPlotPrefs(
+  storage: StorageLike | null = getDefaultPlotPrefsStorage(),
+): PersistedElectronicPlotPrefs {
+  const defaults = extractPersistedElectronicPlotPrefs(DEFAULT_ELECTRONIC_PLOT_SETTINGS);
+  if (!storage) return defaults;
+  try {
+    const rawText = storage.getItem(ELECTRONIC_PLOT_PREFS_STORAGE_KEY);
+    if (!rawText) return defaults;
+    const parsed: unknown = JSON.parse(rawText);
+    return sanitizePersistedElectronicPlotPrefs(parsed);
+  } catch {
+    return defaults;
+  }
+}
+
+export function savePersistedElectronicPlotPrefs(
+  settings: ElectronicPlotSettings,
+  storage: StorageLike | null = getDefaultPlotPrefsStorage(),
+): void {
+  if (!storage) return;
+  try {
+    const sanitized = sanitizePersistedElectronicPlotPrefs(
+      extractPersistedElectronicPlotPrefs(settings),
+    );
+    storage.setItem(ELECTRONIC_PLOT_PREFS_STORAGE_KEY, JSON.stringify(sanitized));
+  } catch {
+    // Ignore storage quota or privacy-mode failures
+  }
+}
+
+export function clearPersistedElectronicPlotPrefs(
+  storage: StorageLike | null = getDefaultPlotPrefsStorage(),
+): void {
+  if (!storage) return;
+  try {
+    if (typeof storage.removeItem === 'function') {
+      storage.removeItem(ELECTRONIC_PLOT_PREFS_STORAGE_KEY);
+    } else {
+      storage.setItem(ELECTRONIC_PLOT_PREFS_STORAGE_KEY, '');
+    }
+  } catch {
+    // Ignore storage removal failures
+  }
+}
+
+export function resolvePlotSettingsForGroupSwitch(
+  prev: ElectronicPlotSettings,
+  isSameGroup: boolean,
+): ElectronicPlotSettings {
+  if (isSameGroup) {
+    return prev.activeGapPairIndex === 0 ? prev : { ...prev, activeGapPairIndex: 0 };
+  }
+  const nextEnergyWindow = prev.lockEnergyWindow ? prev.energyWindow : null;
+  if (
+    prev.energyWindow === nextEnergyWindow &&
+    prev.dosMax === null &&
+    prev.activeGapPairIndex === 0
+  ) {
+    return prev;
+  }
+  return {
+    ...prev,
+    energyWindow: nextEnergyWindow,
+    dosMax: null,
+    activeGapPairIndex: 0,
+  };
+}
+
+export function applyLockEnergyWindowToggle(
+  prev: ElectronicPlotSettings,
+  locked: boolean,
+  currentDisplayedWindow: readonly [number, number],
+): ElectronicPlotSettings {
+  if (locked) {
+    const capturedWindow: readonly [number, number] =
+      prev.energyWindow ?? [currentDisplayedWindow[0], currentDisplayedWindow[1]];
+    return {
+      ...prev,
+      lockEnergyWindow: true,
+      energyWindow: capturedWindow,
+    };
+  }
+  return {
+    ...prev,
+    lockEnergyWindow: false,
+  };
+}
 
 export interface UseElectronicWorkspaceOptions {
   readonly projectIndex: ProjectIndex | null;
@@ -175,6 +362,8 @@ export interface UseElectronicWorkspaceOptions {
   readonly isHandleMounted?: boolean;
   /** Optional IndexedDB binary cache options (primarily for deterministic testing). */
   readonly electronicCacheOptions?: ElectronicCacheOptions;
+  /** Optional storage override for persisted plot style preferences (primarily for testing). */
+  readonly plotPrefsStorage?: StorageLike | null;
 }
 
 export interface UseElectronicWorkspaceReturn {
@@ -687,7 +876,16 @@ export function useElectronicWorkspace(
     groupOverrides,
     isHandleMounted = false,
     electronicCacheOptions,
+    plotPrefsStorage,
   } = options;
+
+  const plotPrefsStorageRef = useRef<StorageLike | null | undefined>(plotPrefsStorage);
+  plotPrefsStorageRef.current = plotPrefsStorage;
+
+  const resolvePrefsStorage = (): StorageLike | null =>
+    plotPrefsStorageRef.current !== undefined
+      ? plotPrefsStorageRef.current
+      : getDefaultPlotPrefsStorage();
 
   const projectIndexRef = useRef<ProjectIndex | null>(projectIndex);
   projectIndexRef.current = projectIndex;
@@ -756,15 +954,19 @@ export function useElectronicWorkspace(
   const [colorOverrides, setColorOverrides] = useState<ElectronicColorOverrides>(
     EMPTY_ELECTRONIC_COLOR_OVERRIDES,
   );
-  const [plotSettings, setPlotSettings] = useState<ElectronicPlotSettings>(
-    DEFAULT_ELECTRONIC_PLOT_SETTINGS,
-  );
+  const [plotSettings, setPlotSettings] = useState<ElectronicPlotSettings>(() => ({
+    ...DEFAULT_ELECTRONIC_PLOT_SETTINGS,
+    ...loadPersistedElectronicPlotPrefs(
+      plotPrefsStorage !== undefined ? plotPrefsStorage : getDefaultPlotPrefsStorage(),
+    ),
+  }));
   const [previewContainerSize, setPreviewContainerSizeState] = useState<{
     readonly width: number;
     readonly height: number;
   } | null>(null);
 
   const stashRef = useRef<ElectronicRawStash>(createEmptyStash());
+  const loadedGroupIdRef = useRef<string | null>(null);
   const activeProjectTargetRef = useRef<
     | { readonly kind: 'group'; readonly groupId: string }
     | { readonly kind: 'node'; readonly nodeId: string }
@@ -906,6 +1108,10 @@ export function useElectronicWorkspace(
       extraUncached: readonly ElectronicLoadedFileItem[],
       extraWarnings: readonly string[],
       binaryCacheWriteKey: string | null = null,
+      groupTransition: { readonly isSameGroup: boolean; readonly nextGroupId: string | null } = {
+        isSameGroup: true,
+        nextGroupId: loadedGroupIdRef.current,
+      },
     ): Promise<boolean> => {
       const stash = stashRef.current;
       const warnings: string[] = [...extraWarnings];
@@ -1130,8 +1336,9 @@ export function useElectronicWorkspace(
       setErrorMessage(null);
       setProgress(IDLE_PROGRESS);
       setStatus('ready');
+      loadedGroupIdRef.current = groupTransition.nextGroupId;
       setPlotSettings((prev) =>
-        prev.activeGapPairIndex === 0 ? prev : { ...prev, activeGapPairIndex: 0 },
+        resolvePlotSettingsForGroupSwitch(prev, groupTransition.isSameGroup),
       );
 
       const speciesForChannels =
@@ -1259,11 +1466,13 @@ export function useElectronicWorkspace(
           setWarningMessages([]);
           setErrorMessage(null);
           setLoadedFromBinaryCache(true);
+          const isSameGroup =
+            loadedGroupIdRef.current !== null &&
+            loadedGroupIdRef.current === bundle.groupId;
+          loadedGroupIdRef.current = bundle.groupId;
           setProgress(IDLE_PROGRESS);
           setStatus('ready');
-          setPlotSettings((prev) =>
-            prev.activeGapPairIndex === 0 ? prev : { ...prev, activeGapPairIndex: 0 },
-          );
+          setPlotSettings((prev) => resolvePlotSettingsForGroupSwitch(prev, isSameGroup));
 
           const speciesForChannels =
             cached.data.projected && cached.data.projected.speciesNames.length > 0
@@ -1456,6 +1665,9 @@ export function useElectronicWorkspace(
         };
       }
 
+      const isSameGroup =
+        loadedGroupIdRef.current !== null &&
+        loadedGroupIdRef.current === bundle.groupId;
       stashRef.current = nextStash;
       return await rebuildFromStash(
         reqSeq,
@@ -1463,6 +1675,7 @@ export function useElectronicWorkspace(
         uncached,
         warnings,
         cacheKey,
+        { isSameGroup, nextGroupId: bundle.groupId },
       );
     },
     [
@@ -1743,6 +1956,11 @@ export function useElectronicWorkspace(
         controller.signal,
         shouldReplace ? [] : remainingUncached,
         warnings,
+        null,
+        {
+          isSameGroup: !shouldReplace,
+          nextGroupId: shouldReplace ? null : loadedGroupIdRef.current,
+        },
       );
     },
     [bandData, dosData, rebuildFromStash, sourceMode, uncachedFiles],
@@ -1761,6 +1979,7 @@ export function useElectronicWorkspace(
     abortControllerRef.current?.abort();
     abortControllerRef.current = null;
     stashRef.current = createEmptyStash();
+    loadedGroupIdRef.current = null;
     activeProjectTargetRef.current = null;
     setStatus('idle');
     setSourceMode('none');
@@ -1787,9 +2006,12 @@ export function useElectronicWorkspace(
     });
     setChannelsState([]);
     setColorOverrides(EMPTY_ELECTRONIC_COLOR_OVERRIDES);
-    setPlotSettings((prev) =>
-      prev.activeGapPairIndex === 0 ? prev : { ...prev, activeGapPairIndex: 0 },
-    );
+    setPlotSettings((prev) => ({
+      ...prev,
+      energyWindow: null,
+      dosMax: null,
+      activeGapPairIndex: 0,
+    }));
   }, []);
 
   const toggleProjectionChannel = useCallback((channelId: string) => {
@@ -1898,7 +2120,11 @@ export function useElectronicWorkspace(
   );
 
   const updatePlotSettings = useCallback((patch: Partial<ElectronicPlotSettings>) => {
-    setPlotSettings((prev) => ({ ...prev, ...patch }));
+    setPlotSettings((prev) => {
+      const next = { ...prev, ...patch };
+      savePersistedElectronicPlotPrefs(next, resolvePrefsStorage());
+      return next;
+    });
   }, []);
 
   const cycleGapMarkerPair = useCallback(() => {
@@ -1935,6 +2161,7 @@ export function useElectronicWorkspace(
   }, [bandData?.spinMode, bandGap, dosData?.spinMode]);
 
   const resetPlotSettings = useCallback(() => {
+    clearPersistedElectronicPlotPrefs(resolvePrefsStorage());
     setPlotSettings(DEFAULT_ELECTRONIC_PLOT_SETTINGS);
   }, []);
 

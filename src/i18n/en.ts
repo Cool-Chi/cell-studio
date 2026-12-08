@@ -743,6 +743,10 @@ export const en = {
   'analysis.exportCsv': 'CSV',
   'analysis.copyFailed': 'Clipboard access failed.',
   'analysis.referenceTitle': 'Reference comparison',
+  'analysis.collapseAll': 'Collapse all',
+  'analysis.expandAll': 'Expand all',
+  'analysis.referenceSummaryRef': 'Ref',
+  'analysis.pairCountSummary': '{count} pairs',
   'analysis.referenceSelectAria': 'Select reference structure tab',
   'analysis.referenceNone': 'None (no reference)',
   'analysis.referenceNeedMoreTabs':
@@ -1071,6 +1075,9 @@ export const en = {
   'electronic.energyMinAria': 'Minimum energy in eV',
   'electronic.energyMaxAria': 'Maximum energy in eV',
   'electronic.presetAuto': 'Auto',
+  'electronic.lockEnergyWindowLabel': 'Lock energy window',
+  'electronic.lockEnergyWindowHint':
+    'Keep current energy window when switching project groups.',
   'electronic.dosMaxLabel': 'DOS axis max (states/eV)',
   'electronic.dosMaxAria': 'Maximum DOS axis value',
   'electronic.dosSmearingLabel': 'Gaussian smearing (σ)',

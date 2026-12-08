@@ -15,7 +15,6 @@ import {
   ChevronUp,
   Copy,
   Crosshair,
-  Download,
   PanelRightClose,
   PanelRightOpen,
   Plus,
@@ -37,10 +36,11 @@ import {
   type SpinDisplayFilter,
   type SpinGapInfo,
 } from '../../analysis/electronic';
-import type {
-  ElectronicFermiMode,
-  ElectronicPlotSettings,
-  UseElectronicWorkspaceReturn,
+import {
+  applyLockEnergyWindowToggle,
+  type ElectronicFermiMode,
+  type ElectronicPlotSettings,
+  type UseElectronicWorkspaceReturn,
 } from '../../hooks';
 import { useI18n } from '../../i18n';
 import {
@@ -88,7 +88,7 @@ export interface ElectronicControlPanelProps {
     anchors: SheetAnchorMetrics,
   ) => void;
   readonly sheetAnimateToRef?: MutableRefObject<((next: MobileSheetSnap) => void) | null>;
-  readonly onOpenExportModal: () => void;
+  readonly onOpenExportModal?: () => void;
 }
 
 const OVERRIDE_AUTO_VALUE = '__auto__';
@@ -249,12 +249,12 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
   onChangeMobileSheetSnap,
   onMobileSheetVisualHeightChange,
   sheetAnimateToRef,
-  onOpenExportModal,
 }: ElectronicControlPanelProps) {
   const { t } = useI18n();
-  const [sourceOpen, setSourceOpen] = useState(true);
+  const initialHasData = workspace.bandData !== null || workspace.dosData !== null;
+  const [sourceOpen, setSourceOpen] = useState(!initialHasData);
   const [overrideOpen, setOverrideOpen] = useState(false);
-  const [gapOpen, setGapOpen] = useState(true);
+  const [gapOpen, setGapOpen] = useState(false);
   const [axesOpen, setAxesOpen] = useState(true);
   const [projectionOpen, setProjectionOpen] = useState(true);
 
@@ -286,6 +286,13 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
   const hasBand = workspace.bandData !== null;
   const hasDos = workspace.dosData !== null;
   const hasData = hasBand || hasDos;
+  const prevHasDataRef = useRef(hasData);
+  useEffect(() => {
+    if (hasData !== prevHasDataRef.current) {
+      prevHasDataRef.current = hasData;
+      setSourceOpen(!hasData);
+    }
+  }, [hasData]);
   const hasProjectedBand = hasBand && workspace.projectedBand !== null;
   const hasPdos = hasDos && Boolean(workspace.dosData?.hasPartial);
   const isSpinPolarized =
@@ -792,6 +799,23 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
         ? OVERRIDE_NONE_VALUE
         : activeOverride.fermiNodeId;
 
+  const gapSummaryText = activeSpinGap
+    ? activeSpinGap.isMetal
+      ? t('header.gapMetalShort')
+      : `${activeSpinGap.gapEv.toFixed(3)} eV · ${
+          (activeGapPair ? activeGapPair.isDirect : activeSpinGap.isDirect)
+            ? t('header.gapDirectShort')
+            : t('header.gapIndirectShort')
+        }`
+    : undefined;
+
+  const sourceSummaryText =
+    workspace.resolvedFermi.eFermi !== null
+      ? `E_F ${workspace.resolvedFermi.eFermi.toFixed(2)} eV`
+      : workspace.loadedFiles.length > 0
+        ? String(workspace.loadedFiles.length)
+        : undefined;
+
   const panelBody = (
     <div className="flex h-full min-h-0 flex-col bg-[var(--color-surface)] text-[var(--color-text)]">
       {/* Intentionally zero accept= attribute across all file inputs */}
@@ -804,71 +828,628 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
         className="sr-only"
       />
 
-      {/* Primary Publication Export CTA */}
-      <div className="shrink-0 border-b border-[var(--color-border)] px-3.5 py-2.5">
-        <Button
-          variant="primary"
-          size="md"
-          disabled={!hasData}
-          onClick={onOpenExportModal}
-          className="w-full justify-center"
-        >
-          <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>{t('electronic.exportFigureCta')}</span>
-        </Button>
-      </div>
+      {/* Compact single-row project electronic group quick-switcher */}
+      {switchableGroups.length > 0 && (
+        <div className="shrink-0 border-b border-[var(--color-border)] px-3 py-2 md:px-3.5">
+          <div className="flex items-center gap-2">
+            <label
+              htmlFor="electronic-group-switcher"
+              className="shrink-0 text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]"
+            >
+              {t('electronic.switchGroupLabel')}
+            </label>
+            <select
+              id="electronic-group-switcher"
+              value={activeGroup?.id ?? ''}
+              aria-label={t('electronic.switchGroupAria')}
+              onChange={(e) => {
+                const nextGroup = switchableGroups.find((g) => g.id === e.target.value);
+                if (!nextGroup) return;
+                if (onSelectElectronicGroup) {
+                  onSelectElectronicGroup(nextGroup);
+                } else {
+                  void workspace.loadElectronicFromGroup(nextGroup);
+                }
+              }}
+              className="h-8 min-w-0 flex-1 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
+            >
+              {!activeGroup && (
+                <option value="">{t('electronic.switchGroupLabel')}...</option>
+              )}
+              {switchableGroups.map((group) => (
+                <option key={group.id} value={group.id}>
+                  {group.displayName}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-3.5 py-1.5">
-        {/* Section 1: Data Source & Reference Fermi Level */}
+      <div className="min-h-0 flex-1 overflow-y-auto px-3 py-1 md:px-3.5 md:py-1.5">
+        {/* Section 1: Layout & Axes (default open when data is loaded) */}
+        {hasData && (
+          <CollapsibleSection
+            title={t('electronic.layoutAxesSection')}
+            expanded={axesOpen}
+            onToggle={() => setAxesOpen((prev) => !prev)}
+          >
+            <div className="space-y-3">
+              {hasBand && hasDos && (
+                <div className="space-y-1.5">
+                  <span className="block text-[length:var(--text-sm)] font-medium text-[var(--color-text)]">
+                    {t('electronic.layoutModeLabel')}
+                  </span>
+                  <SegmentedControl
+                    options={layoutOptions}
+                    value={resolvedLayout}
+                    onChange={(next) => workspace.updatePlotSettings({ layoutMode: next })}
+                    ariaLabel={t('electronic.plotLayoutAria')}
+                    size="sm"
+                    fullWidth
+                  />
+                </div>
+              )}
+
+              {resolvedLayout === 'dos' && hasDos && (
+                <div className="space-y-1.5">
+                  <span className="block text-[length:var(--text-sm)] font-medium text-[var(--color-text)]">
+                    {t('electronic.dosOrientationLabel')}
+                  </span>
+                  <SegmentedControl
+                    options={dosOrientationOptions}
+                    value={workspace.plotSettings.dosOrientation}
+                    onChange={(next) =>
+                      workspace.updatePlotSettings({ dosOrientation: next })
+                    }
+                    ariaLabel={t('electronic.dosOrientationAria')}
+                    size="sm"
+                    fullWidth
+                  />
+                </div>
+              )}
+
+              {/* Energy Window: Dual-Thumb Range Slider + Auto Reset + Lock Switch */}
+              <div className="space-y-2">
+                <DualRangeSlider
+                  label={t('electronic.energyWindowLabel')}
+                  value={activeEnergyWindow}
+                  min={dataBounds.energyBounds[0]}
+                  max={dataBounds.energyBounds[1]}
+                  step={0.1}
+                  minGap={0.5}
+                  onChange={(next) => schedulePlotSettingsPatch({ energyWindow: next })}
+                  formatRange={(val) =>
+                    t('electronic.energyRangeReadout', {
+                      min: val[0].toFixed(1),
+                      max: val[1].toFixed(1),
+                    })
+                  }
+                  formatBound={(v) => `${v.toFixed(1)} eV`}
+                  minThumbAriaLabel={t('electronic.energyMinThumbAria')}
+                  maxThumbAriaLabel={t('electronic.energyMaxThumbAria')}
+                  resetAction={
+                    <Button
+                      variant={isEnergyAuto ? 'secondary' : 'ghost'}
+                      size="sm"
+                      onClick={() =>
+                        workspace.updatePlotSettings({
+                          energyWindow: null,
+                          lockEnergyWindow: false,
+                        })
+                      }
+                      className="min-h-7! px-2!"
+                    >
+                      {t('electronic.presetAuto')}
+                    </Button>
+                  }
+                />
+
+                <div className="space-y-1">
+                  <Switch
+                    checked={workspace.plotSettings.lockEnergyWindow}
+                    onChange={(checked) =>
+                      workspace.updatePlotSettings(
+                        applyLockEnergyWindowToggle(
+                          workspace.plotSettings,
+                          checked,
+                          activeEnergyWindow,
+                        ),
+                      )
+                    }
+                    label={t('electronic.lockEnergyWindowLabel')}
+                    size="sm"
+                  />
+                  {workspace.plotSettings.lockEnergyWindow && (
+                    <p className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
+                      {t('electronic.lockEnergyWindowHint')}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {/* Skip Band Gap (Energy Axis Break) */}
+              {workspace.bandGap && (
+                <div className="space-y-1">
+                  <Switch
+                    checked={workspace.plotSettings.skipBandGap}
+                    onChange={(checked) =>
+                      workspace.updatePlotSettings({ skipBandGap: checked })
+                    }
+                    disabled={!activeSpinGap || activeSpinGap.isMetal}
+                    label={t('electronic.skipBandGapLabel')}
+                    size="sm"
+                  />
+                  {skipBandGapHint && (
+                    <p className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
+                      {skipBandGapHint}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* DOS Max: Single Slider + Auto Reset */}
+              {hasDos && (
+                <SliderField
+                  label={t('electronic.dosMaxLabel')}
+                  value={activeDosMaxValue}
+                  min={dosMaxSliderMin}
+                  max={dosMaxSliderMax}
+                  step={dosMaxStep}
+                  formatValue={(v) =>
+                    isDosMaxAuto
+                      ? t('electronic.dosMaxAutoReadout', { value: autoDosMax.toFixed(1) })
+                      : `${v.toFixed(1)}`
+                  }
+                  onChange={(v) => schedulePlotSettingsPatch({ dosMax: v })}
+                  resetAction={
+                    <Button
+                      variant={isDosMaxAuto ? 'secondary' : 'ghost'}
+                      size="sm"
+                      onClick={() => workspace.updatePlotSettings({ dosMax: null })}
+                      className="min-h-7! px-2!"
+                    >
+                      {t('electronic.presetAuto')}
+                    </Button>
+                  }
+                />
+              )}
+
+              {/* Gaussian Smearing */}
+              {hasDos && (
+                <SliderField
+                  label={t('electronic.dosSmearingLabel')}
+                  value={activeSmearing}
+                  min={0}
+                  max={0.3}
+                  step={0.01}
+                  formatValue={(v) => `${v.toFixed(2)} eV`}
+                  onChange={(v) => schedulePlotSettingsPatch({ dosSmearing: v })}
+                />
+              )}
+
+              {/* Line Width */}
+              <SliderField
+                label={t('electronic.lineWidthLabel')}
+                value={activeLineWidth}
+                min={1.0}
+                max={3.0}
+                step={0.1}
+                formatValue={(v) => `${v.toFixed(1)} px`}
+                onChange={(v) => schedulePlotSettingsPatch({ lineWidth: v })}
+              />
+
+              {/* DOS Fill Opacity */}
+              {hasDos && (
+                <SliderField
+                  label={t('electronic.dosFillOpacityLabel')}
+                  value={activeDosFillOpacity}
+                  min={0}
+                  max={0.6}
+                  step={0.02}
+                  formatValue={(v) => `${Math.round(v * 100)}%`}
+                  onChange={(v) => schedulePlotSettingsPatch({ dosFillOpacity: v })}
+                />
+              )}
+
+              {/* Aspect Ratio Preset */}
+              <div className="space-y-1.5">
+                <span className="block text-[length:var(--text-sm)] font-medium text-[var(--color-text)]">
+                  {t('electronic.aspectRatioLabel')}
+                </span>
+                <SegmentedControl
+                  options={aspectRatioOptions}
+                  value={workspace.plotSettings.aspectRatioPreset}
+                  onChange={(next) =>
+                    workspace.updatePlotSettings({ aspectRatioPreset: next })
+                  }
+                  ariaLabel={t('electronic.aspectRatioAria')}
+                  size="sm"
+                  fullWidth
+                />
+              </div>
+
+              {/* Font Scale */}
+              <SliderField
+                label={t('electronic.fontScaleLabel')}
+                value={activeFontScale}
+                min={1.0}
+                max={1.3}
+                step={0.05}
+                formatValue={(v) => `${v.toFixed(2)}x`}
+                onChange={(v) => schedulePlotSettingsPatch({ fontScale: v })}
+              />
+
+              <div className="flex items-center justify-between gap-2 border-t border-[var(--color-border)] pt-2">
+                <Switch
+                  checked={workspace.plotSettings.showLegend}
+                  onChange={(checked) =>
+                    workspace.updatePlotSettings({ showLegend: checked })
+                  }
+                  label={t('electronic.showLegendLabel')}
+                  size="sm"
+                />
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={workspace.resetPlotSettings}
+                >
+                  <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>{t('electronic.resetPlotSettings')}</span>
+                </Button>
+              </div>
+            </div>
+          </CollapsibleSection>
+        )}
+
+        {/* Section 2: Projection Orbitals & Spin Style (open when PROCAR / PDOS / ISPIN=2) */}
+        {showProjectionSection && (
+          <CollapsibleSection
+            title={t('electronic.projectionSpinSection')}
+            summary={
+              workspace.projectionChannels.length > 0
+                ? String(workspace.projectionChannels.filter((c) => c.enabled).length)
+                : undefined
+            }
+            expanded={projectionOpen}
+            onToggle={() => setProjectionOpen((prev) => !prev)}
+          >
+            <div className="space-y-3">
+              {hasProjectedBand && (
+                <div className="space-y-2">
+                  <span className="block text-[length:var(--text-sm)] font-medium text-[var(--color-text)]">
+                    {t('electronic.projectionStyleLabel')}
+                  </span>
+                  <SegmentedControl
+                    options={projectionStyleOptions}
+                    value={workspace.plotSettings.projectionStyle}
+                    onChange={(next) =>
+                      workspace.updatePlotSettings({ projectionStyle: next })
+                    }
+                    ariaLabel={t('electronic.projectionStyleAria')}
+                    size="sm"
+                    fullWidth
+                  />
+
+                  {workspace.plotSettings.projectionStyle === 'fatband' && (
+                    <SliderField
+                      label={t('electronic.fatbandScaleLabel')}
+                      value={activeFatbandScale}
+                      min={0.4}
+                      max={2.4}
+                      step={0.1}
+                      formatValue={(v) => `${v.toFixed(1)}x`}
+                      onChange={(v) => schedulePlotSettingsPatch({ fatbandScale: v })}
+                    />
+                  )}
+                </div>
+              )}
+
+              {isSpinPolarized && (
+                <div className="space-y-2 border-t border-[var(--color-border)] pt-2.5">
+                  <span className="block text-[length:var(--text-sm)] font-medium text-[var(--color-text)]">
+                    {t('electronic.spinDisplayLabel')}
+                  </span>
+                  <SegmentedControl
+                    options={spinDisplayOptions}
+                    value={workspace.plotSettings.spinDisplay}
+                    onChange={(next) =>
+                      workspace.updatePlotSettings({ spinDisplay: next })
+                    }
+                    ariaLabel={t('electronic.spinDisplayAria')}
+                    size="sm"
+                    fullWidth
+                  />
+                  <Switch
+                    checked={workspace.plotSettings.spinDownDashed}
+                    onChange={(checked) =>
+                      workspace.updatePlotSettings({ spinDownDashed: checked })
+                    }
+                    label={t('electronic.spinDownDashedLabel')}
+                    size="sm"
+                  />
+                </div>
+              )}
+
+              {workspace.availableSpecies.length > 0 && (
+                <div className="space-y-2.5 border-t border-[var(--color-border)] pt-2.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => workspace.applyProjectionPreset('by-element')}
+                    >
+                      {t('electronic.presetByElement')}
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => workspace.applyProjectionPreset('by-shell')}
+                    >
+                      {t('electronic.presetByShell')}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={workspace.resetProjectionChannelColors}
+                    >
+                      <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>{t('electronic.resetColors')}</span>
+                    </Button>
+                  </div>
+
+                  {/* Add custom element + orbital channel */}
+                  <div className="flex items-center gap-1.5">
+                    <select
+                      value={selectedSpecies}
+                      onChange={(e) => setSelectedSpecies(e.target.value)}
+                      aria-label={t('electronic.channelSpeciesAria')}
+                      className="h-8 min-w-0 flex-1 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2 text-[length:var(--text-sm)] text-[var(--color-text)] focus:border-[var(--color-accent)] focus:outline-none"
+                    >
+                      {workspace.availableSpecies.map((sp) => (
+                        <option key={sp} value={sp}>
+                          {sp}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={selectedOrbital}
+                      onChange={(e) => setSelectedOrbital(e.target.value)}
+                      aria-label={t('electronic.channelOrbitalAria')}
+                      className="h-8 min-w-0 flex-1 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2 font-mono text-[length:var(--text-sm)] text-[var(--color-text)] focus:border-[var(--color-accent)] focus:outline-none"
+                    >
+                      {orbitalSelectChoices.map((orb) => (
+                        <option key={orb} value={orb}>
+                          {orb}
+                        </option>
+                      ))}
+                    </select>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() =>
+                        workspace.addProjectionChannel(selectedSpecies, selectedOrbital)
+                      }
+                    >
+                      <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>{t('electronic.addChannelButton')}</span>
+                    </Button>
+                  </div>
+
+                  {/* Active Channel List with orbital line style + subtle fill preview */}
+                  <ul className="divide-y divide-[var(--color-border)]">
+                    {workspace.projectionChannels.map((ch) => {
+                      const chColor = colorDrafts[ch.id] ?? ch.resolvedColor;
+                      const chDash = getStrokeDasharrayForLineStyle(
+                        resolveOrbitalLineStyle(ch.orbital),
+                      );
+                      return (
+                        <li
+                          key={ch.id}
+                          className="flex items-center justify-between gap-2 py-1.5 text-[length:var(--text-sm)]"
+                        >
+                          <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={ch.enabled}
+                              onChange={() => workspace.toggleProjectionChannel(ch.id)}
+                              className="h-4 w-4 accent-[var(--color-accent)]"
+                            />
+                            <svg
+                              width={24}
+                              height={10}
+                              viewBox="0 0 24 10"
+                              aria-hidden="true"
+                              className="shrink-0 overflow-visible"
+                            >
+                              {hasPdos && activeDosFillOpacity > 0 && (
+                                <rect
+                                  x={0}
+                                  y={1}
+                                  width={24}
+                                  height={8}
+                                  rx={1}
+                                  fill={chColor}
+                                  fillOpacity={Math.min(
+                                    0.35,
+                                    Math.max(0.14, activeDosFillOpacity),
+                                  )}
+                                />
+                              )}
+                              <line
+                                x1={1}
+                                y1={5}
+                                x2={23}
+                                y2={5}
+                                stroke={chColor}
+                                strokeWidth={2.2}
+                                strokeLinecap="round"
+                                strokeDasharray={chDash}
+                              />
+                            </svg>
+                            <span className="truncate font-mono text-[var(--color-text)]">
+                              {ch.label}
+                            </span>
+                          </label>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <input
+                              type="color"
+                              value={chColor}
+                              onChange={(e) =>
+                                scheduleChannelColorChange(ch.id, e.target.value)
+                              }
+                              aria-label={t('electronic.channelColorAria', { label: ch.label })}
+                              className="h-6 w-7 cursor-pointer rounded border border-[var(--color-border)] bg-transparent p-0.5"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => workspace.removeProjectionChannel(ch.id)}
+                              aria-label={t('electronic.removeChannelAria', { label: ch.label })}
+                              className="inline-flex h-7 w-7 items-center justify-center rounded text-[var(--color-text-muted)] transition-[color,background-color] [transition-duration:var(--duration-ui)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
+            </div>
+          </CollapsibleSection>
+        )}
+
+        {/* Section 3: Band Gap Summary (default collapsed, live tabular summary) */}
+        {workspace.bandGap && activeSpinGap && (
+          <CollapsibleSection
+            title={t('electronic.gapSection')}
+            summary={gapSummaryText}
+            expanded={gapOpen}
+            onToggle={() => setGapOpen((prev) => !prev)}
+          >
+            <div className="space-y-2.5 text-[length:var(--text-sm)] leading-[1.45]">
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-[var(--color-text-muted)]">
+                  {t('electronic.gapLabel')}
+                </span>
+                <span className="font-mono font-semibold text-[var(--color-accent)] tabular-nums">
+                  {activeSpinGap.isMetal
+                    ? t('electronic.gapMetal')
+                    : `${activeSpinGap.gapEv.toFixed(3)} eV (${
+                        (activeGapPair ? activeGapPair.isDirect : activeSpinGap.isDirect)
+                          ? t('electronic.gapDirect')
+                          : t('electronic.gapIndirect')
+                      })`}
+                </span>
+              </div>
+
+              {!activeSpinGap.isMetal && (
+                <div className="space-y-1 border-t border-[var(--color-border)] pt-2">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="shrink-0 text-[var(--color-text-muted)]">VBM</span>
+                    <span className="truncate font-mono text-[var(--color-text)] tabular-nums">
+                      {formatExtremumLocation(
+                        activeGapPair?.vbm ?? activeSpinGap.vbm,
+                        workspace.resolvedFermi.eFermi,
+                      )}
+                    </span>
+                  </div>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="shrink-0 text-[var(--color-text-muted)]">CBM</span>
+                    <span className="truncate font-mono text-[var(--color-text)] tabular-nums">
+                      {formatExtremumLocation(
+                        activeGapPair?.cbm ?? activeSpinGap.cbm,
+                        workspace.resolvedFermi.eFermi,
+                      )}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* ISPIN=2 spin-resolved gap breakdown */}
+              {workspace.bandGap.spinUp && workspace.bandGap.spinDown && (
+                <div className="space-y-1 border-t border-[var(--color-border)] pt-2">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="text-[var(--color-text-muted)]">
+                      {t('electronic.gapSpinUp')}
+                    </span>
+                    <span className="font-mono text-[var(--color-text)] tabular-nums">
+                      {workspace.bandGap.spinUp.isMetal
+                        ? t('electronic.gapMetal')
+                        : `${workspace.bandGap.spinUp.gapEv.toFixed(3)} eV (${
+                            workspace.bandGap.spinUp.isDirect
+                              ? t('electronic.gapDirect')
+                              : t('electronic.gapIndirect')
+                          })`}
+                    </span>
+                  </div>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="text-[var(--color-text-muted)]">
+                      {t('electronic.gapSpinDown')}
+                    </span>
+                    <span className="font-mono text-[var(--color-text)] tabular-nums">
+                      {workspace.bandGap.spinDown.isMetal
+                        ? t('electronic.gapMetal')
+                        : `${workspace.bandGap.spinDown.gapEv.toFixed(3)} eV (${
+                            workspace.bandGap.spinDown.isDirect
+                              ? t('electronic.gapDirect')
+                              : t('electronic.gapIndirect')
+                          })`}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* Single cycling button for degenerate VBM/CBM pairs (1/N -> ... -> N/N -> Off) */}
+              <div className="flex items-center justify-between gap-2 border-t border-[var(--color-border)] pt-2">
+                <span className="text-[var(--color-text)]">
+                  {t('electronic.showGapMarkersLabel')}
+                </span>
+                <Button
+                  variant={workspace.plotSettings.showGapMarkers ? 'secondary' : 'ghost'}
+                  size="sm"
+                  disabled={activeSpinGap.isMetal}
+                  aria-pressed={workspace.plotSettings.showGapMarkers}
+                  onClick={workspace.cycleGapMarkerPair}
+                  className="min-h-7! px-2.5!"
+                >
+                  <Crosshair className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span className="font-mono tabular-nums">
+                    {workspace.plotSettings.showGapMarkers
+                      ? `${activeGapPairIdx + 1} / ${totalGapPairs}`
+                      : t('electronic.gapMarkersOff')}
+                  </span>
+                </Button>
+              </div>
+
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => void handleCopyGapSummary()}
+                className="w-full justify-center"
+              >
+                {copiedGap ? (
+                  <Check className="h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" aria-hidden="true" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                )}
+                <span>
+                  {copiedGap ? t('electronic.gapCopied') : t('electronic.copyGapSummary')}
+                </span>
+              </Button>
+            </div>
+          </CollapsibleSection>
+        )}
+
+        {/* Section 4: Data Source & Reference Fermi Level (collapsed when loaded, expanded when empty) */}
         <CollapsibleSection
           title={t('electronic.sourceAndFermiSection')}
-          summary={
-            workspace.resolvedFermi.eFermi !== null
-              ? `${workspace.resolvedFermi.eFermi.toFixed(2)} eV`
-              : workspace.loadedFiles.length > 0
-                ? String(workspace.loadedFiles.length)
-                : undefined
-          }
+          summary={sourceSummaryText}
           expanded={sourceOpen}
           onToggle={() => setSourceOpen((prev) => !prev)}
         >
           <div className="space-y-3">
-            {/* Project Electronic Group Quick-Switcher Dropdown */}
-            {switchableGroups.length > 0 && (
-              <div className="space-y-1">
-                <label
-                  htmlFor="electronic-group-switcher"
-                  className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]"
-                >
-                  {t('electronic.switchGroupLabel')}
-                </label>
-                <select
-                  id="electronic-group-switcher"
-                  value={activeGroup?.id ?? ''}
-                  aria-label={t('electronic.switchGroupAria')}
-                  onChange={(e) => {
-                    const nextGroup = switchableGroups.find((g) => g.id === e.target.value);
-                    if (!nextGroup) return;
-                    if (onSelectElectronicGroup) {
-                      onSelectElectronicGroup(nextGroup);
-                    } else {
-                      void workspace.loadElectronicFromGroup(nextGroup);
-                    }
-                  }}
-                  className="h-8 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
-                >
-                  {!activeGroup && (
-                    <option value="">{t('electronic.switchGroupLabel')}...</option>
-                  )}
-                  {switchableGroups.map((group) => (
-                    <option key={group.id} value={group.id}>
-                      {group.displayName}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
             {workspace.groupName && switchableGroups.length === 0 && (
               <div className="flex items-baseline justify-between gap-2 text-[length:var(--text-sm)] leading-[1.4]">
                 <span className="shrink-0 text-[var(--color-text-muted)]">
@@ -1174,556 +1755,6 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
             </div>
           </div>
         </CollapsibleSection>
-
-        {/* Section 2: Band Gap Summary */}
-        {workspace.bandGap && activeSpinGap && (
-          <CollapsibleSection
-            title={t('electronic.gapSection')}
-            summary={
-              activeSpinGap.isMetal
-                ? t('electronic.gapMetal')
-                : `${activeSpinGap.gapEv.toFixed(3)} eV`
-            }
-            expanded={gapOpen}
-            onToggle={() => setGapOpen((prev) => !prev)}
-          >
-            <div className="space-y-2.5 text-[length:var(--text-sm)] leading-[1.45]">
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="text-[var(--color-text-muted)]">
-                  {t('electronic.gapLabel')}
-                </span>
-                <span className="font-mono font-semibold text-[var(--color-accent)] tabular-nums">
-                  {activeSpinGap.isMetal
-                    ? t('electronic.gapMetal')
-                    : `${activeSpinGap.gapEv.toFixed(3)} eV (${
-                        (activeGapPair ? activeGapPair.isDirect : activeSpinGap.isDirect)
-                          ? t('electronic.gapDirect')
-                          : t('electronic.gapIndirect')
-                      })`}
-                </span>
-              </div>
-
-              {!activeSpinGap.isMetal && (
-                <div className="space-y-1 border-t border-[var(--color-border)] pt-2">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="shrink-0 text-[var(--color-text-muted)]">VBM</span>
-                    <span className="truncate font-mono text-[var(--color-text)] tabular-nums">
-                      {formatExtremumLocation(
-                        activeGapPair?.vbm ?? activeSpinGap.vbm,
-                        workspace.resolvedFermi.eFermi,
-                      )}
-                    </span>
-                  </div>
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="shrink-0 text-[var(--color-text-muted)]">CBM</span>
-                    <span className="truncate font-mono text-[var(--color-text)] tabular-nums">
-                      {formatExtremumLocation(
-                        activeGapPair?.cbm ?? activeSpinGap.cbm,
-                        workspace.resolvedFermi.eFermi,
-                      )}
-                    </span>
-                  </div>
-                </div>
-              )}
-
-              {/* ISPIN=2 spin-resolved gap breakdown */}
-              {workspace.bandGap.spinUp && workspace.bandGap.spinDown && (
-                <div className="space-y-1 border-t border-[var(--color-border)] pt-2">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="text-[var(--color-text-muted)]">
-                      {t('electronic.gapSpinUp')}
-                    </span>
-                    <span className="font-mono text-[var(--color-text)] tabular-nums">
-                      {workspace.bandGap.spinUp.isMetal
-                        ? t('electronic.gapMetal')
-                        : `${workspace.bandGap.spinUp.gapEv.toFixed(3)} eV (${
-                            workspace.bandGap.spinUp.isDirect
-                              ? t('electronic.gapDirect')
-                              : t('electronic.gapIndirect')
-                          })`}
-                    </span>
-                  </div>
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="text-[var(--color-text-muted)]">
-                      {t('electronic.gapSpinDown')}
-                    </span>
-                    <span className="font-mono text-[var(--color-text)] tabular-nums">
-                      {workspace.bandGap.spinDown.isMetal
-                        ? t('electronic.gapMetal')
-                        : `${workspace.bandGap.spinDown.gapEv.toFixed(3)} eV (${
-                            workspace.bandGap.spinDown.isDirect
-                              ? t('electronic.gapDirect')
-                              : t('electronic.gapIndirect')
-                          })`}
-                    </span>
-                  </div>
-                </div>
-              )}
-
-              {/* Single cycling button for degenerate VBM/CBM pairs (1/N -> ... -> N/N -> Off) */}
-              <div className="flex items-center justify-between gap-2 border-t border-[var(--color-border)] pt-2">
-                <span className="text-[var(--color-text)]">
-                  {t('electronic.showGapMarkersLabel')}
-                </span>
-                <Button
-                  variant={workspace.plotSettings.showGapMarkers ? 'secondary' : 'ghost'}
-                  size="sm"
-                  disabled={activeSpinGap.isMetal}
-                  aria-pressed={workspace.plotSettings.showGapMarkers}
-                  onClick={workspace.cycleGapMarkerPair}
-                  className="min-h-7! px-2.5!"
-                >
-                  <Crosshair className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span className="font-mono tabular-nums">
-                    {workspace.plotSettings.showGapMarkers
-                      ? `${activeGapPairIdx + 1} / ${totalGapPairs}`
-                      : t('electronic.gapMarkersOff')}
-                  </span>
-                </Button>
-              </div>
-
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => void handleCopyGapSummary()}
-                className="w-full justify-center"
-              >
-                {copiedGap ? (
-                  <Check className="h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" aria-hidden="true" />
-                ) : (
-                  <Copy className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                )}
-                <span>
-                  {copiedGap ? t('electronic.gapCopied') : t('electronic.copyGapSummary')}
-                </span>
-              </Button>
-            </div>
-          </CollapsibleSection>
-        )}
-
-        {/* Section 3: Layout & Axes */}
-        {hasData && (
-          <CollapsibleSection
-            title={t('electronic.layoutAxesSection')}
-            expanded={axesOpen}
-            onToggle={() => setAxesOpen((prev) => !prev)}
-          >
-            <div className="space-y-3">
-              {hasBand && hasDos && (
-                <div className="space-y-1.5">
-                  <span className="block text-[length:var(--text-sm)] font-medium text-[var(--color-text)]">
-                    {t('electronic.layoutModeLabel')}
-                  </span>
-                  <SegmentedControl
-                    options={layoutOptions}
-                    value={resolvedLayout}
-                    onChange={(next) => workspace.updatePlotSettings({ layoutMode: next })}
-                    ariaLabel={t('electronic.plotLayoutAria')}
-                    size="sm"
-                    fullWidth
-                  />
-                </div>
-              )}
-
-              {resolvedLayout === 'dos' && hasDos && (
-                <div className="space-y-1.5">
-                  <span className="block text-[length:var(--text-sm)] font-medium text-[var(--color-text)]">
-                    {t('electronic.dosOrientationLabel')}
-                  </span>
-                  <SegmentedControl
-                    options={dosOrientationOptions}
-                    value={workspace.plotSettings.dosOrientation}
-                    onChange={(next) =>
-                      workspace.updatePlotSettings({ dosOrientation: next })
-                    }
-                    ariaLabel={t('electronic.dosOrientationAria')}
-                    size="sm"
-                    fullWidth
-                  />
-                </div>
-              )}
-
-              {/* Energy Window: Dual-Thumb Range Slider + Auto Reset ONLY */}
-              <DualRangeSlider
-                label={t('electronic.energyWindowLabel')}
-                value={activeEnergyWindow}
-                min={dataBounds.energyBounds[0]}
-                max={dataBounds.energyBounds[1]}
-                step={0.1}
-                minGap={0.5}
-                onChange={(next) => schedulePlotSettingsPatch({ energyWindow: next })}
-                formatRange={(val) =>
-                  t('electronic.energyRangeReadout', {
-                    min: val[0].toFixed(1),
-                    max: val[1].toFixed(1),
-                  })
-                }
-                formatBound={(v) => `${v.toFixed(1)} eV`}
-                minThumbAriaLabel={t('electronic.energyMinThumbAria')}
-                maxThumbAriaLabel={t('electronic.energyMaxThumbAria')}
-                resetAction={
-                  <Button
-                    variant={isEnergyAuto ? 'secondary' : 'ghost'}
-                    size="sm"
-                    onClick={() => workspace.updatePlotSettings({ energyWindow: null })}
-                    className="min-h-7! px-2!"
-                  >
-                    {t('electronic.presetAuto')}
-                  </Button>
-                }
-              />
-
-              {/* Skip Band Gap (Energy Axis Break) */}
-              {workspace.bandGap && (
-                <div className="space-y-1">
-                  <Switch
-                    checked={workspace.plotSettings.skipBandGap}
-                    onChange={(checked) =>
-                      workspace.updatePlotSettings({ skipBandGap: checked })
-                    }
-                    disabled={!activeSpinGap || activeSpinGap.isMetal}
-                    label={t('electronic.skipBandGapLabel')}
-                    size="sm"
-                  />
-                  {skipBandGapHint && (
-                    <p className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
-                      {skipBandGapHint}
-                    </p>
-                  )}
-                </div>
-              )}
-
-              {/* DOS Max: Single Slider + Auto Reset */}
-              {hasDos && (
-                <SliderField
-                  label={t('electronic.dosMaxLabel')}
-                  value={activeDosMaxValue}
-                  min={dosMaxSliderMin}
-                  max={dosMaxSliderMax}
-                  step={dosMaxStep}
-                  formatValue={(v) =>
-                    isDosMaxAuto
-                      ? t('electronic.dosMaxAutoReadout', { value: autoDosMax.toFixed(1) })
-                      : `${v.toFixed(1)}`
-                  }
-                  onChange={(v) => schedulePlotSettingsPatch({ dosMax: v })}
-                  resetAction={
-                    <Button
-                      variant={isDosMaxAuto ? 'secondary' : 'ghost'}
-                      size="sm"
-                      onClick={() => workspace.updatePlotSettings({ dosMax: null })}
-                      className="min-h-7! px-2!"
-                    >
-                      {t('electronic.presetAuto')}
-                    </Button>
-                  }
-                />
-              )}
-
-              {/* Gaussian Smearing */}
-              {hasDos && (
-                <SliderField
-                  label={t('electronic.dosSmearingLabel')}
-                  value={activeSmearing}
-                  min={0}
-                  max={0.3}
-                  step={0.01}
-                  formatValue={(v) => `${v.toFixed(2)} eV`}
-                  onChange={(v) => schedulePlotSettingsPatch({ dosSmearing: v })}
-                />
-              )}
-
-              {/* Line Width */}
-              <SliderField
-                label={t('electronic.lineWidthLabel')}
-                value={activeLineWidth}
-                min={1.0}
-                max={3.0}
-                step={0.1}
-                formatValue={(v) => `${v.toFixed(1)} px`}
-                onChange={(v) => schedulePlotSettingsPatch({ lineWidth: v })}
-              />
-
-              {/* DOS Fill Opacity */}
-              {hasDos && (
-                <SliderField
-                  label={t('electronic.dosFillOpacityLabel')}
-                  value={activeDosFillOpacity}
-                  min={0}
-                  max={0.6}
-                  step={0.02}
-                  formatValue={(v) => `${Math.round(v * 100)}%`}
-                  onChange={(v) => schedulePlotSettingsPatch({ dosFillOpacity: v })}
-                />
-              )}
-
-              {/* Aspect Ratio Preset */}
-              <div className="space-y-1.5">
-                <span className="block text-[length:var(--text-sm)] font-medium text-[var(--color-text)]">
-                  {t('electronic.aspectRatioLabel')}
-                </span>
-                <SegmentedControl
-                  options={aspectRatioOptions}
-                  value={workspace.plotSettings.aspectRatioPreset}
-                  onChange={(next) =>
-                    workspace.updatePlotSettings({ aspectRatioPreset: next })
-                  }
-                  ariaLabel={t('electronic.aspectRatioAria')}
-                  size="sm"
-                  fullWidth
-                />
-              </div>
-
-              {/* Font Scale */}
-              <SliderField
-                label={t('electronic.fontScaleLabel')}
-                value={activeFontScale}
-                min={1.0}
-                max={1.3}
-                step={0.05}
-                formatValue={(v) => `${v.toFixed(2)}x`}
-                onChange={(v) => schedulePlotSettingsPatch({ fontScale: v })}
-              />
-
-              <div className="flex items-center justify-between gap-2 border-t border-[var(--color-border)] pt-2">
-                <Switch
-                  checked={workspace.plotSettings.showLegend}
-                  onChange={(checked) =>
-                    workspace.updatePlotSettings({ showLegend: checked })
-                  }
-                  label={t('electronic.showLegendLabel')}
-                  size="sm"
-                />
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={workspace.resetPlotSettings}
-                >
-                  <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>{t('electronic.resetPlotSettings')}</span>
-                </Button>
-              </div>
-            </div>
-          </CollapsibleSection>
-        )}
-
-        {/* Section 4: Projection Orbitals & Spin Style */}
-        {showProjectionSection && (
-          <CollapsibleSection
-            title={t('electronic.projectionSpinSection')}
-            summary={
-              workspace.projectionChannels.length > 0
-                ? String(workspace.projectionChannels.filter((c) => c.enabled).length)
-                : undefined
-            }
-            expanded={projectionOpen}
-            onToggle={() => setProjectionOpen((prev) => !prev)}
-          >
-            <div className="space-y-3">
-              {hasProjectedBand && (
-                <div className="space-y-2">
-                  <span className="block text-[length:var(--text-sm)] font-medium text-[var(--color-text)]">
-                    {t('electronic.projectionStyleLabel')}
-                  </span>
-                  <SegmentedControl
-                    options={projectionStyleOptions}
-                    value={workspace.plotSettings.projectionStyle}
-                    onChange={(next) =>
-                      workspace.updatePlotSettings({ projectionStyle: next })
-                    }
-                    ariaLabel={t('electronic.projectionStyleAria')}
-                    size="sm"
-                    fullWidth
-                  />
-
-                  {workspace.plotSettings.projectionStyle === 'fatband' && (
-                    <SliderField
-                      label={t('electronic.fatbandScaleLabel')}
-                      value={activeFatbandScale}
-                      min={0.4}
-                      max={2.4}
-                      step={0.1}
-                      formatValue={(v) => `${v.toFixed(1)}x`}
-                      onChange={(v) => schedulePlotSettingsPatch({ fatbandScale: v })}
-                    />
-                  )}
-                </div>
-              )}
-
-              {isSpinPolarized && (
-                <div className="space-y-2 border-t border-[var(--color-border)] pt-2.5">
-                  <span className="block text-[length:var(--text-sm)] font-medium text-[var(--color-text)]">
-                    {t('electronic.spinDisplayLabel')}
-                  </span>
-                  <SegmentedControl
-                    options={spinDisplayOptions}
-                    value={workspace.plotSettings.spinDisplay}
-                    onChange={(next) =>
-                      workspace.updatePlotSettings({ spinDisplay: next })
-                    }
-                    ariaLabel={t('electronic.spinDisplayAria')}
-                    size="sm"
-                    fullWidth
-                  />
-                  <Switch
-                    checked={workspace.plotSettings.spinDownDashed}
-                    onChange={(checked) =>
-                      workspace.updatePlotSettings({ spinDownDashed: checked })
-                    }
-                    label={t('electronic.spinDownDashedLabel')}
-                    size="sm"
-                  />
-                </div>
-              )}
-
-              {workspace.availableSpecies.length > 0 && (
-                <div className="space-y-2.5 border-t border-[var(--color-border)] pt-2.5">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => workspace.applyProjectionPreset('by-element')}
-                    >
-                      {t('electronic.presetByElement')}
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => workspace.applyProjectionPreset('by-shell')}
-                    >
-                      {t('electronic.presetByShell')}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={workspace.resetProjectionChannelColors}
-                    >
-                      <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      <span>{t('electronic.resetColors')}</span>
-                    </Button>
-                  </div>
-
-                  {/* Add custom element + orbital channel */}
-                  <div className="flex items-center gap-1.5">
-                    <select
-                      value={selectedSpecies}
-                      onChange={(e) => setSelectedSpecies(e.target.value)}
-                      aria-label={t('electronic.channelSpeciesAria')}
-                      className="h-8 min-w-0 flex-1 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2 text-[length:var(--text-sm)] text-[var(--color-text)] focus:border-[var(--color-accent)] focus:outline-none"
-                    >
-                      {workspace.availableSpecies.map((sp) => (
-                        <option key={sp} value={sp}>
-                          {sp}
-                        </option>
-                      ))}
-                    </select>
-                    <select
-                      value={selectedOrbital}
-                      onChange={(e) => setSelectedOrbital(e.target.value)}
-                      aria-label={t('electronic.channelOrbitalAria')}
-                      className="h-8 min-w-0 flex-1 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2 font-mono text-[length:var(--text-sm)] text-[var(--color-text)] focus:border-[var(--color-accent)] focus:outline-none"
-                    >
-                      {orbitalSelectChoices.map((orb) => (
-                        <option key={orb} value={orb}>
-                          {orb}
-                        </option>
-                      ))}
-                    </select>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() =>
-                        workspace.addProjectionChannel(selectedSpecies, selectedOrbital)
-                      }
-                    >
-                      <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      <span>{t('electronic.addChannelButton')}</span>
-                    </Button>
-                  </div>
-
-                  {/* Active Channel List with orbital line style + subtle fill preview */}
-                  <ul className="divide-y divide-[var(--color-border)]">
-                    {workspace.projectionChannels.map((ch) => {
-                      const chColor = colorDrafts[ch.id] ?? ch.resolvedColor;
-                      const chDash = getStrokeDasharrayForLineStyle(
-                        resolveOrbitalLineStyle(ch.orbital),
-                      );
-                      return (
-                        <li
-                          key={ch.id}
-                          className="flex items-center justify-between gap-2 py-1.5 text-[length:var(--text-sm)]"
-                        >
-                          <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
-                            <input
-                              type="checkbox"
-                              checked={ch.enabled}
-                              onChange={() => workspace.toggleProjectionChannel(ch.id)}
-                              className="h-4 w-4 accent-[var(--color-accent)]"
-                            />
-                            <svg
-                              width={24}
-                              height={10}
-                              viewBox="0 0 24 10"
-                              aria-hidden="true"
-                              className="shrink-0 overflow-visible"
-                            >
-                              {hasPdos && activeDosFillOpacity > 0 && (
-                                <rect
-                                  x={0}
-                                  y={1}
-                                  width={24}
-                                  height={8}
-                                  rx={1}
-                                  fill={chColor}
-                                  fillOpacity={Math.min(
-                                    0.35,
-                                    Math.max(0.14, activeDosFillOpacity),
-                                  )}
-                                />
-                              )}
-                              <line
-                                x1={1}
-                                y1={5}
-                                x2={23}
-                                y2={5}
-                                stroke={chColor}
-                                strokeWidth={2.2}
-                                strokeLinecap="round"
-                                strokeDasharray={chDash}
-                              />
-                            </svg>
-                            <span className="truncate font-mono text-[var(--color-text)]">
-                              {ch.label}
-                            </span>
-                          </label>
-                          <div className="flex shrink-0 items-center gap-1.5">
-                            <input
-                              type="color"
-                              value={chColor}
-                              onChange={(e) =>
-                                scheduleChannelColorChange(ch.id, e.target.value)
-                              }
-                              aria-label={t('electronic.channelColorAria', { label: ch.label })}
-                              className="h-6 w-7 cursor-pointer rounded border border-[var(--color-border)] bg-transparent p-0.5"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => workspace.removeProjectionChannel(ch.id)}
-                              aria-label={t('electronic.removeChannelAria', { label: ch.label })}
-                              className="inline-flex h-7 w-7 items-center justify-center rounded text-[var(--color-text-muted)] transition-[color,background-color] [transition-duration:var(--duration-ui)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                            </button>
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
-              )}
-            </div>
-          </CollapsibleSection>
-        )}
       </div>
     </div>
   );
