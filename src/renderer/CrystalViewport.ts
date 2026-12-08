@@ -102,6 +102,31 @@ const PERSPECTIVE_FOV = 40;
 const MOUSE_TAP_THRESHOLD_PX = 6;
 const TOUCH_TAP_THRESHOLD_PX = 12;
 const TOUCH_HIT_ASSIST_PX = 10;
+const MAX_DEVICE_PIXEL_RATIO = 2;
+
+export function resolveClampedPixelRatio(
+  devicePixelRatio: number | undefined,
+  isSoftwareGl: boolean,
+): number {
+  if (isSoftwareGl) return 1;
+  const safeDpr =
+    typeof devicePixelRatio === 'number' && Number.isFinite(devicePixelRatio) && devicePixelRatio > 0
+      ? devicePixelRatio
+      : 1;
+  return Math.min(safeDpr, MAX_DEVICE_PIXEL_RATIO);
+}
+
+export function reconcilePrimaryPointerDown(
+  activePointerIds: Set<number>,
+  pointerId: number,
+  isPrimary: boolean,
+): boolean {
+  if (isPrimary && activePointerIds.size > 0 && !activePointerIds.has(pointerId)) {
+    activePointerIds.clear();
+    return true;
+  }
+  return false;
+}
 
 const UP_Y = new THREE.Vector3(0, 1, 0);
 const X_AXIS = new THREE.Vector3(1, 0, 0);
@@ -1952,6 +1977,12 @@ export class CrystalViewport {
     const width = Math.max(this.container.clientWidth, 1);
     const height = Math.max(this.container.clientHeight, 1);
 
+    this.renderer.setPixelRatio(
+      resolveClampedPixelRatio(
+        typeof window !== 'undefined' ? window.devicePixelRatio : 1,
+        this.isSoftwareGl,
+      ),
+    );
     this.applyCameraProjection(width, height);
     this.renderer.setSize(width, height, false);
     this.requestRender();
@@ -1965,6 +1996,10 @@ export class CrystalViewport {
 
   private readonly handlePointerDown = (event: PointerEvent): void => {
     if (event.button !== 0 && event.pointerType === 'mouse') return;
+
+    if (reconcilePrimaryPointerDown(this.activePointerIds, event.pointerId, event.isPrimary)) {
+      this.gestureHadMultiTouch = false;
+    }
 
     this.activePointerIds.add(event.pointerId);
     if (this.activePointerIds.size >= 2) {
@@ -2136,6 +2171,9 @@ export class CrystalViewport {
     if (this.disposed) return;
     if (document.visibilityState === 'hidden') {
       this.wasDocumentHidden = true;
+      this.activePointerIds.clear();
+      this.gestureHadMultiTouch = false;
+      this.pointerDownPos = null;
       return;
     }
     if (

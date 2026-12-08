@@ -26,10 +26,10 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { ProjectImportProgress } from '../hooks';
+import type { ProjectImportProgress, ProjectTreeMode } from '../hooks';
 import { useI18n } from '../i18n';
 import {
-  isWithinEdgeSwipeGuard,
+  isWithinDrawerEdgeGuard,
   useExitPresence,
   useReducedMotion,
   useSwipeDismissDrawer,
@@ -63,10 +63,11 @@ export interface ProjectTreeSidebarProps {
   readonly activeFilePath: string | null;
   readonly selectedNodeIds: ReadonlySet<string>;
   readonly projectReferenceNodeId: string | null;
-  readonly desktopOpen: boolean;
-  readonly mobileOpen: boolean;
-  readonly isMobileViewport: boolean;
-  readonly onCloseMobileDrawer: () => void;
+  readonly mode: ProjectTreeMode;
+  readonly open: boolean;
+  readonly onCloseOverlay: () => void;
+  readonly supportsHoverReveal?: boolean;
+  readonly useTouchTargetSizing?: boolean;
   readonly onChangeSearchQuery: (query: string) => void;
   readonly onChangeFilterMode: (mode: ProjectFilterMode) => void;
   readonly onToggleNodeExpanded: (nodeId: string) => void;
@@ -158,10 +159,11 @@ export function ProjectTreeSidebar({
   activeFilePath,
   selectedNodeIds,
   projectReferenceNodeId,
-  desktopOpen,
-  mobileOpen,
-  isMobileViewport,
-  onCloseMobileDrawer,
+  mode,
+  open,
+  onCloseOverlay,
+  supportsHoverReveal = true,
+  useTouchTargetSizing = false,
   onChangeSearchQuery,
   onChangeFilterMode,
   onToggleNodeExpanded,
@@ -236,19 +238,22 @@ export function ProjectTreeSidebar({
     }
   }, [projectIndex]);
 
-  // Mobile slide-over drawer presence & GPU entrance synchronization
-  const mobileDrawerPresent = useExitPresence(
-    isMobileViewport && mobileOpen,
+  const isOverlayMode = mode === 'overlay-drawer';
+
+  // Overlay slide-over drawer presence & GPU entrance synchronization
+  const overlayDrawerPresent = useExitPresence(
+    isOverlayMode && open,
     reducedMotion ? 0 : 150,
   );
   const swipeDrawer = useSwipeDismissDrawer({
-    enabled: isMobileViewport,
-    open: mobileOpen,
-    onClose: onCloseMobileDrawer,
+    enabled: isOverlayMode,
+    open,
+    side: 'left',
+    onClose: onCloseOverlay,
   });
 
   useEffect(() => {
-    if (!isMobileViewport || !mobileOpen) {
+    if (!isOverlayMode || !open) {
       setMobileEntered(false);
       return;
     }
@@ -266,21 +271,21 @@ export function ProjectTreeSidebar({
       cancelAnimationFrame(raf1);
       cancelAnimationFrame(raf2);
     };
-  }, [isMobileViewport, mobileOpen, reducedMotion]);
+  }, [isOverlayMode, open, reducedMotion]);
 
-  // Close mobile drawer on Escape
+  // Close overlay drawer on Escape
   useEffect(() => {
-    if (!isMobileViewport || !mobileOpen) return;
+    if (!isOverlayMode || !open) return;
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
-        onCloseMobileDrawer();
+        onCloseOverlay();
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [isMobileViewport, mobileOpen, onCloseMobileDrawer]);
+  }, [isOverlayMode, open, onCloseOverlay]);
 
   const forceExpandAll = searchQuery.trim().length > 0 || filterMode !== 'all';
   const visibleRows = useMemo(
@@ -325,21 +330,21 @@ export function ProjectTreeSidebar({
         (row.node.calculation.roleFlags.hasBand || row.node.calculation.roleFlags.hasDos);
       if (mainView === 'electronic' && hasElectronic && onPlotElectronicNode) {
         onPlotElectronicNode(row.node);
-        if (isMobileViewport) {
-          onCloseMobileDrawer();
+        if (isOverlayMode) {
+          onCloseOverlay();
         }
         return;
       }
       onOpenNodePreview(row.node);
-      if (isMobileViewport) {
-        onCloseMobileDrawer();
+      if (isOverlayMode) {
+        onCloseOverlay();
       }
     },
     [
       batchMode,
-      isMobileViewport,
+      isOverlayMode,
       mainView,
-      onCloseMobileDrawer,
+      onCloseOverlay,
       onOpenNodePreview,
       onPlotElectronicNode,
       onToggleNodeExpanded,
@@ -351,11 +356,11 @@ export function ProjectTreeSidebar({
     (row: VisibleTreeRow) => {
       if (!row.node.isCalculation || batchMode) return;
       onOpenNodePinned(row.node);
-      if (isMobileViewport) {
-        onCloseMobileDrawer();
+      if (isOverlayMode) {
+        onCloseOverlay();
       }
     },
-    [batchMode, isMobileViewport, onCloseMobileDrawer, onOpenNodePinned],
+    [batchMode, isOverlayMode, onCloseOverlay, onOpenNodePinned],
   );
 
   const handleRowKeyDown = useCallback(
@@ -518,12 +523,21 @@ export function ProjectTreeSidebar({
 
   const handleScrimClick = (event: ReactMouseEvent<HTMLDivElement>) => {
     if (typeof window !== 'undefined') {
-      if (isWithinEdgeSwipeGuard(event.clientX, window.innerWidth)) {
+      if (isWithinDrawerEdgeGuard(event.clientX, window.innerWidth, 'left')) {
         return;
       }
     }
-    onCloseMobileDrawer();
+    onCloseOverlay();
   };
+
+  const headerIconBtnClass = useTouchTargetSizing ? 'h-9! w-9!' : 'h-7! w-7!';
+  const closeOverlayBtnClass = useTouchTargetSizing ? 'h-9! w-9!' : 'h-8! w-8!';
+  const treeRowHeightClass = useTouchTargetSizing ? 'min-h-10' : 'min-h-9';
+  const chevronBtnClass = useTouchTargetSizing ? 'h-9 w-9' : 'h-6 w-5';
+  const rowActionBtnSizeClass = useTouchTargetSizing ? 'h-9 w-9' : 'h-6 w-6';
+  const inactiveActionVisibilityClass = supportsHoverReveal
+    ? 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
+    : 'opacity-75 active:opacity-100';
 
   const sidebarContent = (
     <div className="flex h-full min-h-0 flex-col bg-[var(--color-surface)] text-[var(--color-text)]">
@@ -574,7 +588,7 @@ export function ProjectTreeSidebar({
                 onClick={handleOpenZipAction}
                 aria-label={t('projectTree.replaceZipTitle')}
                 title={t('projectTree.replaceZipTitle')}
-                className="h-7! w-7!"
+                className={headerIconBtnClass}
               >
                 <Archive className="h-3.5 w-3.5" aria-hidden="true" />
               </Button>
@@ -586,7 +600,7 @@ export function ProjectTreeSidebar({
                   onClick={handleOpenFolderAction}
                   aria-label={t('projectTree.replaceFolderTitle')}
                   title={t('projectTree.replaceFolderTitle')}
-                  className="h-7! w-7!"
+                  className={headerIconBtnClass}
                 >
                   <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
                 </Button>
@@ -598,21 +612,21 @@ export function ProjectTreeSidebar({
                 onClick={onClearProject}
                 aria-label={t('projectTree.clearProjectAria')}
                 title={t('projectTree.clearProjectTitle')}
-                className="h-7! w-7! text-[var(--color-text-muted)] hover:text-[var(--color-danger)]"
+                className={`${headerIconBtnClass} text-[var(--color-text-muted)] hover:text-[var(--color-danger)]`}
               >
                 <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
               </Button>
             </>
           )}
-          {isMobileViewport && (
+          {isOverlayMode && (
             <Button
               variant="ghost"
               size="sm"
               iconOnly
-              onClick={onCloseMobileDrawer}
+              onClick={onCloseOverlay}
               aria-label={t('projectTree.closeDrawerAria')}
               title={t('projectTree.closeDrawerAria')}
-              className="h-8! w-8!"
+              className={closeOverlayBtnClass}
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </Button>
@@ -644,7 +658,7 @@ export function ProjectTreeSidebar({
                   onClick={onSyncNow}
                   aria-label={t('projectTree.syncNowAria')}
                   title={t('projectTree.syncNowTitle')}
-                  className="h-7! w-7! shrink-0"
+                  className={`${headerIconBtnClass} shrink-0`}
                 >
                   <RefreshCw
                     className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin text-[var(--color-accent)]' : ''}`}
@@ -913,7 +927,7 @@ export function ProjectTreeSidebar({
                       onClick={() => handleNodePrimaryClick(row)}
                       onDoubleClick={() => handleNodeDoubleClick(row)}
                       style={{ paddingLeft: `${8 + depth * 14}px` }}
-                      className={`group flex min-h-9 cursor-pointer items-center gap-1 pr-2 text-[length:var(--text-sm)] leading-[1.4] transition-[background-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${
+                      className={`group flex ${treeRowHeightClass} cursor-pointer items-center gap-1 pr-2 text-[length:var(--text-sm)] leading-[1.4] transition-[background-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${
                         isRowHighlighted
                           ? 'bg-[var(--color-accent-subtle)] text-[var(--color-text)]'
                           : 'text-[var(--color-text)] hover:bg-[var(--color-surface-hover)]'
@@ -933,7 +947,7 @@ export function ProjectTreeSidebar({
                               ? t('projectTree.collapseFolderAria', { name: node.name })
                               : t('projectTree.expandFolderAria', { name: node.name })
                           }
-                          className="inline-flex h-6 w-5 shrink-0 items-center justify-center rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+                          className={`inline-flex ${chevronBtnClass} shrink-0 items-center justify-center rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]`}
                         >
                           {isExpanded ? (
                             <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
@@ -942,7 +956,10 @@ export function ProjectTreeSidebar({
                           )}
                         </button>
                       ) : (
-                        <span className="inline-block h-6 w-5 shrink-0" aria-hidden="true" />
+                        <span
+                          className={`inline-block ${chevronBtnClass} shrink-0`}
+                          aria-hidden="true"
+                        />
                       )}
 
                       {/* Batch selection checkbox for calculation nodes */}
@@ -955,7 +972,7 @@ export function ProjectTreeSidebar({
                             onToggleNodeSelected(node.id);
                           }}
                           aria-label={t('projectTree.selectNodeAria', { name: node.name })}
-                          className="inline-flex h-6 w-5 shrink-0 items-center justify-center text-[var(--color-accent)]"
+                          className={`inline-flex ${chevronBtnClass} shrink-0 items-center justify-center text-[var(--color-accent)]`}
                         >
                           {isSelected ? (
                             <CheckSquare className="h-4 w-4" aria-hidden="true" />
@@ -1000,18 +1017,18 @@ export function ProjectTreeSidebar({
                               onClick={(e) => {
                                 e.stopPropagation();
                                 onPlotElectronicNode(node);
-                                if (isMobileViewport) {
-                                  onCloseMobileDrawer();
+                                if (isOverlayMode) {
+                                  onCloseOverlay();
                                 }
                               }}
                               aria-label={t('projectTree.plotElectronicAria', {
                                 name: node.name,
                               })}
                               title={t('projectTree.plotElectronicTitle')}
-                              className={`inline-flex h-6 w-6 items-center justify-center rounded transition-[opacity,color,background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-accent)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] ${
+                              className={`inline-flex ${rowActionBtnSizeClass} items-center justify-center rounded transition-[opacity,color,background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-accent)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] ${
                                 isElectronicTarget
                                   ? 'text-[var(--color-accent)] opacity-100'
-                                  : 'text-[var(--color-text-muted)] opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100'
+                                  : `text-[var(--color-text-muted)] ${inactiveActionVisibilityClass}`
                               }`}
                             >
                               <Activity className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1066,18 +1083,18 @@ export function ProjectTreeSidebar({
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   onPlotElectronicNode(node);
-                                  if (isMobileViewport) {
-                                    onCloseMobileDrawer();
+                                  if (isOverlayMode) {
+                                    onCloseOverlay();
                                   }
                                 }}
                                 aria-label={t('projectTree.plotElectronicAria', {
                                   name: node.name,
                                 })}
                                 title={t('projectTree.plotElectronicTitle')}
-                                className={`inline-flex h-6 w-6 items-center justify-center rounded transition-[opacity,color,background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-accent)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] ${
+                                className={`inline-flex ${rowActionBtnSizeClass} items-center justify-center rounded transition-[opacity,color,background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-accent)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] ${
                                   isElectronicTarget
                                     ? 'text-[var(--color-accent)] opacity-100'
-                                    : 'text-[var(--color-text-muted)] opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100'
+                                    : `text-[var(--color-text-muted)] ${inactiveActionVisibilityClass}`
                                 }`}
                               >
                                 <Activity className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1102,10 +1119,10 @@ export function ProjectTreeSidebar({
                                 ? t('projectTree.clearReferenceTitle')
                                 : t('projectTree.setReferenceTitle')
                             }
-                            className={`inline-flex h-6 w-6 items-center justify-center rounded transition-[opacity,color,background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] ${
+                            className={`inline-flex ${rowActionBtnSizeClass} items-center justify-center rounded transition-[opacity,color,background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] ${
                               isReference
                                 ? 'text-[var(--color-accent)] opacity-100'
-                                : 'text-[var(--color-text-muted)] opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100'
+                                : `text-[var(--color-text-muted)] ${inactiveActionVisibilityClass}`
                             }`}
                           >
                             <Flag className="h-3 w-3" aria-hidden="true" />
@@ -1119,15 +1136,15 @@ export function ProjectTreeSidebar({
                               onClick={(e) => {
                                 e.stopPropagation();
                                 onOpenNodePinned(node);
-                                if (isMobileViewport) {
-                                  onCloseMobileDrawer();
+                                if (isOverlayMode) {
+                                  onCloseOverlay();
                                 }
                               }}
                               aria-label={t('projectTree.openInNewTabAria', {
                                 name: node.name,
                               })}
                               title={t('projectTree.openInNewTabTitle')}
-                              className="inline-flex h-6 w-6 items-center justify-center rounded text-[var(--color-text-muted)] opacity-100 transition-[opacity,color,background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100"
+                              className={`inline-flex ${rowActionBtnSizeClass} items-center justify-center rounded text-[var(--color-text-muted)] transition-[opacity,color,background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] ${inactiveActionVisibilityClass}`}
                             >
                               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                             </button>
@@ -1152,8 +1169,8 @@ export function ProjectTreeSidebar({
                                   type="button"
                                   onClick={() => {
                                     onOpenNodeStructureFile(node, file.relativePath);
-                                    if (isMobileViewport) {
-                                      onCloseMobileDrawer();
+                                    if (isOverlayMode) {
+                                      onCloseOverlay();
                                     }
                                   }}
                                   aria-label={t('projectTree.switchStructureAria', {
@@ -1205,8 +1222,8 @@ export function ProjectTreeSidebar({
                 title={t('projectTree.batchAnalysisHint')}
                 onClick={() => {
                   if (!onOpenBatchAnalysis || selectedNodeIds.size === 0) return;
-                  if (isMobileViewport) {
-                    onCloseMobileDrawer();
+                  if (isOverlayMode) {
+                    onCloseOverlay();
                   }
                   onOpenBatchAnalysis();
                 }}
@@ -1267,8 +1284,8 @@ export function ProjectTreeSidebar({
                         type="button"
                         onClick={() => {
                           onSelectElectronicGroup?.(group);
-                          if (isMobileViewport) {
-                            onCloseMobileDrawer();
+                          if (isOverlayMode) {
+                            onCloseOverlay();
                           }
                         }}
                         aria-current={isActiveGroup ? 'true' : undefined}
@@ -1345,24 +1362,25 @@ export function ProjectTreeSidebar({
     </div>
   );
 
-  // Desktop (>= 768px): collapsible 268px left panel
-  if (!isMobileViewport) {
-    if (!desktopOpen) return null;
+  // Docked mode: collapsible 268px left rail (no md: visibility overrides)
+  if (!isOverlayMode) {
+    if (!open) return null;
     return (
       <aside
         aria-label={t('projectTree.panelAria')}
         data-testid="project-tree-sidebar"
-        className="hidden h-full w-[268px] shrink-0 flex-col border-r border-[var(--color-border)] bg-[var(--color-surface)] md:flex"
+        data-project-tree-mode="docked"
+        className="flex h-full w-[268px] shrink-0 flex-col border-r border-[var(--color-border)] bg-[var(--color-surface)]"
       >
         {sidebarContent}
       </aside>
     );
   }
 
-  // Mobile (< 768px): GPU slide-over left drawer with asymmetric 220ms/150ms motion & edge-swipe guard
-  if (!mobileDrawerPresent) return null;
+  // Overlay drawer mode: GPU slide-over left drawer with asymmetric 220ms/150ms motion & edge-swipe guard
+  if (!overlayDrawerPresent) return null;
 
-  const drawerVisible = mobileOpen && mobileEntered;
+  const drawerVisible = open && mobileEntered;
   const durationClass = reducedMotion
     ? 'duration-0'
     : drawerVisible
@@ -1371,11 +1389,12 @@ export function ProjectTreeSidebar({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex md:hidden"
+      className="fixed inset-0 z-50 flex"
       role="dialog"
       aria-modal="true"
       aria-label={t('projectTree.drawerAria')}
       data-testid="project-tree-mobile-drawer"
+      data-project-tree-mode="overlay-drawer"
       onPointerDown={swipeDrawer.onPointerDown}
       onPointerMove={swipeDrawer.onPointerMove}
       onPointerUp={swipeDrawer.onPointerUp}

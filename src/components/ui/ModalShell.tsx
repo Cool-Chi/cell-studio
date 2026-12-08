@@ -100,7 +100,7 @@ export function ModalShell({
           iconOnly
           onClick={onClose}
           aria-label={closeLabel}
-          className="-mr-1 -mt-0.5"
+          className="modal-shell-close-btn -mr-1 -mt-0.5"
         >
           <X className="h-4 w-4" aria-hidden="true" />
         </Button>

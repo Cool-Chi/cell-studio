@@ -10,10 +10,10 @@ EditorState (src/editor) ─▶ StructureState (src/core) ─▶ RenderSceneData
         ▲                              │                                                          │
         │                              ├─▶ StructureAnalysisReport (src/analysis/structure)       │
         │                              └─▶ Band / DOS / PlotLayout (src/analysis/electronic) ────▶ ElectronicPlotCanvas / SVG & PNG Export
-        └──────── React Hooks (src/hooks: useProjectWorkspace / useElectronicWorkspace / useWorkspaceTabs / useEditorSession / useViewportSettings / useSymmetryState / useStructureAnalysis / useKeyboardShortcuts)
+        └──────── React Hooks (src/hooks: useDeviceProfile / useProjectWorkspace / useElectronicWorkspace / useWorkspaceTabs / useEditorSession / useViewportSettings / useSymmetryState / useStructureAnalysis / useKeyboardShortcuts)
 ```
-- `src/App.tsx` 為純組合殼層：掛載 `I18nProvider`（`src/main.tsx`）、八個自訂 Hooks、`AppHeader`（雙視圖上下文列、單一主匯出 CTA 路由、同材料一鍵互跳、Zen Mode 與 `?` 速查入口）、跨視圖 `WarningBanner`、`WorkspaceTabBar`、`ProjectTreeSidebar`（桌面左側邊欄／行動端可左滑關閉抽屜）、`CameraControlBar`、`EditorToolbar`、`ViewportCanvas`（常駐單一 WebGL Context）、`ElectronicPlotCanvas`、`InspectorPanel` / `ElectronicControlPanel`、四分區獨立 `ErrorBoundary` 與 10 個對話框。
-- 禁止以 Three.js Mesh 狀態取代底層 `StructureState`；所有結構編輯函式（`src/core/operations.ts`）、歷史狀態機（`src/editor/history.ts`）、定量結構分析函式（`src/analysis/structure/`）、電子結構解析與 SVG 版面幾何（`src/analysis/electronic/`）與專案目錄掃描／ZIP 讀取（`src/project/` 核心）皆為純函式或無頭模組，嚴禁就地突變（Mutate）參數。
+- `src/App.tsx` 為純組合殼層：掛載 `I18nProvider`（`src/main.tsx`）、九個自訂 Hooks（含 `useDeviceProfile` 作為全站多裝置與輸入能力單一真理來源）、`AppHeader`（三級防溢位頂部列、雙視圖上下文列、單一主匯出 CTA 路由、同材料一鍵互跳、Zen Mode 與 `?` 速查入口）、跨視圖 `WarningBanner`、`WorkspaceTabBar`、`ProjectTreeSidebar`（`docked` 側欄／`overlay-drawer` 左滑關閉抽屜）、`CameraControlBar`、`EditorToolbar`、`ViewportCanvas`（常駐單一 WebGL Context）、`ElectronicPlotCanvas`、`InspectorPanel` / `ElectronicControlPanel`（`docked` / `overlay-drawer` / `compact-landscape` / `bottom-sheet` 四態驅動）、四分區獨立 `ErrorBoundary` 與 10 個對話框。
+- 禁止以 Three.js Mesh 狀態取代底層 `StructureState`；所有結構編輯函式（`src/core/operations.ts`）、歷史狀態機（`src/editor/history.ts`）、定量結構分析函式（`src/analysis/structure/`）、電子結構解析與 SVG 版面幾何（`src/analysis/electronic/`）、專案目錄掃描／ZIP 讀取（`src/project/` 核心）與多裝置佈局決策引擎（`src/hooks/deviceProfile.ts`）皆為純函式或無頭模組，嚴禁就地突變（Mutate）參數。
 
 ## 2. 分層依賴隔離矩陣
 
@@ -27,9 +27,9 @@ EditorState (src/editor) ─▶ StructureState (src/core) ─▶ RenderSceneData
 | `src/analysis/electronic/` | M10 VASP 電子結構解析（`EIGENVAL`/`PROCAR` 串流/`DOSCAR`/`KPOINTS`/`OUTCAR` 尾端 $E_F$）、帶隙計算與無頭 SVG 版面幾何（`plotLayout.ts`） | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 純 TS 無頭引擎，零外部繪圖套件；`PROCAR` 投影權重壓縮為扁平 `Float32Array` |
 | `src/project/` | M9.7/M10/M10.5/M10.7 無頭專案掃描（`DIR_WALK_CONCURRENCY = 6`）、階段語意電子群組化與同材料雙向配對（`electronicGrouping.ts`）、跨目錄電子檔配對（`electronicPairing.ts`）、惰性串流 ZIP（`zipReader.ts`）、原生檔案系統句柄與並發限流（`handleStorage.ts`，`DEFAULT_HANDLE_READ_CONCURRENCY = 4`）、雙引擎動態資料夾同步（`liveFolderSync.ts`，含 `active-only` 前景輕量探測）與 IndexedDB v2 快取／二進位編解碼（`projectStorage.ts`、`electronicCacheCodec.ts`） | 嚴禁 | 嚴禁 | 僅 `projectStorage.ts`／`handleStorage.ts` 允許 `indexedDB`／File System Access API | 嚴禁 | 嚴禁 | 嚴禁將原始 `PROCAR`/`OUTCAR` 寫入 IndexedDB；原生句柄掛載採 `handle-lazy` 零預提取與 read-through 單檔快取；非 Handle 模式之 `electronic_cache` 嚴守 30/80 MB＋25% 剩餘空間 LRU 配額 |
 | `src/symmetry/` | `@spglib/moyo-wasm` v0.22.3 適配與標準化晶胞 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | **唯一允許** | 嚴禁在其他層直接匯入 `moyo-wasm` |
-| `src/renderer/` | `CrystalViewport`、`AxisGizmo`、實線／分段虛線單批次化學鍵、四種統一著色與方案 A 純輪廓圖層協調 | 嚴禁 | 允許 | 允許 | 嚴禁 | 嚴禁 | 僅負責 WebGL 渲染、拾取與截圖合成 |
-| `src/hooks/` | 狀態機、專案樹／動態同步與快取、電子結構雙軌工作區與繪圖偏好持久化（`useElectronicWorkspace`）、多晶體與預覽分頁、鍵結規則自動協調、三層元素色、三層 `useMemo`、結構分析、對稱快取、雙視圖隔離快捷鍵（全動態通知與復原標籤已接入 `i18n`） | 允許 | 嚴禁 | `window`/theme/`localStorage` | 嚴禁 | 嚴禁 | 不含 JSX；純工具函式維持零 React 依賴以供單元測試直測 |
-| `src/motion/` | 二階阻尼彈簧、觸控滑出、液態切換、主題擴散、IME／磁吸抽屜與側邊抽屜左滑關閉（`useSwipeDismissDrawer`） | 允許 | 嚴禁 | `RAF`/View Transitions | 嚴禁 | 嚴禁 | 純 DOM `ref` 直寫，動畫期零 `setState` |
+| `src/renderer/` | `CrystalViewport`、`AxisGizmo`、實線／分段虛線單批次化學鍵、四種統一著色、方案 A 純輪廓圖層協調、過期多指自癒與動態 DPR 同步 | 嚴禁 | 允許 | 允許 | 嚴禁 | 嚴禁 | 僅負責 WebGL 渲染、拾取與截圖合成 |
+| `src/hooks/` | 雙軸多裝置與輸入能力引擎（`deviceProfile.ts` / `useDeviceProfile.ts`）、狀態機、專案樹／動態同步與快取、電子結構雙軌工作區與繪圖偏好持久化（`useElectronicWorkspace`）、多晶體與預覽分頁、鍵結規則自動協調、三層元素色、三層 `useMemo`、結構分析、對稱快取、雙視圖隔離快捷鍵（全動態通知與復原標籤已接入 `i18n`） | 允許 | 嚴禁 | `window`/theme/`localStorage` | 嚴禁 | 嚴禁 | 不含 JSX；純工具函式維持零 React 依賴以供單元測試直測 |
+| `src/motion/` | 二階阻尼彈簧、雙軸捲動讓步觸控微沉（`useTactilePress`）、液態切換、主題擴散、IME／磁吸抽屜與左右雙向覆蓋抽屜滑動關閉（`useSwipeDismissDrawer`） | 允許 | 嚴禁 | `RAF`/View Transitions | 嚴禁 | 嚴禁 | 純 DOM `ref` 直寫，動畫期零 `setState` |
 | `src/components/` | UI 原語（`ui/`）、分層容錯邊界（`ErrorBoundary`）、快捷鍵速查（`ShortcutsModal`）、工作區面板、電子結構互動圖表／控制面板／出版匯出（`electronic/`）、化學鍵規則表、專案檔案樹側欄／抽屜與 Modals | 允許 | 嚴禁 | 允許 | 嚴禁 | 嚴禁 | 視覺投影外殼，遵循 `DESIGN_SYSTEM.md` |
 | `src/i18n/` | 零依賴強型別雙語系統（`en` / `zh-TW`） | `Context` | 嚴禁 | `localStorage`/`html` | 嚴禁 | 嚴禁 | 鍵值與 `{param}` 佔位符須 100% 對齊 |
 
@@ -92,5 +92,9 @@ EditorState (src/editor) ─▶ StructureState (src/core) ─▶ RenderSceneData
    - `WarningBanner` 掛載於雙視圖共用外層，於 `Band & DOS` 視圖自動隱藏 3D 專屬解析警示；純提示性質之 `infoNotice` 透過 `3500ms` 計時器（滑鼠懸停／鍵盤聚焦暫停）＋`useExitPresence` 平滑自動消失，錯誤與結構警示維持常駐直到手動關閉。
    - `useElectronicWorkspace.ts` 將跨群組繪圖偏好（`layout`、`projectionMode`、`dosSmearingSigma`、`lineWidth`、`fillOpacity`、`aspectPreset`、`fontScale`、`lockEnergyWindow` 與鎖定時之 `[energyMin, energyMax]`）以嚴格執行期驗證持久化至 `localStorage`（鍵值 `cellstudio-electronic-plot-prefs-v1`）；勾選 `lockEnergyWindow` 立即捕獲當下視窗並於切換群組時覆寫，重設預設時同步清除持久化偏好。
    - `src/App.tsx` 以四個獨立 `ErrorBoundary` 分別隔離左側專案檔案樹、3D `ViewportCanvas`、`ElectronicPlotCanvas` 與右側檢視／電子控制面板（搭配 `resetKey` 隨分頁或群組切換自動恢復），並於切換 `3D ⇄ Band & DOS` 時僅套用 `150ms` 純 `opacity` 淡入（零 WebGL 重建，嚴守 ADR-38）。
+9. **M10.8 跨裝置雙軸能力決策引擎、四態佈局與輸入物理精修契約（`src/hooks/deviceProfile.ts`、`src/hooks/useDeviceProfile.ts`、`src/motion/`、`src/renderer/CrystalViewport.ts`）**：
+   - `resolveDeviceProfile(signals)` 以純無頭 TS 解耦兩條獨立軸線：`inputProfile`（`'fine' | 'touch' | 'hybrid'`）與 `deviceClass`（`'phone' | 'tablet' | 'desktop'`），單一輸出 `projectTreeMode`（`docked` / `overlay-drawer`）、`inspectorMode`（`docked` / `overlay-drawer` / `compact-landscape` / `bottom-sheet`）、`electronicPlotPipeline`（`desktop-resize` / `mobile-sheet-flip`）、`headerTier`（`compact` / `medium` / `full`）及能力旗標（`isCompactAxisBar`、`supportsHoverReveal`、`hasAnyFinePointer`、`useTouchTargetSizing`）；`useDeviceProfile()` 同步將 `data-device-class`、`data-input-profile`、`data-touch-targets` 寫入 `<html>` 驅動全域觸控熱區 CSS。
+   - **平板與桌面直立窄視窗保護**：`deviceClass === 'desktop'`（即便為 `720×1280` 窄直立視窗）與 `tablet` 皆恆走 `electronicPlotPipeline: 'desktop-resize'`（純即時 `ResizeObserver` Pipeline A），絕不落入 `bottom-sheet` 或 `mobile-sheet-flip`；`width < 1180px` 時左側欄自動退為 `overlay-drawer`，`width < 900px` 時右側面板退為可右滑關閉之 `overlay-drawer`（寬度統一 `344px`，左右覆蓋抽屜互斥開啟並與 `docked` 開合記憶分離）。
+   - **手勢與指標防呆**：`useSwipeDismissDrawer` 支援 `side: 'left' | 'right'` 與左右 `20px` 邊緣手勢保護；`useTactilePress` 採 `Math.hypot(dx, dy) > touchSlop` 雙軸捲動讓步；`ElectronicPlotCanvas` 區分 `mouse`（`0px` 偏移 Shift 放大鏡）、`pen`（即時懸停十字準星＋長按 `-36px` 微距放大鏡）與 `touch`（`-104px` 防手指遮擋放大鏡＋輕點繪圖框外 `< 8px` 清除準星）；`CrystalViewport` 於 `handlePointerDown` 自癒過期多指 ID、`visibilitychange` 隱藏清空指標狀態，並於 `handleResize` 動態同步 `setPixelRatio`（上限 `2`、軟體 WebGL 鎖 `1`）。
 
 

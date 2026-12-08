@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type ChangeEvent,
+  type MouseEvent as ReactMouseEvent,
   type MutableRefObject,
 } from 'react';
 import {
@@ -39,11 +40,16 @@ import {
   applyLockEnergyWindowToggle,
   type ElectronicFermiMode,
   type ElectronicPlotSettings,
+  type InspectorMode,
   type UseElectronicWorkspaceReturn,
 } from '../../hooks';
 import { useI18n } from '../../i18n';
 import {
+  isWithinDrawerEdgeGuard,
+  useExitPresence,
   useMagneticSheet,
+  useReducedMotion,
+  useSwipeDismissDrawer,
   useTactilePress,
   type SheetAnchorMetrics,
 } from '../../motion';
@@ -77,10 +83,11 @@ export interface ElectronicControlPanelProps {
     override: ElectronicGroupOverride,
   ) => void;
   readonly onResetGroupOverride?: (groupId: string) => void;
-  readonly desktopOpen: boolean;
+  readonly inspectorMode: InspectorMode;
+  readonly open: boolean;
+  readonly onCloseOverlay: () => void;
+  readonly useTouchTargetSizing?: boolean;
   readonly mobileSheetSnap: MobileSheetSnap;
-  readonly isCompactLandscape: boolean;
-  readonly isPortraitMobileSheet?: boolean;
   readonly onChangeMobileSheetSnap: (next: MobileSheetSnap) => void;
   readonly onMobileSheetVisualHeightChange?: (
     visualHeightPx: number,
@@ -241,15 +248,23 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
   onSelectElectronicGroup,
   onSetGroupOverride,
   onResetGroupOverride,
-  desktopOpen,
+  inspectorMode,
+  open,
+  onCloseOverlay,
+  useTouchTargetSizing = false,
   mobileSheetSnap,
-  isCompactLandscape,
-  isPortraitMobileSheet = false,
   onChangeMobileSheetSnap,
   onMobileSheetVisualHeightChange,
   sheetAnimateToRef,
 }: ElectronicControlPanelProps) {
   const { t } = useI18n();
+  const reducedMotion = useReducedMotion();
+  const [overlayEntered, setOverlayEntered] = useState(false);
+
+  const isDockedMode = inspectorMode === 'docked';
+  const isOverlayMode = inspectorMode === 'overlay-drawer';
+  const isBottomSheetMode = inspectorMode === 'bottom-sheet';
+  const isCompactLandscapeMode = inspectorMode === 'compact-landscape';
   const initialHasData = workspace.bandData !== null || workspace.dosData !== null;
   const [sourceOpen, setSourceOpen] = useState(!initialHasData);
   const [overrideOpen, setOverrideOpen] = useState(false);
@@ -455,7 +470,7 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
   );
 
   const magneticSheet = useMagneticSheet({
-    enabled: isPortraitMobileSheet,
+    enabled: isBottomSheetMode,
     snap: mobileSheetSnap,
     onCommitSnap: onChangeMobileSheetSnap,
     onVisualHeightChange: onMobileSheetVisualHeightChange,
@@ -463,7 +478,7 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
 
   useEffect(() => {
     if (!sheetAnimateToRef) return;
-    sheetAnimateToRef.current = isPortraitMobileSheet
+    sheetAnimateToRef.current = isBottomSheetMode
       ? magneticSheet.animateToSnap
       : onChangeMobileSheetSnap;
     return () => {
@@ -471,10 +486,66 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
     };
   }, [
     sheetAnimateToRef,
-    isPortraitMobileSheet,
+    isBottomSheetMode,
     magneticSheet.animateToSnap,
     onChangeMobileSheetSnap,
   ]);
+
+  // Right slide-over overlay drawer lifecycle & symmetric right-swipe dismissal
+  const overlayDrawerPresent = useExitPresence(
+    isOverlayMode && open,
+    reducedMotion ? 0 : 150,
+  );
+  const swipeDrawer = useSwipeDismissDrawer({
+    enabled: isOverlayMode,
+    open,
+    side: 'right',
+    onClose: onCloseOverlay,
+  });
+
+  useEffect(() => {
+    if (!isOverlayMode || !open) {
+      setOverlayEntered(false);
+      return;
+    }
+    if (reducedMotion) {
+      setOverlayEntered(true);
+      return;
+    }
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        setOverlayEntered(true);
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+    };
+  }, [isOverlayMode, open, reducedMotion]);
+
+  // Close right overlay drawer on Escape (capture phase)
+  useEffect(() => {
+    if (!isOverlayMode || !open) return;
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        onCloseOverlay();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [isOverlayMode, open, onCloseOverlay]);
+
+  const handleOverlayScrimClick = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (typeof window !== 'undefined') {
+      if (isWithinDrawerEdgeGuard(event.clientX, window.innerWidth, 'right')) {
+        return;
+      }
+    }
+    onCloseOverlay();
+  };
 
   const landscapeOpenTactile = useTactilePress<HTMLButtonElement>({
     onClick: () => onChangeMobileSheetSnap('half'),
@@ -1219,14 +1290,20 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
                       return (
                         <li
                           key={ch.id}
-                          className="flex items-center justify-between gap-2 py-1.5 text-[length:var(--text-sm)]"
+                          className={`flex items-center justify-between gap-2 text-[length:var(--text-sm)] ${
+                            useTouchTargetSizing ? 'py-0.5' : 'py-1.5'
+                          }`}
                         >
-                          <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                          <label
+                            className={`flex min-w-0 flex-1 cursor-pointer items-center gap-2 ${
+                              useTouchTargetSizing ? 'min-h-10 py-1.5' : ''
+                            }`.trim()}
+                          >
                             <input
                               type="checkbox"
                               checked={ch.enabled}
                               onChange={() => workspace.toggleProjectionChannel(ch.id)}
-                              className="h-4 w-4 accent-[var(--color-accent)]"
+                              className="h-4 w-4 shrink-0 accent-[var(--color-accent)]"
                             />
                             <svg
                               width={24}
@@ -1272,13 +1349,17 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
                                 scheduleChannelColorChange(ch.id, e.target.value)
                               }
                               aria-label={t('electronic.channelColorAria', { label: ch.label })}
-                              className="h-6 w-7 cursor-pointer rounded border border-[var(--color-border)] bg-transparent p-0.5"
+                              className={`${
+                                useTouchTargetSizing ? 'h-8 w-9' : 'h-6 w-7'
+                              } cursor-pointer rounded border border-[var(--color-border)] bg-transparent p-0.5`}
                             />
                             <button
                               type="button"
                               onClick={() => workspace.removeProjectionChannel(ch.id)}
                               aria-label={t('electronic.removeChannelAria', { label: ch.label })}
-                              className="inline-flex h-7 w-7 items-center justify-center rounded text-[var(--color-text-muted)] transition-[color,background-color] [transition-duration:var(--duration-ui)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+                              className={`inline-flex ${
+                                useTouchTargetSizing ? 'h-9 w-9' : 'h-7 w-7'
+                              } items-center justify-center rounded text-[var(--color-text-muted)] transition-[color,background-color] [transition-duration:var(--duration-ui)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]`}
                             >
                               <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                             </button>
@@ -1732,246 +1813,329 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
     </div>
   );
 
-  return (
-    <>
-      {/* Desktop (>= 768px): Matching 344px right rail */}
-      {desktopOpen && (
+  // 1. Docked right rail (344px, zero md: visibility overrides)
+  if (isDockedMode) {
+    if (!open) return null;
+    return (
+      <aside
+        aria-label={t('electronic.panelAria')}
+        data-testid="electronic-control-panel"
+        data-inspector-mode="docked"
+        className="flex h-full w-[344px] shrink-0 flex-col border-l border-[var(--color-border)] bg-[var(--color-surface)]"
+      >
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--color-border)] px-3.5 py-2.5">
+          <h2 className="truncate text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)]">
+            {t('electronic.panelTitle')}
+          </h2>
+          {structureFormula && (
+            <span
+              data-testid="electronic-panel-formula"
+              className="shrink-0 font-mono text-[length:var(--text-sm)] font-semibold leading-[1.4] text-[var(--color-text)] tabular-nums"
+            >
+              {structureFormula}
+            </span>
+          )}
+        </div>
+        <div className="min-h-0 flex-1">{panelBody}</div>
+      </aside>
+    );
+  }
+
+  // 2. Right overlay slide-over drawer (narrow desktop & tablet split-screen)
+  if (isOverlayMode) {
+    if (!overlayDrawerPresent) return null;
+
+    const drawerVisible = open && overlayEntered;
+    const durationClass = reducedMotion
+      ? 'duration-0'
+      : drawerVisible
+        ? 'duration-[220ms]'
+        : 'duration-[150ms]';
+
+    return (
+      <div
+        className="fixed inset-0 z-50 flex justify-end"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('electronic.overlayDrawerAria')}
+        data-testid="electronic-overlay-drawer"
+        data-inspector-mode="overlay-drawer"
+        onPointerDown={swipeDrawer.onPointerDown}
+        onPointerMove={swipeDrawer.onPointerMove}
+        onPointerUp={swipeDrawer.onPointerUp}
+        onPointerCancel={swipeDrawer.onPointerCancel}
+        onClickCapture={swipeDrawer.onClickCapture}
+      >
+        <div
+          ref={swipeDrawer.scrimRef}
+          aria-hidden="true"
+          onClick={handleOverlayScrimClick}
+          className={`fixed inset-0 touch-none bg-black/40 transition-[opacity] ${durationClass} [transition-timing-function:var(--ease-instrument)] ${
+            drawerVisible ? 'opacity-100' : 'pointer-events-none opacity-0'
+          }`}
+        />
+
         <aside
-          aria-label={t('electronic.panelAria')}
-          data-testid="electronic-control-panel"
-          className="hidden h-full w-[344px] shrink-0 flex-col border-l border-[var(--color-border)] bg-[var(--color-surface)] md:flex"
+          ref={swipeDrawer.drawerRef}
+          className={`relative z-10 flex h-full w-[min(88vw,344px)] max-w-full touch-pan-y flex-col border-l border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text)] shadow-2xl will-change-transform transition-[transform] ${durationClass} [transition-timing-function:var(--ease-instrument)] ${
+            drawerVisible
+              ? '[transform:translate3d(0,0,0)]'
+              : '[transform:translate3d(100%,0,0)]'
+          }`}
         >
-          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--color-border)] px-3.5 py-2.5">
-            <h2 className="truncate text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)]">
-              {t('electronic.panelTitle')}
-            </h2>
-            {structureFormula && (
-              <span
-                data-testid="electronic-panel-formula"
-                className="shrink-0 font-mono text-[length:var(--text-sm)] font-semibold leading-[1.4] text-[var(--color-text)] tabular-nums"
-              >
-                {structureFormula}
-              </span>
-            )}
+          <div className="flex h-10 shrink-0 touch-none items-center justify-between gap-2 border-b border-[var(--color-border)] px-3">
+            <div className="flex min-w-0 flex-1 items-baseline gap-2">
+              <h2 className="truncate text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)]">
+                {t('electronic.panelTitle')}
+              </h2>
+              {structureFormula && (
+                <span
+                  data-testid="electronic-panel-formula"
+                  className="shrink-0 font-mono text-[length:var(--text-sm)] font-semibold leading-[1.4] text-[var(--color-text-muted)] tabular-nums"
+                >
+                  {structureFormula}
+                </span>
+              )}
+            </div>
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
+              onClick={onCloseOverlay}
+              aria-label={t('electronic.closeOverlayAria')}
+              title={t('electronic.closeOverlayAria')}
+              data-testid="electronic-overlay-close-btn"
+              className="h-8! w-8! shrink-0"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </Button>
           </div>
           <div className="min-h-0 flex-1">{panelBody}</div>
         </aside>
-      )}
+      </div>
+    );
+  }
 
-      {/* Mobile (< 768px): Compact landscape right drawer or portrait magnetic bottom sheet */}
-      {isCompactLandscape ? (
-        mobileSheetSnap !== 'collapsed' ? (
-          <aside
-            aria-label={t('electronic.panelAria')}
-            className="flex h-full w-[280px] shrink-0 flex-col border-l border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text)] md:hidden"
-          >
-            <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-[var(--color-border)] px-2.5">
-              <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
+  // 3. Compact landscape phone guard (docked side drawer + floating reopen button)
+  if (isCompactLandscapeMode) {
+    return mobileSheetSnap !== 'collapsed' ? (
+      <aside
+        aria-label={t('electronic.panelAria')}
+        data-inspector-mode="compact-landscape"
+        className="flex h-full w-[min(320px,48vw)] shrink-0 flex-col border-l border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text)]"
+      >
+        <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-[var(--color-border)] px-2.5">
+          <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
+            <span
+              className={`${
+                structureFormula ? 'shrink-0' : 'min-w-0 truncate'
+              } text-[length:var(--text-sm)] font-semibold leading-[1.4] text-[var(--color-text)] tabular-nums`}
+            >
+              {structureFormula ?? groupDisplayTitle}
+            </span>
+            {showSecondaryGroupName && (
+              <>
                 <span
-                  className={`${
-                    structureFormula ? 'shrink-0' : 'min-w-0 truncate'
-                  } text-[length:var(--text-sm)] font-semibold leading-[1.4] text-[var(--color-text)] tabular-nums`}
+                  aria-hidden="true"
+                  className="shrink-0 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]"
                 >
-                  {structureFormula ?? groupDisplayTitle}
+                  ·
                 </span>
-                {showSecondaryGroupName && (
-                  <>
-                    <span
-                      aria-hidden="true"
-                      className="shrink-0 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]"
-                    >
-                      ·
-                    </span>
-                    <span className="min-w-0 truncate text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
-                      {workspace.groupName}
-                    </span>
-                  </>
-                )}
+                <span className="min-w-0 truncate text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
+                  {workspace.groupName}
+                </span>
+              </>
+            )}
+          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => onChangeMobileSheetSnap('collapsed')}
+            aria-label={t('inspector.collapseSheet')}
+            className="min-h-7! shrink-0 px-2!"
+          >
+            <PanelRightClose className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{t('inspector.collapseSheet')}</span>
+          </Button>
+        </div>
+        <div className="min-h-0 flex-1">{panelBody}</div>
+      </aside>
+    ) : (
+      <div
+        data-inspector-mode="compact-landscape"
+        className="pointer-events-none fixed bottom-2 right-2 z-30"
+      >
+        <button
+          ref={landscapeOpenTactile.ref}
+          type="button"
+          onPointerDown={landscapeOpenTactile.onPointerDown}
+          onPointerMove={landscapeOpenTactile.onPointerMove}
+          onPointerUp={landscapeOpenTactile.onPointerUp}
+          onPointerCancel={landscapeOpenTactile.onPointerCancel}
+          onLostPointerCapture={landscapeOpenTactile.onLostPointerCapture}
+          onClick={landscapeOpenTactile.onClick}
+          aria-expanded={false}
+          aria-label={t('header.expandInspectorAria')}
+          className="tactile-press-surface pointer-events-auto inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)]/95 px-3 py-1.5 text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)] shadow-lg backdrop-blur-sm transition-[background-color,border-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+        >
+          <PanelRightOpen className="h-4 w-4 shrink-0 text-[var(--color-accent)]" aria-hidden="true" />
+          <span>{t('electronic.panelTitle')}</span>
+        </button>
+      </div>
+    );
+  }
+
+  // 4. Portrait touch bottom sheet (phones and portrait tablets, zero md:hidden)
+  return (
+    <aside
+      ref={magneticSheet.sheetRef}
+      aria-label={t('electronic.panelAria')}
+      data-mobile-sheet-snap={mobileSheetSnap}
+      data-inspector-mode="bottom-sheet"
+      className={`fixed inset-x-0 bottom-0 z-30 flex flex-col overflow-hidden border-t border-[var(--color-border)] bg-[var(--color-surface)] pb-[env(safe-area-inset-bottom)] text-[var(--color-text)] ${
+        mobileSheetSnap === 'full'
+          ? 'h-[78dvh] rounded-t-xl shadow-2xl'
+          : mobileSheetSnap === 'half'
+            ? 'h-[min(48dvh,440px)] rounded-t-xl shadow-lg'
+            : magneticSheet.isTransitioning
+              ? 'rounded-t-xl shadow-2xl'
+              : 'h-[calc(48px+env(safe-area-inset-bottom))] shadow-lg'
+      }`}
+    >
+      <div
+        role="group"
+        aria-label={t('inspector.dragHandleAria')}
+        onClick={isCollapsedAtRest ? handleCollapsedBarClick : undefined}
+        onPointerDown={(e) =>
+          magneticSheet.handleDragPointerDown(e, {
+            allowInteractiveChild: isCollapsedAtRest,
+          })
+        }
+        onPointerMove={magneticSheet.handleDragPointerMove}
+        onPointerUp={magneticSheet.handleDragPointerEnd}
+        onPointerCancel={magneticSheet.handleDragPointerEnd}
+        className={`flex h-12 shrink-0 touch-none select-none flex-col justify-center bg-[var(--color-surface)] px-3 ${
+          isPortraitBodyVisible ? 'border-b border-[var(--color-border)]' : ''
+        } ${
+          isCollapsedAtRest
+            ? 'cursor-pointer transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)]'
+            : ''
+        }`}
+      >
+        <div
+          aria-hidden="true"
+          className="mx-auto mb-1 h-1 w-9 rounded-full bg-[var(--color-border-strong)]"
+        />
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
+            <span
+              data-testid="electronic-mobile-sheet-title"
+              className={`${
+                structureFormula ? 'shrink-0' : 'min-w-0 truncate'
+              } text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)] tabular-nums`}
+            >
+              {structureFormula ?? groupDisplayTitle}
+            </span>
+            {showSecondaryGroupName && (
+              <>
+                <span
+                  aria-hidden="true"
+                  className="shrink-0 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]"
+                >
+                  ·
+                </span>
+                <span className="min-w-0 truncate text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
+                  {workspace.groupName}
+                </span>
+              </>
+            )}
+            {mobileGapText && (
+              <>
+                <span
+                  aria-hidden="true"
+                  className="shrink-0 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]"
+                >
+                  ·
+                </span>
+                <span className="shrink-0 font-mono text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-accent)] tabular-nums">
+                  {mobileGapText}
+                </span>
+              </>
+            )}
+          </div>
+
+          <div className="relative flex min-w-7 shrink-0 items-center justify-end">
+            <div
+              aria-hidden={!isVisualExpanded || undefined}
+              className={`grid transition-[grid-template-columns,opacity,transform] [transition-duration:150ms] [transition-timing-function:var(--ease-instrument)] ${
+                isVisualExpanded
+                  ? 'pointer-events-auto grid-cols-[1fr] translate-x-0 opacity-100'
+                  : 'pointer-events-none grid-cols-[0fr] translate-x-1 opacity-0'
+              }`}
+            >
+              <div className="flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  tabIndex={isVisualExpanded ? 0 : -1}
+                  onClick={() => magneticSheet.animateToSnap(isVisualFull ? 'half' : 'full')}
+                  className="min-h-7! shrink-0 px-2!"
+                >
+                  <ChevronUp
+                    className={`h-3.5 w-3.5 shrink-0 transition-transform [transition-duration:150ms] [transition-timing-function:var(--ease-instrument)] ${
+                      isVisualFull ? 'rotate-180' : 'rotate-0'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span>
+                    {isVisualFull ? t('inspector.halfHeight') : t('inspector.expandMore')}
+                  </span>
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  tabIndex={isVisualExpanded ? 0 : -1}
+                  onClick={() => magneticSheet.animateToSnap('collapsed')}
+                  className="min-h-7! shrink-0 px-2!"
+                >
+                  {isVisualFull ? (
+                    <X className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  )}
+                  <span>{t('inspector.collapseSheet')}</span>
+                </Button>
               </div>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => onChangeMobileSheetSnap('collapsed')}
-                aria-label={t('inspector.collapseSheet')}
-                className="min-h-7! shrink-0 px-2!"
-              >
-                <PanelRightClose className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>{t('inspector.collapseSheet')}</span>
-              </Button>
             </div>
-            <div className="min-h-0 flex-1">{panelBody}</div>
-          </aside>
-        ) : (
-          <div className="pointer-events-none fixed bottom-2 right-2 z-30 md:hidden">
+
             <button
-              ref={landscapeOpenTactile.ref}
               type="button"
-              onPointerDown={landscapeOpenTactile.onPointerDown}
-              onPointerMove={landscapeOpenTactile.onPointerMove}
-              onPointerUp={landscapeOpenTactile.onPointerUp}
-              onPointerCancel={landscapeOpenTactile.onPointerCancel}
-              onLostPointerCapture={landscapeOpenTactile.onLostPointerCapture}
-              onClick={landscapeOpenTactile.onClick}
+              tabIndex={isVisualExpanded ? -1 : 0}
+              aria-hidden={isVisualExpanded || undefined}
               aria-expanded={false}
               aria-label={t('header.expandInspectorAria')}
-              className="tactile-press-surface pointer-events-auto inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)]/95 px-3 py-1.5 text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)] shadow-lg backdrop-blur-sm transition-[background-color,border-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleCollapsedBarClick();
+              }}
+              className={`absolute right-0 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-[var(--color-text-muted)] transition-[opacity,transform] [transition-duration:150ms] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] ${
+                isVisualExpanded
+                  ? 'pointer-events-none scale-90 opacity-0'
+                  : 'pointer-events-auto scale-100 opacity-100'
+              }`}
             >
-              <PanelRightOpen className="h-4 w-4 shrink-0 text-[var(--color-accent)]" aria-hidden="true" />
-              <span>{t('electronic.panelTitle')}</span>
+              <ChevronUp className="h-4 w-4 shrink-0" aria-hidden="true" />
             </button>
           </div>
-        )
-      ) : (
-        <aside
-          ref={magneticSheet.sheetRef}
-          aria-label={t('electronic.panelAria')}
-          data-mobile-sheet-snap={mobileSheetSnap}
-          className={`fixed inset-x-0 bottom-0 z-30 flex flex-col overflow-hidden border-t border-[var(--color-border)] bg-[var(--color-surface)] pb-[env(safe-area-inset-bottom)] text-[var(--color-text)] md:hidden ${
-            mobileSheetSnap === 'full'
-              ? 'h-[78dvh] rounded-t-xl shadow-2xl'
-              : mobileSheetSnap === 'half'
-                ? 'h-[min(48dvh,440px)] rounded-t-xl shadow-lg'
-                : magneticSheet.isTransitioning
-                  ? 'rounded-t-xl shadow-2xl'
-                  : 'h-[calc(48px+env(safe-area-inset-bottom))] shadow-lg'
-          }`}
-        >
-          <div
-            role="group"
-            aria-label={t('inspector.dragHandleAria')}
-            onClick={isCollapsedAtRest ? handleCollapsedBarClick : undefined}
-            onPointerDown={(e) =>
-              magneticSheet.handleDragPointerDown(e, {
-                allowInteractiveChild: isCollapsedAtRest,
-              })
-            }
-            onPointerMove={magneticSheet.handleDragPointerMove}
-            onPointerUp={magneticSheet.handleDragPointerEnd}
-            onPointerCancel={magneticSheet.handleDragPointerEnd}
-            className={`flex h-12 shrink-0 touch-none select-none flex-col justify-center bg-[var(--color-surface)] px-3 ${
-              isPortraitBodyVisible ? 'border-b border-[var(--color-border)]' : ''
-            } ${
-              isCollapsedAtRest
-                ? 'cursor-pointer transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)]'
-                : ''
-            }`}
-          >
-            <div
-              aria-hidden="true"
-              className="mx-auto mb-1 h-1 w-9 rounded-full bg-[var(--color-border-strong)]"
-            />
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
-                <span
-                  data-testid="electronic-mobile-sheet-title"
-                  className={`${
-                    structureFormula ? 'shrink-0' : 'min-w-0 truncate'
-                  } text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)] tabular-nums`}
-                >
-                  {structureFormula ?? groupDisplayTitle}
-                </span>
-                {showSecondaryGroupName && (
-                  <>
-                    <span
-                      aria-hidden="true"
-                      className="shrink-0 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]"
-                    >
-                      ·
-                    </span>
-                    <span className="min-w-0 truncate text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-                      {workspace.groupName}
-                    </span>
-                  </>
-                )}
-                {mobileGapText && (
-                  <>
-                    <span
-                      aria-hidden="true"
-                      className="shrink-0 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]"
-                    >
-                      ·
-                    </span>
-                    <span className="shrink-0 font-mono text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-accent)] tabular-nums">
-                      {mobileGapText}
-                    </span>
-                  </>
-                )}
-              </div>
+        </div>
+      </div>
 
-              <div className="relative flex min-w-7 shrink-0 items-center justify-end">
-                <div
-                  aria-hidden={!isVisualExpanded || undefined}
-                  className={`grid transition-[grid-template-columns,opacity,transform] [transition-duration:150ms] [transition-timing-function:var(--ease-instrument)] ${
-                    isVisualExpanded
-                      ? 'pointer-events-auto grid-cols-[1fr] translate-x-0 opacity-100'
-                      : 'pointer-events-none grid-cols-[0fr] translate-x-1 opacity-0'
-                  }`}
-                >
-                  <div className="flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      tabIndex={isVisualExpanded ? 0 : -1}
-                      onClick={() => magneticSheet.animateToSnap(isVisualFull ? 'half' : 'full')}
-                      className="min-h-7! shrink-0 px-2!"
-                    >
-                      <ChevronUp
-                        className={`h-3.5 w-3.5 shrink-0 transition-transform [transition-duration:150ms] [transition-timing-function:var(--ease-instrument)] ${
-                          isVisualFull ? 'rotate-180' : 'rotate-0'
-                        }`}
-                        aria-hidden="true"
-                      />
-                      <span>
-                        {isVisualFull ? t('inspector.halfHeight') : t('inspector.expandMore')}
-                      </span>
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      tabIndex={isVisualExpanded ? 0 : -1}
-                      onClick={() => magneticSheet.animateToSnap('collapsed')}
-                      className="min-h-7! shrink-0 px-2!"
-                    >
-                      {isVisualFull ? (
-                        <X className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      ) : (
-                        <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      )}
-                      <span>{t('inspector.collapseSheet')}</span>
-                    </Button>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  tabIndex={isVisualExpanded ? -1 : 0}
-                  aria-hidden={isVisualExpanded || undefined}
-                  aria-expanded={false}
-                  aria-label={t('header.expandInspectorAria')}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleCollapsedBarClick();
-                  }}
-                  className={`absolute right-0 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-[var(--color-text-muted)] transition-[opacity,transform] [transition-duration:150ms] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] ${
-                    isVisualExpanded
-                      ? 'pointer-events-none scale-90 opacity-0'
-                      : 'pointer-events-auto scale-100 opacity-100'
-                  }`}
-                >
-                  <ChevronUp className="h-4 w-4 shrink-0" aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div
-            aria-hidden={!isPortraitBodyVisible || undefined}
-            className={isPortraitBodyVisible ? 'min-h-0 flex-1' : 'hidden'}
-          >
-            {panelBody}
-          </div>
-        </aside>
-      )}
-    </>
+      <div
+        aria-hidden={!isPortraitBodyVisible || undefined}
+        className={isPortraitBodyVisible ? 'min-h-0 flex-1' : 'hidden'}
+      >
+        {panelBody}
+      </div>
+    </aside>
   );
 });

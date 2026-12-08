@@ -9,6 +9,10 @@ import {
   type SpringConfig,
   type SpringState,
 } from '../../src/motion/spring';
+import {
+  TOUCH_SLOP_PX,
+  shouldYieldTactilePressToScroll,
+} from '../../src/motion/useTactilePress';
 
 describe('motion/spring: stepSpring', () => {
   const pressSpring: SpringConfig = {
@@ -206,5 +210,34 @@ describe('motion/spring: resolveMagneticSnap1D', () => {
   it('handles empty anchors and non-positive enterRadius gracefully', () => {
     expect(resolveMagneticSnap1D(100, [], null, 72, 90).activeId).toBeNull();
     expect(resolveMagneticSnap1D(48, anchors, null, 0, 90).activeId).toBeNull();
+  });
+});
+
+describe('motion/useTactilePress: dual-axis shouldYieldTactilePressToScroll', () => {
+  it('yields to scrolling on horizontal, vertical, or diagonal touch travel exceeding touchSlop', () => {
+    expect(TOUCH_SLOP_PX).toBe(8);
+
+    // Pure horizontal travel
+    expect(shouldYieldTactilePressToScroll(9, 0)).toBe(true);
+    expect(shouldYieldTactilePressToScroll(-8.1, 0)).toBe(true);
+
+    // Pure vertical scroll (critical inside tablet/phone inspector sheets)
+    expect(shouldYieldTactilePressToScroll(0, 9)).toBe(true);
+    expect(shouldYieldTactilePressToScroll(0, -10)).toBe(true);
+
+    // Diagonal travel: hypot(6, 6) = 8.485 > 8 even though |dx| and |dy| are each <= 8
+    expect(shouldYieldTactilePressToScroll(6, 6)).toBe(true);
+    expect(shouldYieldTactilePressToScroll(-6, 6)).toBe(true);
+
+    // Sub-threshold micro-jitter and exact boundary do not yield
+    expect(shouldYieldTactilePressToScroll(0, 0)).toBe(false);
+    expect(shouldYieldTactilePressToScroll(5, 5)).toBe(false);
+    expect(shouldYieldTactilePressToScroll(8, 0)).toBe(false);
+    expect(shouldYieldTactilePressToScroll(0, 8)).toBe(false);
+
+    // Custom slop and non-finite input safety
+    expect(shouldYieldTactilePressToScroll(0, 12, 12)).toBe(false);
+    expect(shouldYieldTactilePressToScroll(0, 12.1, 12)).toBe(true);
+    expect(shouldYieldTactilePressToScroll(Number.NaN, 10)).toBe(false);
   });
 });
