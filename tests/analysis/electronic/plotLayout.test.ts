@@ -682,7 +682,7 @@ describe('plotLayout (headless SVG geometry, projection & XML serializer)', () =
     expect(clampDualRange(-25, 30, -10, 10, 0.5)).toEqual([-10, 10]);
   });
 
-  it('computes 2.8x vector magnifier viewBox and clamped mobile/desktop screen positions', () => {
+  it('computes 2.5x vector magnifier viewBox and clamped mobile/desktop screen positions with top-edge lateral dodge', () => {
     const vb = computeMagnifierViewBox(
       480,
       280,
@@ -690,26 +690,39 @@ describe('plotLayout (headless SVG geometry, projection & XML serializer)', () =
       960,
       560,
       176,
-      2.8,
     );
-    // At 1:1 rendered scale with 2.8x zoom, 176px lens covers 176 / 2.8 = ~62.857 SVG units
-    expect(vb.width).toBeCloseTo(176 / 2.8, 2);
-    expect(vb.height).toBeCloseTo(176 / 2.8, 2);
+    // At 1:1 rendered scale with default 2.5x zoom, 176px lens covers 176 / 2.5 = 70.4 SVG units
+    expect(vb.width).toBeCloseTo(176 / 2.5, 2);
+    expect(vb.height).toBeCloseTo(176 / 2.5, 2);
     expect(vb.x + vb.width / 2).toBeCloseTo(480, 2);
     expect(vb.y + vb.height / 2).toBeCloseTo(280, 2);
 
-    // Desktop position centered at pointer inside container
-    const desktopPos = computeMagnifierScreenPosition(300, 250, 960, 560, 176, 0, 8);
+    // Desktop position centered at pointer inside viewport
+    const desktopPos = computeMagnifierScreenPosition(300, 250, 960, 560, 176, 0, 8, false);
     expect(desktopPos.left).toBeCloseTo(300 - 88, 1);
     expect(desktopPos.top).toBeCloseTo(250 - 88, 1);
 
-    // Mobile position shifted 84px upward to avoid finger occlusion, clamped near top edge
-    const mobileMid = computeMagnifierScreenPosition(200, 300, 390, 500, 156, -84, 8);
-    expect(mobileMid.top).toBeCloseTo(300 - 84 - 78, 1);
+    // Mobile mid-screen position placed directly above finger (radius 78 + 26px clearance = 104px)
+    const mobileMid = computeMagnifierScreenPosition(200, 300, 390, 844, 156, -104, 8, true);
+    expect(mobileMid.left).toBeCloseTo(200 - 78, 1);
+    expect(mobileMid.top).toBeCloseTo(300 - 104 - 78, 1);
 
-    const mobileTopEdge = computeMagnifierScreenPosition(20, 40, 390, 500, 156, -84, 8);
-    expect(mobileTopEdge.left).toBe(8);
-    expect(mobileTopEdge.top).toBe(8);
+    // Mobile top-left edge: top space insufficient -> dodges to right of finger (fingerX < vw / 2)
+    // and aligns vertically with finger clamped to edgeMargin (8px)
+    const mobileTopLeft = computeMagnifierScreenPosition(60, 80, 390, 844, 156, -104, 8, true);
+    expect(mobileTopLeft.left).toBeCloseTo(60 + 78 + 34 - 78, 1);
+    expect(mobileTopLeft.top).toBe(8);
+    const topLeftCenterX = mobileTopLeft.left + 78;
+    const topLeftCenterY = mobileTopLeft.top + 78;
+    expect(Math.hypot(topLeftCenterX - 60, topLeftCenterY - 80)).toBeGreaterThan(78 + 24);
+
+    // Mobile top-right edge: top space insufficient -> dodges to left of finger (fingerX >= vw / 2)
+    const mobileTopRight = computeMagnifierScreenPosition(320, 40, 390, 844, 156, -104, 8, true);
+    expect(mobileTopRight.left).toBeCloseTo(320 - 78 - 34 - 78, 1);
+    expect(mobileTopRight.top).toBe(8);
+    const topRightCenterX = mobileTopRight.left + 78;
+    const topRightCenterY = mobileTopRight.top + 78;
+    expect(Math.hypot(topRightCenterX - 320, topRightCenterY - 40)).toBeGreaterThan(78 + 24);
   });
 
   it('computes mobile half-sheet upward translation and scale-to-fit transform', () => {
