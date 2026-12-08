@@ -86,6 +86,7 @@ export interface ElectronicControlPanelProps {
   readonly inspectorMode: InspectorMode;
   readonly open: boolean;
   readonly onCloseOverlay: () => void;
+  readonly useTouchTargetSizing?: boolean;
   readonly mobileSheetSnap: MobileSheetSnap;
   readonly onChangeMobileSheetSnap: (next: MobileSheetSnap) => void;
   readonly onMobileSheetVisualHeightChange?: (
@@ -250,6 +251,7 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
   inspectorMode,
   open,
   onCloseOverlay,
+  useTouchTargetSizing = false,
   mobileSheetSnap,
   onChangeMobileSheetSnap,
   onMobileSheetVisualHeightChange,
@@ -1288,14 +1290,20 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
                       return (
                         <li
                           key={ch.id}
-                          className="flex items-center justify-between gap-2 py-1.5 text-[length:var(--text-sm)]"
+                          className={`flex items-center justify-between gap-2 text-[length:var(--text-sm)] ${
+                            useTouchTargetSizing ? 'py-0.5' : 'py-1.5'
+                          }`}
                         >
-                          <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                          <label
+                            className={`flex min-w-0 flex-1 cursor-pointer items-center gap-2 ${
+                              useTouchTargetSizing ? 'min-h-10 py-1.5' : ''
+                            }`.trim()}
+                          >
                             <input
                               type="checkbox"
                               checked={ch.enabled}
                               onChange={() => workspace.toggleProjectionChannel(ch.id)}
-                              className="h-4 w-4 accent-[var(--color-accent)]"
+                              className="h-4 w-4 shrink-0 accent-[var(--color-accent)]"
                             />
                             <svg
                               width={24}
@@ -1341,13 +1349,17 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
                                 scheduleChannelColorChange(ch.id, e.target.value)
                               }
                               aria-label={t('electronic.channelColorAria', { label: ch.label })}
-                              className="h-6 w-7 cursor-pointer rounded border border-[var(--color-border)] bg-transparent p-0.5"
+                              className={`${
+                                useTouchTargetSizing ? 'h-8 w-9' : 'h-6 w-7'
+                              } cursor-pointer rounded border border-[var(--color-border)] bg-transparent p-0.5`}
                             />
                             <button
                               type="button"
                               onClick={() => workspace.removeProjectionChannel(ch.id)}
                               aria-label={t('electronic.removeChannelAria', { label: ch.label })}
-                              className="inline-flex h-7 w-7 items-center justify-center rounded text-[var(--color-text-muted)] transition-[color,background-color] [transition-duration:var(--duration-ui)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+                              className={`inline-flex ${
+                                useTouchTargetSizing ? 'h-9 w-9' : 'h-7 w-7'
+                              } items-center justify-center rounded text-[var(--color-text-muted)] transition-[color,background-color] [transition-duration:var(--duration-ui)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]`}
                             >
                               <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                             </button>

@@ -1,8 +1,8 @@
 # PROJECT_STATE.md — CellStudio
 
 - **專案名稱**：CellStudio（Repo：`cell-studio`）
-- **目前版本**：`v0.12.4`（`main` 先前已標記至 `v0.12.3`；M9 至 M10.7 含桌面／直立大視口純 `ResizeObserver` 與直向行動抽屜展開重框雙管線嚴格隔離已於 AI Studio 完成並通過全部檢查）
-- **當前階段**：M10.7（全站深度 UI/UX 梳理、雙視圖統一、行動端雙工邊看邊調、桌面／直立大視口與行動抽屜重框雙管線嚴格隔離、展開／收合雙向 240ms WAAPI 順滑變形、左滑抽屜手勢、2.5× 防遮擋放大鏡、容錯邊界與 i18n Phase 3）已正式結案
+- **目前版本**：`v0.13.0`（`main` 先前已標記至 `v0.12.4`；M10.8 Phase 1–3 跨裝置全面優化與觸控／平板／觸控筆／雙屏電腦自適應升級已於 AI Studio 完成並通過全部檢查）
+- **當前階段**：M10.8（跨裝置雙軸能力決策引擎、四態響應式佈局與雙管線徹底解耦、頂部列三級防溢位、觸控與混合輸入熱區精修、`pen`/`touch` 指標分離、3D 指標自癒與動態 DPR 同步）已正式結案
 - **最後更新**：2026-12-08
 
 ---
@@ -139,6 +139,13 @@
 - [x] Phase 3 與實機精修（`v0.12.0–v0.12.4`：`src/motion/useSwipeDismissDrawer.ts`、`src/components/ProjectTreeSidebar.tsx`、`ErrorBoundary.tsx`、`ShortcutsModal.tsx`、`AppHeader.tsx`、`ElectronicPlotCanvas.tsx`、`PlotCrosshairHud.tsx`、`src/analysis/electronic/plotLayout.ts`、`src/App.tsx`、`src/hooks/*.ts`、`src/i18n/`、`tests/` + 4 份基準文檔同步）：零 Re-render GPU 左滑關閉側欄手勢（`6px` 起手與大拇指弧線 `0.85` 水平鎖定、按鈕／節點列／遮罩全域起手與捕獲階段合成 `click` 攔截、右拉 `<= 12px` 阻尼、`30%` 距離／`-0.45 px/ms` 速度結算與 `ReducedMotion` 降級）、「純即時 `ResizeObserver` 管線」（桌面／直立大視口 `width >= 768px` 如 `1080×1920`、橫屏短螢幕、以及行動抽屜收合態 `collapsed`：強制 `active: false`、`plotTransformCss: 'none'`、`hudHidden: false`、`availableHeightPx = innerHeightPx` 即時重算比例）與「直向行動抽屜展開重框管線」（僅於展開／拖曳／過渡態啟用 `phase === 'frame'` 60fps 純 GPU 跟手縮放並 `.cancel()` 執行中動畫、展開／收合雙向定錨與點擊切換檔位 `240ms` WAAPI `Element.animate` FLIP 無縫比例變形並在收合完成後歸位 `none`、`<= 1px` `ResizeObserver` 防干擾守衛）嚴格隔離、直立 `half` 態調升至 `min(48dvh, 440px)`、`2.5×` 視口級 `fixed` 向量放大鏡（頂部空間不足自動左右對側閃避防手指遮擋）、`ElectronicControlPanel` 標題同步顯示配對結構化學式（含二進位快取命中自動解析）並移除重複切換器、`PlotCrosshairHud` 全尺寸嚴格單行化（行動端隱藏路徑點與投影態 `#N`、`ISPIN=2` DOS 總和簡寫與整數百分比軌域讀值）、`staleActiveResource` 橫幅 `useExitPresence`（`180ms/140ms`）與 `3D ⇄ Band & DOS` `150ms` 純 `opacity` 淡入（嚴守 ADR-38）、四分區獨立 `ErrorBoundary`、單頁四組 `ShortcutsModal`、完整 i18n Phase 3 並同步 4 份基準文檔
 - [x] `npm run check`（`tsc --noEmit && vitest run && vite build`）100% 通過（**51 個測試檔、438 項測試**全數通過，設計系統 6 項靜態掃描 0 命中）
 
+### M10.8：跨裝置全面優化與輸入能力自適應升級（Multi-Device Architecture, Tablet/Hybrid UX & Input Resilience）`[已完成 · v0.13.0]`
+- 規格書：`docs/M10_8_SPEC.md`
+- [x] Phase 1（`src/hooks/deviceProfile.ts`、`src/hooks/useDeviceProfile.ts`、`src/hooks/index.ts`、`src/motion/useSwipeDismissDrawer.ts`、`src/motion/useTactilePress.ts`、`tests/hooks/deviceProfile.test.ts`、`tests/motion/useSwipeDismissDrawer.test.ts`、`tests/motion/spring.test.ts`）：純無頭雙軸裝置與輸入能力決策引擎 `resolveDeviceProfile`（解耦 `inputProfile` 與 `deviceClass`，確保電腦直立窄視窗與平板恆走 `desktop-resize` Pipeline A）、`useDeviceProfile()` 與 `<html>` `data-*` 語意屬性同步、`useSwipeDismissDrawer` 擴充支援 `side?: 'left' | 'right'` 與右緣 `20px` 邊緣保護、`useTactilePress` 升級雙軸 `Math.hypot(dx, dy) > touchSlop` 捲動讓步
+- [x] Phase 2（`src/App.tsx`、`src/components/AppHeader.tsx`、`ProjectTreeSidebar.tsx`、`InspectorPanel.tsx`、`ElectronicControlPanel.tsx`、`ElectronicPlotCanvas.tsx`、`src/i18n/`、`tests/components/appHeaderLayout.test.ts`）：全站接入 `useDeviceProfile()` 統一四態右側面板（`docked` / `overlay-drawer` / `compact-landscape` / `bottom-sheet`）與雙態左側專案樹（統一右側寬度 `344px`、分離 `docked`/`overlay` 開合記憶與左右覆蓋抽屜互斥、專案快取僅於 `docked` 自動展開）、`AppHeader` 三級防溢位收納（`compact` / `medium` / `full`，確保 `Import`/`Export`/面板開關永不溢出）、移除衝突 `md:` 顯隱類別並以 `plotPipeline` 與 `headerTier` 徹底解耦能帶雙管線與單行 `h-10` 緊湊列
+- [x] Phase 3 收尾（`src/components/ProjectTreeSidebar.tsx`、`WorkspaceTabBar.tsx`、`CameraControlBar.tsx`、`EditorToolbar.tsx`、`ElectronicControlPanel.tsx`、`ElectronicPlotCanvas.tsx`、`ui/ModalShell.tsx`、`src/index.css`、`src/App.tsx`、`src/renderer/CrystalViewport.ts`、`src/i18n/`、`tests/components/electronicPlotInteraction.test.ts`、`tests/renderer/crystalViewportPointer.test.ts` + 4 份基準文檔同步）：`supportsHoverReveal` 驅動專案樹節點動作鈕顯隱（無精細指標時柔和 75% 常駐）、全域 `[data-touch-targets="true"]` 放大滑桿／對話框關閉鈕／分頁列／側欄／相機控制條／工具塢／軌域通道列熱區至 `>= 36px`、全裝置活躍預覽分頁一律提供單鍵 `Pin` 釘選鈕、`ElectronicPlotCanvas` 分離 `pen`（即時懸停十字準星＋長按 `-36px` 微距放大鏡）與 `touch`（`-104px` 防遮擋放大鏡＋輕點繪圖框外空白區 `< 8px` 清除準星）、`CrystalViewport` 補齊過期多指自癒／`visibilitychange` 指標清理／`handleResize` 動態 DPR 同步，並同步更新 `ARCHITECTURE.md`、`COMPONENTS.md`、`DECISIONS.md` 與 `PROJECT_STATE.md`
+- [x] `npm run check`（`tsc --noEmit && vitest run && vite build`）100% 通過（**55 個測試檔、473 項測試**全數通過，設計系統 6 項靜態掃描 0 命中）
+
 ---
 
 ## 3. 目前檔案結構
@@ -177,25 +184,26 @@ cell-studio/
 │   ├── analysis/   (M9 定量結構分析 structure/ + M10 無頭 VASP 電子結構解析與 SVG 繪圖幾何 electronic/)
 │   ├── core/       (M1 無頭核心引擎，唯讀穩定)
 │   ├── editor/     (M3/M6 純 TS 編輯狀態、Undo/Redo、批次選取、輔助與 Slab Builder)
-│   ├── hooks/      (M7–M10.7 自 App.tsx 拆解之狀態、電子結構雙軌工作區與繪圖偏好持久化、12 分頁與預覽分頁、專案工作區與動態同步、鍵結規則協調、三層配色、視口、對稱性、結構分析與雙視圖隔離快捷鍵 Hooks；全數已完成 i18n Phase 3)
+│   ├── hooks/      (M7–M10.8 自 App.tsx 拆解之雙軸裝置決策 deviceProfile/useDeviceProfile、電子結構雙軌工作區與繪圖偏好持久化、12 分頁與預覽分頁、專案工作區與動態同步、鍵結規則協調、三層配色、視口、對稱性、結構分析與雙視圖隔離快捷鍵 Hooks；全數已完成 i18n Phase 3)
 │   ├── i18n/       (零依賴 en / zh-TW 雙語字典與 I18nProvider，含 runtime.* 與 history.*)
 │   ├── io/         (M5/M6/M9.5/M9.9 純 TS 多格式 CIF/XYZ/.cellstudio.json 互通與專案存檔)
-│   ├── motion/     (M8.5/M10.7 無頭物理彈簧引擎、滑出取消、液態切換、圓形主題擴散、IME 定錨、底部磁吸抽屜與左側抽屜左滑關閉 useSwipeDismissDrawer)
+│   ├── motion/     (M8.5/M10.7/M10.8 無頭物理彈簧引擎、雙軸捲動讓步 useTactilePress、液態切換、圓形主題擴散、IME 定錨、底部磁吸抽屜與左右雙向覆蓋抽屜滑動關閉 useSwipeDismissDrawer)
 │   ├── project/    (M9.7–M10.7 惰性串流 ZIP 讀取器、階段語意電子群組與同材料雙向匹配、跨目錄電子檔配對、原生句柄持久化與並發限流、雙引擎動態資料夾同步含 active-only 前景探測、無頭專案掃描器與 IndexedDB v2 handle-lazy／二進位快取)
 │   ├── symmetry/   (M4 @spglib/moyo-wasm 隔離適配與對稱操作)
 │   ├── viewer/     (M2–M9.9 純 TS 三層混合鍵結引擎、Boundary Mode 2 補齊、三套色盤、多面體優先篩選、3D 凸包、配位多面體、(hkl) 晶面與向量場)
-│   ├── renderer/   (M2–M9.9 Three.js 協調器、實線／分段虛線單批次鍵結、四種著色風格、方案 A 純輪廓、圖層、觸控拾取、Snapshot 與 AxisGizmo)
-│   └── components/ (M2–M10.7 跨平台響應式 React UI、ErrorBoundary、ShortcutsModal、electronic/ 能帶與 DOS 互動畫布／控制面板／出版匯出、BondRulesSection、ProjectTreeSidebar、ElementColorSection、AnalysisPanel、BatchAnalysisModal 與 ui/ 原語)
+│   ├── renderer/   (M2–M10.8 Three.js 協調器、實線／分段虛線單批次鍵結、四種著色風格、方案 A 純輪廓、圖層、觸控拾取、過期多指自癒、動態 DPR 同步、Snapshot 與 AxisGizmo)
+│   └── components/ (M2–M10.8 跨平台響應式 React UI、ErrorBoundary、ShortcutsModal、electronic/ 能帶與 DOS 互動畫布（含 pen/touch 分離）／控制面板／出版匯出、BondRulesSection、ProjectTreeSidebar、ElementColorSection、AnalysisPanel、BatchAnalysisModal 與 ui/ 原語)
 └── tests/
     ├── analysis/   (9 test files, 52 tests: structure 3 files/14 tests + electronic 6 files/38 tests)
+    ├── components/ (2 test files, 13 tests: appHeaderLayout, electronicPlotInteraction)
     ├── core/       (4 test files, 75 tests, 11 fixtures)
     ├── editor/     (4 test files, 28 tests)
-    ├── hooks/      (5 test files, 42 tests: workspaceTabs, useStructureAnalysis, useViewportSettings, useElectronicWorkspacePrefs, electronicColors)
+    ├── hooks/      (6 test files, 53 tests: workspaceTabs, useStructureAnalysis, useViewportSettings, deviceProfile, useElectronicWorkspacePrefs, electronicColors)
     ├── i18n/       (1 test file, 7 tests)
     ├── io/         (4 test files, 25 tests, 8 fixtures)
-    ├── motion/     (4 test files, 42 tests: spring, phase2, phase3, useSwipeDismissDrawer)
+    ├── motion/     (4 test files, 47 tests: spring, phase2, phase3, useSwipeDismissDrawer)
     ├── project/    (7 test files, 65 tests: zipReader, projectScanner, projectStorage, electronicPairing, electronicGrouping, electronicCacheCodec, liveFolderSync)
-    ├── renderer/   (2 test files, 21 tests: AxisGizmo, renderingMath)
+    ├── renderer/   (3 test files, 28 tests: AxisGizmo, renderingMath, crystalViewportPointer)
     ├── symmetry/   (2 test files, 6 tests)
     └── viewer/     (9 test files, 74 tests: bondDetection, sceneBuilder, polyhedra, cpkPalette, convexHull3d, latticePlane, vectorField, measurement, cameraMath)
 ```
@@ -203,5 +211,5 @@ cell-studio/
 ---
 
 ## 4. 下一步行動（Next Actions）
-1. 完成本地白名單回流（`src/`、`tests/` 與已同步之基準文檔），核對唯讀邊界無異動後於 `origin` 標記 M10.7（`v0.12.4`）發行版本。
-2. 於桌面 `1280×720`、直立大視口 `1080×1920` 與行動端 `390×844`（Light / Dark 雙主題）進行實機回歸抽查：雙視圖頂部列切換與單一主匯出、同材料互跳、Zen Mode、桌面與直立大視口視窗／側欄／比例預設即時更新、行動端收合態零重框偏移與展開／收合雙向 `240ms` WAAPI FLIP 無縫變形、2.5× 頂部左右閃避放大鏡、單行十字準星讀數欄、左側檔案樹左滑關閉手勢、`ShortcutsModal` 與繁中動態通知。
+1. 完成本地白名單回流（`src/`、`tests/` 與已同步之 4 份基準文檔），核對唯讀邊界（`src/core/`、`src/editor/`、`src/io/`、`src/symmetry/`、`src/viewer/`、`src/analysis/`、`src/project/`、`package.json`）無異動後於 `origin` 標記 M10.8（`v0.13.0`）發行版本。
+2. 於 7 組跨裝置矩陣（桌面寬屏 `1440×900`、桌面半屏 `960×900`、桌面直立窄窗 `720×1280`、橫向平板 `1180×820`、直向平板 `820×1180`、直向手機 `390×844`、橫向手機 `844×390` 與觸控筆裝置）抽查：雙軸佈局模式切換、左右覆蓋抽屜左右滑動關閉與互斥、`AppHeader` 三級防溢位、活躍預覽分頁單鍵 `Pin`、`>= 36px` 觸控熱區、`pen` 懸停準星與 `-36px` 放大鏡、`touch` 空白區輕點清除準星，以及 3D 過期多指自癒與動態 DPR 清晰度。

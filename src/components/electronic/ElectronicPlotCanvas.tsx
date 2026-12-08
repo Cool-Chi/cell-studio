@@ -74,12 +74,52 @@ export interface ElectronicPlotCanvasProps {
 const MAJOR_TICK_LEN = 6;
 const MINOR_TICK_LEN = 3.5;
 
+export type PlotPointerKind = 'mouse' | 'pen' | 'touch';
+
+export interface LoupePointerConfig {
+  readonly diameter: number;
+  readonly offsetY: number;
+  readonly avoidFingerOcclusion: boolean;
+}
+
 const LOUPE_ZOOM = 2.5;
 const DESKTOP_LOUPE_DIAMETER = 176;
 const MOBILE_LOUPE_DIAMETER = 156;
+const PEN_LOUPE_OFFSET_Y = -36;
 const MOBILE_LOUPE_OFFSET_Y = -104;
 const LONG_PRESS_DELAY_MS = 320;
 const LONG_PRESS_MOVE_TOLERANCE_PX = 10;
+const TOUCH_DISMISS_TAP_THRESHOLD_PX = 8;
+
+export function resolveLoupePointerConfig(pointerKind: PlotPointerKind): LoupePointerConfig {
+  if (pointerKind === 'mouse') {
+    return {
+      diameter: DESKTOP_LOUPE_DIAMETER,
+      offsetY: 0,
+      avoidFingerOcclusion: false,
+    };
+  }
+  if (pointerKind === 'pen') {
+    return {
+      diameter: MOBILE_LOUPE_DIAMETER,
+      offsetY: PEN_LOUPE_OFFSET_Y,
+      avoidFingerOcclusion: false,
+    };
+  }
+  return {
+    diameter: MOBILE_LOUPE_DIAMETER,
+    offsetY: MOBILE_LOUPE_OFFSET_Y,
+    avoidFingerOcclusion: true,
+  };
+}
+
+export function shouldDismissTouchCrosshair(
+  travelPx: number,
+  insidePlotFrame: boolean,
+  loupeTriggered: boolean,
+): boolean {
+  return !loupeTriggered && !insidePlotFrame && travelPx < TOUCH_DISMISS_TAP_THRESHOLD_PX;
+}
 
 interface LoupeRenderState {
   readonly svgX: number;
@@ -90,7 +130,7 @@ interface LoupeRenderState {
   readonly viewportHeight: number;
   readonly svgWidth: number;
   readonly svgHeight: number;
-  readonly isTouch: boolean;
+  readonly pointerKind: PlotPointerKind;
 }
 
 function formatGapSummary(
@@ -1036,7 +1076,13 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
   );
 
   const activeTouchPointerRef = useRef<number | null>(null);
+  const activePointerKindRef = useRef<'pen' | 'touch' | null>(null);
   const touchStartClientRef = useRef<{ readonly x: number; readonly y: number } | null>(null);
+  const stageTouchStartRef = useRef<{
+    readonly pointerId: number;
+    readonly x: number;
+    readonly y: number;
+  } | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
   const touchLoupeActiveRef = useRef<boolean>(false);
   const lastMouseClientRef = useRef<{ readonly x: number; readonly y: number } | null>(null);
@@ -1069,7 +1115,7 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
   }, [clearLongPressTimer, onLoupeActiveChange]);
 
   const computeLoupeFromClient = useCallback(
-    (clientX: number, clientY: number, isTouch: boolean): LoupeRenderState | null => {
+    (clientX: number, clientY: number, pointerKind: PlotPointerKind): LoupeRenderState | null => {
       const svg = svgRef.current;
       const currentLayout = layoutRef.current;
       if (!svg) return null;
@@ -1108,7 +1154,7 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
         viewportHeight,
         svgWidth: svgRect.width,
         svgHeight: svgRect.height,
-        isTouch,
+        pointerKind,
       };
     },
     [],
@@ -1121,7 +1167,7 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
       shiftHeldRef.current = true;
       const last = lastMouseClientRef.current;
       if (!last) return;
-      const nextLoupe = computeLoupeFromClient(last.x, last.y, false);
+      const nextLoupe = computeLoupeFromClient(last.x, last.y, 'mouse');
       if (nextLoupe) {
         onPointerSvgLeave();
         setLoupe(nextLoupe);
@@ -1131,7 +1177,7 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
     const handleKeyUp = (event: KeyboardEvent) => {
       if (event.key !== 'Shift') return;
       shiftHeldRef.current = false;
-      setLoupe((prev) => (prev && !prev.isTouch ? null : prev));
+      setLoupe((prev) => (prev && prev.pointerKind === 'mouse' ? null : prev));
     };
 
     const handleBlur = () => {
@@ -1168,9 +1214,25 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
     [layout.viewBox.height, layout.viewBox.width, onPointerSvgMove],
   );
 
+  const isClientInsidePlotFrame = useCallback((clientX: number, clientY: number): boolean => {
+    const svg = svgRef.current;
+    const currentLayout = layoutRef.current;
+    if (!svg) return false;
+    const coords = clientToSvgCoords(
+      svg,
+      clientX,
+      clientY,
+      currentLayout.viewBox.width,
+      currentLayout.viewBox.height,
+    );
+    return coords !== null && isPointInActivePlotFrame(coords.x, coords.y, currentLayout);
+  }, []);
+
   const handlePointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
     if (event.pointerType === 'touch' || event.pointerType === 'pen') {
+      const pointerKind: 'pen' | 'touch' = event.pointerType === 'pen' ? 'pen' : 'touch';
       activeTouchPointerRef.current = event.pointerId;
+      activePointerKindRef.current = pointerKind;
       touchStartClientRef.current = { x: event.clientX, y: event.clientY };
       touchLoupeActiveRef.current = false;
       clearLongPressTimer();
@@ -1186,7 +1248,7 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
       longPressTimerRef.current = window.setTimeout(() => {
         longPressTimerRef.current = null;
         if (activeTouchPointerRef.current !== event.pointerId) return;
-        const nextLoupe = computeLoupeFromClient(startX, startY, true);
+        const nextLoupe = computeLoupeFromClient(startX, startY, pointerKind);
         if (nextLoupe) {
           touchLoupeActiveRef.current = true;
           onPointerSvgLeave();
@@ -1194,7 +1256,9 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
         }
       }, LONG_PRESS_DELAY_MS);
 
-      emitCrosshairFromClient(event.clientX, event.clientY);
+      if (pointerKind === 'pen' || isClientInsidePlotFrame(event.clientX, event.clientY)) {
+        emitCrosshairFromClient(event.clientX, event.clientY);
+      }
     }
   };
 
@@ -1204,26 +1268,49 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
       shiftHeldRef.current = event.shiftKey;
 
       if (event.shiftKey) {
-        const nextLoupe = computeLoupeFromClient(event.clientX, event.clientY, false);
+        const nextLoupe = computeLoupeFromClient(event.clientX, event.clientY, 'mouse');
         if (nextLoupe) {
           onPointerSvgLeave();
           setLoupe(nextLoupe);
         } else {
-          setLoupe((prev) => (prev && !prev.isTouch ? null : prev));
+          setLoupe((prev) => (prev && prev.pointerKind === 'mouse' ? null : prev));
         }
         return;
       }
 
-      if (loupe && !loupe.isTouch) {
+      if (loupe && loupe.pointerKind === 'mouse') {
         setLoupe(null);
       }
       emitCrosshairFromClient(event.clientX, event.clientY);
       return;
     }
 
+    if (event.pointerType === 'pen') {
+      if (activeTouchPointerRef.current === event.pointerId) {
+        if (touchLoupeActiveRef.current) {
+          const nextLoupe = computeLoupeFromClient(event.clientX, event.clientY, 'pen');
+          if (nextLoupe) {
+            setLoupe(nextLoupe);
+          }
+          return;
+        }
+
+        const start = touchStartClientRef.current;
+        if (start && longPressTimerRef.current !== null) {
+          const dist = Math.hypot(event.clientX - start.x, event.clientY - start.y);
+          if (dist > LONG_PRESS_MOVE_TOLERANCE_PX) {
+            clearLongPressTimer();
+          }
+        }
+      }
+      // Stylus hover and drag both update the crosshair readout in real time
+      emitCrosshairFromClient(event.clientX, event.clientY);
+      return;
+    }
+
     if (activeTouchPointerRef.current === event.pointerId) {
       if (touchLoupeActiveRef.current) {
-        const nextLoupe = computeLoupeFromClient(event.clientX, event.clientY, true);
+        const nextLoupe = computeLoupeFromClient(event.clientX, event.clientY, 'touch');
         if (nextLoupe) {
           setLoupe(nextLoupe);
         }
@@ -1243,10 +1330,15 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
 
   const handlePointerUpOrCancel = (event: ReactPointerEvent<SVGSVGElement>) => {
     if (activeTouchPointerRef.current === event.pointerId) {
+      const start = touchStartClientRef.current;
+      const pointerKind = activePointerKindRef.current;
+      const wasLoupeActive = touchLoupeActiveRef.current;
+
       activeTouchPointerRef.current = null;
+      activePointerKindRef.current = null;
       touchStartClientRef.current = null;
       clearLongPressTimer();
-      if (touchLoupeActiveRef.current) {
+      if (wasLoupeActive) {
         dismissLoupe();
       }
       try {
@@ -1256,6 +1348,35 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
       } catch {
         // Ignore capture release failure
       }
+
+      if (event.type === 'pointerup' && pointerKind === 'touch' && start) {
+        const travelPx = Math.hypot(event.clientX - start.x, event.clientY - start.y);
+        const insideFrame = isClientInsidePlotFrame(event.clientX, event.clientY);
+        if (shouldDismissTouchCrosshair(travelPx, insideFrame, wasLoupeActive)) {
+          onPointerSvgLeave();
+        }
+      }
+    }
+  };
+
+  const handleStagePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerType !== 'touch') return;
+    if (svgRef.current && svgRef.current.contains(event.target as Node)) return;
+    stageTouchStartRef.current = {
+      pointerId: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+    };
+  };
+
+  const handleStagePointerUpOrCancel = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const start = stageTouchStartRef.current;
+    if (!start || start.pointerId !== event.pointerId) return;
+    stageTouchStartRef.current = null;
+    if (event.type !== 'pointerup' || event.pointerType !== 'touch') return;
+    const travelPx = Math.hypot(event.clientX - start.x, event.clientY - start.y);
+    if (shouldDismissTouchCrosshair(travelPx, false, false)) {
+      onPointerSvgLeave();
     }
   };
 
@@ -1263,14 +1384,14 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
 
   const loupeMetrics = useMemo(() => {
     if (!loupe) return null;
-    const diameter = loupe.isTouch ? MOBILE_LOUPE_DIAMETER : DESKTOP_LOUPE_DIAMETER;
+    const config = resolveLoupePointerConfig(loupe.pointerKind);
     const magVb = computeMagnifierViewBox(
       loupe.svgX,
       loupe.svgY,
       viewBox,
       loupe.svgWidth,
       loupe.svgHeight,
-      diameter,
+      config.diameter,
       LOUPE_ZOOM,
     );
     const screenPos = computeMagnifierScreenPosition(
@@ -1278,12 +1399,12 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
       loupe.clientY,
       loupe.viewportWidth,
       loupe.viewportHeight,
-      diameter,
-      loupe.isTouch ? MOBILE_LOUPE_OFFSET_Y : 0,
+      config.diameter,
+      config.offsetY,
       8,
-      loupe.isTouch,
+      config.avoidFingerOcclusion,
     );
-    return { diameter, magVb, screenPos };
+    return { diameter: config.diameter, magVb, screenPos };
   }, [loupe, viewBox]);
 
   const aspectRatio = viewBox.width / Math.max(1, viewBox.height);
@@ -1291,6 +1412,9 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
   return (
     <div
       ref={stageRef}
+      onPointerDown={handleStagePointerDown}
+      onPointerUp={handleStagePointerUpOrCancel}
+      onPointerCancel={handleStagePointerUpOrCancel}
       onContextMenu={(e) => e.preventDefault()}
       className="relative flex h-full w-full min-h-0 min-w-0 select-none items-center justify-center [-webkit-touch-callout:none]"
     >
@@ -1307,9 +1431,14 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUpOrCancel}
         onPointerCancel={handlePointerUpOrCancel}
-        onPointerLeave={() => {
+        onPointerLeave={(event) => {
+          if (event.pointerType === 'touch') {
+            // Preserve touch crosshair after finger lift; blank-area taps dismiss it explicitly.
+            return;
+          }
           lastMouseClientRef.current = null;
           activeTouchPointerRef.current = null;
+          activePointerKindRef.current = null;
           clearLongPressTimer();
           dismissLoupe();
           onPointerSvgLeave();

@@ -66,6 +66,8 @@ export interface ProjectTreeSidebarProps {
   readonly mode: ProjectTreeMode;
   readonly open: boolean;
   readonly onCloseOverlay: () => void;
+  readonly supportsHoverReveal?: boolean;
+  readonly useTouchTargetSizing?: boolean;
   readonly onChangeSearchQuery: (query: string) => void;
   readonly onChangeFilterMode: (mode: ProjectFilterMode) => void;
   readonly onToggleNodeExpanded: (nodeId: string) => void;
@@ -160,6 +162,8 @@ export function ProjectTreeSidebar({
   mode,
   open,
   onCloseOverlay,
+  supportsHoverReveal = true,
+  useTouchTargetSizing = false,
   onChangeSearchQuery,
   onChangeFilterMode,
   onToggleNodeExpanded,
@@ -526,6 +530,15 @@ export function ProjectTreeSidebar({
     onCloseOverlay();
   };
 
+  const headerIconBtnClass = useTouchTargetSizing ? 'h-9! w-9!' : 'h-7! w-7!';
+  const closeOverlayBtnClass = useTouchTargetSizing ? 'h-9! w-9!' : 'h-8! w-8!';
+  const treeRowHeightClass = useTouchTargetSizing ? 'min-h-10' : 'min-h-9';
+  const chevronBtnClass = useTouchTargetSizing ? 'h-9 w-9' : 'h-6 w-5';
+  const rowActionBtnSizeClass = useTouchTargetSizing ? 'h-9 w-9' : 'h-6 w-6';
+  const inactiveActionVisibilityClass = supportsHoverReveal
+    ? 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
+    : 'opacity-75 active:opacity-100';
+
   const sidebarContent = (
     <div className="flex h-full min-h-0 flex-col bg-[var(--color-surface)] text-[var(--color-text)]">
       {/* Intentionally no accept attribute across all file inputs */}
@@ -575,7 +588,7 @@ export function ProjectTreeSidebar({
                 onClick={handleOpenZipAction}
                 aria-label={t('projectTree.replaceZipTitle')}
                 title={t('projectTree.replaceZipTitle')}
-                className="h-7! w-7!"
+                className={headerIconBtnClass}
               >
                 <Archive className="h-3.5 w-3.5" aria-hidden="true" />
               </Button>
@@ -587,7 +600,7 @@ export function ProjectTreeSidebar({
                   onClick={handleOpenFolderAction}
                   aria-label={t('projectTree.replaceFolderTitle')}
                   title={t('projectTree.replaceFolderTitle')}
-                  className="h-7! w-7!"
+                  className={headerIconBtnClass}
                 >
                   <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
                 </Button>
@@ -599,7 +612,7 @@ export function ProjectTreeSidebar({
                 onClick={onClearProject}
                 aria-label={t('projectTree.clearProjectAria')}
                 title={t('projectTree.clearProjectTitle')}
-                className="h-7! w-7! text-[var(--color-text-muted)] hover:text-[var(--color-danger)]"
+                className={`${headerIconBtnClass} text-[var(--color-text-muted)] hover:text-[var(--color-danger)]`}
               >
                 <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
               </Button>
@@ -613,7 +626,7 @@ export function ProjectTreeSidebar({
               onClick={onCloseOverlay}
               aria-label={t('projectTree.closeDrawerAria')}
               title={t('projectTree.closeDrawerAria')}
-              className="h-8! w-8!"
+              className={closeOverlayBtnClass}
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </Button>
@@ -645,7 +658,7 @@ export function ProjectTreeSidebar({
                   onClick={onSyncNow}
                   aria-label={t('projectTree.syncNowAria')}
                   title={t('projectTree.syncNowTitle')}
-                  className="h-7! w-7! shrink-0"
+                  className={`${headerIconBtnClass} shrink-0`}
                 >
                   <RefreshCw
                     className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin text-[var(--color-accent)]' : ''}`}
@@ -914,7 +927,7 @@ export function ProjectTreeSidebar({
                       onClick={() => handleNodePrimaryClick(row)}
                       onDoubleClick={() => handleNodeDoubleClick(row)}
                       style={{ paddingLeft: `${8 + depth * 14}px` }}
-                      className={`group flex min-h-9 cursor-pointer items-center gap-1 pr-2 text-[length:var(--text-sm)] leading-[1.4] transition-[background-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${
+                      className={`group flex ${treeRowHeightClass} cursor-pointer items-center gap-1 pr-2 text-[length:var(--text-sm)] leading-[1.4] transition-[background-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${
                         isRowHighlighted
                           ? 'bg-[var(--color-accent-subtle)] text-[var(--color-text)]'
                           : 'text-[var(--color-text)] hover:bg-[var(--color-surface-hover)]'
@@ -934,7 +947,7 @@ export function ProjectTreeSidebar({
                               ? t('projectTree.collapseFolderAria', { name: node.name })
                               : t('projectTree.expandFolderAria', { name: node.name })
                           }
-                          className="inline-flex h-6 w-5 shrink-0 items-center justify-center rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+                          className={`inline-flex ${chevronBtnClass} shrink-0 items-center justify-center rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]`}
                         >
                           {isExpanded ? (
                             <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
@@ -943,7 +956,10 @@ export function ProjectTreeSidebar({
                           )}
                         </button>
                       ) : (
-                        <span className="inline-block h-6 w-5 shrink-0" aria-hidden="true" />
+                        <span
+                          className={`inline-block ${chevronBtnClass} shrink-0`}
+                          aria-hidden="true"
+                        />
                       )}
 
                       {/* Batch selection checkbox for calculation nodes */}
@@ -956,7 +972,7 @@ export function ProjectTreeSidebar({
                             onToggleNodeSelected(node.id);
                           }}
                           aria-label={t('projectTree.selectNodeAria', { name: node.name })}
-                          className="inline-flex h-6 w-5 shrink-0 items-center justify-center text-[var(--color-accent)]"
+                          className={`inline-flex ${chevronBtnClass} shrink-0 items-center justify-center text-[var(--color-accent)]`}
                         >
                           {isSelected ? (
                             <CheckSquare className="h-4 w-4" aria-hidden="true" />
@@ -1009,10 +1025,10 @@ export function ProjectTreeSidebar({
                                 name: node.name,
                               })}
                               title={t('projectTree.plotElectronicTitle')}
-                              className={`inline-flex h-6 w-6 items-center justify-center rounded transition-[opacity,color,background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-accent)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] ${
+                              className={`inline-flex ${rowActionBtnSizeClass} items-center justify-center rounded transition-[opacity,color,background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-accent)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] ${
                                 isElectronicTarget
                                   ? 'text-[var(--color-accent)] opacity-100'
-                                  : 'text-[var(--color-text-muted)] opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100'
+                                  : `text-[var(--color-text-muted)] ${inactiveActionVisibilityClass}`
                               }`}
                             >
                               <Activity className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1075,10 +1091,10 @@ export function ProjectTreeSidebar({
                                   name: node.name,
                                 })}
                                 title={t('projectTree.plotElectronicTitle')}
-                                className={`inline-flex h-6 w-6 items-center justify-center rounded transition-[opacity,color,background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-accent)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] ${
+                                className={`inline-flex ${rowActionBtnSizeClass} items-center justify-center rounded transition-[opacity,color,background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-accent)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] ${
                                   isElectronicTarget
                                     ? 'text-[var(--color-accent)] opacity-100'
-                                    : 'text-[var(--color-text-muted)] opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100'
+                                    : `text-[var(--color-text-muted)] ${inactiveActionVisibilityClass}`
                                 }`}
                               >
                                 <Activity className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1103,10 +1119,10 @@ export function ProjectTreeSidebar({
                                 ? t('projectTree.clearReferenceTitle')
                                 : t('projectTree.setReferenceTitle')
                             }
-                            className={`inline-flex h-6 w-6 items-center justify-center rounded transition-[opacity,color,background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] ${
+                            className={`inline-flex ${rowActionBtnSizeClass} items-center justify-center rounded transition-[opacity,color,background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] ${
                               isReference
                                 ? 'text-[var(--color-accent)] opacity-100'
-                                : 'text-[var(--color-text-muted)] opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100'
+                                : `text-[var(--color-text-muted)] ${inactiveActionVisibilityClass}`
                             }`}
                           >
                             <Flag className="h-3 w-3" aria-hidden="true" />
@@ -1128,7 +1144,7 @@ export function ProjectTreeSidebar({
                                 name: node.name,
                               })}
                               title={t('projectTree.openInNewTabTitle')}
-                              className="inline-flex h-6 w-6 items-center justify-center rounded text-[var(--color-text-muted)] opacity-100 transition-[opacity,color,background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100"
+                              className={`inline-flex ${rowActionBtnSizeClass} items-center justify-center rounded text-[var(--color-text-muted)] transition-[opacity,color,background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] ${inactiveActionVisibilityClass}`}
                             >
                               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                             </button>

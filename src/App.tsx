@@ -121,6 +121,9 @@ export function App() {
     inspectorMode,
     electronicPlotPipeline,
     headerTier,
+    isCompactAxisBar,
+    supportsHoverReveal,
+    hasAnyFinePointer,
     useTouchTargetSizing,
   } = deviceProfile;
   const isProjectTreeOverlay = projectTreeMode === 'overlay-drawer';
@@ -1533,6 +1536,7 @@ export function App() {
           onNewTab={handleOpenImportNewTab}
           onDuplicateTab={handleDuplicateActiveTab}
           onPinTab={handlePinTab}
+          useTouchTargetSizing={useTouchTargetSizing}
         />
       )}
 
@@ -1569,6 +1573,8 @@ export function App() {
               projectReferenceNodeId={projectWorkspace.projectReferenceNodeId}
               mode={projectTreeMode}
               open={projectTreeOpen}
+              supportsHoverReveal={supportsHoverReveal}
+              useTouchTargetSizing={useTouchTargetSizing}
               onCloseOverlay={() => setOverlayProjectTreeOpen(false)}
               onChangeSearchQuery={projectWorkspace.setSearchQuery}
               onChangeFilterMode={projectWorkspace.setFilterMode}
@@ -1780,6 +1786,8 @@ export function App() {
                 projection={settings.projection}
                 activeAxisPreset={activeAxisPreset}
                 mobileSheetSnap={mobileSheetSnap}
+                isCompactAxisBar={isCompactAxisBar}
+                useTouchTargetSizing={useTouchTargetSizing}
                 onChangeProjection={(projection) => handleUpdateSettings({ projection })}
                 onAxisClick={handleAxisClick}
                 onResetView={handleResetView}
@@ -1793,6 +1801,9 @@ export function App() {
                 interactionMode={interactionMode}
                 selectedAtomIds={editor.selectedAtomIds}
                 mobileSheetSnap={mobileSheetSnap}
+                inspectorMode={inspectorMode}
+                hasAnyFinePointer={hasAnyFinePointer}
+                useTouchTargetSizing={useTouchTargetSizing}
                 isCompactLandscape={isCompactLandscapeMode}
                 isPortraitMobileSheet={isBottomSheetMode}
                 isSelectingEquivalent={isSelectingEquivalent}
@@ -1961,6 +1972,7 @@ export function App() {
                 onResetGroupOverride={handleResetGroupOverride}
                 inspectorMode={inspectorMode}
                 open={inspectorOpen}
+                useTouchTargetSizing={useTouchTargetSizing}
                 onCloseOverlay={() => setOverlayInspectorOpen(false)}
                 mobileSheetSnap={mobileSheetSnap}
                 onChangeMobileSheetSnap={setMobileSheetSnap}
