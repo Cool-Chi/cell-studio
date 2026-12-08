@@ -41,6 +41,7 @@ import type {
   ReadNodeFileTextResult,
 } from './useProjectWorkspace';
 import type { StorageLike } from './useViewportSettings';
+import { useI18n } from '../i18n';
 
 const OUTCAR_TAIL_BYTES = 256 * 1024;
 const STANDALONE_FILE_CHUNK_BYTES = 256 * 1024;
@@ -866,6 +867,10 @@ export function applyElectronicChannelColorOverride(
 export function useElectronicWorkspace(
   options: UseElectronicWorkspaceOptions,
 ): UseElectronicWorkspaceReturn {
+  const { t } = useI18n();
+  const tRef = useRef(t);
+  tRef.current = t;
+
   const {
     projectIndex,
     readNodeFileText,
@@ -1133,7 +1138,7 @@ export function useElectronicWorkspace(
           warnings.push(
             err instanceof Error
               ? `KPOINTS: ${err.message}`
-              : 'Failed to parse KPOINTS line-mode file.',
+              : tRef.current('runtime.electronicParseKpointsFailed'),
           );
         }
       }
@@ -1153,7 +1158,7 @@ export function useElectronicWorkspace(
           warnings.push(
             err instanceof Error
               ? `DOSCAR: ${err.message}`
-              : 'Failed to parse DOSCAR file.',
+              : tRef.current('runtime.electronicParseDoscarFailed'),
           );
         }
       }
@@ -1167,7 +1172,7 @@ export function useElectronicWorkspace(
           warnings.push(
             err instanceof Error
               ? `EIGENVAL: ${err.message}`
-              : 'Failed to parse EIGENVAL file.',
+              : tRef.current('runtime.electronicParseEigenvalFailed'),
           );
         }
       }
@@ -1268,7 +1273,7 @@ export function useElectronicWorkspace(
             warnings.push(
               err instanceof Error
                 ? `PROCAR: ${err.message}`
-                : 'Failed to parse PROCAR file.',
+                : tRef.current('runtime.electronicParseProcarFailed'),
             );
           }
         }
@@ -1291,10 +1296,7 @@ export function useElectronicWorkspace(
         setWarningMessages(warnings);
         setProgress(IDLE_PROGRESS);
         setStatus(uncached.length > 0 ? 'error' : 'error');
-        setErrorMessage(
-          warnings[0] ??
-            'No readable EIGENVAL, PROCAR, or DOSCAR electronic structure data was found.',
-        );
+        setErrorMessage(warnings[0] ?? tRef.current('runtime.electronicNoReadableData'));
         return false;
       }
 
@@ -1535,7 +1537,11 @@ export function useElectronicWorkspace(
               status: 'loaded',
             };
           } else {
-            warnings.push(`Failed to parse structure ${structSource.entry.relativePath}.`);
+            warnings.push(
+              tRef.current('runtime.electronicParseStructureFailed', {
+                name: structSource.entry.relativePath,
+              }),
+            );
           }
         } else if (res.code === 'uncached-after-reload') {
           recordUncached('structure', structSource.entry, res.message);
@@ -1694,7 +1700,7 @@ export function useElectronicWorkspace(
       const index = projectIndexRef.current;
       if (!index) {
         setStatus('error');
-        setErrorMessage('No active project is loaded.');
+        setErrorMessage(tRef.current('runtime.projectNoActive'));
         return false;
       }
 
@@ -1712,14 +1718,14 @@ export function useElectronicWorkspace(
 
       if (!targetGroup) {
         setStatus('error');
-        setErrorMessage('Selected electronic structure group was not found.');
+        setErrorMessage(tRef.current('runtime.electronicGroupNotFound'));
         return false;
       }
 
       const bundle = resolveElectronicBundleForGroup(index, targetGroup);
       if (!bundle || (!bundle.hasBand && !bundle.hasDos)) {
         setStatus('error');
-        setErrorMessage('Selected group does not contain readable Band or DOS files.');
+        setErrorMessage(tRef.current('runtime.electronicGroupEmpty'));
         return false;
       }
 
@@ -1738,7 +1744,7 @@ export function useElectronicWorkspace(
       const index = projectIndexRef.current;
       if (!index) {
         setStatus('error');
-        setErrorMessage('No active project is loaded.');
+        setErrorMessage(tRef.current('runtime.projectNoActive'));
         return false;
       }
 
@@ -1758,7 +1764,7 @@ export function useElectronicWorkspace(
       const bundle = resolveElectronicBundle(index, nodeId);
       if (!bundle || (!bundle.hasBand && !bundle.hasDos)) {
         setStatus('error');
-        setErrorMessage('Selected folder does not contain readable Band or DOS files.');
+        setErrorMessage(tRef.current('runtime.electronicFolderEmpty'));
         return false;
       }
 
@@ -1819,7 +1825,11 @@ export function useElectronicWorkspace(
       setStatus('loading');
       if (shouldReplace || sourceMode === 'none') {
         setSourceMode('standalone');
-        setGroupName(files.length === 1 ? files[0]!.name : 'Standalone Files');
+        setGroupName(
+          files.length === 1
+            ? files[0]!.name
+            : tRef.current('runtime.electronicStandaloneGroupName'),
+        );
       }
       setErrorMessage(null);
       setProgress({
@@ -1839,7 +1849,7 @@ export function useElectronicWorkspace(
 
         const role = classifyStandaloneFileRole(file.name);
         if (!role) {
-          warnings.push(`Skipped unrecognized file "${file.name}".`);
+          warnings.push(tRef.current('runtime.electronicSkippedFile', { name: file.name }));
           continue;
         }
         matchedCount += 1;
@@ -1875,7 +1885,7 @@ export function useElectronicWorkspace(
               status: 'loaded',
             };
           } else {
-            warnings.push(`No E-fermi line found in tail of "${file.name}".`);
+            warnings.push(tRef.current('runtime.electronicNoFermiInOutcar', { name: file.name }));
           }
           continue;
         }
@@ -1895,7 +1905,9 @@ export function useElectronicWorkspace(
               status: 'loaded',
             };
           } else {
-            warnings.push(`Failed to parse structure "${file.name}".`);
+            warnings.push(
+              tRef.current('runtime.electronicParseStructureFailed', { name: file.name }),
+            );
           }
         } else if (role === 'kpoints') {
           baseStash.kpointsText = text;
@@ -1931,10 +1943,7 @@ export function useElectronicWorkspace(
       if (matchedCount === 0) {
         setProgress(IDLE_PROGRESS);
         setStatus(bandData || dosData ? 'ready' : 'error');
-        setErrorMessage(
-          warnings[0] ??
-            'No recognized VASP electronic files (EIGENVAL, PROCAR, DOSCAR, KPOINTS, POSCAR, OUTCAR) were selected.',
-        );
+        setErrorMessage(warnings[0] ?? tRef.current('runtime.electronicNoRecognizedFiles'));
         return false;
       }
 

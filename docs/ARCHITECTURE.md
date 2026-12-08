@@ -12,7 +12,7 @@ EditorState (src/editor) ─▶ StructureState (src/core) ─▶ RenderSceneData
         │                              └─▶ Band / DOS / PlotLayout (src/analysis/electronic) ────▶ ElectronicPlotCanvas / SVG & PNG Export
         └──────── React Hooks (src/hooks: useProjectWorkspace / useElectronicWorkspace / useWorkspaceTabs / useEditorSession / useViewportSettings / useSymmetryState / useStructureAnalysis / useKeyboardShortcuts)
 ```
-- `src/App.tsx` 為純組合殼層：掛載 `I18nProvider`（`src/main.tsx`）、八個自訂 Hooks、`AppHeader`（含主畫布 `3D / Band & DOS` 切換）、`WorkspaceTabBar`、`ProjectTreeSidebar`（桌面左側邊欄／行動端滑出抽屜）、`CameraControlBar`、`EditorToolbar`、`ViewportCanvas`（常駐單一 WebGL Context）、`ElectronicPlotCanvas`、`InspectorPanel` / `ElectronicControlPanel` 與 9 個對話框。
+- `src/App.tsx` 為純組合殼層：掛載 `I18nProvider`（`src/main.tsx`）、八個自訂 Hooks、`AppHeader`（雙視圖上下文列、單一主匯出 CTA 路由、同材料一鍵互跳、Zen Mode 與 `?` 速查入口）、跨視圖 `WarningBanner`、`WorkspaceTabBar`、`ProjectTreeSidebar`（桌面左側邊欄／行動端可左滑關閉抽屜）、`CameraControlBar`、`EditorToolbar`、`ViewportCanvas`（常駐單一 WebGL Context）、`ElectronicPlotCanvas`、`InspectorPanel` / `ElectronicControlPanel`、四分區獨立 `ErrorBoundary` 與 10 個對話框。
 - 禁止以 Three.js Mesh 狀態取代底層 `StructureState`；所有結構編輯函式（`src/core/operations.ts`）、歷史狀態機（`src/editor/history.ts`）、定量結構分析函式（`src/analysis/structure/`）、電子結構解析與 SVG 版面幾何（`src/analysis/electronic/`）與專案目錄掃描／ZIP 讀取（`src/project/` 核心）皆為純函式或無頭模組，嚴禁就地突變（Mutate）參數。
 
 ## 2. 分層依賴隔離矩陣
@@ -25,12 +25,12 @@ EditorState (src/editor) ─▶ StructureState (src/core) ─▶ RenderSceneData
 | `src/viewer/` | M9.9 三層混合化學鍵引擎、Boundary Mode 2 邊界補齊、三套色盤與三層配色、多面體優先篩選、凸包、多面體、`(hkl)`、向量場 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 純 TS 視覺投影資料建構 |
 | `src/analysis/structure/` | M9 定量結構分析（Periodic Image Shell Search、$t/\mu$、鍵長、$D/\sigma^2/\phi$、MD/CSV） | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 純 TS 無頭分析，僅唯讀引用 `src/core/{types,math,elements}`，嚴禁引用 `i18n` |
 | `src/analysis/electronic/` | M10 VASP 電子結構解析（`EIGENVAL`/`PROCAR` 串流/`DOSCAR`/`KPOINTS`/`OUTCAR` 尾端 $E_F$）、帶隙計算與無頭 SVG 版面幾何（`plotLayout.ts`） | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | 純 TS 無頭引擎，零外部繪圖套件；`PROCAR` 投影權重壓縮為扁平 `Float32Array` |
-| `src/project/` | M9.7/M10/M10.5 無頭專案掃描、階段語意電子群組化（`electronicGrouping.ts`）、跨目錄電子檔配對（`electronicPairing.ts`）、惰性串流 ZIP（`zipReader.ts`）、原生檔案系統句柄（`handleStorage.ts`）、雙引擎動態資料夾同步（`liveFolderSync.ts`）與 IndexedDB v2 快取／二進位編解碼（`projectStorage.ts`、`electronicCacheCodec.ts`） | 嚴禁 | 嚴禁 | 僅 `projectStorage.ts`／`handleStorage.ts` 允許 `indexedDB`／File System Access API | 嚴禁 | 嚴禁 | 嚴禁將原始 `PROCAR`/`OUTCAR` 寫入 IndexedDB；`handle-light` 模式僅存 `meta` 與必要結構；非 Handle 模式之 `electronic_cache` 嚴守 30/80 MB＋25% 剩餘空間 LRU 配額 |
+| `src/project/` | M9.7/M10/M10.5/M10.7 無頭專案掃描（`DIR_WALK_CONCURRENCY = 6`）、階段語意電子群組化與同材料雙向配對（`electronicGrouping.ts`）、跨目錄電子檔配對（`electronicPairing.ts`）、惰性串流 ZIP（`zipReader.ts`）、原生檔案系統句柄與並發限流（`handleStorage.ts`，`DEFAULT_HANDLE_READ_CONCURRENCY = 4`）、雙引擎動態資料夾同步（`liveFolderSync.ts`，含 `active-only` 前景輕量探測）與 IndexedDB v2 快取／二進位編解碼（`projectStorage.ts`、`electronicCacheCodec.ts`） | 嚴禁 | 嚴禁 | 僅 `projectStorage.ts`／`handleStorage.ts` 允許 `indexedDB`／File System Access API | 嚴禁 | 嚴禁 | 嚴禁將原始 `PROCAR`/`OUTCAR` 寫入 IndexedDB；原生句柄掛載採 `handle-lazy` 零預提取與 read-through 單檔快取；非 Handle 模式之 `electronic_cache` 嚴守 30/80 MB＋25% 剩餘空間 LRU 配額 |
 | `src/symmetry/` | `@spglib/moyo-wasm` v0.22.3 適配與標準化晶胞 | 嚴禁 | 嚴禁 | 嚴禁 | 嚴禁 | **唯一允許** | 嚴禁在其他層直接匯入 `moyo-wasm` |
 | `src/renderer/` | `CrystalViewport`、`AxisGizmo`、實線／分段虛線單批次化學鍵、四種統一著色與方案 A 純輪廓圖層協調 | 嚴禁 | 允許 | 允許 | 嚴禁 | 嚴禁 | 僅負責 WebGL 渲染、拾取與截圖合成 |
-| `src/hooks/` | 狀態機、專案樹／動態同步與快取、電子結構雙軌工作區（`useElectronicWorkspace`）、多晶體與預覽分頁、鍵結規則自動協調、三層元素色、三層 `useMemo`、結構分析、對稱快取、快捷鍵 | 允許 | 嚴禁 | `window`/theme | 嚴禁 | 嚴禁 | 不含 JSX |
-| `src/motion/` | 二階阻尼彈簧、觸控滑出、液態切換、主題擴散、IME／磁吸抽屜 | 允許 | 嚴禁 | `RAF`/View Transitions | 嚴禁 | 嚴禁 | 純 DOM `ref` 直寫，動畫期零 `setState` |
-| `src/components/` | UI 原語（`ui/`）、工作區面板、電子結構互動圖表／控制面板／出版匯出（`electronic/`）、化學鍵規則表、專案檔案樹側欄／抽屜與 Modals | 允許 | 嚴禁 | 允許 | 嚴禁 | 嚴禁 | 視覺投影外殼，遵循 `DESIGN_SYSTEM.md` |
+| `src/hooks/` | 狀態機、專案樹／動態同步與快取、電子結構雙軌工作區與繪圖偏好持久化（`useElectronicWorkspace`）、多晶體與預覽分頁、鍵結規則自動協調、三層元素色、三層 `useMemo`、結構分析、對稱快取、雙視圖隔離快捷鍵（全動態通知與復原標籤已接入 `i18n`） | 允許 | 嚴禁 | `window`/theme/`localStorage` | 嚴禁 | 嚴禁 | 不含 JSX；純工具函式維持零 React 依賴以供單元測試直測 |
+| `src/motion/` | 二階阻尼彈簧、觸控滑出、液態切換、主題擴散、IME／磁吸抽屜與側邊抽屜左滑關閉（`useSwipeDismissDrawer`） | 允許 | 嚴禁 | `RAF`/View Transitions | 嚴禁 | 嚴禁 | 純 DOM `ref` 直寫，動畫期零 `setState` |
+| `src/components/` | UI 原語（`ui/`）、分層容錯邊界（`ErrorBoundary`）、快捷鍵速查（`ShortcutsModal`）、工作區面板、電子結構互動圖表／控制面板／出版匯出（`electronic/`）、化學鍵規則表、專案檔案樹側欄／抽屜與 Modals | 允許 | 嚴禁 | 允許 | 嚴禁 | 嚴禁 | 視覺投影外殼，遵循 `DESIGN_SYSTEM.md` |
 | `src/i18n/` | 零依賴強型別雙語系統（`en` / `zh-TW`） | `Context` | 嚴禁 | `localStorage`/`html` | 嚴禁 | 嚴禁 | 鍵值與 `{param}` 佔位符須 100% 對齊 |
 
 ## 3. 核心數學與雙重選取語意
@@ -69,8 +69,8 @@ EditorState (src/editor) ─▶ StructureState (src/core) ─▶ RenderSceneData
    - `useEditorSession` 透過 `editorRef` 避免快速連續編輯閉包過期；`pendingCameraStateRef` 確保載入 `.cellstudio.json` 後視角還原不被 `resetView()` 覆蓋。
    - `useSymmetryState` 維護 `(StructureState, symprec)` 雙鍵快取，僅在原子數 `<= 500`（`SYMMETRY_AUTO_ATOM_LIMIT`）時 300ms 防抖自動分析，非同步回傳前比對 `editorRef.current.current` 與 `symprecRef.current` 丟棄過期結果。
 3. **物理動效零 Re-render 契約（`src/motion/`）**：
-   - 連續物理動畫（`useTactilePress`、`useLiquidIndicator`、`useExpandingTabs`、`useMagneticSheet`）一律於 `requestAnimationFrame` 內透過 `ref` 直接寫入 GPU 合成屬性（`transform`、`opacity`、`clip-path`、`--tactile-dim-alpha`），動畫進行中嚴禁呼叫 `setState`。
-   - 行動端三段抽屜拖曳期間僅以 `fixed` GPU `translate3d` 跟手磁吸，保持流內佔位高度不變，待定錨歸位後才一次性提交 `sheetSnap`，確保 3D 視口 `ResizeObserver` 僅於最終定錨時重框一次。
+   - 連續物理動畫（`useTactilePress`、`useLiquidIndicator`、`useExpandingTabs`、`useMagneticSheet`、`useSwipeDismissDrawer`）一律於 `requestAnimationFrame` 或原生指標監聽內透過 `ref` 直接寫入 GPU 合成屬性（`transform`、`opacity`、`clip-path`、`--tactile-dim-alpha`），動畫進行中嚴禁呼叫 `setState`。
+   - 行動端底部三段抽屜拖曳期間僅以 `fixed` GPU `translate3d` 跟手磁吸，保持流內佔位高度不變，待定錨歸位後才一次性提交 `sheetSnap`，確保 3D 視口 `ResizeObserver` 僅於最終定錨時重框一次；左側專案檔案樹抽屜由 `useSwipeDismissDrawer` 驅動 `8px` 軸向意圖鎖定（`|dy| > |dx| * 1.15` 放行垂直捲動）、左滑 `1:1` 跟手與遮罩同步淡出、右拉 `<= 12px` 橡皮筋阻尼、邊緣系統返回防誤觸與 `30%` 距離或 `-0.45 px/ms` 速度關閉結算。
 4. **M9.7 專案掃描、惰性 ZIP 與 IndexedDB 輕量快取契約（`src/project/`）**：
    - `zipReader.ts` 僅透過 `Blob.slice()` 讀取檔尾 EOCD 與 Central Directory 索引，單檔按需提取採原生 `DecompressionStream('deflate-raw')`，絕不整包解壓巨型 `WAVECAR`/`CHGCAR`。
    - `projectStorage.ts` 透過 `cellstudio-project-cache`（v1：`meta` 與 `files` 雙 store）僅快取 `role === 'structure'` 且 `0 < size <= 2 MB` 的結構檔文字（單專案總上限 `50 MB`，優先快取各目錄代表結構）；若 IndexedDB 禁用或配額滿則無縫降級至記憶體會話快取。
@@ -83,8 +83,14 @@ EditorState (src/editor) ─▶ StructureState (src/core) ─▶ RenderSceneData
    - 切換主畫布 `3D` 與 `Band & DOS` 時，`ViewportCanvas` 以 CSS 隱藏常駐 DOM 掛載（保留單一 `WebGLRenderer` 與相機狀態，絕不卸載重建），右側控制欄無縫切換為 `ElectronicControlPanel`。
    - 大型 `PROCAR` 透過 `extractZipEntryStream` / `File.stream()` 逐塊串流解析並壓縮為扁平 `Float32Array`（支援 `AbortSignal` 取消與分批進度回報）；`OUTCAR` 僅透過 `extractZipEntryTailText` 或 `File.slice` 讀取最後 `256 KB` 提取最後一筆 `E-fermi`；IndexedDB 嚴格禁止寫入 `PROCAR`/`OUTCAR`，僅於 `50 MB` 預算內快取單檔 `<= 4 MB` 之 `KPOINTS`/`EIGENVAL`/`DOSCAR`。
    - `plotLayout.ts` 以純無頭 TS 同時驅動 `ElectronicPlotCanvas` 即時互動渲染與 `ElectronicExportModal` 離線 SVG / 300–600 DPI PNG 匯出（含能量視窗自動剔除、`ISPIN=2` 鏡像 DOS、M9.5 三層元素色盤即時連動與 Publication Light 強制純白出版模式）。
-7. **M10.5 階段語意電子群組、原生句柄零複製串流、IndexedDB v2 二進位快取與雙引擎動態同步契約（`src/project/`、`src/hooks/useProjectWorkspace.ts`、`src/hooks/useElectronicWorkspace.ts`）**：
-   - `electronicGrouping.ts` 將 VASP 專案目錄依語意階段（`band`、`dos`、`scf`、`relax`、`conv`、`generic`）收斂為零截斷 `ElectronicGroup[]`（Primary 與 Auxiliary 雙層級、嚴格排除 `conv`/`test`、多變體共享 `scf`/`relax` 回退、無碰撞 `displayName` 與手動覆寫 `groupOverrides` 持久化至專案 `meta`）。
-   - `projectStorage.ts`（IndexedDB `cellstudio-project-cache` v2）新增 `handles`（持久化本機目錄與 `.zip` 句柄）與 `electronic_cache`（透過 `electronicCacheCodec.ts` 以結構化複製直接保存 `Float64Array`/`Float32Array` 解析結果，嚴守單筆 `<= 30 MB`、總量 `<= 80 MB` 且不超過剩餘配額 `25%` 之 LRU 淘汰）。原生句柄掛載時採 `cacheMode: 'handle-light'`（僅存 `meta` 與必要結構）並以 `scanDirectoryHandle` 黑名單短路（不呼叫 `getFile()`）與零複製磁碟串流直接讀取大型檔案。
-   - `liveFolderSync.ts`（`ProjectFolderWatcher`）以雙引擎同步本機目錄：引擎 A（`FileSystemObserver`）於路徑黑名單過濾後採 `400ms` 防抖，遇 `errored`/`unknown` 自動重掃並降級；引擎 B 監聽前景 `focus`/`visibilitychange` 採 `3000ms` 節流；搭配全平台手動 `syncNow()`（含 `.zip` 指紋檢查）與權限失效靜默降回 `'prompt'` 保留既有檔案樹。磁碟異動不中斷當前工作視角，僅以脫離文檔流之頂部浮動橫幅提示（`isRemoved` 僅提供忽略鈕）。
+7. **M10.5 / M10.5.1 / M10.5.2 階段語意電子群組、句柄懶載入、二進位快取與動態資料夾同步契約（`src/project/`、`src/hooks/useProjectWorkspace.ts`、`src/hooks/useElectronicWorkspace.ts`）**：
+   - `electronicGrouping.ts` 將 VASP 專案目錄依語意階段（`band`、`dos`、`scf`、`relax`、`conv`、`generic`）收斂為零截斷 `ElectronicGroup[]`（Primary 與 Auxiliary 雙層級、嚴格排除 `conv`/`test`、多變體共享 `scf`/`relax` 回退、無碰撞 `displayName` 與手動覆寫 `groupOverrides` 持久化至專案 `meta`），並提供 `findElectronicGroupForStructureNode` 與 `findPrimaryStructureNodeForElectronicGroup` 支援 3D 結構節點與電子群組之同材料雙向一鍵互跳。
+   - `projectStorage.ts`（IndexedDB `cellstudio-project-cache` v2）維護 `handles` 與 `electronic_cache`（透過 `electronicCacheCodec.ts` 以結構化複製保存 `Float64Array`/`Float32Array`，嚴守單筆 `<= 30 MB`、總量 `<= 80 MB` 且不超過剩餘配額 `25%` 之 LRU 淘汰）。原生句柄掛載採 `cacheMode: 'handle-lazy'`（跳過首次匯入全量預提取，改由按需讀取與 read-through 單檔快取寫入），搭配 `scanDirectoryHandle` 黑名單短路（`DIR_WALK_CONCURRENCY = 6`）、句柄讀取並發上限（`DEFAULT_HANDLE_READ_CONCURRENCY = 4`）與延遲 0-byte `CONTCAR` 讀取時自動回退同目錄 `POSCAR`，消除行動端瀏覽器句柄耗盡與首次載入卡頓。
+   - `liveFolderSync.ts`（`ProjectFolderWatcher`）以雙引擎同步本機目錄：引擎 A（`FileSystemObserver`）於路徑黑名單過濾後採 `400ms` 防抖，遇 `errored`/`unknown` 自動重掃並降級；引擎 B 監聽前景 `focus`/`visibilitychange` 採 `3000ms` 節流，對原生目錄句柄改採 `scope: 'active-only'`（`ACTIVE_PROBE_CONCURRENCY = 4`，僅輕量探測 0–6 個使用中檔案，不觸發全樹遍歷，且進行全量同步時自動讓路）；搭配全平台手動 `syncNow()`（含 `.zip` 指紋檢查）與權限失效靜默降回 `'prompt'` 保留既有檔案樹。磁碟異動僅以脫離文檔流之頂部浮動橫幅（接入 `useExitPresence` `180ms/140ms` 非對稱進退場）提示。
+8. **M10.7 雙視圖統一工作流、繪圖偏好持久化與分層容錯隔離契約（`src/App.tsx`、`src/hooks/useElectronicWorkspace.ts`、`src/hooks/useKeyboardShortcuts.ts`、`src/components/ErrorBoundary.tsx`）**：
+   - `AppHeader` 隨 `activeCanvasView` 動態切換上下文標題與單一主 `Export` CTA 路由（`3D -> ExportModal`、`Band & DOS -> ElectronicExportModal`），支援保留頂部列之 Zen Mode（進出時還原左右側欄展開狀態）；`useKeyboardShortcuts` 依主視圖嚴格隔離 3D 編輯快捷鍵（`Ctrl/Cmd+Z`、`Delete` 等在能帶視圖完全靜音），全域保留 `F`、`?`、`Esc`。
+   - `WarningBanner` 掛載於雙視圖共用外層，於 `Band & DOS` 視圖自動隱藏 3D 專屬解析警示；純提示性質之 `infoNotice` 透過 `3500ms` 計時器（滑鼠懸停／鍵盤聚焦暫停）＋`useExitPresence` 平滑自動消失，錯誤與結構警示維持常駐直到手動關閉。
+   - `useElectronicWorkspace.ts` 將跨群組繪圖偏好（`layout`、`projectionMode`、`dosSmearingSigma`、`lineWidth`、`fillOpacity`、`aspectPreset`、`fontScale`、`lockEnergyWindow` 與鎖定時之 `[energyMin, energyMax]`）以嚴格執行期驗證持久化至 `localStorage`（鍵值 `cellstudio-electronic-plot-prefs-v1`）；勾選 `lockEnergyWindow` 立即捕獲當下視窗並於切換群組時覆寫，重設預設時同步清除持久化偏好。
+   - `src/App.tsx` 以四個獨立 `ErrorBoundary` 分別隔離左側專案檔案樹、3D `ViewportCanvas`、`ElectronicPlotCanvas` 與右側檢視／電子控制面板（搭配 `resetKey` 隨分頁或群組切換自動恢復），並於切換 `3D ⇄ Band & DOS` 時僅套用 `150ms` 純 `opacity` 淡入（零 WebGL 重建，嚴守 ADR-38）。
+
 

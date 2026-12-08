@@ -78,6 +78,7 @@ import {
   type ZipEntryRecord,
   type ZipFileSignature,
 } from '../project';
+import { useI18n } from '../i18n';
 
 const CACHE_EXTRACTION_BATCH_SIZE = 16;
 const DEFAULT_XYZ_VACUUM_PADDING = 10;
@@ -609,6 +610,10 @@ export function markNodeEmptyContcarFallback(
 export function useProjectWorkspace(
   options?: UseProjectWorkspaceOptions,
 ): UseProjectWorkspaceReturn {
+  const { t } = useI18n();
+  const tRef = useRef(t);
+  tRef.current = t;
+
   const storageOptionsRef = useRef<ProjectStorageOptions | undefined>(
     options?.storageOptions,
   );
@@ -1307,7 +1312,7 @@ export function useProjectWorkspace(
         const message =
           err instanceof Error
             ? err.message
-            : 'Failed to mount local project directory.';
+            : tRef.current('runtime.projectMountDirFailed');
         setImportProgress({
           status: 'error',
           processedFiles: 0,
@@ -1404,7 +1409,7 @@ export function useProjectWorkspace(
         const message =
           err instanceof ZipReaderError || err instanceof Error
             ? err.message
-            : 'Failed to mount local ZIP project handle.';
+            : tRef.current('runtime.projectMountZipFailed');
         setImportProgress({
           status: 'error',
           processedFiles: 0,
@@ -1425,7 +1430,7 @@ export function useProjectWorkspace(
       return await importProjectFromDirectoryHandle(handle);
     } catch (err) {
       const message =
-        err instanceof Error ? err.message : 'Failed to open directory picker.';
+        err instanceof Error ? err.message : tRef.current('runtime.projectDirPickerFailed');
       setImportProgress({
         status: 'error',
         processedFiles: 0,
@@ -1444,7 +1449,7 @@ export function useProjectWorkspace(
       return await importProjectFromZipHandle(picked.handle, picked.file);
     } catch (err) {
       const message =
-        err instanceof Error ? err.message : 'Failed to open ZIP file picker.';
+        err instanceof Error ? err.message : tRef.current('runtime.projectZipPickerFailed');
       setImportProgress({
         status: 'error',
         processedFiles: 0,
@@ -1565,7 +1570,7 @@ export function useProjectWorkspace(
       } catch (err) {
         if (importSeq !== importSeqRef.current) return null;
         const message =
-          err instanceof Error ? err.message : 'Failed to import project folder.';
+          err instanceof Error ? err.message : tRef.current('runtime.projectImportFolderFailed');
         setImportProgress({
           status: 'error',
           processedFiles: 0,
@@ -1684,7 +1689,7 @@ export function useProjectWorkspace(
         const message =
           err instanceof ZipReaderError || err instanceof Error
             ? err.message
-            : 'Failed to import ZIP project archive.';
+            : tRef.current('runtime.projectImportZipFailed');
         setImportProgress({
           status: 'error',
           processedFiles: 0,
@@ -1733,7 +1738,7 @@ export function useProjectWorkspace(
         return {
           ok: false,
           code: 'no-project',
-          message: 'No active project is loaded.',
+          message: tRef.current('runtime.projectNoActive'),
         };
       }
 
@@ -1742,7 +1747,7 @@ export function useProjectWorkspace(
         return {
           ok: false,
           code: 'node-not-found',
-          message: `Calculation node "${nodeId}" was not found.`,
+          message: tRef.current('runtime.projectNodeNotFound', { nodeId }),
         };
       }
 
@@ -1751,7 +1756,7 @@ export function useProjectWorkspace(
         return {
           ok: false,
           code: 'no-structure-file',
-          message: `Calculation "${node.name}" has no readable structure file.`,
+          message: tRef.current('runtime.projectNoReadableStructure', { name: node.name }),
         };
       }
 
@@ -1764,7 +1769,10 @@ export function useProjectWorkspace(
         return {
           ok: false,
           code: 'file-not-found',
-          message: `File "${targetPath}" was not found in "${node.name}".`,
+          message: tRef.current('runtime.projectFileNotFound', {
+            path: targetPath,
+            name: node.name,
+          }),
         };
       }
 
@@ -1816,7 +1824,7 @@ export function useProjectWorkspace(
               message:
                 err instanceof Error
                   ? err.message
-                  : `Failed to read "${fileEntry.name}" from mounted handle.`,
+                  : tRef.current('runtime.projectReadHandleFailed', { name: fileEntry.name }),
             };
           }
         }
@@ -1848,7 +1856,7 @@ export function useProjectWorkspace(
             message:
               err instanceof Error
                 ? err.message
-                : `Failed to read "${fileEntry.name}".`,
+                : tRef.current('runtime.projectReadFileFailed', { name: fileEntry.name }),
           };
         }
       }
@@ -1869,7 +1877,7 @@ export function useProjectWorkspace(
               message:
                 err instanceof Error
                   ? err.message
-                  : `Failed to extract "${fileEntry.name}" from ZIP archive.`,
+                  : tRef.current('runtime.projectExtractZipFailed', { name: fileEntry.name }),
             };
           }
         }
@@ -1878,7 +1886,9 @@ export function useProjectWorkspace(
       return {
         ok: false,
         code: 'uncached-after-reload',
-        message: `File "${fileEntry.relativePath}" was not cached locally. Re-import or reconnect the project folder to read it.`,
+        message: tRef.current('runtime.projectUncachedReload', {
+          path: fileEntry.relativePath,
+        }),
       };
     },
     [handlePermissionDowngradeToPrompt],
@@ -1895,7 +1905,7 @@ export function useProjectWorkspace(
         return {
           ok: false,
           code: 'no-project',
-          message: 'No active project is loaded.',
+          message: tRef.current('runtime.projectNoActive'),
         };
       }
 
@@ -1904,7 +1914,7 @@ export function useProjectWorkspace(
         return {
           ok: false,
           code: 'node-not-found',
-          message: `Calculation node "${nodeId}" was not found.`,
+          message: tRef.current('runtime.projectNodeNotFound', { nodeId }),
         };
       }
 
@@ -1914,7 +1924,10 @@ export function useProjectWorkspace(
         return {
           ok: false,
           code: 'file-not-found',
-          message: `File "${fileRelativePath}" was not found in "${node.name}".`,
+          message: tRef.current('runtime.projectFileNotFound', {
+            path: fileRelativePath,
+            name: node.name,
+          }),
         };
       }
 
@@ -1955,7 +1968,9 @@ export function useProjectWorkspace(
               message:
                 err instanceof Error
                   ? err.message
-                  : `Failed to read tail of "${fileEntry.name}" from mounted handle.`,
+                  : tRef.current('runtime.projectReadTailHandleFailed', {
+                      name: fileEntry.name,
+                    }),
             };
           }
         }
@@ -1989,7 +2004,7 @@ export function useProjectWorkspace(
             message:
               err instanceof Error
                 ? err.message
-                : `Failed to read tail of "${fileEntry.name}".`,
+                : tRef.current('runtime.projectReadTailFailed', { name: fileEntry.name }),
           };
         }
       }
@@ -2013,7 +2028,9 @@ export function useProjectWorkspace(
               message:
                 err instanceof Error
                   ? err.message
-                  : `Failed to extract tail of "${fileEntry.name}" from ZIP archive.`,
+                  : tRef.current('runtime.projectExtractTailZipFailed', {
+                      name: fileEntry.name,
+                    }),
             };
           }
         }
@@ -2033,7 +2050,9 @@ export function useProjectWorkspace(
       return {
         ok: false,
         code: 'uncached-after-reload',
-        message: `File "${fileEntry.relativePath}" was not cached locally. Re-import the project or drop the file directly.`,
+        message: tRef.current('runtime.projectUncachedReloadOrDrop', {
+          path: fileEntry.relativePath,
+        }),
       };
     },
     [handlePermissionDowngradeToPrompt],
@@ -2049,7 +2068,7 @@ export function useProjectWorkspace(
         return {
           ok: false,
           code: 'no-project',
-          message: 'No active project is loaded.',
+          message: tRef.current('runtime.projectNoActive'),
         };
       }
 
@@ -2058,7 +2077,7 @@ export function useProjectWorkspace(
         return {
           ok: false,
           code: 'node-not-found',
-          message: `Calculation node "${nodeId}" was not found.`,
+          message: tRef.current('runtime.projectNodeNotFound', { nodeId }),
         };
       }
 
@@ -2068,7 +2087,10 @@ export function useProjectWorkspace(
         return {
           ok: false,
           code: 'file-not-found',
-          message: `File "${fileRelativePath}" was not found in "${node.name}".`,
+          message: tRef.current('runtime.projectFileNotFound', {
+            path: fileRelativePath,
+            name: node.name,
+          }),
         };
       }
 
@@ -2132,7 +2154,9 @@ export function useProjectWorkspace(
               message:
                 err instanceof Error
                   ? err.message
-                  : `Failed to stream "${fileEntry.name}" from mounted handle.`,
+                  : tRef.current('runtime.projectStreamHandleFailed', {
+                      name: fileEntry.name,
+                    }),
             };
           }
         }
@@ -2223,7 +2247,9 @@ export function useProjectWorkspace(
       return {
         ok: false,
         code: 'uncached-after-reload',
-        message: `File "${fileEntry.relativePath}" was not cached locally. Re-import the project or drop the file directly.`,
+        message: tRef.current('runtime.projectUncachedReloadOrDrop', {
+          path: fileEntry.relativePath,
+        }),
       };
     },
     [handlePermissionDowngradeToPrompt],
@@ -2314,7 +2340,9 @@ export function useProjectWorkspace(
           message:
             err instanceof Error
               ? err.message
-              : `Failed to parse structure "${activeRead.fileEntry.name}".`,
+              : tRef.current('runtime.projectParseStructureFailed', {
+                  name: activeRead.fileEntry.name,
+                }),
         };
       }
     },

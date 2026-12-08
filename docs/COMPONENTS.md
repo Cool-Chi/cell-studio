@@ -6,33 +6,34 @@
 
 | 正式 UI 名稱（英文 / 繁體中文） | 元件名稱與檔案路徑（含入口觸發點） | 一句話職責 |
 |---|---|---|
-| CellStudio Workspace / CellStudio 工作區 | `App` (`src/App.tsx`，由 `src/main.tsx` 掛載) | 組合八個自訂 Hooks（專案檔案樹與動態同步、電子結構雙軌工作區、多晶體預覽分頁、視口、編輯工作階段、對稱性、定量結構分析、快捷鍵）並協調 `3D / Band & DOS` 雙視圖切換、左右側欄／行動抽屜、脫離文檔流之頂部非中斷磁碟異動提示條、畫布專案拖放、圓形主題轉場與 9 個對話框生命週期。 |
-| Top Navigation Header / 頂部導覽列 | `AppHeader` (`src/components/AppHeader.tsx`，常駐於 `App.tsx` 頂部) | 顯示左側專案檔案樹開關鈕（載入專案時顯示細微狀態點）、品牌字標、主畫布 `3D / Band & DOS` 視圖切換、結構公式與來源、`Modified` 狀態、`Inspect / Measure` 切換與匯入／快照／匯出／主題／側欄動作；`< 640px` 行動端收斂低頻工具至無障礙 `More` 選單。 |
-| Workspace Tab Bar / 多晶體分頁列 | `WorkspaceTabBar` (`src/components/WorkspaceTabBar.tsx`，常駐於 `AppHeader` 下方) | 管理最多 12 個獨立晶體分頁之切換、複製、關閉與 VS Code 風格斜體預覽分頁雙擊轉正釘選，內建選中擴張、FLIP 彈簧補位、平滑捲入視野與雙向 `32px` 溢位漸層遮罩。 |
-| Project File Tree Sidebar / 專案檔案樹面板 | `ProjectTreeSidebar` (`src/components/ProjectTreeSidebar.tsx`，桌面 `268px` 左側可摺疊邊欄；行動端 `min(84vw, 312px)` GPU `translate3d` 左側滑出抽屜) | 提供原生句柄優先之目錄／`.zip` 匯入、本機連線狀態列（即時監聽／已連結、手動同步鈕與 `prompt` 恢復連線）、頂部雙視圖切換（`檔案樹` / `電子結構群組`，切入能帶視圖自動聯動並保留手動切回）、零截斷可搜尋電子群組清單（`B D P` 等寬純文字標記與輔助計算開關），以及遞迴目錄樹、同目錄 `CONTCAR` ⇄ `POSCAR` 切換、專案基準釘選與批次勾選入口。 |
+| CellStudio Workspace / CellStudio 工作區 | `App` (`src/App.tsx`，由 `src/main.tsx` 掛載) | 組合八個自訂 Hooks（專案檔案樹與動態同步、電子結構雙軌工作區、多晶體預覽分頁、視口、編輯工作階段、對稱性、定量結構分析、雙視圖隔離快捷鍵）並協調 `3D / Band & DOS` 雙視圖輕量 `150ms` 淡入切換、純淨展示模式（Zen Mode）、同材料雙向一鍵互跳、跨視圖 `WarningBanner`、四分區獨立 `ErrorBoundary`、左右側欄／行動抽屜、接入 `useExitPresence` 之頂部非中斷磁碟異動提示條、畫布專案拖放、圓形主題轉場與 10 個對話框生命週期。 |
+| Top Navigation Header / 頂部導覽列 | `AppHeader` (`src/components/AppHeader.tsx`，常駐於 `App.tsx` 頂部，Zen Mode 下亦保留) | 依 `activeCanvasView` 動態切換上下文標題（3D 顯示化學式／來源／`Modified` 與 `Inspect/Measure`；能帶視圖顯示群組名與即時帶隙摘要）與單一主 `Export` CTA 路由（3D 開 `ExportModal`、能帶開 `ElectronicExportModal`）；提供同材料雙向一鍵互跳、純淨展示模式（`F`）、快捷鍵速查 `?` 鈕、匯入／快照／語系／主題／側欄動作，`< 640px` 行動端收斂低頻工具至無障礙 `More` 選單。 |
+| Workspace Tab Bar / 多晶體分頁列 | `WorkspaceTabBar` (`src/components/WorkspaceTabBar.tsx`，常駐於 `AppHeader` 下方，Zen Mode 與能帶視圖隱藏) | 管理最多 12 個獨立晶體分頁之切換、複製、關閉與 VS Code 風格斜體預覽分頁雙擊轉正釘選，內建選中擴張、FLIP 彈簧補位、平滑捲入視野與雙向 `32px` 溢位漸層遮罩。 |
+| Project File Tree Sidebar / 專案檔案樹面板 | `ProjectTreeSidebar` (`src/components/ProjectTreeSidebar.tsx`，桌面 `268px` 左側可摺疊邊欄；行動端 `min(84vw, 312px)` GPU `translate3d` 左側滑出抽屜) | 提供原生句柄優先之目錄／`.zip` 匯入、本機連線狀態列（即時監聽／已連結、手動同步鈕與 `prompt` 恢復連線）、頂部雙視圖切換（`檔案樹` / `電子結構群組`，切入能帶視圖自動聯動並保留手動切回）、零截斷可搜尋電子群組清單（`B D P` 等寬純文字標記與輔助計算開關）、遞迴目錄樹、同目錄 `CONTCAR` ⇄ `POSCAR` 切換、專案基準釘選與批次勾選入口；行動抽屜支援 `useSwipeDismissDrawer` 零重渲染左滑關閉物理手勢。 |
 | Camera Control Bar / 相機控制條 | `CameraControlBar` (`src/components/CameraControlBar.tsx`，常駐於 `App.tsx` 視口左上角) | 提供 `Ortho / Persp` 投影切換、晶軸方向對齊（`a, b, c, a*, b*, c*`）與視角重設；`< md` 行動端預設收合晶軸為 `Axes` 展開鈕，全按鈕支援觸控微沉與滑出取消。 |
 | Floating Editor Dock & Selection Bar / 浮動編輯工具塢與選取動作列 | `EditorToolbar` (`src/components/EditorToolbar.tsx`，常駐於 `App.tsx` 視口底部置中；選取原子時原地切換) | 在預設模式提供歷史／選取／建模工具，並在 `inspect` 模式選取原子時自動切換為批次置換與編輯動作列；行動端面板展開時自動減負隱藏。 |
 | 3D Crystal Viewport / 3D 晶體視口 | `ViewportCanvas` (`src/components/ViewportCanvas.tsx`，常駐於 `App.tsx` 中央主畫布) | 掛載單一 Three.js `CrystalViewport` 與動態定位之 2D `AxisGizmo`，切換至 `Band & DOS` 視圖時保留掛載不重建 Context，同步四種著色風格、輪廓描邊、景深霧效與 3D 量測覆蓋層。 |
-| Band & DOS Plot Canvas / 能帶與態密度互動畫布 | `ElectronicPlotCanvas` (`src/components/electronic/ElectronicPlotCanvas.tsx`，主畫布切至 `Band & DOS` 時顯示) | 1:1 渲染 `plotLayout.ts` 期刊級 SVG 向量圖表（並排聯圖／單能帶／單 DOS、Colorline 與 Fatband 投影、`ISPIN=2` 鏡像 DOS、帶隙標註箭頭）、空態零截斷可搜尋電子群組清單（含輔助計算開關）與雙軌拖放區（零 `accept=`）、非阻塞 `PROCAR` 串流進度條與桌機懸停／觸控十字游標。 |
+| Band & DOS Plot Canvas / 能帶與態密度互動畫布 | `ElectronicPlotCanvas` (`src/components/electronic/ElectronicPlotCanvas.tsx`，主畫布切至 `Band & DOS` 時顯示) | 1:1 渲染 `plotLayout.ts` 期刊級 SVG 向量圖表（並排聯圖／單能帶／單 DOS、Colorline 與 Fatband 投影、`ISPIN=2` 鏡像 DOS、帶隙標註箭頭）、空態零截斷可搜尋電子群組清單（含輔助計算開關）與雙軌拖放區（零 `accept=`）、非阻塞 `PROCAR` 串流進度條與桌機懸停／觸控十字游標；行動端頂部壓縮為 `h-10` 單行橫滑緊湊列（保留群組名、帶隙與 Layout/Projection 切換）並支援 `zenMode` 隱藏。 |
 | Electronic Crosshair HUD / 十字游標軌域讀數列 | `PlotCrosshairHud` (`src/components/electronic/PlotCrosshairHud.tsx`，內嵌於 `ElectronicPlotCanvas` 下方) | 以 `tabular-nums` 即時呈現游標吸附之高對稱路徑段、$E - E_F$、能帶編號或總態密度，以及前 3 大元素／軌域投影百分比（含 M9.5 元素色點）。 |
-| Warning & Status Banner / 狀態與警示橫幅 | `WarningBanner` (`src/components/WarningBanner.tsx`，當有解析錯誤、操作錯誤、I/O 警示或通知時於視口上方顯示) | 以語意色票統一呈現檔案解析錯誤、結構警示、操作失敗與一般操作提示訊息。 |
+| Warning & Status Banner / 狀態與警示橫幅 | `WarningBanner` (`src/components/WarningBanner.tsx`，掛載於雙視圖共用外層上方) | 以語意色票統一呈現檔案解析錯誤、結構警示、操作失敗與一般操作提示訊息；於 `Band & DOS` 視圖自動隱藏 3D 專屬解析警示，`infoNotice` 透過 `3500ms` 自動消失（滑鼠懸停／鍵盤聚焦暫停）＋`useExitPresence` 退場，錯誤與結構警示維持常駐直到手動關閉。 |
 | Overlapping Hit Menu / 重疊原子選取選單 | `HitDisambiguationMenu` (`src/components/HitDisambiguationMenu.tsx`，點擊重疊原子候選時由 `App.tsx` 於點擊座標開啟) | 在多顆原子射線重疊時以非對稱進退場選單列出候選原子與索引，讓使用者精確選取目標原子。 |
+| Layered Error Boundary / 分層容錯邊界 | `ErrorBoundary` (`src/components/ErrorBoundary.tsx`，於 `App.tsx` 分別包覆左右側欄、3D 視口與電子結構畫布) | 零依賴分層容錯邊界，單一區塊發生渲染異常時呈現扁平雙語錯誤提示、「重試恢復」按鈕與預設收合之技術詳情折疊區，並隨 `resetKey` 切換結構／群組自動恢復，防止整頁白屏。 |
 
 ## 2. 右側檢視面板與子區段
 
 | 正式 UI 名稱（英文 / 繁體中文） | 元件名稱與檔案路徑（含入口觸發點） | 一句話職責 |
 |---|---|---|
-| Inspector Sidebar / 檢視側欄 | `InspectorPanel` — `src/components/InspectorPanel.tsx`（桌面右側欄，或行動端三段式抽屜／橫屏右側欄） | 提供液態底線之純文字 `Inspect`、`Display`、`Analysis`、`Symmetry` 四分頁切換、全站元素色點轉發，並於行動端支援三段跟手磁吸與極簡底部列即時狀態（選取數／即時鍵長鍵角）。 |
-| Atom Editor / 原子編輯器 | `AtomEditSection` — `src/components/AtomEditSection.tsx`（內嵌於 `InspectorPanel` 的 `Inspect` 分頁） | 提供單顆與多顆選取原子的元素置換、分數／笛卡兒座標編輯、相對位移與 `Selective dynamics` 旗標設定。 |
-| Display Controls / 顯示控制面板 | `ControlPanel` (`src/components/ControlPanel.tsx`，內嵌於 `InspectorPanel` 的 `Display` 分頁) | 以 7 個平滑折疊區塊組織著色與特效（`Standard/Glossy/Matte/Toon`、輪廓描邊、景深霧效）、元素配色、顯示模式與球棍比例、化學鍵規則及三個進階圖層。 |
+| Inspector Sidebar / 檢視側欄 | `InspectorPanel` (`src/components/InspectorPanel.tsx`，桌面右側欄，或行動端三段式抽屜／橫屏右側欄) | 提供液態底線之純文字 `Inspect`、`Display`、`Analysis`、`Symmetry` 四分頁切換、行動端收緊內距（`p-3 md:p-4`）、全站元素色點轉發，並於行動端支援三段跟手磁吸與極簡底部列即時狀態（選取數／即時鍵長鍵角）。 |
+| Atom Editor / 原子編輯器 | `AtomEditSection` (`src/components/AtomEditSection.tsx`，內嵌於 `InspectorPanel` 的 `Inspect` 分頁) | 提供單顆與多顆選取原子的元素置換、分數／笛卡兒座標編輯、相對位移與 `Selective dynamics` 旗標設定。 |
+| Display Controls / 顯示控制面板 | `ControlPanel` (`src/components/ControlPanel.tsx`，內嵌於 `InspectorPanel` 的 `Display` 分頁) | 以 7 個附等寬純文字 `summary` 之平滑折疊區塊組織著色與特效、元素配色、顯示模式與球棍比例、化學鍵規則及三個進階圖層；預設僅展開「顯示模式與比例」與「化學鍵規則」以減少行動首屏捲動。 |
 | Element Color Controls / 元素配色控制 | `ElementColorSection` (`src/components/ElementColorSection.tsx`，內嵌於 `ControlPanel` 第 2 折疊區) | 提供 `CPK / VESTA / Muted` 三套基礎色盤、全域預設開關、當前結構元素原生色票選取器（`>= 36px` 熱區）、純文字覆寫來源標記與單元素／作用域重設。 |
 | Bond Rules / 化學鍵規則 | `BondRulesSection` (`src/components/BondRulesSection.tsx`，內嵌於 `ControlPanel` 第 4 折疊區) | 提供 VESTA Boundary Mode 2 邊界配體補齊開關、三層自動偵測重算、雙列髮絲線元素對規則清單（啟用／即時元素色點／`Min-Max` 鍵長驗證／3D 實線與虛線切換／刪除）與防重複新增元素對列。 |
 | Coordination Polyhedra / 配位多面體設定 | `PolyhedraSection` (`src/components/PolyhedraSection.tsx`，內嵌於 `ControlPanel` 第 5 折疊區) | 控制配位多面體顯示開關、透明度、稜線可視性與中心至配體規則增刪，自動同步化學鍵規則截斷上限與邊界補齊開關，提供一鍵同步鍵結上限與三層元素配色預覽。 |
 | Lattice Planes / (hkl) 晶面設定 | `LatticePlaneSection` (`src/components/LatticePlaneSection.tsx`，內嵌於 `ControlPanel` 第 6 折疊區) | 新增、編輯與切換密勒指數 `(hkl)` 晶面的偏移、顏色、透明度與外框線顯示。 |
 | Vector Overlay / 3D 向量場設定 | `VectorOverlaySection` (`src/components/VectorOverlaySection.tsx`，內嵌於 `ControlPanel` 第 7 折疊區) | 支援匯入 `MAGMOM`、三欄向量表或計算弛豫前後位移差，並調整 3D 箭頭縮放、著色模式與圖例。 |
-| Symmetry & Wyckoff / 對稱性與 Wyckoff 分析 | `SymmetryPanel` — `src/components/SymmetryPanel.tsx`（內嵌於 `InspectorPanel` 的 `Symmetry` 分頁） | 調整 `symprec` 容差執行空間群分析、點擊選取 `Wyckoff` 等效軌道，並轉換慣用胞或原胞。 |
-| Structure Analysis / 定量結構分析 | `AnalysisPanel` (`src/components/AnalysisPanel.tsx`，內嵌於 `InspectorPanel` 的 `Analysis` 分頁) | 顯示分組基準對照（自動對齊專案基準、同資料夾 `POSCAR` 弛豫前對照與已開啟分頁）、偽立方常數與手動 $Z$ 值、鈣鈦礦 $t/\mu$ 與香農半徑覆寫、三模式成對鍵長與陽離子間距、八面體畸變／傾斜角 3D 高亮聯動與 Markdown／CSV 匯出。 |
-| Electronic Structure Controls / 電子結構控制面板 | `ElectronicControlPanel` (`src/components/electronic/ElectronicControlPanel.tsx`，主畫布為 `Band & DOS` 時取代右側 `InspectorPanel` 與行動三段抽屜) | 提供頂部「匯出圖片（SVG / PNG）」主動作鈕與 4 個平滑折疊區塊：資料來源與費米能階（專案群組快切下拉、可折疊同材料容器優先分組手動配對覆寫與還原、補檔零 `accept=`、自動／VBM 歸零／手動 $E_F$）、帶隙分析摘要（`ISPIN=2` 拆分與一鍵複製）、版面與座標軸（視窗預設、高斯展寬、線寬、填充透明度、寬高比、字級倍率）及投影軌域與自旋樣式（連動 M9.5 色盤）。 |
+| Symmetry & Wyckoff / 對稱性與 Wyckoff 分析 | `SymmetryPanel` (`src/components/SymmetryPanel.tsx`，內嵌於 `InspectorPanel` 的 `Symmetry` 分頁) | 調整 `symprec` 容差執行空間群分析、點擊選取 `Wyckoff` 等效軌道，並轉換慣用胞或原胞。 |
+| Structure Analysis / 定量結構分析 | `AnalysisPanel` (`src/components/AnalysisPanel.tsx`，內嵌於 `InspectorPanel` 的 `Analysis` 分頁) | 頂部單行來源與動作列附「全部收合／全部展開」切換，將基準對照、晶格與偽立方、鈣鈦礦 $t/\mu$、成對鍵長與陽離子間距、八面體畸變／傾斜角（支援 3D 高亮聯動）全面遷移至 `CollapsibleSection` 附等寬純文字 `summary`，記憶使用者手動開合並對未操作區段隨結構智慧切換。 |
+| Electronic Structure Controls / 電子結構控制面板 | `ElectronicControlPanel` (`src/components/electronic/ElectronicControlPanel.tsx`，主畫布為 `Band & DOS` 時取代右側 `InspectorPanel` 與行動三段抽屜) | 移除重複主匯出鈕並收緊行動內距（`px-3 py-1`），頂部提供緊湊群組快切器並將 4 個平滑折疊區塊重排為高頻優先：版面與座標軸（預設展開，新增 `lockEnergyWindow` 鎖定能量視窗與跨群組持久化偏好）、投影軌域與自旋樣式（含 `PROCAR`/`PDOS` 時預設展開，連動 M9.5 色盤）、帶隙分析摘要（`ISPIN=2` 拆分與一鍵複製）及資料來源與費米能階（同材料容器優先分組手動覆寫、補檔零 `accept=`、自動／VBM 歸零／手動 $E_F$）。 |
 
 ## 3. 互動對話框（Modals）
 
@@ -41,12 +42,13 @@
 | Load Crystal Structure or Project / 匯入晶體結構或專案 | `ImportModal` (`src/components/ImportModal.tsx`，由 `AppHeader` `Import` 或 `WorkspaceTabBar` `+` 觸發) | 內建 `Single structure / Project (Folder / ZIP)` 切換，支援單檔上傳／拖放／文字貼上／示範結構與原生目錄／`.zip` 句柄優先（含拖放同步 `getAsFileSystemHandle()`）與降級匯入，全站檔案輸入維持零副檔名限制（`isTextInput` IME 定錨）。 |
 | Export Structure and Project / 匯出結構與專案 | `ExportModal` — `src/components/ExportModal.tsx`（由 `AppHeader` `Export` 主按鈕觸發） | 提供 `POSCAR`、`CIF (P1)`、`XYZ`、`Project (.cellstudio.json)` 四格式即時預覽、`POTCAR` 順序檢查與 Unix `LF` 下載。 |
 | Export Publication Snapshot / 匯出高解析 PNG 出圖 | `SnapshotModal` (`src/components/SnapshotModal.tsx`，由 `AppHeader` `Snapshot` 按鈕觸發) | 設定解析度預設、透明／純白／畫布背景與覆蓋層開關，產生輕量預覽並匯出高解析 PNG。 |
-| Export Band & DOS Figure / 匯出能帶與 DOS 圖表 | `ElectronicExportModal` (`src/components/electronic/ElectronicExportModal.tsx`，由 `ElectronicControlPanel` 主按鈕或 `ElectronicPlotCanvas` 工具列觸發) | 以 `ModalShell` 即時預覽並輸出同源無損 SVG 向量圖或 300/600 DPI（`2400px` / `4800px` 寬）高解析 PNG，預設開啟期刊白底（Publication Light）模式並支援跟隨主題與透明背景。 |
+| Export Band & DOS Figure / 匯出能帶與 DOS 圖表 | `ElectronicExportModal` (`src/components/electronic/ElectronicExportModal.tsx`，由能帶視圖下之 `AppHeader` 主 `Export` 按鈕觸發) | 以 `ModalShell` 即時預覽並輸出同源無損 SVG 向量圖或 300/600 DPI（`2400px` / `4800px` 寬）高解析 PNG，預設開啟期刊白底（Publication Light）模式並支援跟隨主題與透明背景。 |
 | Build Supercell / 建構超胞 | `SupercellModal` (`src/components/SupercellModal.tsx`，由 `EditorToolbar` `Supercell` 按鈕觸發) | 支援倍數或 $3\times 3$ 整數矩陣擴胞、即時預估晶格／原子數與 `> 2000` 原子自動關閉鍵結防護（`isTextInput` IME 定錨）。 |
 | Surface Slab Builder / 表面切層建模器 | `SlabBuilderModal` (`src/components/SlabBuilderModal.tsx`，由 `EditorToolbar` `Slab` 按鈕觸發) | 依 `(hkl)` 方向、層數、真空層、正交化與終止面候選建構表面模型，支援固定底層原子（`isTextInput` IME 定錨）。 |
 | Add Atom / 新增原子 | `AddAtomModal` (`src/components/AddAtomModal.tsx`，由 `EditorToolbar` `Add atom` 或 `Insert midpoint` 觸發) | 驗證元素符號、填寫選取質心座標、換算分數／笛卡兒座標，並提示 `< 0.8 Å` 重疊警示（`isTextInput` IME 定錨）。 |
 | Batch Select Atoms / 批次選取原子 | `BatchSelectModal` (`src/components/BatchSelectModal.tsx`，由 `EditorToolbar` `Batch select` 按鈕觸發) | 依元素、分數座標切層或 MIC 球半徑篩選原子，支援取代／聯集／差集模式與快速全選／反選（`isTextInput` IME 定錨）。 |
 | Batch Structure Benchmark / 批次基準總表 | `BatchAnalysisModal` (`src/components/BatchAnalysisModal.tsx`，由 `AnalysisPanel` `Batch` 或 `ProjectTreeSidebar` `批次分析 (N)` 開啟) | 以 `ModalShell` `xl` 寬版對話框支援雙資料來源（`已開啟分頁` / `已勾選專案節點`，突破 12 分頁上限），自動置頂納入專案基準、分批背景解析並略過異常節點提示、支援局部切換基準與統一截斷、點擊列切分頁或載入預覽並匯出 Markdown／CSV。 |
+| Keyboard Shortcuts & Gestures / 快捷鍵與手勢速查 | `ShortcutsModal` (`src/components/ShortcutsModal.tsx`，由 `AppHeader` `?` 鈕、行動 `More` 選單或鍵盤 `?` 開啟) | 以 `ModalShell` `md` 單頁四組總覽（桌面雙欄、手機單欄、髮絲線分組與 `>= 13px` 等寬按鍵標記）彙整全域檢視、3D 編輯與選取、專案樹與行動手勢、能帶與 DOS 圖表快捷操作。 |
 | Unsaved Modifications Confirmation / 未存檔變更確認 | `ModalShell`（inline，`src/App.tsx`，由 `pendingLoad` 覆蓋載入或關閉未存檔分頁時開啟） | 在覆蓋當前結構或關閉未存檔分頁前，提示使用者確認放棄變更或取消操作。 |
 
 ## 4. 基礎 UI 原語（`src/components/ui/`）
