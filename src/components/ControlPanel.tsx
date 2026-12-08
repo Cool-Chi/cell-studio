@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
-import type { StructureState } from '../core';
+import { normalizeElementSymbol, type StructureState } from '../core';
 import type { BondSpecPatch } from '../hooks/useViewportSettings';
 import { useI18n } from '../i18n';
 import {
   getElementColor,
+  isValidHexColor,
   type ColorPaletteId,
   type DisplayStyle,
   type ShadingStyle,
@@ -50,8 +51,8 @@ type DisplaySectionKey =
   | 'vectorField';
 
 const DEFAULT_EXPANDED_SECTIONS: Record<DisplaySectionKey, boolean> = {
-  rendering: true,
-  elementColors: true,
+  rendering: false,
+  elementColors: false,
   geometry: true,
   bondRules: true,
   polyhedra: false,
@@ -151,12 +152,58 @@ export function ControlPanel({
         ? t('display.atomScaleStickHint')
         : undefined;
 
+  const activeShadingLabel =
+    shadingOptions.find((opt) => opt.value === activeShadingStyle)?.label ??
+    t('display.shadingStandard');
+  const activeEffectsCount =
+    (settings.silhouetteOutline ? 1 : 0) + (settings.depthCueing ? 1 : 0);
+  const renderingSummary =
+    activeEffectsCount > 0
+      ? `${activeShadingLabel} · +${activeEffectsCount}`
+      : activeShadingLabel;
+
+  const elementColorsSummary = useMemo(() => {
+    const paletteLabel =
+      activeColorPalette === 'vesta'
+        ? t('elementColor.paletteVesta')
+        : activeColorPalette === 'muted'
+          ? t('elementColor.paletteMuted')
+          : t('elementColor.paletteCpk');
+    const seen = new Set<string>();
+    let overrideCount = 0;
+    for (const atom of structure.atoms) {
+      const trimmed = atom.element.trim();
+      if (!trimmed) continue;
+      const norm = normalizeElementSymbol(trimmed);
+      const canonical = norm.isKnown ? norm.element : trimmed;
+      if (seen.has(canonical)) continue;
+      seen.add(canonical);
+      const tabHex = tabElementColors[canonical] ?? tabElementColors[trimmed];
+      const globalHex = globalElementColors[canonical] ?? globalElementColors[trimmed];
+      if (
+        (tabHex !== undefined && isValidHexColor(tabHex)) ||
+        (globalHex !== undefined && isValidHexColor(globalHex))
+      ) {
+        overrideCount += 1;
+      }
+    }
+    return overrideCount > 0 ? `${paletteLabel} · +${overrideCount}` : paletteLabel;
+  }, [activeColorPalette, globalElementColors, structure.atoms, t, tabElementColors]);
+
+  const activeStyleLabel =
+    styleOptions.find((opt) => opt.value === settings.style)?.label ??
+    t('display.styleBallStick');
+  const geometrySummary = atomScaleDisabled
+    ? activeStyleLabel
+    : `${activeStyleLabel} · ${settings.atomRadiusScale.toFixed(2)}×`;
+
   return (
     <div className="text-[length:var(--text-body)]">
-      {/* 1. Rendering style & visual effects (default expanded) */}
+      {/* 1. Rendering style & visual effects (default collapsed) */}
       <CollapsibleSection
         testId="display-section-rendering"
         title={t('display.sectionRendering')}
+        summary={renderingSummary}
         expanded={expanded.rendering}
         onToggle={() => toggleSection('rendering')}
       >
@@ -211,10 +258,11 @@ export function ControlPanel({
         </div>
       </CollapsibleSection>
 
-      {/* 2. Element colors (default expanded) */}
+      {/* 2. Element colors (default collapsed) */}
       <CollapsibleSection
         testId="display-section-element-colors"
         title={t('display.sectionElementColors')}
+        summary={elementColorsSummary}
         expanded={expanded.elementColors}
         onToggle={() => toggleSection('elementColors')}
       >
@@ -237,6 +285,7 @@ export function ControlPanel({
       <CollapsibleSection
         testId="display-section-geometry"
         title={t('display.sectionGeometry')}
+        summary={geometrySummary}
         expanded={expanded.geometry}
         onToggle={() => toggleSection('geometry')}
       >

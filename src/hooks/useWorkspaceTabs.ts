@@ -25,6 +25,7 @@ import {
   type ViewerSettings,
 } from '../viewer';
 import type { ViewportCanvasHandle } from '../components';
+import { useI18n } from '../i18n';
 import {
   LARGE_STRUCTURE_ATOM_THRESHOLD,
   formatChemicalFormula,
@@ -180,6 +181,10 @@ export function useWorkspaceTabs({
   onInfoNotice,
   getTabLimitNotice,
 }: UseWorkspaceTabsParams): UseWorkspaceTabsReturn {
+  const { t } = useI18n();
+  const tRef = useRef(t);
+  tRef.current = t;
+
   const [tabsState, setTabsState] = useState<WorkspaceTabsState>(() =>
     createInitialWorkspaceTabsState(initialTab),
   );
@@ -346,9 +351,10 @@ export function useWorkspaceTabs({
           symmetryAnalysis: null,
           ioWarnings: action.ioWarnings,
         });
-        notice = `Restored CellStudio project "${archive.sourceLabel || action.label}"${
-          archive.cameraState ? ' with saved 3D camera pose.' : '.'
-        }`;
+        const projectLabel = archive.sourceLabel || action.label;
+        notice = archive.cameraState
+          ? tRef.current('runtime.restoredProjectWithCamera', { name: projectLabel })
+          : tRef.current('runtime.restoredProject', { name: projectLabel });
       } else {
         const isLarge = action.structure.atoms.length > LARGE_STRUCTURE_ATOM_THRESHOLD;
         newTab = createWorkspaceTab({
@@ -375,7 +381,9 @@ export function useWorkspaceTabs({
           ioWarnings: action.ioWarnings,
         });
         notice = isLarge
-          ? `Large structure (${action.structure.atoms.length} atoms): bonds and polyhedra disabled automatically for smooth rendering. You can re-enable them in the Display tab.`
+          ? tRef.current('runtime.largeStructureDisabled', {
+              count: action.structure.atoms.length,
+            })
           : null;
       }
 
@@ -594,7 +602,9 @@ export function useWorkspaceTabs({
       }
 
       const notice = isLarge
-        ? `Large structure (${payload.structure.atoms.length} atoms): bonds and polyhedra disabled automatically for smooth rendering. You can re-enable them in the Display tab.`
+        ? tRef.current('runtime.largeStructureDisabled', {
+            count: payload.structure.atoms.length,
+          })
         : null;
       hydrateFromTab(result.tab, { infoNotice: notice });
       return true;
@@ -641,7 +651,9 @@ export function useWorkspaceTabs({
       }
 
       const notice = isLarge
-        ? `Large structure (${payload.structure.atoms.length} atoms): bonds and polyhedra disabled automatically for smooth rendering. You can re-enable them in the Display tab.`
+        ? tRef.current('runtime.largeStructureDisabled', {
+            count: payload.structure.atoms.length,
+          })
         : null;
       hydrateFromTab(result.tab, { infoNotice: notice });
       return true;
