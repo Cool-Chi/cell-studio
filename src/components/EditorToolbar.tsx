@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { normalizeElementSymbol, type StructureState } from '../core';
 import type { InteractionMode } from '../editor';
+import type { InspectorMode } from '../hooks';
 import { useI18n } from '../i18n';
 import {
   buildScrollMaskImage,
@@ -31,7 +32,6 @@ import type { MobileSheetSnap } from './InspectorPanel';
 import { Button } from './ui';
 
 const TOOLBAR_MASK_FADE_PX = 28;
-const FINE_POINTER_MEDIA_QUERY = '(hover: hover) and (pointer: fine)';
 
 /**
  * Converts a WheelEvent delta value to pixels across DOM_DELTA_PIXEL (0),
@@ -85,6 +85,9 @@ export interface ViewportEditorBarsProps extends EditorToolbarProps {
   readonly interactionMode: InteractionMode;
   readonly selectedAtomIds: ReadonlySet<string>;
   readonly mobileSheetSnap?: MobileSheetSnap;
+  readonly inspectorMode?: InspectorMode;
+  readonly hasAnyFinePointer?: boolean;
+  readonly useTouchTargetSizing?: boolean;
   readonly isCompactLandscape?: boolean;
   readonly isPortraitMobileSheet?: boolean;
   readonly isSelectingEquivalent: boolean;
@@ -122,6 +125,9 @@ export function ViewportEditorBars({
   interactionMode,
   selectedAtomIds,
   mobileSheetSnap = 'collapsed',
+  inspectorMode,
+  hasAnyFinePointer = false,
+  useTouchTargetSizing = false,
   isCompactLandscape = false,
   isPortraitMobileSheet = false,
   onUndo,
@@ -148,25 +154,14 @@ export function ViewportEditorBars({
     fadeLeft: false,
     fadeRight: false,
   });
-  const [isFinePointer, setIsFinePointer] = useState<boolean>(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-      return false;
-    }
-    return window.matchMedia(FINE_POINTER_MEDIA_QUERY).matches;
-  });
 
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const mql = window.matchMedia(FINE_POINTER_MEDIA_QUERY);
-    const update = () => setIsFinePointer(mql.matches);
-    update();
-    if (typeof mql.addEventListener === 'function') {
-      mql.addEventListener('change', update);
-      return () => mql.removeEventListener('change', update);
-    }
-    mql.addListener(update);
-    return () => mql.removeListener(update);
-  }, []);
+  const isBottomSheetMode = inspectorMode
+    ? inspectorMode === 'bottom-sheet'
+    : isPortraitMobileSheet;
+  const isCompactLandscapeMode = inspectorMode
+    ? inspectorMode === 'compact-landscape'
+    : isCompactLandscape;
+  const dockBtnMinH = useTouchTargetSizing ? 'min-h-9!' : 'min-h-7!';
 
   const uniqueElements = useMemo(() => {
     const seen = new Set<string>();
@@ -189,9 +184,9 @@ export function ViewportEditorBars({
   const cannotDeleteAll = selectedCount >= structure.atoms.length;
 
   const isMobileExpanded = mobileSheetSnap !== 'collapsed';
-  const hideCompactLandscape = isCompactLandscape && isMobileExpanded && !showSelectionBar;
+  const hideCompactLandscape = isCompactLandscapeMode && isMobileExpanded && !showSelectionBar;
   const isPortraitSettledHidden =
-    isPortraitMobileSheet &&
+    isBottomSheetMode &&
     (mobileSheetSnap === 'full' || (mobileSheetSnap === 'half' && !showSelectionBar));
 
   // Map vertical mouse wheel to horizontal scroll when overflowing & sync dynamic 28px edge fade masks
@@ -262,11 +257,13 @@ export function ViewportEditorBars({
     }
   }, []);
 
-  const mobilePositionClass = isCompactLandscape
+  const positionClass = isCompactLandscapeMode
     ? isMobileExpanded
       ? 'absolute inset-x-2 bottom-2'
       : 'absolute inset-x-2 bottom-2 pr-28'
-    : 'absolute inset-x-2 bottom-2 [opacity:var(--mobile-toolbar-opacity,1)] [transform:translate3d(0,calc(-1*var(--mobile-sheet-inset,0px)+var(--mobile-toolbar-shift,0px)),0)] md:opacity-100 md:[transform:none]';
+    : isBottomSheetMode
+      ? 'absolute inset-x-2 bottom-2 [opacity:var(--mobile-toolbar-opacity,1)] [transform:translate3d(0,calc(-1*var(--mobile-sheet-inset,0px)+var(--mobile-toolbar-shift,0px)),0)]'
+      : 'absolute inset-x-0 bottom-4 pl-28 pr-4';
 
   const handleCustomSubSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -275,23 +272,24 @@ export function ViewportEditorBars({
     setCustomElement('');
   };
 
-  const showLeftChevron = isFinePointer && scrollMask.fadeLeft;
-  const showRightChevron = isFinePointer && scrollMask.fadeRight;
+  const showLeftChevron = hasAnyFinePointer && scrollMask.fadeLeft;
+  const showRightChevron = hasAnyFinePointer && scrollMask.fadeRight;
+  const chevronSizeClass = useTouchTargetSizing ? 'min-h-9! w-8!' : 'min-h-7! w-6!';
 
   return (
     <div
       aria-hidden={isPortraitSettledHidden || undefined}
       className={`pointer-events-none z-20 justify-center ${
-        hideCompactLandscape ? 'hidden md:flex' : 'flex'
-      } ${mobilePositionClass} md:absolute md:inset-x-0 md:bottom-4 md:pl-28 md:pr-4`}
+        hideCompactLandscape ? 'hidden' : 'flex'
+      } ${positionClass}`}
     >
       <div
         role="toolbar"
         aria-label={showSelectionBar ? t('toolbar.selectionAria') : t('toolbar.toolsAria')}
         className={`${
-          isCompactLandscape
-            ? 'pointer-events-auto'
-            : '[pointer-events:var(--mobile-toolbar-pointer-events,auto)] md:pointer-events-auto'
+          isBottomSheetMode
+            ? '[pointer-events:var(--mobile-toolbar-pointer-events,auto)]'
+            : 'pointer-events-auto'
         } flex max-w-full items-center gap-0.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)]/95 p-1 shadow-lg backdrop-blur-sm`}
       >
         {showLeftChevron && (
@@ -300,7 +298,7 @@ export function ViewportEditorBars({
             size="sm"
             onClick={() => handleStepScroll(-1)}
             aria-label={t('toolbar.scrollLeftAria')}
-            className="min-h-7! w-6! shrink-0 px-0! text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+            className={`${chevronSizeClass} shrink-0 px-0! text-[var(--color-text-muted)] hover:text-[var(--color-text)]`}
           >
             <ChevronLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
           </Button>
@@ -320,7 +318,7 @@ export function ViewportEditorBars({
               size="sm"
               onClick={onClearSelection}
               aria-label={t('selection.clearAria')}
-              className="min-h-7! px-1.5!"
+              className={`${dockBtnMinH} px-1.5!`}
             >
               <X className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>{t('selection.done')}</span>
@@ -339,7 +337,7 @@ export function ViewportEditorBars({
                 size="sm"
                 onClick={() => onQuickSubstitute(el)}
                 title={t('selection.substituteTitle', { element: el })}
-                className="min-h-7! px-1.5! text-[var(--color-text)]"
+                className={`${dockBtnMinH} px-1.5! text-[var(--color-text)]`}
               >
                 <span
                   className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/20"
@@ -358,14 +356,16 @@ export function ViewportEditorBars({
                 onChange={(e) => setCustomElement(e.target.value)}
                 placeholder={t('selection.customPlaceholder')}
                 aria-label={t('selection.customAria')}
-                className="h-7 w-13 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-1.5 text-[length:var(--text-sm)] text-[var(--color-text)] placeholder:text-[var(--color-text-muted)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
+                className={`${
+                  useTouchTargetSizing ? 'h-9' : 'h-7'
+                } w-13 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-1.5 text-[length:var(--text-sm)] text-[var(--color-text)] placeholder:text-[var(--color-text-muted)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]`}
               />
               <Button
                 type="submit"
                 variant="secondary"
                 size="sm"
                 disabled={!canSubmitCustom}
-                className="min-h-7! px-2!"
+                className={`${dockBtnMinH} px-2!`}
               >
                 {t('selection.subBtn')}
               </Button>
@@ -382,7 +382,7 @@ export function ViewportEditorBars({
               disabled={isSelectingEquivalent}
               onClick={onSelectEquivalent}
               title={t('selection.equivalentTitle')}
-              className="min-h-7! px-2! text-[var(--color-text)]"
+              className={`${dockBtnMinH} px-2! text-[var(--color-text)]`}
             >
               {isSelectingEquivalent ? (
                 <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
@@ -411,7 +411,7 @@ export function ViewportEditorBars({
                   ? t('selection.midpointDisabledTitle')
                   : t('selection.midpointTitle')
               }
-              className="min-h-7! px-2! text-[var(--color-text)]"
+              className={`${dockBtnMinH} px-2! text-[var(--color-text)]`}
             >
               <Crosshair className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span className="hidden 2xl:inline">{t('selection.insertMidpoint')}</span>
@@ -428,7 +428,7 @@ export function ViewportEditorBars({
                   ? t('selection.deleteDisabledTitle')
                   : t('selection.deleteTitle')
               }
-              className="min-h-7! px-2!"
+              className={`${dockBtnMinH} px-2!`}
             >
               <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>{t('selection.delete')}</span>
@@ -448,7 +448,7 @@ export function ViewportEditorBars({
                   : t('toolbar.undoTitle')
               }
               aria-label={t('toolbar.undoAria')}
-              className="min-h-7! gap-1! px-1.5! text-[var(--color-text)] 2xl:px-2!"
+              className={`${dockBtnMinH} gap-1! px-1.5! text-[var(--color-text)] 2xl:px-2!`}
             >
               <Undo2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span className="hidden sm:inline">{t('toolbar.undo')}</span>
@@ -470,7 +470,7 @@ export function ViewportEditorBars({
                   : t('toolbar.redoTitle')
               }
               aria-label={t('toolbar.redoAria')}
-              className="min-h-7! gap-1! px-1.5! text-[var(--color-text)] 2xl:px-2!"
+              className={`${dockBtnMinH} gap-1! px-1.5! text-[var(--color-text)] 2xl:px-2!`}
             >
               <Redo2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span className="hidden sm:inline">{t('toolbar.redo')}</span>
@@ -488,7 +488,7 @@ export function ViewportEditorBars({
               disabled={!canResetToBase}
               aria-label={t('toolbar.resetAria')}
               title={t('toolbar.resetTitle')}
-              className="min-h-7! gap-1! px-1.5! text-[var(--color-text)] 2xl:px-2!"
+              className={`${dockBtnMinH} gap-1! px-1.5! text-[var(--color-text)] 2xl:px-2!`}
             >
               <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span className="hidden sm:inline">{t('toolbar.reset')}</span>
@@ -506,7 +506,7 @@ export function ViewportEditorBars({
               aria-pressed={multiSelectMode}
               onClick={onToggleMultiSelect}
               title={t('toolbar.multiSelectTitle')}
-              className={`min-h-7! gap-1! px-1.5! 2xl:px-2! ${
+              className={`${dockBtnMinH} gap-1! px-1.5! 2xl:px-2! ${
                 multiSelectMode
                   ? 'bg-[var(--color-accent-subtle)] text-[var(--color-text)] ring-1 ring-[var(--color-accent)]/45 hover:bg-[var(--color-accent-subtle)]'
                   : 'text-[var(--color-text)]'
@@ -521,7 +521,7 @@ export function ViewportEditorBars({
               variant="ghost"
               size="sm"
               onClick={onOpenBatchSelect}
-              className="min-h-7! gap-1! px-1.5! text-[var(--color-text)] 2xl:px-2!"
+              className={`${dockBtnMinH} gap-1! px-1.5! text-[var(--color-text)] 2xl:px-2!`}
             >
               <Filter className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span className="hidden md:inline">{t('toolbar.batchSelect')}</span>
@@ -538,7 +538,7 @@ export function ViewportEditorBars({
               variant="ghost"
               size="sm"
               onClick={onOpenSupercell}
-              className="min-h-7! gap-1! px-1.5! text-[var(--color-text)] 2xl:px-2!"
+              className={`${dockBtnMinH} gap-1! px-1.5! text-[var(--color-text)] 2xl:px-2!`}
             >
               <Grid3x3 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>{t('toolbar.supercell')}</span>
@@ -548,7 +548,7 @@ export function ViewportEditorBars({
               variant="ghost"
               size="sm"
               onClick={onOpenSlab}
-              className="min-h-7! gap-1! px-1.5! text-[var(--color-text)] 2xl:px-2!"
+              className={`${dockBtnMinH} gap-1! px-1.5! text-[var(--color-text)] 2xl:px-2!`}
             >
               <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>{t('toolbar.slab')}</span>
@@ -558,7 +558,7 @@ export function ViewportEditorBars({
               variant="ghost"
               size="sm"
               onClick={onOpenAddAtom}
-              className="min-h-7! gap-1! px-1.5! text-[var(--color-text)] 2xl:px-2!"
+              className={`${dockBtnMinH} gap-1! px-1.5! text-[var(--color-text)] 2xl:px-2!`}
             >
               <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span className="hidden md:inline">{t('toolbar.addAtom')}</span>
@@ -570,7 +570,7 @@ export function ViewportEditorBars({
               size="sm"
               onClick={onWrapCoordinates}
               title={t('toolbar.wrapTitle')}
-              className="min-h-7! gap-1! px-1.5! text-[var(--color-text)] 2xl:px-2!"
+              className={`${dockBtnMinH} gap-1! px-1.5! text-[var(--color-text)] 2xl:px-2!`}
             >
               <WrapText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span className="hidden md:inline">{t('toolbar.wrap')}</span>
@@ -585,7 +585,7 @@ export function ViewportEditorBars({
             size="sm"
             onClick={() => handleStepScroll(1)}
             aria-label={t('toolbar.scrollRightAria')}
-            className="min-h-7! w-6! shrink-0 px-0! text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+            className={`${chevronSizeClass} shrink-0 px-0! text-[var(--color-text-muted)] hover:text-[var(--color-text)]`}
           >
             <ChevronRight className="h-4 w-4 shrink-0" aria-hidden="true" />
           </Button>
