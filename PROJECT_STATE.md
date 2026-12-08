@@ -163,14 +163,8 @@ cell-studio/
 │   ├── COMPONENTS.md
 │   ├── DECISIONS.md
 │   ├── DESIGN_SYSTEM.md
-│   ├── M9_SPEC.md
-│   ├── M9_5_SPEC.md
-│   ├── M9_7_SPEC.md
-│   ├── M10_SPEC.md
-│   ├── M10_5_SPEC.md
-│   ├── M10_7_SPEC.md
 │   ├── PLAYBOOKS.md
-│   ├── archive/    (M1_SPEC.md – M8_5_SPEC.md 歷史規格封存)
+│   ├── archive/    (M1_SPEC.md~M10_7_SPEC.md 歷史規格封存)
 │   ├── screenshots/ (M7 Phase 6 Desktop & Mobile visual verification)
 │   └── skills/
 │       └── gemini-frontend-design.md
