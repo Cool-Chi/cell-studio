@@ -145,6 +145,8 @@
 
 ```text
 cell-studio/
+├── .agent/
+│   └── skills/     (cellstudio-backport-and-release, gemini-frontend-design)
 ├── .github/
 │   └── workflows/
 │       └── deploy.yml
@@ -165,9 +167,7 @@ cell-studio/
 │   ├── DESIGN_SYSTEM.md
 │   ├── PLAYBOOKS.md
 │   ├── archive/    (M1_SPEC.md~M10_7_SPEC.md 歷史規格封存)
-│   ├── screenshots/ (M7 Phase 6 Desktop & Mobile visual verification)
-│   └── skills/
-│       └── gemini-frontend-design.md
+│   └── screenshots/ (M7 Phase 6 Desktop & Mobile visual verification)
 ├── public/
 │   └── icons/ (icon.svg, pwa-192x192.png, pwa-512x512.png, pwa-maskable-512x512.png)
 ├── src/
