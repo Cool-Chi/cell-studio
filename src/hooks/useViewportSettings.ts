@@ -41,6 +41,7 @@ import {
 } from '../viewer';
 import type { ViewportCanvasHandle } from '../components';
 import { normalizeElementSymbol, type StructureState, type Vec3 } from '../core';
+import { useI18n } from '../i18n';
 
 export const GLOBAL_ELEMENT_COLORS_STORAGE_KEY = 'cellstudio.globalElementColors.v1';
 export const APPLY_ELEMENT_COLOR_GLOBALLY_STORAGE_KEY =
@@ -422,6 +423,10 @@ export function useViewportSettings({
   viewportRef,
   onInfoNotice,
 }: UseViewportSettingsParams): UseViewportSettingsReturn {
+  const { t } = useI18n();
+  const tRef = useRef(t);
+  tRef.current = t;
+
   const [settings, setSettings] = useState<ViewerSettings>(() => ({
     ...DEFAULT_VIEWER_SETTINGS,
     bondSpecs: detectBondSpecs(editor.current),
@@ -574,7 +579,7 @@ export function useViewportSettings({
       }
       if (removed === 0) return prev;
       if (Object.keys(surviving).length === 0) {
-        onInfoNotice((curr) => curr ?? 'Vector overlay cleared because atom sites were replaced.');
+        onInfoNotice((curr) => curr ?? tRef.current('runtime.vectorOverlayCleared'));
         return null;
       }
       return {

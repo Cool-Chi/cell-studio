@@ -29,7 +29,17 @@ import {
 import { useI18n } from '../i18n';
 import { getElementColor } from '../viewer';
 import { MathFormulaList } from './MathFormulaView';
-import { Button, SectionHeader, SegmentedControl } from './ui';
+import { Button, CollapsibleSection, SegmentedControl } from './ui';
+
+type AnalysisSectionKey = 'reference' | 'lattice' | 'perovskite' | 'bonds' | 'octahedral';
+
+const ALL_ANALYSIS_SECTION_KEYS: readonly AnalysisSectionKey[] = [
+  'reference',
+  'lattice',
+  'perovskite',
+  'bonds',
+  'octahedral',
+];
 
 export interface AnalysisPanelProps {
   readonly report: StructureAnalysisReport | null;
@@ -345,6 +355,9 @@ export function AnalysisPanel({
   const [cutoffsOpen, setCutoffsOpen] = useState(false);
   const [octahedraListOpen, setOctahedraListOpen] = useState(false);
   const [bridgesListOpen, setBridgesListOpen] = useState(false);
+  const [sectionOverrides, setSectionOverrides] = useState<
+    Partial<Record<AnalysisSectionKey, boolean>>
+  >({});
   const copyTimerRef = useRef<number | null>(null);
 
   const displayedZ = activeTabSettings.formulaUnitsZ ?? report?.lattice.formulaUnitsZ ?? 1;
@@ -460,10 +473,86 @@ export function AnalysisPanel({
   const hasDopantBridges =
     octahedral.tiltDopantAdjacent !== null && octahedral.tiltRemoteHost !== null;
 
+  const hasReferenceCandidates =
+    projectReferenceOption !== null ||
+    siblingPoscarOption !== null ||
+    analysisTabs.length > 1;
+
+  const smartExpanded: Record<AnalysisSectionKey, boolean> = {
+    reference: hasReferenceCandidates,
+    lattice: false,
+    perovskite: perovskite.isPerovskite,
+    bonds: true,
+    octahedral: false,
+  };
+
+  const isSectionExpanded = (key: AnalysisSectionKey): boolean =>
+    sectionOverrides[key] ?? smartExpanded[key];
+
+  const toggleSection = (key: AnalysisSectionKey) => {
+    setSectionOverrides((prev) => ({
+      ...prev,
+      [key]: !(prev[key] ?? smartExpanded[key]),
+    }));
+  };
+
+  const allExpanded = ALL_ANALYSIS_SECTION_KEYS.every((key) => isSectionExpanded(key));
+
+  const handleToggleAllSections = () => {
+    const next = !allExpanded;
+    setSectionOverrides({
+      reference: next,
+      lattice: next,
+      perovskite: next,
+      bonds: next,
+      octahedral: next,
+    });
+  };
+
+  const referenceSummary = referenceComparison
+    ? `ΔV ${formatSignedPct(referenceComparison.relativeVolumeChangePct, 2)}`
+    : isSelfReference
+      ? t('analysis.referenceSummaryRef')
+      : undefined;
+
+  const latticeSummary = `a_pc ${lattice.pseudocubicA.toFixed(3)} Å · Z=${lattice.formulaUnitsZ}`;
+
+  const perovskiteSummary = perovskite.isPerovskite
+    ? `t ${formatNumber(perovskite.toleranceFactor, 3)} · μ ${formatNumber(
+        perovskite.octahedralFactor,
+        3,
+      )}`
+    : '-';
+
+  const totalPairRowCount =
+    bondRows.length + cationDistanceRows.length + generalPairRows.length;
+  const primaryBondRow =
+    bondRows.find((row) => row.mean !== null) ??
+    generalPairRows.find((row) => row.mean !== null) ??
+    null;
+  const bondsSummary =
+    primaryBondRow && primaryBondRow.mean !== null
+      ? `${primaryBondRow.pairKey} ${primaryBondRow.mean.toFixed(2)} Å`
+      : totalPairRowCount > 0
+        ? t('analysis.pairCountSummary', { count: totalPairRowCount })
+        : undefined;
+
+  const octahedralSummaryParts: string[] = [];
+  if (octahedral.octahedra.length > 0) {
+    if (octahedral.overall.meanD !== null) {
+      octahedralSummaryParts.push(`D ${octahedral.overall.meanD.toFixed(3)}`);
+    }
+    if (octahedral.tiltOverall.meanTiltDeg !== null) {
+      octahedralSummaryParts.push(`φ ${octahedral.tiltOverall.meanTiltDeg.toFixed(1)}°`);
+    }
+  }
+  const octahedralSummary =
+    octahedralSummaryParts.length > 0 ? octahedralSummaryParts.join(' · ') : undefined;
+
   return (
-    <div className="space-y-5 text-[length:var(--text-body)]">
+    <div className="text-[length:var(--text-body)]">
       {/* 1. Source & Action Bar */}
-      <section className="space-y-2.5">
+      <section className="space-y-2 border-b border-[var(--color-border)] pb-3">
         <div className="flex items-baseline justify-between gap-2 text-[length:var(--text-sm)] leading-[1.4]">
           <span className="shrink-0 text-[var(--color-text-muted)]">
             {t('analysis.sourceLabel')}
@@ -502,6 +591,14 @@ export function AnalysisPanel({
               <span>{t('analysis.batchCompare')}</span>
             </Button>
           )}
+          <button
+            type="button"
+            data-testid="analysis-toggle-all-sections"
+            onClick={handleToggleAllSections}
+            className="ml-auto shrink-0 whitespace-nowrap rounded px-1.5 py-1 text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)] transition-[color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:text-[var(--color-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+          >
+            {allExpanded ? t('analysis.collapseAll') : t('analysis.expandAll')}
+          </button>
         </div>
 
         {copyError && (
@@ -512,8 +609,13 @@ export function AnalysisPanel({
       </section>
 
       {/* 2. Reference Structure Comparison */}
-      <section className="space-y-3">
-        <SectionHeader title={t('analysis.referenceTitle')} />
+      <CollapsibleSection
+        testId="analysis-section-reference"
+        title={t('analysis.referenceTitle')}
+        summary={referenceSummary}
+        expanded={isSectionExpanded('reference')}
+        onToggle={() => toggleSection('reference')}
+      >
 
         {projectReferenceOption === null &&
         siblingPoscarOption === null &&
@@ -671,25 +773,16 @@ export function AnalysisPanel({
             )}
           </div>
         )}
-      </section>
+      </CollapsibleSection>
 
       {/* 3. Lattice Parameters & Pseudocubic Constant */}
-      <section className="space-y-3">
-        <SectionHeader
-          title={t('analysis.latticeTitle')}
-          action={
-            activeTabSettings.formulaUnitsZ !== undefined ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => onSetFormulaUnitsZ(undefined)}
-                className="min-h-7! px-2!"
-              >
-                {t('analysis.zAuto')}
-              </Button>
-            ) : undefined
-          }
-        />
+      <CollapsibleSection
+        testId="analysis-section-lattice"
+        title={t('analysis.latticeTitle')}
+        summary={latticeSummary}
+        expanded={isSectionExpanded('lattice')}
+        onToggle={() => toggleSection('lattice')}
+      >
 
         <div className="grid grid-cols-3 gap-x-3 gap-y-2.5 rounded-lg bg-[var(--color-surface-subtle)] p-3 tabular-nums">
           <div>
@@ -761,27 +854,39 @@ export function AnalysisPanel({
             </div>
             <div className="text-[var(--color-text-muted)]">{zSourceLabel}</div>
           </div>
-          <input
-            type="text"
-            inputMode="numeric"
-            aria-label={t('analysis.zInputAria')}
-            value={zDraft}
-            onFocus={() => setZFocused(true)}
-            onChange={(e) => setZDraft(e.target.value)}
-            onBlur={() => {
-              setZFocused(false);
-              commitZDraft();
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.currentTarget.blur();
-              } else if (e.key === 'Escape') {
-                setZDraft(String(displayedZ));
-                e.currentTarget.blur();
-              }
-            }}
-            className={`w-20 text-right ${INPUT_CLASS}`}
-          />
+          <div className="flex shrink-0 items-center gap-1.5">
+            {activeTabSettings.formulaUnitsZ !== undefined && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => onSetFormulaUnitsZ(undefined)}
+                className="min-h-7! px-2!"
+              >
+                {t('analysis.zAuto')}
+              </Button>
+            )}
+            <input
+              type="text"
+              inputMode="numeric"
+              aria-label={t('analysis.zInputAria')}
+              value={zDraft}
+              onFocus={() => setZFocused(true)}
+              onChange={(e) => setZDraft(e.target.value)}
+              onBlur={() => {
+                setZFocused(false);
+                commitZDraft();
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.currentTarget.blur();
+                } else if (e.key === 'Escape') {
+                  setZDraft(String(displayedZ));
+                  e.currentTarget.blur();
+                }
+              }}
+              className={`w-20 text-right ${INPUT_CLASS}`}
+            />
+          </div>
         </div>
 
         <FormulaStepsDisclosure
@@ -789,28 +894,16 @@ export function AnalysisPanel({
           steps={lattice.formulaSteps}
           report={report}
         />
-      </section>
+      </CollapsibleSection>
 
       {/* 4. Perovskite ABX3 Tolerance & Octahedral Factors */}
-      <section className="space-y-3">
-        <SectionHeader
-          title={t('analysis.perovskiteTitle')}
-          action={
-            hasAnyRadiiOrSiteOverride ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  onClearShannonOverrides();
-                  onClearSiteAssignments();
-                }}
-                className="min-h-7! px-2!"
-              >
-                {t('analysis.resetRadii')}
-              </Button>
-            ) : undefined
-          }
-        />
+      <CollapsibleSection
+        testId="analysis-section-perovskite"
+        title={t('analysis.perovskiteTitle')}
+        summary={perovskiteSummary}
+        expanded={isSectionExpanded('perovskite')}
+        onToggle={() => toggleSection('perovskite')}
+      >
 
         {perovskite.isPerovskite ? (
           <div className="grid grid-cols-2 gap-x-3 gap-y-2.5 rounded-lg bg-[var(--color-surface-subtle)] p-3 tabular-nums">
@@ -855,11 +948,28 @@ export function AnalysisPanel({
 
         {/* Collapsible Shannon Radii & Site Assignment Drawer */}
         <div className="space-y-2">
-          <DisclosureButton
-            label={t('analysis.radiiSettingsToggle')}
-            open={radiiOpen}
-            onToggle={() => setRadiiOpen((prev) => !prev)}
-          />
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <DisclosureButton
+                label={t('analysis.radiiSettingsToggle')}
+                open={radiiOpen}
+                onToggle={() => setRadiiOpen((prev) => !prev)}
+              />
+            </div>
+            {hasAnyRadiiOrSiteOverride && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  onClearShannonOverrides();
+                  onClearSiteAssignments();
+                }}
+                className="min-h-7! shrink-0 px-2!"
+              >
+                {t('analysis.resetRadii')}
+              </Button>
+            )}
+          </div>
 
           {radiiOpen && (
             <div className="divide-y divide-[var(--color-border)] border-y border-[var(--color-border)]">
@@ -936,11 +1046,16 @@ export function AnalysisPanel({
           steps={perovskite.formulaSteps}
           report={report}
         />
-      </section>
+      </CollapsibleSection>
 
       {/* 5. Pairwise Distances & Coordination Number */}
-      <section className="space-y-3">
-        <SectionHeader title={t('analysis.bondsTitle')} />
+      <CollapsibleSection
+        testId="analysis-section-bonds"
+        title={t('analysis.bondsTitle')}
+        summary={bondsSummary}
+        expanded={isSectionExpanded('bonds')}
+        onToggle={() => toggleSection('bonds')}
+      >
 
         <SegmentedControl<CutoffMode>
           options={cutoffModeOptions}
@@ -1048,11 +1163,16 @@ export function AnalysisPanel({
             )}
           </div>
         )}
-      </section>
+      </CollapsibleSection>
 
       {/* 6. Octahedral Distortion, Tilting & 3D Linkage */}
-      <section className="space-y-3">
-        <SectionHeader title={t('analysis.octahedralTitle')} />
+      <CollapsibleSection
+        testId="analysis-section-octahedral"
+        title={t('analysis.octahedralTitle')}
+        summary={octahedralSummary}
+        expanded={isSectionExpanded('octahedral')}
+        onToggle={() => toggleSection('octahedral')}
+      >
 
         {octahedral.octahedra.length === 0 ? (
           <p className="text-[length:var(--text-sm)] leading-[1.5] text-[var(--color-text-muted)]">
@@ -1310,7 +1430,7 @@ export function AnalysisPanel({
             />
           </div>
         )}
-      </section>
+      </CollapsibleSection>
     </div>
   );
 }

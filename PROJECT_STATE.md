@@ -1,9 +1,9 @@
 # PROJECT_STATE.md — CellStudio
 
 - **專案名稱**：CellStudio（Repo：`cell-studio`）
-- **目前版本**：`v0.11.5`（`main` 先前已標記至 `v0.9.7`；M9、M9.5、M9.7、M9.9、M10 與 M10.5 Phase 1 至 Phase 4 已於 AI Studio 完成並通過全部檢查）
-- **當前階段**：M10.5（專案電子群組智慧收斂、原生檔案系統句柄持久化、二進位快取與類 VS Code 動態資料夾同步）已正式結案
-- **最後更新**：2026-12-07
+- **目前版本**：`v0.12.0`（`main` 先前已標記至 `v0.11.6`；M9 至 M10.7 Phase 1–3 已於 AI Studio 完成並通過全部檢查）
+- **當前階段**：M10.7（全站深度 UI/UX 梳理、雙視圖統一、行動端雙工邊看邊調、左滑抽屜手勢、容錯邊界與 i18n Phase 3）已正式結案
+- **最後更新**：2026-12-08
 
 ---
 
@@ -128,6 +128,17 @@
 - [x] Phase 4（`ProjectTreeSidebar.tsx` + `ElectronicPlotCanvas.tsx` + `ElectronicControlPanel.tsx` + `ImportModal.tsx` + `App.tsx` + `src/i18n/` + 4 份基準文檔同步）：側欄連線狀態與手動同步／`prompt` 恢復連線列、頂部 `檔案樹 / 電子結構群組` 雙視圖切換（切入能帶視圖自動聯動並保留手動切回）、零截斷可搜尋電子群組清單（`B D P` 純文字標記＋輔助計算開關）、控制面板群組快切與同容器優先分組手動配對覆寫、脫離文檔流之頂部非中斷磁碟異動提示條（檔案移除僅顯示忽略按鈕）、原生目錄／`.zip` 句柄與 `onDrop` `getAsFileSystemHandle()` 優先匯入（全站 `<input>` 零 `accept=`）、補齊中英雙語鍵值並同步 4 份基準文檔
 - [x] `npm run check`（`tsc --noEmit && vitest run && vite build`）100% 通過（**49 個測試檔、406 項測試**全數通過，設計系統 6 項靜態掃描 0 命中）
 
+### M10.5.1 / M10.5.2：行動端原生句柄懶載入與 Android 前景 `active-only` 輕量同步`[已完成 · v0.11.6]`
+- [x] M10.5.1（`src/project/projectStorage.ts`、`handleStorage.ts`、`projectScanner.ts`、`src/hooks/useProjectWorkspace.ts`）：原生句柄匯入全面改採 `cacheMode: 'handle-lazy'`（跳過首次預提取，改採按需讀取與 read-through 單檔快取）、導入目錄掃描並發上限（`DIR_WALK_CONCURRENCY = 6`）與句柄讀取並發限流器（`DEFAULT_HANDLE_READ_CONCURRENCY = 4`）、補齊延遲 0-byte `CONTCAR` 讀取時自動回退同目錄 `POSCAR`，消除手機端句柄耗盡與首次掛載卡頓
+- [x] M10.5.2（`src/project/liveFolderSync.ts`、`src/hooks/useProjectWorkspace.ts`、`tests/project/liveFolderSync.test.ts`）：Engine B 前景 `focus`/`visibilitychange` 同步對原生目錄句柄改採 `scope: 'active-only'`（`ACTIVE_PROBE_CONCURRENCY = 4`，僅輕量探測 0–6 個使用中檔案並於全量同步進行時讓路），避免行動端切回 App 重複全樹掃描
+
+### M10.7：全站深度 UI/UX 梳理、雙視圖統一、行動雙工體驗、物理微動效與 i18n Phase 3`[已完成 · v0.12.0]`
+- 規格書：`docs/M10_7_SPEC.md`
+- [x] Phase 1（`src/project/electronicGrouping.ts`、`src/components/AppHeader.tsx`、`WarningBanner.tsx`、`ElectronicPlotCanvas.tsx`、`src/hooks/useKeyboardShortcuts.ts`、`src/App.tsx`、`src/i18n/`、`tests/project/electronicGrouping.test.ts`）：新增 `findElectronicGroupForStructureNode` / `findPrimaryStructureNodeForElectronicGroup` 同材料雙向互跳、雙視圖上下文頂部列與單一主匯出 CTA 路由、保留頂部列之純淨展示模式（Zen Mode，`F` 切換且進出還原側欄）、跨視圖 `WarningBanner`（能帶視圖隱藏 3D 解析警示，`infoNotice` `3500ms` 自動消失＋懸停／聚焦暫停＋`useExitPresence`）與雙視圖快捷鍵嚴格隔離
+- [x] Phase 2（`src/components/AnalysisPanel.tsx`、`InspectorPanel.tsx`、`ControlPanel.tsx`、`ElectronicControlPanel.tsx`、`ElectronicPlotCanvas.tsx`、`src/hooks/useElectronicWorkspace.ts`、`tests/hooks/useElectronicWorkspacePrefs.test.ts`）：`AnalysisPanel` 5 大區段全面遷移至 `CollapsibleSection` 附等寬純文字 `summary`（全部收合／展開、記憶手動開合＋智慧預設）、`ControlPanel` 預設僅展開 `geometry` 與 `bondRules`、`ElectronicControlPanel` 移除重複主匯出鈕並重排高頻區段、新增 `lockEnergyWindow` 立即捕獲鎖定與 `cellstudio-electronic-plot-prefs-v1` `localStorage` 持久化（重設預設一併清除）、`ElectronicPlotCanvas` 行動端壓縮為單行 `h-10` 橫滑緊湊列
+- [x] Phase 3（`src/motion/useSwipeDismissDrawer.ts`、`src/components/ProjectTreeSidebar.tsx`、`ErrorBoundary.tsx`、`ShortcutsModal.tsx`、`AppHeader.tsx`、`src/App.tsx`、`src/hooks/*.ts`、`src/i18n/`、`tests/motion/useSwipeDismissDrawer.test.ts` + 4 份基準文檔同步）：零 Re-render GPU 左滑關閉側欄手勢（`8px` 軸向鎖定、右拉 `<= 12px` 阻尼、`30%` 距離／`-0.45 px/ms` 速度結算與 `ReducedMotion` 降級）、`staleActiveResource` 橫幅 `useExitPresence`（`180ms/140ms`）與 `3D ⇄ Band & DOS` `150ms` 純 `opacity` 淡入（嚴守 ADR-38）、四分區獨立 `ErrorBoundary`、單頁四組 `ShortcutsModal`、完整 i18n Phase 3（清查並中文化 `src/hooks/` 全部動態通知與復原操作標籤）並同步 4 份基準文檔
+- [x] `npm run check`（`tsc --noEmit && vitest run && vite build`）100% 通過（**51 個測試檔、436 項測試**全數通過，設計系統 6 項靜態掃描 0 命中）
+
 ---
 
 ## 3. 目前檔案結構
@@ -157,6 +168,7 @@ cell-studio/
 │   ├── M9_7_SPEC.md
 │   ├── M10_SPEC.md
 │   ├── M10_5_SPEC.md
+│   ├── M10_7_SPEC.md
 │   ├── PLAYBOOKS.md
 │   ├── archive/    (M1_SPEC.md – M8_5_SPEC.md 歷史規格封存)
 │   ├── screenshots/ (M7 Phase 6 Desktop & Mobile visual verification)
@@ -171,24 +183,24 @@ cell-studio/
 │   ├── analysis/   (M9 定量結構分析 structure/ + M10 無頭 VASP 電子結構解析與 SVG 繪圖幾何 electronic/)
 │   ├── core/       (M1 無頭核心引擎，唯讀穩定)
 │   ├── editor/     (M3/M6 純 TS 編輯狀態、Undo/Redo、批次選取、輔助與 Slab Builder)
-│   ├── hooks/      (M7–M10.5 自 App.tsx 拆解之狀態、電子結構雙軌工作區、12 分頁與預覽分頁、專案工作區與動態同步、鍵結規則協調、三層配色、視口、對稱性、結構分析與快捷鍵 Hooks)
-│   ├── i18n/       (零依賴 en / zh-TW 雙語字典與 I18nProvider)
+│   ├── hooks/      (M7–M10.7 自 App.tsx 拆解之狀態、電子結構雙軌工作區與繪圖偏好持久化、12 分頁與預覽分頁、專案工作區與動態同步、鍵結規則協調、三層配色、視口、對稱性、結構分析與雙視圖隔離快捷鍵 Hooks；全數已完成 i18n Phase 3)
+│   ├── i18n/       (零依賴 en / zh-TW 雙語字典與 I18nProvider，含 runtime.* 與 history.*)
 │   ├── io/         (M5/M6/M9.5/M9.9 純 TS 多格式 CIF/XYZ/.cellstudio.json 互通與專案存檔)
-│   ├── motion/     (M8.5 無頭物理彈簧引擎、滑出取消、液態切換、圓形主題擴散、IME 定錨與磁吸抽屜)
-│   ├── project/    (M9.7–M10.5 惰性串流 ZIP 讀取器、階段語意電子群組、跨目錄電子檔配對、原生句柄持久化、雙引擎動態資料夾同步、無頭專案掃描器與 IndexedDB v2 二進位快取)
+│   ├── motion/     (M8.5/M10.7 無頭物理彈簧引擎、滑出取消、液態切換、圓形主題擴散、IME 定錨、底部磁吸抽屜與左側抽屜左滑關閉 useSwipeDismissDrawer)
+│   ├── project/    (M9.7–M10.7 惰性串流 ZIP 讀取器、階段語意電子群組與同材料雙向匹配、跨目錄電子檔配對、原生句柄持久化與並發限流、雙引擎動態資料夾同步含 active-only 前景探測、無頭專案掃描器與 IndexedDB v2 handle-lazy／二進位快取)
 │   ├── symmetry/   (M4 @spglib/moyo-wasm 隔離適配與對稱操作)
 │   ├── viewer/     (M2–M9.9 純 TS 三層混合鍵結引擎、Boundary Mode 2 補齊、三套色盤、多面體優先篩選、3D 凸包、配位多面體、(hkl) 晶面與向量場)
 │   ├── renderer/   (M2–M9.9 Three.js 協調器、實線／分段虛線單批次鍵結、四種著色風格、方案 A 純輪廓、圖層、觸控拾取、Snapshot 與 AxisGizmo)
-│   └── components/ (M2–M10.5 跨平台響應式 React UI、electronic/ 能帶與 DOS 互動畫布／控制面板／出版匯出、BondRulesSection、ProjectTreeSidebar、ElementColorSection、AnalysisPanel、BatchAnalysisModal 與 ui/ 原語)
+│   └── components/ (M2–M10.7 跨平台響應式 React UI、ErrorBoundary、ShortcutsModal、electronic/ 能帶與 DOS 互動畫布／控制面板／出版匯出、BondRulesSection、ProjectTreeSidebar、ElementColorSection、AnalysisPanel、BatchAnalysisModal 與 ui/ 原語)
 └── tests/
     ├── analysis/   (9 test files, 51 tests: structure 3 files/14 tests + electronic 6 files/37 tests)
     ├── core/       (4 test files, 75 tests, 11 fixtures)
     ├── editor/     (4 test files, 28 tests)
-    ├── hooks/      (4 test files, 32 tests: workspaceTabs, useStructureAnalysis, useViewportSettings, electronicColors)
+    ├── hooks/      (5 test files, 42 tests: workspaceTabs, useStructureAnalysis, useViewportSettings, useElectronicWorkspacePrefs, electronicColors)
     ├── i18n/       (1 test file, 7 tests)
     ├── io/         (4 test files, 25 tests, 8 fixtures)
-    ├── motion/     (3 test files, 36 tests: spring, phase2, phase3)
-    ├── project/    (7 test files, 51 tests: zipReader, projectScanner, projectStorage, electronicPairing, electronicGrouping, electronicCacheCodec, liveFolderSync)
+    ├── motion/     (4 test files, 42 tests: spring, phase2, phase3, useSwipeDismissDrawer)
+    ├── project/    (7 test files, 65 tests: zipReader, projectScanner, projectStorage, electronicPairing, electronicGrouping, electronicCacheCodec, liveFolderSync)
     ├── renderer/   (2 test files, 21 tests: AxisGizmo, renderingMath)
     ├── symmetry/   (2 test files, 6 tests)
     └── viewer/     (9 test files, 74 tests: bondDetection, sceneBuilder, polyhedra, cpkPalette, convexHull3d, latticePlane, vectorField, measurement, cameraMath)
@@ -197,5 +209,5 @@ cell-studio/
 ---
 
 ## 4. 下一步行動（Next Actions）
-1. 完成本地白名單回流（`src/`、`tests/` 與已同步基準文檔）並於 `origin` 標記 M10.5（`v0.11.5`）發行版本。
-2. 視需要將 `src/hooks/` 動態通知與復原標籤納入 `src/i18n/`（i18n Phase 3 選做）。
+1. 完成本地白名單回流（`src/`、`tests/` 與已同步之 4 份基準文檔），核對唯讀邊界無異動後於 `origin` 標記 M10.7（`v0.12.0`）發行版本。
+2. 於桌面 `1280×720` 與行動端 `390×844`（Light / Dark 雙主題）進行實機回歸抽查：雙視圖頂部列切換與單一主匯出、同材料互跳、Zen Mode、行動端 `half` 抽屜邊看邊調、左側檔案樹左滑關閉手勢、`ShortcutsModal` 與繁中動態通知。

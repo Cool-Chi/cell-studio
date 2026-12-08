@@ -15,7 +15,6 @@ import {
   Activity,
   AlertTriangle,
   Crosshair,
-  Download,
   FolderTree,
   Search,
   Upload,
@@ -63,6 +62,7 @@ export interface ElectronicPlotCanvasProps {
   readonly registerBottomInsetListener?: (
     listener: ((insetPx: number, phase?: 'frame' | 'commit') => void) | null,
   ) => void;
+  readonly zenMode?: boolean;
 }
 
 const MAJOR_TICK_LEN = 6;
@@ -1474,12 +1474,12 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
   theme,
   onSelectProjectGroup,
   onSelectElectronicGroup,
-  onOpenExportModal,
   onResetWindowDrag,
   mobileSheetSnap = 'collapsed',
   isPortraitMobileSheet = false,
   getInitialBottomInset,
   registerBottomInsetListener,
+  zenMode = false,
 }: ElectronicPlotCanvasProps) {
   const { t } = useI18n();
   const [dragActive, setDragActive] = useState(false);
@@ -2049,6 +2049,12 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     metal: t('electronic.gapMetal'),
   };
 
+  const compactGapLabels = {
+    direct: t('header.gapDirectShort'),
+    indirect: t('header.gapIndirectShort'),
+    metal: t('header.gapMetalShort'),
+  };
+
   const isSpinPolarized =
     workspace.bandData?.spinMode === 2 || workspace.dosData?.spinMode === 2;
   const activeSpinGap =
@@ -2302,78 +2308,119 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
       {/* Loaded Interactive Plot Workspace */}
       {hasData && layout && (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          {/* Compact Top Instrument Bar */}
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-[var(--color-border)] bg-[var(--color-surface)] px-3.5 py-2 md:px-5">
-            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-              <h1 className="truncate text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)]">
-                {workspace.groupName ?? t('electronic.panelTitle')}
-              </h1>
-              {workspace.bandGap && (
-                <span className="shrink-0 font-mono text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-accent)] tabular-nums">
-                  {formatGapSummary(workspace.bandGap.overall, gapLabels)}
-                </span>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {hasBand && hasDos && (
-                <SegmentedControl
-                  options={layoutOptions}
-                  value={layout.resolvedLayout}
-                  onChange={(next) => workspace.updatePlotSettings({ layoutMode: next })}
-                  ariaLabel={t('electronic.plotLayoutAria')}
-                  size="sm"
-                />
-              )}
-
-              {hasBand && workspace.projectedBand && (
-                <SegmentedControl
-                  options={projectionOptions}
-                  value={workspace.plotSettings.projectionStyle}
-                  onChange={(next) => workspace.updatePlotSettings({ projectionStyle: next })}
-                  ariaLabel={t('electronic.projectionStyleAria')}
-                  size="sm"
-                />
-              )}
-
-              {activeSpinGap && !activeSpinGap.isMetal && (
-                <Button
-                  variant={workspace.plotSettings.showGapMarkers ? 'secondary' : 'ghost'}
-                  size="sm"
-                  aria-pressed={workspace.plotSettings.showGapMarkers}
-                  onClick={workspace.cycleGapMarkerPair}
-                >
-                  <Crosshair className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>{t('electronic.gapMarkersToggle')}</span>
-                  <span className="font-mono text-[var(--color-text-muted)] tabular-nums">
-                    {workspace.plotSettings.showGapMarkers
-                      ? `${activeGapPairIdx + 1}/${totalGapPairs}`
-                      : t('electronic.gapMarkersOff')}
-                  </span>
-                </Button>
-              )}
-
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => fileInputRef.current?.click()}
+          {/* Compact Top Instrument Bar (Desktop single row + Mobile strict h-10 horizontal scroll) */}
+          {!zenMode && (
+            <>
+              <div
+                data-testid="electronic-desktop-top-bar"
+                className="hidden shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-[var(--color-border)] bg-[var(--color-surface)] px-5 py-2 md:flex"
               >
-                <Upload className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>{t('electronic.addFiles')}</span>
-              </Button>
+                <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                  <h1 className="truncate text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)]">
+                    {workspace.groupName ?? t('electronic.panelTitle')}
+                  </h1>
+                  {workspace.bandGap && (
+                    <span className="shrink-0 font-mono text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-accent)] tabular-nums">
+                      {formatGapSummary(workspace.bandGap.overall, gapLabels)}
+                    </span>
+                  )}
+                </div>
 
-              {onOpenExportModal && (
-                <Button
-                  variant="primary"
-                  size="sm"
-                  onClick={onOpenExportModal}
+                <div className="flex flex-wrap items-center gap-2">
+                  {hasBand && hasDos && (
+                    <SegmentedControl
+                      options={layoutOptions}
+                      value={layout.resolvedLayout}
+                      onChange={(next) => workspace.updatePlotSettings({ layoutMode: next })}
+                      ariaLabel={t('electronic.plotLayoutAria')}
+                      size="sm"
+                    />
+                  )}
+
+                  {hasBand && workspace.projectedBand && (
+                    <SegmentedControl
+                      options={projectionOptions}
+                      value={workspace.plotSettings.projectionStyle}
+                      onChange={(next) => workspace.updatePlotSettings({ projectionStyle: next })}
+                      ariaLabel={t('electronic.projectionStyleAria')}
+                      size="sm"
+                    />
+                  )}
+
+                  {activeSpinGap && !activeSpinGap.isMetal && (
+                    <Button
+                      variant={workspace.plotSettings.showGapMarkers ? 'secondary' : 'ghost'}
+                      size="sm"
+                      aria-pressed={workspace.plotSettings.showGapMarkers}
+                      onClick={workspace.cycleGapMarkerPair}
+                    >
+                      <Crosshair className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>{t('electronic.gapMarkersToggle')}</span>
+                      <span className="font-mono text-[var(--color-text-muted)] tabular-nums">
+                        {workspace.plotSettings.showGapMarkers
+                          ? `${activeGapPairIdx + 1}/${totalGapPairs}`
+                          : t('electronic.gapMarkersOff')}
+                      </span>
+                    </Button>
+                  )}
+
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    <Upload className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>{t('electronic.addFiles')}</span>
+                  </Button>
+                </div>
+              </div>
+
+              <div
+                data-testid="electronic-mobile-top-bar"
+                className="flex h-10 shrink-0 flex-nowrap items-center gap-2 overflow-x-auto border-b border-[var(--color-border)] bg-[var(--color-surface)] px-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:hidden"
+              >
+                <span
+                  title={workspace.groupName ?? t('electronic.panelTitle')}
+                  className="max-w-[116px] shrink-0 truncate text-[length:var(--text-sm)] font-semibold leading-[1.4] text-[var(--color-text)]"
                 >
-                  <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>{t('electronic.exportShort')}</span>
-                </Button>
-              )}
-            </div>
-          </div>
+                  {workspace.groupName ?? t('electronic.panelTitle')}
+                </span>
+                {workspace.bandGap && (
+                  <span className="shrink-0 whitespace-nowrap font-mono text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-accent)] tabular-nums">
+                    {workspace.bandGap.overall.isMetal
+                      ? compactGapLabels.metal
+                      : `${workspace.bandGap.overall.gapEv.toFixed(2)} eV · ${
+                          workspace.bandGap.overall.isDirect
+                            ? compactGapLabels.direct
+                            : compactGapLabels.indirect
+                        }`}
+                  </span>
+                )}
+                {hasBand && hasDos && (
+                  <div className="shrink-0">
+                    <SegmentedControl
+                      options={layoutOptions}
+                      value={layout.resolvedLayout}
+                      onChange={(next) => workspace.updatePlotSettings({ layoutMode: next })}
+                      ariaLabel={t('electronic.plotLayoutAria')}
+                      size="sm"
+                    />
+                  </div>
+                )}
+                {hasBand && workspace.projectedBand && (
+                  <div className="shrink-0">
+                    <SegmentedControl
+                      options={projectionOptions}
+                      value={workspace.plotSettings.projectionStyle}
+                      onChange={(next) => workspace.updatePlotSettings({ projectionStyle: next })}
+                      ariaLabel={t('electronic.projectionStyleAria')}
+                      size="sm"
+                    />
+                  </div>
+                )}
+              </div>
+            </>
+          )}
 
           {/* Uncached Large Files Gentle Notice */}
           {workspace.uncachedFiles.length > 0 && (

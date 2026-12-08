@@ -32,6 +32,7 @@ import {
   isWithinEdgeSwipeGuard,
   useExitPresence,
   useReducedMotion,
+  useSwipeDismissDrawer,
 } from '../motion';
 import {
   nodeHasElectronicData,
@@ -240,6 +241,11 @@ export function ProjectTreeSidebar({
     isMobileViewport && mobileOpen,
     reducedMotion ? 0 : 150,
   );
+  const swipeDrawer = useSwipeDismissDrawer({
+    enabled: isMobileViewport,
+    open: mobileOpen,
+    onClose: onCloseMobileDrawer,
+  });
 
   useEffect(() => {
     if (!isMobileViewport || !mobileOpen) {
@@ -1373,6 +1379,7 @@ export function ProjectTreeSidebar({
     >
       {/* Scrim backdrop (ignores < 28px horizontal edges to protect system back-swipe) */}
       <div
+        ref={swipeDrawer.scrimRef}
         aria-hidden="true"
         onPointerDown={handleScrimPointerDown}
         className={`fixed inset-0 bg-black/40 transition-[opacity] ${durationClass} [transition-timing-function:var(--ease-instrument)] ${
@@ -1380,9 +1387,14 @@ export function ProjectTreeSidebar({
         }`}
       />
 
-      {/* Slide-over drawer sheet (explicit GPU transform: translate3d) */}
+      {/* Slide-over drawer sheet (explicit GPU transform: translate3d + left-swipe dismiss) */}
       <aside
-        className={`relative z-10 flex h-full w-[min(84vw,312px)] max-w-full flex-col border-r border-[var(--color-border)] bg-[var(--color-surface)] shadow-2xl will-change-transform transition-[transform] ${durationClass} [transition-timing-function:var(--ease-instrument)] ${
+        ref={swipeDrawer.drawerRef}
+        onPointerDown={swipeDrawer.onPointerDown}
+        onPointerMove={swipeDrawer.onPointerMove}
+        onPointerUp={swipeDrawer.onPointerUp}
+        onPointerCancel={swipeDrawer.onPointerCancel}
+        className={`relative z-10 flex h-full w-[min(84vw,312px)] max-w-full touch-pan-y flex-col border-r border-[var(--color-border)] bg-[var(--color-surface)] shadow-2xl will-change-transform transition-[transform] ${durationClass} [transition-timing-function:var(--ease-instrument)] ${
           drawerVisible
             ? '[transform:translate3d(0,0,0)]'
             : '[transform:translate3d(-100%,0,0)]'

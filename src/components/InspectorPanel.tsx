@@ -395,7 +395,7 @@ export function InspectorPanel({
       <InspectorTabBar activeTab={activeTab} onChangeTab={setActiveTab} />
 
       {/* Content */}
-      <div className="min-h-0 flex-1 overflow-y-auto p-4">
+      <div className="min-h-0 flex-1 overflow-y-auto p-3 md:p-4">
         {activeTab === 'display' ? (
           <ControlPanel
             structure={structure}
