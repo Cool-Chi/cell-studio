@@ -1033,11 +1033,16 @@ describe('plotLayout (headless SVG geometry, projection & XML serializer)', () =
       expect(syncedMetrics.scale).toBe(1);
       expect(syncedMetrics.availableWidthPx).toBe(374);
       if (inset === 0) {
-        expect(syncedMetrics.hudClearancePx).toBe(40);
+        expect(syncedMetrics.active).toBe(false);
+        expect(syncedMetrics.plotTransformCss).toBe('none');
+        expect(syncedMetrics.hudClearancePx).toBe(0);
+        expect(syncedMetrics.bottomOccupancyPx).toBe(0);
+        expect(syncedMetrics.availableHeightPx).toBe(668);
         expect(syncedMetrics.hudOpacity).toBe(1);
         expect(syncedMetrics.hudHidden).toBe(false);
-        expect(syncedMetrics.shiftYPx).toBe(-20);
+        expect(syncedMetrics.shiftYPx).toBe(0);
       } else if (inset >= 72) {
+        expect(syncedMetrics.active).toBe(true);
         expect(syncedMetrics.hudClearancePx).toBe(0);
         expect(syncedMetrics.hudOpacity).toBe(0);
         expect(syncedMetrics.hudHidden).toBe(true);
@@ -1094,5 +1099,118 @@ describe('plotLayout (headless SVG geometry, projection & XML serializer)', () =
     // availH = 480 - 16 - 292 = 172; naturalH = 374 * 3/4 = 280.5 -> contain scales down cleanly
     expect(fixedNarrowTallHalf.scale).toBeLessThan(1);
     expect(fixedNarrowTallHalf.scale).toBeGreaterThan(0.5);
+  });
+
+  it('isolates tall portrait desktop viewports (1080x1920) and collapsed mobile sheets from mobile sheet reframing across Auto, 16:9, and 4:3', () => {
+    const presets = ['auto', '16:9', '4:3'] as const;
+
+    for (const preset of presets) {
+      // 1. Tall portrait desktop monitor (1080x1920, width >= 768px so isPortraitMobile is false even though height > width)
+      const desktopViewBox = resolvePlotDimensions('linked', preset, {
+        width: 1048,
+        height: 1862,
+      });
+      const tallDesktopMetrics = computeMobilePlotStageMetrics({
+        isPortraitMobile: false,
+        aspectRatioPreset: preset,
+        extraSheetInsetPx: 292, // Even if a stale inset were passed, desktop pipeline must ignore it
+        isHudHiddenForSheet: true,
+        hostWidthPx: 1080,
+        hostHeightPx: 1920,
+        innerTopOffsetPx: 16,
+        innerWidthPx: 1048,
+        innerHeightPx: 1862,
+        viewBox: desktopViewBox,
+      });
+
+      expect(tallDesktopMetrics.active).toBe(false);
+      expect(tallDesktopMetrics.plotTransformCss).toBe('none');
+      expect(tallDesktopMetrics.scale).toBe(1);
+      expect(tallDesktopMetrics.shiftYPx).toBe(0);
+      expect(tallDesktopMetrics.hudHidden).toBe(false);
+      expect(tallDesktopMetrics.hudOpacity).toBe(1);
+      expect(tallDesktopMetrics.availableWidthPx).toBe(1048);
+      expect(tallDesktopMetrics.availableHeightPx).toBe(1862);
+
+      // Verify computeElectronicPlotLayout produces valid viewBox dimensions for tall portrait desktop
+      const bandData = createSyntheticBandData({ spinMode: 1 });
+      const dosData = createSyntheticDosData(1);
+      const layout = computeElectronicPlotLayout(
+        {
+          bandData,
+          projectedBand: null,
+          dosData,
+          bandGap: null,
+          eFermi: 2.0,
+        },
+        {
+          layoutMode: 'linked',
+          aspectRatioPreset: preset,
+          containerSize: {
+            width: tallDesktopMetrics.availableWidthPx,
+            height: tallDesktopMetrics.availableHeightPx,
+          },
+        },
+      );
+      expect(layout.viewBox.width).toBe(desktopViewBox.width);
+      expect(layout.viewBox.height).toBe(desktopViewBox.height);
+      if (preset === 'auto') {
+        // 1048 / 1862 = 0.5628 within [0.45, 2.6] -> max bound 1120 height
+        expect(layout.viewBox.height).toBe(1120);
+        expect(layout.viewBox.width).toBe(Math.round(1120 * (1048 / 1862)));
+      } else if (preset === '16:9') {
+        expect(layout.viewBox).toEqual({ width: 960, height: 540 });
+      } else {
+        expect(layout.viewBox).toEqual({ width: 880, height: 660 });
+      }
+
+      // 2. Portrait mobile in collapsed resting state (extraSheetInsetPx = 0, isHudHiddenForSheet = false)
+      const mobileCollapsedViewBox = resolvePlotDimensions('linked', preset, {
+        width: 374,
+        height: 668,
+      });
+      const mobileCollapsedMetrics = computeMobilePlotStageMetrics({
+        isPortraitMobile: true,
+        aspectRatioPreset: preset,
+        extraSheetInsetPx: 0,
+        isHudHiddenForSheet: false,
+        hostWidthPx: 390,
+        hostHeightPx: 684,
+        innerTopOffsetPx: 8,
+        innerWidthPx: 374,
+        innerHeightPx: 668,
+        viewBox: mobileCollapsedViewBox,
+      });
+
+      expect(mobileCollapsedMetrics.active).toBe(false);
+      expect(mobileCollapsedMetrics.plotTransformCss).toBe('none');
+      expect(mobileCollapsedMetrics.scale).toBe(1);
+      expect(mobileCollapsedMetrics.shiftYPx).toBe(0);
+      expect(mobileCollapsedMetrics.hudHidden).toBe(false);
+      expect(mobileCollapsedMetrics.hudOpacity).toBe(1);
+      expect(mobileCollapsedMetrics.availableWidthPx).toBe(374);
+      expect(mobileCollapsedMetrics.availableHeightPx).toBe(668);
+
+      // 3. Portrait mobile in expanded half-sheet state (extraSheetInsetPx = 292, isHudHiddenForSheet = true)
+      const mobileExpandedMetrics = computeMobilePlotStageMetrics({
+        isPortraitMobile: true,
+        aspectRatioPreset: preset,
+        extraSheetInsetPx: 292,
+        isHudHiddenForSheet: true,
+        hostWidthPx: 390,
+        hostHeightPx: 684,
+        innerTopOffsetPx: 8,
+        innerWidthPx: 374,
+        innerHeightPx: 668,
+        viewBox: mobileCollapsedViewBox,
+      });
+
+      expect(mobileExpandedMetrics.active).toBe(true);
+      expect(mobileExpandedMetrics.plotTransformCss).not.toBe('none');
+      expect(mobileExpandedMetrics.shiftYPx).toBeLessThan(0);
+      expect(mobileExpandedMetrics.hudHidden).toBe(true);
+      expect(mobileExpandedMetrics.hudOpacity).toBe(0);
+      expect(mobileExpandedMetrics.availableHeightPx).toBe(376);
+    }
   });
 });

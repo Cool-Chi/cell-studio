@@ -189,7 +189,11 @@ export function computeMobilePlotStageMetrics(
       : safeHostH - MOBILE_STAGE_SAFE_MARGIN_PX * 2,
   );
 
-  if (!input.isPortraitMobile) {
+  const safeInset = Number.isFinite(input.extraSheetInsetPx)
+    ? Math.max(0, input.extraSheetInsetPx)
+    : 0;
+
+  if (!input.isPortraitMobile || (safeInset <= 0.5 && !input.isHudHiddenForSheet)) {
     return {
       active: false,
       availableWidthPx: Math.max(160, Math.round(innerW)),
@@ -198,16 +202,12 @@ export function computeMobilePlotStageMetrics(
       bottomOccupancyPx: 0,
       scale: 1,
       shiftYPx: 0,
-      plotTransformCss: 'translate3d(0px, 0px, 0) scale(1)',
+      plotTransformCss: 'none',
       hudOpacity: 1,
       hudHidden: false,
       hudTransformCss: 'translate3d(0px, 0px, 0)',
     };
   }
-
-  const safeInset = Number.isFinite(input.extraSheetInsetPx)
-    ? Math.max(0, input.extraSheetInsetPx)
-    : 0;
 
   const hudFadeProgress =
     input.isHudHiddenForSheet && safeInset <= 0.5
@@ -1436,7 +1436,7 @@ export function computeMobilePlotStageTransform(input: {
       shiftY: 0,
       scale: 1,
       hudShiftY: 0,
-      plotTransformCss: 'translate3d(0px, 0px, 0) scale(1)',
+      plotTransformCss: 'none',
       hudTransformCss: 'translate3d(0px, 0px, 0)',
     };
   }

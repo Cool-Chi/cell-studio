@@ -1161,10 +1161,13 @@ export function App() {
     [applyMobileSheetChromeVars],
   );
 
-  const getInitialViewportBottomInset = useCallback(() => latestViewportInsetRef.current, []);
+  const getInitialViewportBottomInset = useCallback(
+    () => (isPortraitMobileSheet ? latestViewportInsetRef.current : 0),
+    [isPortraitMobileSheet],
+  );
   const getInitialElectronicBottomInset = useCallback(
-    () => latestElectronicExtraInsetRef.current,
-    [],
+    () => (isPortraitMobileSheet ? latestElectronicExtraInsetRef.current : 0),
+    [isPortraitMobileSheet],
   );
 
   const handleRegisterElectronicBottomInsetListener = useCallback(
@@ -1344,6 +1347,16 @@ export function App() {
   hasMobileSelectionBarRef.current = hasMobileSelectionBar;
 
   useEffect(() => {
+    if (!isPortraitMobileSheet) {
+      latestViewportInsetRef.current = 0;
+      latestElectronicExtraInsetRef.current = 0;
+      viewportRef.current?.setViewportBottomInset(0);
+      electronicBottomInsetListenerRef.current?.(0, 'commit');
+      if (mainRef.current) {
+        mainRef.current.style.setProperty('--mobile-sheet-inset', '0px');
+      }
+      return;
+    }
     const latest = latestSheetVisualRef.current;
     if (!latest) return;
     applyMobileSheetChromeVars(latest.visualHeightPx, latest.anchors, hasMobileSelectionBar);
