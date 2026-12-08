@@ -992,10 +992,14 @@ describe('plotLayout (headless SVG geometry, projection & XML serializer)', () =
 
       expect(preMetrics.bottomOccupancyPx).toBeGreaterThan(prevOccupancy);
       expect(preMetrics.availableHeightPx).toBeLessThan(prevAvailH);
+      if (inset > 0) {
+        // Pre-commit drag frame holds pre-drag viewBox and scales smoothly < 1 on the GPU
+        expect(preMetrics.scale).toBeLessThan(1);
+      }
       prevOccupancy = preMetrics.bottomOccupancyPx;
       prevAvailH = preMetrics.availableHeightPx;
 
-      // Synced viewBox matching (availableWidthPx, availableHeightPx) yields exact scale=1
+      // Synced viewBox matching (availableWidthPx, availableHeightPx) on settle yields exact scale=1
       const syncedViewBox = resolvePlotDimensions('linked', 'auto', {
         width: preMetrics.availableWidthPx,
         height: preMetrics.availableHeightPx,
@@ -1026,6 +1030,26 @@ describe('plotLayout (headless SVG geometry, projection & XML serializer)', () =
         expect(syncedMetrics.hudHidden).toBe(true);
       }
     }
+
+    // Downward drag (half -> collapsed) while holding shorter half-state viewBox keeps scale <= 1 and centers vertically
+    const halfSettledViewBox = resolvePlotDimensions('linked', 'auto', {
+      width: 374,
+      height: 376,
+    });
+    const downwardDragFrame = computeMobilePlotStageMetrics({
+      isPortraitMobile: true,
+      aspectRatioPreset: 'auto',
+      extraSheetInsetPx: 40,
+      isHudHiddenForSheet: false,
+      hostWidthPx: hostW,
+      hostHeightPx: hostH,
+      innerTopOffsetPx: innerTop,
+      innerWidthPx: innerW,
+      innerHeightPx: innerH,
+      viewBox: halfSettledViewBox,
+    });
+    expect(downwardDragFrame.scale).toBe(1);
+    expect(downwardDragFrame.shiftYPx).toBeLessThan(0);
 
     // Fixed 16:9 mode contain-scales smoothly when sheet opens without changing viewBox
     const fixedHalf = computeMobilePlotStageMetrics({

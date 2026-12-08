@@ -241,7 +241,7 @@ export function computeMobilePlotStageMetrics(
   const shiftYPx = round2(targetCenterY - currentCenterY);
   const rawScale = Math.min(1, availHFloat / naturalH);
   const scale =
-    input.aspectRatioPreset === 'auto' && rawScale >= 0.97
+    Math.abs(availHFloat - naturalH) <= 1.5 || rawScale >= 0.998
       ? 1
       : Math.round(clamp(rawScale, 0.35, 1) * 10000) / 10000;
 
