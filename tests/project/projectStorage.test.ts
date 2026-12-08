@@ -27,11 +27,13 @@ import {
   createMemoryProjectStorage,
   detectKpointsLineModeHeader,
   findProjectNodeById,
+  invalidateElectronicCacheByPaths,
   isCacheableElectronicFileName,
   loadCachedProjectFile,
   loadElectronicCacheEntry,
   loadPersistedProject,
   loadPersistedProjectHandle,
+  openHandleFileStreamWithMeta,
   persistActiveProjectHandle,
   pickProjectDirectoryHandle,
   pickProjectZipFileHandle,
@@ -52,6 +54,7 @@ import {
   supportsFileHandlePicker,
   updatePersistedProjectUiState,
   type CachedProjectFileRecord,
+  type DirectoryScanProgress,
   type ElectronicCacheRecord,
   type FileSystemDirectoryHandleLike,
   type FileSystemFileHandleLike,
@@ -1707,5 +1710,169 @@ describe('M10.5 Phase 2: IndexedDB v2 upgrade, handles, LRU electronic cache, an
     expect(wrappedContcarEntry?.sizeKnown).toBe(true);
     expect(wrappedContcarEntry?.size).toBe('CONTCAR_BYTES_1234'.length);
     expect(wrappedContcarEntry?.lastModified).toBe(1730000000000);
+  });
+
+  it('resolves true totalBytes in a single getFile() call via openHandleFileStreamWithMeta for directory and ZIP handles', async () => {
+    const procarBody = 'PROCAR lm decomposed\n# of k-points: 4 # of bands: 2 # of ions: 2\n';
+    const procarHandle = makeMockFileHandle('PROCAR', makeMockFile('PROCAR', procarBody));
+    const rootDir = makeMockDirectoryHandle('Proj', {
+      band: makeMockDirectoryHandle('band', {
+        PROCAR: procarHandle,
+      }),
+    });
+
+    const dirStream = await openHandleFileStreamWithMeta(
+      { kind: 'directory', handle: rootDir },
+      'band/PROCAR',
+    );
+    expect(dirStream.totalBytes).toBe(new TextEncoder().encode(procarBody).byteLength);
+    expect(procarHandle.getFileSpy).toHaveBeenCalledTimes(1);
+
+    const dirChunks: Uint8Array[] = [];
+    for await (const chunk of dirStream.stream) {
+      dirChunks.push(chunk);
+    }
+    const dirMerged = new Uint8Array(dirChunks.reduce((sum, c) => sum + c.byteLength, 0));
+    let dirPos = 0;
+    for (const c of dirChunks) {
+      dirMerged.set(c, dirPos);
+      dirPos += c.byteLength;
+    }
+    expect(new TextDecoder('utf-8').decode(dirMerged)).toBe(procarBody);
+
+    // ZIP handle returns Central Directory uncompressedSize without re-calling getFile() when cachedFile is valid
+    const zipBytes = buildStoredZipBytes({
+      'Proj/band/PROCAR': procarBody,
+    });
+    const zipFile = makeMockFile('study.zip', zipBytes);
+    const zipHandle = makeMockFileHandle('study.zip', zipFile);
+    const zipStream = await openHandleFileStreamWithMeta(
+      { kind: 'zip-file', handle: zipHandle, cachedFile: zipFile },
+      'Proj/band/PROCAR',
+    );
+    expect(zipStream.totalBytes).toBe(new TextEncoder().encode(procarBody).byteLength);
+    expect(zipHandle.getFileSpy).toHaveBeenCalledTimes(0);
+
+    const zipChunks: Uint8Array[] = [];
+    for await (const chunk of zipStream.stream) {
+      zipChunks.push(chunk);
+    }
+    const zipMerged = new Uint8Array(zipChunks.reduce((sum, c) => sum + c.byteLength, 0));
+    let zipPos = 0;
+    for (const c of zipChunks) {
+      zipMerged.set(c, zipPos);
+      zipPos += c.byteLength;
+    }
+    expect(new TextDecoder('utf-8').decode(zipMerged)).toBe(procarBody);
+  });
+
+  it('emits real walking and probing scanDirectoryHandle progress updates', async () => {
+    const dir = makeMockDirectoryHandle('Study', {
+      Sn: makeMockDirectoryHandle('Sn', {
+        relax: makeMockDirectoryHandle('relax', {
+          CONTCAR: makeMockFileHandle('CONTCAR', makeMockFile('CONTCAR', 'CsSnBr3\n1.0\n')),
+          POSCAR: makeMockFileHandle('POSCAR', makeMockFile('POSCAR', 'CsSnBr3\n1.0\n')),
+        }),
+        band: makeMockDirectoryHandle('band', {
+          EIGENVAL: makeMockFileHandle('EIGENVAL', makeMockFile('EIGENVAL', 'EIG')),
+        }),
+      }),
+    });
+
+    const events: DirectoryScanProgress[] = [];
+    await scanDirectoryHandle(dir, {
+      probePaths: ['Sn/relax/CONTCAR', 'Sn/band/EIGENVAL'],
+      progressIntervalMs: 0,
+      onProgress: (progress) => events.push(progress),
+    });
+
+    const walkingEvents = events.filter((e) => e.phase === 'walking');
+    const probingEvents = events.filter((e) => e.phase === 'probing');
+    expect(walkingEvents.length).toBeGreaterThanOrEqual(2);
+    expect(walkingEvents[walkingEvents.length - 1]!.scannedDirs).toBeGreaterThanOrEqual(3);
+    expect(walkingEvents[walkingEvents.length - 1]!.scannedFiles).toBe(3);
+
+    expect(probingEvents.length).toBeGreaterThanOrEqual(2);
+    expect(probingEvents[probingEvents.length - 1]!.totalProbeFiles).toBe(2);
+    expect(probingEvents[probingEvents.length - 1]!.probedFiles).toBe(2);
+  });
+
+  it('invalidates only electronic_cache entries whose sourcePaths overlap sync-diff changed paths', async () => {
+    const backend = createMemoryProjectStorage();
+    const fallback = createMemoryProjectStorage();
+
+    await saveElectronicCacheEntry(
+      'Sn::proj1::Sn/band/EIGENVAL|Sn/dos/DOSCAR',
+      {
+        band: null,
+        projected: null,
+        dos: makeSampleDosPayload(8, 2.1),
+        fermi: null,
+        structureFormula: 'CsSnBr3',
+      },
+      {
+        backend,
+        fallbackBackend: fallback,
+        sourcePaths: ['Sn/band/EIGENVAL', 'Sn/dos/DOSCAR', 'Sn/band/POSCAR'],
+        estimateStorage: async () => null,
+      },
+    );
+
+    await saveElectronicCacheEntry(
+      'K::proj1::K/band/EIGENVAL|K/dos/DOSCAR',
+      {
+        band: null,
+        projected: null,
+        dos: makeSampleDosPayload(8, 1.9),
+        fermi: null,
+        structureFormula: 'CsKBr3',
+      },
+      {
+        backend,
+        fallbackBackend: fallback,
+        sourcePaths: ['K/band/EIGENVAL', 'K/dos/DOSCAR'],
+        estimateStorage: async () => null,
+      },
+    );
+
+    // Legacy entry without explicit sourcePaths falls back to key-substring matching
+    await saveElectronicCacheEntry(
+      'Rb::Rb/dos/DOSCAR:1024:100',
+      {
+        band: null,
+        projected: null,
+        dos: makeSampleDosPayload(8, 2.4),
+        fermi: null,
+      },
+      {
+        backend,
+        fallbackBackend: fallback,
+        estimateStorage: async () => null,
+      },
+    );
+
+    const invalidated = await invalidateElectronicCacheByPaths(
+      ['Sn/dos/DOSCAR', 'Rb/dos/DOSCAR'],
+      { backend, fallbackBackend: fallback },
+    );
+
+    expect([...invalidated].sort()).toEqual([
+      'Rb::Rb/dos/DOSCAR:1024:100',
+      'Sn::proj1::Sn/band/EIGENVAL|Sn/dos/DOSCAR',
+    ]);
+
+    expect(
+      (await loadElectronicCacheEntry('Sn::proj1::Sn/band/EIGENVAL|Sn/dos/DOSCAR', { backend, fallbackBackend: fallback })).data,
+    ).toBeNull();
+    expect(
+      (await loadElectronicCacheEntry('Rb::Rb/dos/DOSCAR:1024:100', { backend, fallbackBackend: fallback })).data,
+    ).toBeNull();
+    // Unrelated K entry survives intact with structureFormula preserved
+    const kEntry = await loadElectronicCacheEntry('K::proj1::K/band/EIGENVAL|K/dos/DOSCAR', {
+      backend,
+      fallbackBackend: fallback,
+    });
+    expect(kEntry.data?.dos?.eFermi).toBe(1.9);
+    expect(kEntry.data?.structureFormula).toBe('CsKBr3');
   });
 });

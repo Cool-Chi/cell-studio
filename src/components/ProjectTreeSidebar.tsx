@@ -36,6 +36,7 @@ import {
 } from '../motion';
 import {
   nodeHasElectronicData,
+  type DirectoryScanProgress,
   type ElectronicGroup,
   type HandlePermissionState,
   type LiveSyncEngineMode,
@@ -94,6 +95,7 @@ export interface ProjectTreeSidebarProps {
   readonly handlePermission?: HandlePermissionState;
   readonly syncEngineMode?: LiveSyncEngineMode;
   readonly isSyncing?: boolean;
+  readonly syncProgress?: DirectoryScanProgress | null;
   readonly onSyncNow?: () => void;
   readonly onReconnectHandle?: () => void;
   readonly onPickDirectoryHandle?: () => void;
@@ -190,6 +192,7 @@ export function ProjectTreeSidebar({
   handlePermission = 'none',
   syncEngineMode = 'inactive',
   isSyncing = false,
+  syncProgress = null,
   onSyncNow,
   onReconnectHandle,
   onPickDirectoryHandle,
@@ -488,9 +491,19 @@ export function ProjectTreeSidebar({
   const progressRatio =
     importProgress.status === 'caching' && importProgress.totalFiles > 0
       ? Math.min(100, Math.round((importProgress.processedFiles / importProgress.totalFiles) * 100))
-      : importProgress.status === 'scanning'
-        ? 25
-        : 0;
+      : null;
+
+  const scanDirsCount = importProgress.scannedDirs ?? 0;
+  const scanFilesCount = importProgress.scannedFiles ?? 0;
+  const hasScanCounts = scanDirsCount > 0 || scanFilesCount > 0;
+  const hasSyncCounts =
+    syncProgress !== null && (syncProgress.scannedDirs > 0 || syncProgress.scannedFiles > 0);
+  const syncProbePercent =
+    syncProgress !== null &&
+    syncProgress.phase === 'probing' &&
+    syncProgress.totalProbeFiles > 0
+      ? Math.min(100, Math.round((syncProgress.probedFiles / syncProgress.totalProbeFiles) * 100))
+      : null;
 
   const warningLines = useMemo(() => {
     const lines: string[] = [];
@@ -638,50 +651,71 @@ export function ProjectTreeSidebar({
       {showHandleStatusBar && (
         <div
           data-testid="project-handle-status-bar"
-          className={`flex shrink-0 items-center justify-between gap-2 border-b border-[var(--color-border)] px-3 py-1.5 text-[length:var(--text-sm)] leading-[1.4] ${
+          className={`shrink-0 border-b border-[var(--color-border)] text-[length:var(--text-sm)] leading-[1.4] ${
             handlePermission === 'prompt'
               ? 'bg-[var(--color-surface-subtle)] text-[var(--color-warning)]'
               : 'bg-[var(--color-surface-subtle)] text-[var(--color-text-muted)]'
           }`}
         >
-          {handlePermission === 'granted' ? (
-            <>
-              <span className="min-w-0 truncate">
-                {isSyncing ? t('projectTree.syncingLabel') : grantedStatusText}
-              </span>
-              {onSyncNow && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  iconOnly
-                  disabled={isSyncing}
-                  onClick={onSyncNow}
-                  aria-label={t('projectTree.syncNowAria')}
-                  title={t('projectTree.syncNowTitle')}
-                  className={`${headerIconBtnClass} shrink-0`}
-                >
-                  <RefreshCw
-                    className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin text-[var(--color-accent)]' : ''}`}
-                    aria-hidden="true"
-                  />
-                </Button>
+          <div className="flex items-center justify-between gap-2 px-3 py-1.5">
+            {handlePermission === 'granted' ? (
+              <>
+                <span className="min-w-0 truncate tabular-nums">
+                  {isSyncing
+                    ? hasSyncCounts
+                      ? t('projectTree.syncingProgress', {
+                          dirs: syncProgress.scannedDirs,
+                          files: syncProgress.scannedFiles,
+                        })
+                      : t('projectTree.syncingLabel')
+                    : grantedStatusText}
+                </span>
+                {onSyncNow && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    iconOnly
+                    disabled={isSyncing}
+                    onClick={onSyncNow}
+                    aria-label={t('projectTree.syncNowAria')}
+                    title={t('projectTree.syncNowTitle')}
+                    className={`${headerIconBtnClass} shrink-0`}
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin text-[var(--color-accent)]' : ''}`}
+                      aria-hidden="true"
+                    />
+                  </Button>
+                )}
+              </>
+            ) : (
+              <>
+                <span className="min-w-0 truncate">{t('projectTree.permissionPaused')}</span>
+                {onReconnectHandle && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={onReconnectHandle}
+                    aria-label={t('projectTree.reconnectHandleAria')}
+                    className="h-7! shrink-0 px-2!"
+                  >
+                    {t('projectTree.reconnectHandle')}
+                  </Button>
+                )}
+              </>
+            )}
+          </div>
+          {handlePermission === 'granted' && isSyncing && (
+            <div className="h-0.5 w-full overflow-hidden bg-[var(--color-border)]">
+              {syncProbePercent !== null ? (
+                <div
+                  className="h-full origin-left bg-[var(--color-accent)] transition-[transform] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)]"
+                  style={{ transform: `scaleX(${Math.max(0.04, syncProbePercent / 100)})` }}
+                />
+              ) : (
+                <div className="progress-indeterminate-bar h-full bg-[var(--color-accent)]" />
               )}
-            </>
-          ) : (
-            <>
-              <span className="min-w-0 truncate">{t('projectTree.permissionPaused')}</span>
-              {onReconnectHandle && (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={onReconnectHandle}
-                  aria-label={t('projectTree.reconnectHandleAria')}
-                  className="h-7! shrink-0 px-2!"
-                >
-                  {t('projectTree.reconnectHandle')}
-                </Button>
-              )}
-            </>
+            </div>
           )}
         </div>
       )}
@@ -692,19 +726,35 @@ export function ProjectTreeSidebar({
           aria-live="polite"
           className="shrink-0 space-y-1.5 border-b border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-3 py-2"
         >
-          <p className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)] tabular-nums">
-            {importProgress.status === 'scanning'
-              ? t('projectTree.statusScanning')
-              : t('projectTree.statusCaching', {
-                  done: importProgress.processedFiles,
-                  total: importProgress.totalFiles,
-                })}
-          </p>
+          <div className="flex items-center justify-between gap-2 text-[length:var(--text-sm)] leading-[1.4] tabular-nums">
+            <p className="min-w-0 truncate text-[var(--color-text)]">
+              {importProgress.status === 'scanning'
+                ? hasScanCounts
+                  ? t('projectTree.statusScanningProgress', {
+                      dirs: scanDirsCount,
+                      files: scanFilesCount,
+                    })
+                  : t('projectTree.statusScanning')
+                : t('projectTree.statusCaching', {
+                    done: importProgress.processedFiles,
+                    total: importProgress.totalFiles,
+                  })}
+            </p>
+            {progressRatio !== null && (
+              <span className="shrink-0 font-mono text-[var(--color-text-muted)]">
+                {progressRatio}%
+              </span>
+            )}
+          </div>
           <div className="h-1 w-full overflow-hidden rounded-sm bg-[var(--color-border)]">
-            <div
-              className="h-full origin-left bg-[var(--color-accent)] transition-[transform] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)]"
-              style={{ transform: `scaleX(${Math.max(0.08, progressRatio / 100)})` }}
-            />
+            {progressRatio !== null ? (
+              <div
+                className="h-full origin-left bg-[var(--color-accent)] transition-[transform] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)]"
+                style={{ transform: `scaleX(${Math.min(1, progressRatio / 100)})` }}
+              />
+            ) : (
+              <div className="progress-indeterminate-bar h-full bg-[var(--color-accent)]" />
+            )}
           </div>
         </div>
       )}
@@ -1362,18 +1412,36 @@ export function ProjectTreeSidebar({
     </div>
   );
 
-  // Docked mode: collapsible 268px left rail (no md: visibility overrides)
+  // Docked mode: collapsible 268px left rail with asymmetric 220ms/150ms width + GPU slide motion (zero md: visibility overrides)
   if (!isOverlayMode) {
-    if (!open) return null;
+    const dockedDurationClass = reducedMotion
+      ? 'duration-0'
+      : open
+        ? 'duration-[220ms]'
+        : 'duration-[150ms]';
+
     return (
-      <aside
-        aria-label={t('projectTree.panelAria')}
+      <div
         data-testid="project-tree-sidebar"
         data-project-tree-mode="docked"
-        className="flex h-full w-[268px] shrink-0 flex-col border-r border-[var(--color-border)] bg-[var(--color-surface)]"
+        data-open={open ? 'true' : 'false'}
+        aria-hidden={!open || undefined}
+        inert={!open}
+        className={`h-full shrink-0 overflow-hidden transition-[width] ${dockedDurationClass} [transition-timing-function:var(--ease-instrument)] ${
+          open ? 'w-[268px]' : 'w-0'
+        }`}
       >
-        {sidebarContent}
-      </aside>
+        <aside
+          aria-label={t('projectTree.panelAria')}
+          className={`flex h-full w-[268px] flex-col bg-[var(--color-surface)] will-change-[transform,opacity] transition-[transform,opacity] ${dockedDurationClass} [transition-timing-function:var(--ease-instrument)] ${
+            open
+              ? 'border-r border-[var(--color-border)] [transform:translate3d(0,0,0)] opacity-100'
+              : 'pointer-events-none border-r border-transparent [transform:translate3d(-100%,0,0)] opacity-0'
+          }`}
+        >
+          {sidebarContent}
+        </aside>
+      </div>
     );
   }
 

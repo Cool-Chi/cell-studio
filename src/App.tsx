@@ -761,7 +761,7 @@ export function App() {
     return finalizeProjectImport(index);
   }, [projectWorkspace, finalizeProjectImport]);
 
-  const handleReconnectHandle = useCallback(async () => {
+  const handleReconnectHandle = useCallback(async (): Promise<boolean> => {
     const ok = await projectWorkspace.reconnectHandle();
     if (ok) {
       setInfoNotice(
@@ -772,6 +772,7 @@ export function App() {
     } else {
       setInfoNotice(t('projectTree.reconnectFailedNotice'));
     }
+    return ok;
   }, [projectWorkspace, t]);
 
   const handleSyncNow = useCallback(async () => {
@@ -803,7 +804,16 @@ export function App() {
     electronicGroups: projectWorkspace.electronicGroups,
     groupOverrides: projectWorkspace.groupOverrides,
     isHandleMounted: projectWorkspace.isHandleMounted,
+    mountedHandleKind: projectWorkspace.mountedHandleKind,
+    handlePermission: projectWorkspace.handlePermission,
   });
+
+  const handleReconnectForElectronic = useCallback(async () => {
+    const ok = await handleReconnectHandle();
+    if (ok) {
+      void electronicWorkspace.reloadActiveElectronic();
+    }
+  }, [handleReconnectHandle, electronicWorkspace]);
 
   useEffect(() => {
     setElectronicWatchContext({
@@ -1479,7 +1489,9 @@ export function App() {
       : 'top-14 md:top-16';
 
   const rightPanelBoundaryClassName = isInspectorDocked
-    ? 'w-[344px] shrink-0 border-l border-[var(--color-border)]'
+    ? inspectorOpen
+      ? 'w-[344px] shrink-0 border-l border-[var(--color-border)]'
+      : 'hidden'
     : isInspectorOverlay
       ? 'fixed inset-y-0 right-0 z-50 w-[min(88vw,344px)] max-w-full border-l border-[var(--color-border)] shadow-2xl'
       : isCompactLandscapeMode
@@ -1555,7 +1567,9 @@ export function App() {
             className={
               isProjectTreeOverlay
                 ? 'fixed inset-y-0 left-0 z-50 w-[min(84vw,312px)] max-w-full border-r border-[var(--color-border)] shadow-2xl'
-                : 'w-[268px] shrink-0 border-r border-[var(--color-border)]'
+                : projectTreeOpen
+                  ? 'w-[268px] shrink-0 border-r border-[var(--color-border)]'
+                  : 'hidden'
             }
           >
             <ProjectTreeSidebar
@@ -1614,6 +1628,7 @@ export function App() {
               handlePermission={projectWorkspace.handlePermission}
               syncEngineMode={projectWorkspace.syncEngineMode}
               isSyncing={projectWorkspace.isSyncing}
+              syncProgress={projectWorkspace.syncProgress}
               onSyncNow={() => {
                 void handleSyncNow();
               }}
@@ -1841,6 +1856,7 @@ export function App() {
                   theme={settings.theme}
                   onSelectProjectGroup={handlePlotElectronicNode}
                   onSelectElectronicGroup={handleSelectElectronicGroup}
+                  onReconnectHandle={handleReconnectForElectronic}
                   onOpenExportModal={handleOpenElectronicExportModal}
                   onResetWindowDrag={resetWindowDragState}
                   mobileSheetSnap={mobileSheetSnap}

@@ -550,17 +550,28 @@ export function BatchAnalysisModal({
             aria-live="polite"
             className="space-y-2 border-b border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-5 py-3"
           >
-            <p className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)] tabular-nums">
-              {t('batchAnalysis.loadingNodes', {
-                done: loadProgress.done,
-                total: loadProgress.total,
-              })}
-            </p>
+            <div className="flex items-center justify-between gap-3 text-[length:var(--text-sm)] leading-[1.4] tabular-nums">
+              <p className="min-w-0 truncate text-[var(--color-text)]">
+                {t('batchAnalysis.loadingNodes', {
+                  done: loadProgress.done,
+                  total: loadProgress.total,
+                })}
+              </p>
+              {loadProgress.total > 0 && (
+                <span className="shrink-0 font-mono text-[var(--color-text-muted)]">
+                  {progressRatio}%
+                </span>
+              )}
+            </div>
             <div className="h-1 w-full overflow-hidden rounded-sm bg-[var(--color-border)]">
-              <div
-                className="h-full origin-left bg-[var(--color-accent)] transition-[transform] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)]"
-                style={{ transform: `scaleX(${Math.max(0.06, progressRatio / 100)})` }}
-              />
+              {loadProgress.done === 0 ? (
+                <div className="progress-indeterminate-bar h-full bg-[var(--color-accent)]" />
+              ) : (
+                <div
+                  className="h-full origin-left bg-[var(--color-accent)] transition-[transform] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)]"
+                  style={{ transform: `scaleX(${Math.min(1, progressRatio / 100)})` }}
+                />
+              )}
             </div>
           </div>
         )}

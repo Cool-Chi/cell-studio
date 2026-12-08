@@ -1,8 +1,8 @@
 # PROJECT_STATE.md — CellStudio
 
 - **專案名稱**：CellStudio（Repo：`cell-studio`）
-- **目前版本**：`v0.13.0`（`main` 先前已標記至 `v0.12.4`；M10.8 Phase 1–3 跨裝置全面優化與觸控／平板／觸控筆／雙屏電腦自適應升級已於 AI Studio 完成並通過全部檢查）
-- **當前階段**：M10.8（跨裝置雙軸能力決策引擎、四態響應式佈局與雙管線徹底解耦、頂部列三級防溢位、觸控與混合輸入熱區精修、`pen`/`touch` 指標分離、3D 指標自癒與動態 DPR 同步）已正式結案
+- **目前版本**：`v0.13.1`（`main` 先前已標記至 `v0.13.0`；M10.8.1 Phase 1–2 電子圖表細節精修、固定側欄滑動動效、真實串流進度系統與重開免同步秒開電子圖快取已於 AI Studio 完成並通過全部檢查）
+- **當前階段**：M10.8.1（直立 HUD 防遮擋、`±8 eV` 對稱精細能量軌道、`docked` 固定側欄滑動動效、真實流式載入／掃描進度系統、全模式 Write-Through＋Cache-First 二進位電子快取、同步 Diff 精準失效與重開免重掃秒開）已正式結案
 - **最後更新**：2026-12-08
 
 ---
@@ -146,6 +146,11 @@
 - [x] Phase 3 收尾（`src/components/ProjectTreeSidebar.tsx`、`WorkspaceTabBar.tsx`、`CameraControlBar.tsx`、`EditorToolbar.tsx`、`ElectronicControlPanel.tsx`、`ElectronicPlotCanvas.tsx`、`ui/ModalShell.tsx`、`src/index.css`、`src/App.tsx`、`src/renderer/CrystalViewport.ts`、`src/i18n/`、`tests/components/electronicPlotInteraction.test.ts`、`tests/renderer/crystalViewportPointer.test.ts` + 4 份基準文檔同步）：`supportsHoverReveal` 驅動專案樹節點動作鈕顯隱（無精細指標時柔和 75% 常駐）、全域 `[data-touch-targets="true"]` 放大滑桿／對話框關閉鈕／分頁列／側欄／相機控制條／工具塢／軌域通道列熱區至 `>= 36px`、全裝置活躍預覽分頁一律提供單鍵 `Pin` 釘選鈕、`ElectronicPlotCanvas` 分離 `pen`（即時懸停十字準星＋長按 `-36px` 微距放大鏡）與 `touch`（`-104px` 防遮擋放大鏡＋輕點繪圖框外空白區 `< 8px` 清除準星）、`CrystalViewport` 補齊過期多指自癒／`visibilitychange` 指標清理／`handleResize` 動態 DPR 同步，並同步更新 `ARCHITECTURE.md`、`COMPONENTS.md`、`DECISIONS.md` 與 `PROJECT_STATE.md`
 - [x] `npm run check`（`tsc --noEmit && vitest run && vite build`）100% 通過（**55 個測試檔、473 項測試**全數通過，設計系統 6 項靜態掃描 0 命中）
 
+### M10.8.1：電子圖表精修、固定側欄滑動動效、真實串流進度與重開免同步秒開電子快取（Plot Polish, Docked Rail Motion, True Progress & Instant Electronic Cache）`[已完成 · v0.13.1]`
+- [x] Phase 1（`src/analysis/electronic/plotLayout.ts`、`src/components/electronic/ElectronicPlotCanvas.tsx`、`src/components/electronic/ElectronicControlPanel.tsx`、`src/components/InspectorPanel.tsx`、`src/components/ProjectTreeSidebar.tsx`、`src/App.tsx`、`src/i18n/`、`tests/analysis/electronic/plotLayout.test.ts`）：修復直立 `mobile-sheet-flip` 收合態 `PlotCrosshairHud` 遮擋橫軸問題（保留 `48px` 淨空並維持單調回收與 WAAPI FLIP）、能量視窗導入預設 `[-8, +8]` eV 對稱精細軌道與標題列 `Auto` 旁 `±8 eV / 完整範圍` 切換（超界自動展開、超界切回自動重設為預設 Auto `-4 ~ +4 eV`），並為 `docked` 固定側欄（左側專案樹與右側檢視／電子面板）加入無擠壓平滑滑動展開／收合動效（手機 `compact-landscape` 維持原狀並支援 `prefers-reduced-motion`）
+- [x] Phase 2 收尾（`src/project/handleStorage.ts`、`src/analysis/electronic/procarParser.ts`、`src/project/electronicCacheCodec.ts`、`src/project/projectStorage.ts`、`src/project/projectScanner.ts`、`src/project/liveFolderSync.ts`、`src/hooks/useProjectWorkspace.ts`、`src/hooks/useElectronicWorkspace.ts`、`src/components/ProjectTreeSidebar.tsx`、`src/components/electronic/ElectronicPlotCanvas.tsx`、`src/components/BatchAnalysisModal.tsx`、`src/App.tsx`、`src/index.css`、`src/i18n/`、`tests/` + 4 份基準文檔同步）：新增單次解析回傳真實 `totalBytes` 之 `openHandleFileStreamWithMeta()`、`PROCAR` `55ms` 節流進度與無頭 `setTimeout(0)` 讓步、`scanDirectoryHandle`／`ProjectFolderWatcher` 真實掃描與同步計數、移除寫死 `25%` 假進度並新增 GPU `.progress-indeterminate-bar` 不定進度條；全面開放原生句柄 Write-Through＋Cache-First 二進位 `electronic_cache`（含 `structureFormula`、穩定群組路徑鍵、`sourcePaths` 同步 Diff 精準失效）、未快取 `prompt` 句柄內聯「恢復連線」橫幅（授權後自動重載），且 `hydrate()` 與 `reconnectHandle()` 於已有快取索引時跳過阻塞式全量重掃直啟監看器，同步更新 4 份基準文檔至 `v0.13.1`
+- [x] `npm run check`（`tsc --noEmit && vitest run && vite build`）100% 通過（**55 個測試檔、481 項測試**全數通過，設計系統 6 項靜態掃描 0 命中）
+
 ---
 
 ## 3. 目前檔案結構
@@ -181,28 +186,28 @@ cell-studio/
 │   ├── App.tsx
 │   ├── index.css
 │   ├── main.tsx
-│   ├── analysis/   (M9 定量結構分析 structure/ + M10 無頭 VASP 電子結構解析與 SVG 繪圖幾何 electronic/)
+│   ├── analysis/   (M9 定量結構分析 structure/ + M10/M10.8.1 無頭 VASP 電子結構解析（含 PROCAR 55ms 節流讓步）與 SVG 繪圖幾何 electronic/)
 │   ├── core/       (M1 無頭核心引擎，唯讀穩定)
 │   ├── editor/     (M3/M6 純 TS 編輯狀態、Undo/Redo、批次選取、輔助與 Slab Builder)
-│   ├── hooks/      (M7–M10.8 自 App.tsx 拆解之雙軸裝置決策 deviceProfile/useDeviceProfile、電子結構雙軌工作區與繪圖偏好持久化、12 分頁與預覽分頁、專案工作區與動態同步、鍵結規則協調、三層配色、視口、對稱性、結構分析與雙視圖隔離快捷鍵 Hooks；全數已完成 i18n Phase 3)
+│   ├── hooks/      (M7–M10.8.1 自 App.tsx 拆解之雙軸裝置決策 deviceProfile/useDeviceProfile、電子結構雙軌工作區與全模式快取／繪圖偏好持久化、12 分頁與預覽分頁、專案工作區與動態同步、鍵結規則協調、三層配色、視口、對稱性、結構分析與雙視圖隔離快捷鍵 Hooks；全數已完成 i18n Phase 3)
 │   ├── i18n/       (零依賴 en / zh-TW 雙語字典與 I18nProvider，含 runtime.* 與 history.*)
 │   ├── io/         (M5/M6/M9.5/M9.9 純 TS 多格式 CIF/XYZ/.cellstudio.json 互通與專案存檔)
 │   ├── motion/     (M8.5/M10.7/M10.8 無頭物理彈簧引擎、雙軸捲動讓步 useTactilePress、液態切換、圓形主題擴散、IME 定錨、底部磁吸抽屜與左右雙向覆蓋抽屜滑動關閉 useSwipeDismissDrawer)
-│   ├── project/    (M9.7–M10.7 惰性串流 ZIP 讀取器、階段語意電子群組與同材料雙向匹配、跨目錄電子檔配對、原生句柄持久化與並發限流、雙引擎動態資料夾同步含 active-only 前景探測、無頭專案掃描器與 IndexedDB v2 handle-lazy／二進位快取)
+│   ├── project/    (M9.7–M10.8.1 惰性串流 ZIP 讀取器、階段語意電子群組與同材料雙向匹配、跨目錄電子檔配對、原生句柄持久化與單次解析真實 totalBytes 串流、雙引擎動態資料夾同步含 active-only 前景探測與進度回報、無頭專案掃描器與 IndexedDB v2 handle-lazy／全模式二進位快取與 Diff 精準失效)
 │   ├── symmetry/   (M4 @spglib/moyo-wasm 隔離適配與對稱操作)
 │   ├── viewer/     (M2–M9.9 純 TS 三層混合鍵結引擎、Boundary Mode 2 補齊、三套色盤、多面體優先篩選、3D 凸包、配位多面體、(hkl) 晶面與向量場)
 │   ├── renderer/   (M2–M10.8 Three.js 協調器、實線／分段虛線單批次鍵結、四種著色風格、方案 A 純輪廓、圖層、觸控拾取、過期多指自癒、動態 DPR 同步、Snapshot 與 AxisGizmo)
-│   └── components/ (M2–M10.8 跨平台響應式 React UI、ErrorBoundary、ShortcutsModal、electronic/ 能帶與 DOS 互動畫布（含 pen/touch 分離）／控制面板／出版匯出、BondRulesSection、ProjectTreeSidebar、ElementColorSection、AnalysisPanel、BatchAnalysisModal 與 ui/ 原語)
+│   └── components/ (M2–M10.8.1 跨平台響應式 React UI、ErrorBoundary、ShortcutsModal、electronic/ 能帶與 DOS 互動畫布（含 48px HUD 淨空、真實進度條與內聯恢復連線）／控制面板（含 ±8 eV 精細軌道與固定側欄滑動）／出版匯出、BondRulesSection、ProjectTreeSidebar、ElementColorSection、AnalysisPanel、BatchAnalysisModal 與 ui/ 原語)
 └── tests/
-    ├── analysis/   (9 test files, 52 tests: structure 3 files/14 tests + electronic 6 files/38 tests)
+    ├── analysis/   (9 test files, 54 tests: structure 3 files/14 tests + electronic 6 files/40 tests)
     ├── components/ (2 test files, 13 tests: appHeaderLayout, electronicPlotInteraction)
     ├── core/       (4 test files, 75 tests, 11 fixtures)
     ├── editor/     (4 test files, 28 tests)
-    ├── hooks/      (6 test files, 53 tests: workspaceTabs, useStructureAnalysis, useViewportSettings, deviceProfile, useElectronicWorkspacePrefs, electronicColors)
+    ├── hooks/      (6 test files, 54 tests: workspaceTabs, useStructureAnalysis, useViewportSettings, deviceProfile, useElectronicWorkspacePrefs, electronicColors)
     ├── i18n/       (1 test file, 7 tests)
     ├── io/         (4 test files, 25 tests, 8 fixtures)
     ├── motion/     (4 test files, 47 tests: spring, phase2, phase3, useSwipeDismissDrawer)
-    ├── project/    (7 test files, 65 tests: zipReader, projectScanner, projectStorage, electronicPairing, electronicGrouping, electronicCacheCodec, liveFolderSync)
+    ├── project/    (7 test files, 70 tests: zipReader, projectScanner, projectStorage, electronicPairing, electronicGrouping, electronicCacheCodec, liveFolderSync)
     ├── renderer/   (3 test files, 28 tests: AxisGizmo, renderingMath, crystalViewportPointer)
     ├── symmetry/   (2 test files, 6 tests)
     └── viewer/     (9 test files, 74 tests: bondDetection, sceneBuilder, polyhedra, cpkPalette, convexHull3d, latticePlane, vectorField, measurement, cameraMath)
@@ -211,5 +216,5 @@ cell-studio/
 ---
 
 ## 4. 下一步行動（Next Actions）
-1. 完成本地白名單回流（`src/`、`tests/` 與已同步之 4 份基準文檔），核對唯讀邊界（`src/core/`、`src/editor/`、`src/io/`、`src/symmetry/`、`src/viewer/`、`src/analysis/`、`src/project/`、`package.json`）無異動後於 `origin` 標記 M10.8（`v0.13.0`）發行版本。
-2. 於 7 組跨裝置矩陣（桌面寬屏 `1440×900`、桌面半屏 `960×900`、桌面直立窄窗 `720×1280`、橫向平板 `1180×820`、直向平板 `820×1180`、直向手機 `390×844`、橫向手機 `844×390` 與觸控筆裝置）抽查：雙軸佈局模式切換、左右覆蓋抽屜左右滑動關閉與互斥、`AppHeader` 三級防溢位、活躍預覽分頁單鍵 `Pin`、`>= 36px` 觸控熱區、`pen` 懸停準星與 `-36px` 放大鏡、`touch` 空白區輕點清除準星，以及 3D 過期多指自癒與動態 DPR 清晰度。
+1. 完成本地白名單回流（`src/`、`tests/` 與已同步之 4 份基準文檔），核對唯讀邊界（`src/core/`、`src/editor/`、`src/io/`、`src/symmetry/`、`src/viewer/`、`src/renderer/`、`package.json`）無異動後於 `origin` 標記 M10.8.1（`v0.13.1`）發行版本。
+2. 於桌機與行動裝置實機抽查：直立收合態 `PlotCrosshairHud` 零遮擋橫軸、`±8 eV` 與完整範圍能量軌道切換、`docked` 固定側欄平滑滑動、大型 `PROCAR` 與目錄掃描之真實進度條、重開 PWA 免授權秒開已瀏覽電子圖表、未快取群組內聯「恢復連線」自動重載，以及磁碟更新檔案後同步自動失效舊快取。

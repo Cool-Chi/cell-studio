@@ -34,6 +34,10 @@ export interface ProcarParseOptions extends ElectronicStructureContext {
   readonly totalBytes?: number | null;
   readonly onProgress?: (bytesRead: number, totalBytes: number | null) => void;
   readonly signal?: AbortSignal;
+  /** Minimum interval in ms between streamed progress emissions and paint yields (default: 55). */
+  readonly progressIntervalMs?: number;
+  /** Yield to the macrotask queue after throttled progress callbacks so UI frames can paint (default: true). */
+  readonly yieldOnProgress?: boolean;
 }
 
 export interface ProcarParseResult {
@@ -400,6 +404,24 @@ function createProcarStateMachine(options?: ProcarParseOptions): ProcarStateMach
   return { feedLine, finalize };
 }
 
+const DEFAULT_PROCAR_PROGRESS_INTERVAL_MS = 55;
+
+function getMonotonicNowMs(): number {
+  if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
+    return performance.now();
+  }
+  return Date.now();
+}
+
+function yieldToEventLoop(): Promise<void> {
+  if (typeof setTimeout === 'function') {
+    return new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
+  }
+  return Promise.resolve();
+}
+
 /**
  * Parse a PROCAR byte stream chunk-by-chunk without holding the full file in memory.
  */
@@ -410,7 +432,17 @@ export async function parseProcarStream(
   const machine = createProcarStateMachine(options);
   const decoder = new TextDecoder('utf-8');
   const totalBytes = options?.totalBytes ?? null;
+  const onProgress = options?.onProgress;
+  const intervalMs =
+    typeof options?.progressIntervalMs === 'number' &&
+    Number.isFinite(options.progressIntervalMs) &&
+    options.progressIntervalMs >= 0
+      ? options.progressIntervalMs
+      : DEFAULT_PROCAR_PROGRESS_INTERVAL_MS;
+  const shouldYield = options?.yieldOnProgress !== false;
   let bytesRead = 0;
+  let lastReportedBytes = -1;
+  let lastEmitMs = getMonotonicNowMs();
   let carry = '';
 
   for await (const chunk of chunks) {
@@ -435,11 +467,29 @@ export async function parseProcarStream(
 
     carry = start < combined.length ? combined.slice(start) : '';
     combined = '';
-    options?.onProgress?.(bytesRead, totalBytes);
+
+    const nowMs = getMonotonicNowMs();
+    if (nowMs - lastEmitMs >= intervalMs) {
+      if (onProgress) {
+        onProgress(bytesRead, totalBytes);
+        lastReportedBytes = bytesRead;
+      }
+      if (shouldYield) {
+        await yieldToEventLoop();
+        if (options?.signal?.aborted) {
+          throw createAbortError();
+        }
+      }
+      lastEmitMs = getMonotonicNowMs();
+    }
   }
 
   if (options?.signal?.aborted) {
     throw createAbortError();
+  }
+
+  if (onProgress && bytesRead !== lastReportedBytes) {
+    onProgress(bytesRead, totalBytes);
   }
 
   const tail = carry + decoder.decode();
