@@ -235,4 +235,25 @@ describe('electronicCacheCodec (structured binary TypedArray codec)', () => {
     };
     expect(decodeElectronicCachePayload(nonTypedBand)).toBeNull();
   });
+
+  it('round-trips optional structureFormula and decodes legacy payloads without structureFormula cleanly', () => {
+    const withFormula = encodeElectronicCachePayload({
+      band: createSampleBand(1),
+      projected: null,
+      dos: null,
+      fermi: null,
+      structureFormula: 'CsPbBr3',
+      savedAt: 1710000123456,
+    });
+    expect(withFormula.structureFormula).toBe('CsPbBr3');
+    const decodedWithFormula = decodeElectronicCachePayload(withFormula);
+    expect(decodedWithFormula?.structureFormula).toBe('CsPbBr3');
+
+    // Simulate legacy v1 record stored before structureFormula existed
+    const legacyRecord: Record<string, unknown> = { ...withFormula };
+    delete legacyRecord.structureFormula;
+    const decodedLegacy = decodeElectronicCachePayload(legacyRecord);
+    expect(decodedLegacy).not.toBeNull();
+    expect(decodedLegacy?.structureFormula).toBeUndefined();
+  });
 });

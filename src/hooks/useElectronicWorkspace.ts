@@ -33,6 +33,8 @@ import {
   type ElectronicCacheOptions,
   type ElectronicGroup,
   type ElectronicGroupOverride,
+  type HandlePermissionState,
+  type PersistedHandleKind,
   type ProjectIndex,
   type ResolvedElectronicBundle,
 } from '../project';
@@ -358,10 +360,15 @@ export interface UseElectronicWorkspaceOptions {
   /** Optional manual group pairing overrides from `useProjectWorkspace`. */
   readonly groupOverrides?: Readonly<Record<string, ElectronicGroupOverride>>;
   /**
-   * When `true`, the active project is backed by a live File System Access handle and reads
-   * stream directly from disk without writing parsed payloads into `electronic_cache`.
+   * When `true`, the active project is backed by a live File System Access handle.
+   * Electronic bundles still use Write-Through + Cache-First `electronic_cache` with
+   * stable group-path keys (invalidated via `liveFolderSync` diffs).
    */
   readonly isHandleMounted?: boolean;
+  /** Active persisted native handle kind (`'directory' | 'zip-file' | null`), even while permission is `'prompt'`. */
+  readonly mountedHandleKind?: PersistedHandleKind | null;
+  /** Current File System Access handle permission state (`'granted' | 'prompt' | 'denied' | 'none'`). */
+  readonly handlePermission?: HandlePermissionState;
   /** Optional IndexedDB binary cache options (primarily for deterministic testing). */
   readonly electronicCacheOptions?: ElectronicCacheOptions;
   /** Optional storage override for persisted plot style preferences (primarily for testing). */
@@ -378,6 +385,7 @@ export interface UseElectronicWorkspaceReturn {
   readonly activeBundle: ResolvedElectronicBundle | null;
   readonly activeSourcePaths: readonly string[];
   readonly loadedFromBinaryCache: boolean;
+  readonly needsHandleReconnect: boolean;
   readonly loadedFiles: readonly ElectronicLoadedFileItem[];
   readonly uncachedFiles: readonly ElectronicLoadedFileItem[];
   readonly progress: ElectronicParseProgress;
@@ -492,9 +500,16 @@ function collectBundleSourcePaths(bundle: ResolvedElectronicBundle | null): stri
   return paths;
 }
 
-function computeBundleCacheKey(bundle: ResolvedElectronicBundle): string {
+export function computeBundleCacheKey(
+  bundle: ResolvedElectronicBundle,
+  options?: {
+    readonly projectId?: string | null;
+    readonly stablePathsOnly?: boolean;
+  },
+): string {
   const seen = new Set<string>();
   const parts: string[] = [];
+  const stablePathsOnly = Boolean(options?.stablePathsOnly);
   const addEntry = (
     entry: {
       readonly relativePath: string;
@@ -504,7 +519,11 @@ function computeBundleCacheKey(bundle: ResolvedElectronicBundle): string {
   ) => {
     if (!entry || seen.has(entry.relativePath)) return;
     seen.add(entry.relativePath);
-    parts.push(`${entry.relativePath}:${entry.size}:${entry.lastModified ?? 0}`);
+    if (stablePathsOnly) {
+      parts.push(entry.relativePath);
+    } else {
+      parts.push(`${entry.relativePath}:${entry.size}:${entry.lastModified ?? 0}`);
+    }
   };
   addEntry(bundle.eigenval?.entry);
   addEntry(bundle.procar?.entry);
@@ -516,7 +535,9 @@ function computeBundleCacheKey(bundle: ResolvedElectronicBundle): string {
   addEntry(outcarCandidate?.source.entry);
   addEntry(bundle.primaryFermiCandidate?.source.entry);
   parts.sort();
-  return buildElectronicCacheKey(bundle.groupId, parts.join('|'));
+  const projectPrefix =
+    stablePathsOnly && options?.projectId ? `${options.projectId}::` : '';
+  return buildElectronicCacheKey(bundle.groupId, `${projectPrefix}${parts.join('|')}`);
 }
 
 function buildLoadedFilesFromBundle(
@@ -882,6 +903,8 @@ export function useElectronicWorkspace(
     electronicGroups: providedElectronicGroups,
     groupOverrides,
     isHandleMounted = false,
+    mountedHandleKind = null,
+    handlePermission = 'none',
     electronicCacheOptions,
     plotPrefsStorage,
   } = options;
@@ -899,6 +922,12 @@ export function useElectronicWorkspace(
 
   const isHandleMountedRef = useRef<boolean>(isHandleMounted);
   isHandleMountedRef.current = isHandleMounted;
+
+  const mountedHandleKindRef = useRef<PersistedHandleKind | null>(mountedHandleKind);
+  mountedHandleKindRef.current = mountedHandleKind;
+
+  const handlePermissionRef = useRef<HandlePermissionState>(handlePermission);
+  handlePermissionRef.current = handlePermission;
 
   const electronicCacheOptionsRef = useRef<ElectronicCacheOptions | undefined>(
     electronicCacheOptions,
@@ -932,6 +961,7 @@ export function useElectronicWorkspace(
   const [activeGroup, setActiveGroup] = useState<ElectronicGroup | null>(null);
   const [activeBundle, setActiveBundle] = useState<ResolvedElectronicBundle | null>(null);
   const [loadedFromBinaryCache, setLoadedFromBinaryCache] = useState<boolean>(false);
+  const [needsHandleReconnect, setNeedsHandleReconnect] = useState<boolean>(false);
   const [loadedFiles, setLoadedFiles] = useState<readonly ElectronicLoadedFileItem[]>([]);
   const [uncachedFiles, setUncachedFiles] = useState<readonly ElectronicLoadedFileItem[]>([]);
   const [progress, setProgress] = useState<ElectronicParseProgress>(IDLE_PROGRESS);
@@ -1116,7 +1146,11 @@ export function useElectronicWorkspace(
       extraUncached: readonly ElectronicLoadedFileItem[],
       extraWarnings: readonly string[],
       binaryCacheWriteKey: string | null = null,
-      groupTransition: { readonly isSameGroup: boolean; readonly nextGroupId: string | null } = {
+      groupTransition: {
+        readonly isSameGroup: boolean;
+        readonly nextGroupId: string | null;
+        readonly cacheSourcePaths?: readonly string[];
+      } = {
         isSameGroup: true,
         nextGroupId: loadedGroupIdRef.current,
       },
@@ -1226,7 +1260,6 @@ export function useElectronicWorkspace(
         }
 
         if (procarStream) {
-          let lastProgressEmit = 0;
           setProgress({
             active: true,
             phase: 'procar',
@@ -1242,11 +1275,6 @@ export function useElectronicWorkspace(
               totalBytes,
               signal,
               onProgress: (bytesRead, total) => {
-                const now = Date.now();
-                if (now - lastProgressEmit < 60 && (total === null || bytesRead < total)) {
-                  return;
-                }
-                lastProgressEmit = now;
                 const percent =
                   total !== null && total > 0
                     ? Math.min(100, Math.round((bytesRead / total) * 100))
@@ -1294,12 +1322,19 @@ export function useElectronicWorkspace(
       if (reqSeq !== requestSeqRef.current || signal.aborted) return false;
 
       if (nextBand === null && nextDos === null) {
+        const promptReconnectNeeded =
+          handlePermissionRef.current === 'prompt' && uncached.length > 0;
         setLoadedFiles(loaded);
         setUncachedFiles(uncached);
         setWarningMessages(warnings);
+        setNeedsHandleReconnect(promptReconnectNeeded);
         setProgress(IDLE_PROGRESS);
-        setStatus(uncached.length > 0 ? 'error' : 'error');
-        setErrorMessage(warnings[0] ?? tRef.current('runtime.electronicNoReadableData'));
+        setStatus('error');
+        setErrorMessage(
+          promptReconnectNeeded
+            ? null
+            : (warnings[0] ?? tRef.current('runtime.electronicNoReadableData')),
+        );
         return false;
       }
 
@@ -1331,10 +1366,15 @@ export function useElectronicWorkspace(
         localOutcar,
       });
 
+      const resolvedFormula = stash.structure
+        ? formatChemicalFormula(stash.structure)
+        : null;
+      const promptPartialUncached =
+        handlePermissionRef.current === 'prompt' && uncached.length > 0;
+
       setLoadedFromBinaryCache(false);
-      setStructureFormula(
-        stash.structure ? formatChemicalFormula(stash.structure) : null,
-      );
+      setNeedsHandleReconnect(promptPartialUncached);
+      setStructureFormula(resolvedFormula);
       setBandData(nextBand);
       setProjectedBand(nextProjected);
       setDosData(nextDos);
@@ -1357,8 +1397,10 @@ export function useElectronicWorkspace(
             : [];
       syncChannelsForSpecies(speciesForChannels);
 
-      // Persist compact binary electronic cache for non-handle projects (dropped ZIP / legacy folder)
-      if (binaryCacheWriteKey && !isHandleMountedRef.current) {
+      // Universal Write-Through binary electronic cache across all project sources
+      // (native directory handles, mounted ZIP handles, and dropped archives).
+      // Only skip writing when partial files were uncached due to paused permission.
+      if (binaryCacheWriteKey && !promptPartialUncached) {
         const autoFermi = resolveReferenceFermi({
           siblingDoscar,
           siblingOutcar,
@@ -1373,8 +1415,15 @@ export function useElectronicWorkspace(
             projected: nextProjected,
             dos: nextDos,
             fermi: autoFermi,
+            structureFormula: resolvedFormula,
           },
-          electronicCacheOptionsRef.current,
+          {
+            ...electronicCacheOptionsRef.current,
+            ...(groupTransition.cacheSourcePaths &&
+            groupTransition.cacheSourcePaths.length > 0
+              ? { sourcePaths: groupTransition.cacheSourcePaths }
+              : {}),
+          },
         );
       }
 
@@ -1401,6 +1450,7 @@ export function useElectronicWorkspace(
       setActiveGroup(matchedGroup);
       setActiveBundle(bundle);
       setLoadedFromBinaryCache(false);
+      setNeedsHandleReconnect(false);
       setErrorMessage(null);
       setWarningMessages([]);
       setUncachedFiles([]);
@@ -1413,11 +1463,18 @@ export function useElectronicWorkspace(
         percent: null,
       });
 
-      const cacheKey = !isHandleMountedRef.current
-        ? computeBundleCacheKey(bundle)
-        : null;
+      const usesStableHandleKey =
+        isHandleMountedRef.current ||
+        mountedHandleKindRef.current !== null ||
+        handlePermissionRef.current === 'prompt';
+      const cacheKey = computeBundleCacheKey(bundle, {
+        projectId: projectIndexRef.current?.id ?? null,
+        stablePathsOnly: usesStableHandleKey,
+      });
+      const cacheSourcePaths = collectBundleSourcePaths(bundle);
 
-      // Fast-path binary cache lookup for non-handle sources (dropped ZIP / legacy folder)
+      // Universal Cache-First binary lookup across all project modes (including native handles
+      // and cold browser reopen while permission is still `'prompt'`).
       if (cacheKey && !bypassCache) {
         const cached = await loadElectronicCacheEntry(
           cacheKey,
@@ -1464,9 +1521,16 @@ export function useElectronicWorkspace(
                 : null,
           };
 
-          let cachedFormula: string | null = null;
+          let cachedFormula: string | null =
+            cached.data.structureFormula !== undefined
+              ? cached.data.structureFormula
+              : null;
           const structSourceForCache = bundle.bandStructureFile ?? bundle.dosStructureFile;
-          if (structSourceForCache) {
+          if (
+            cached.data.structureFormula === undefined &&
+            structSourceForCache &&
+            handlePermissionRef.current !== 'prompt'
+          ) {
             const structRes = await readNodeFileText(
               structSourceForCache.nodeId,
               structSourceForCache.entry.relativePath,
@@ -1493,6 +1557,7 @@ export function useElectronicWorkspace(
           setUncachedFiles([]);
           setWarningMessages([]);
           setErrorMessage(null);
+          setNeedsHandleReconnect(false);
           setLoadedFromBinaryCache(true);
           const isSameGroup =
             loadedGroupIdRef.current !== null &&
@@ -1540,14 +1605,42 @@ export function useElectronicWorkspace(
         });
       };
 
-      // 1. Structure (for reciprocal lattice + species ordering)
       const structSource = bundle.bandStructureFile ?? bundle.dosStructureFile;
+      const outcarCandidate =
+        bundle.fermiCandidates.find((c) => c.kind === 'outcar') ?? null;
+      const totalReadSteps =
+        (structSource ? 1 : 0) +
+        (bundle.kpoints ? 1 : 0) +
+        (bundle.doscar ? 1 : 0) +
+        (bundle.eigenval ? 1 : 0) +
+        (outcarCandidate ? 1 : 0) +
+        (bundle.procar ? 1 : 0);
+      let completedReadSteps = 0;
+
+      const emitReadStageProgress = (fileName: string) => {
+        const percent =
+          totalReadSteps > 0
+            ? Math.min(99, Math.round((completedReadSteps / totalReadSteps) * 100))
+            : null;
+        setProgress({
+          active: true,
+          phase: 'reading',
+          fileName,
+          bytesRead: completedReadSteps,
+          totalBytes: totalReadSteps > 0 ? totalReadSteps : null,
+          percent,
+        });
+      };
+
+      // 1. Structure (for reciprocal lattice + species ordering)
       if (structSource) {
+        emitReadStageProgress(structSource.entry.name);
         const res = await readNodeFileText(
           structSource.nodeId,
           structSource.entry.relativePath,
         );
         if (reqSeq !== requestSeqRef.current || controller.signal.aborted) return false;
+        completedReadSteps += 1;
         if (res.ok) {
           const parsedStruct = parseStructureTextSafe(res.text, structSource.entry.name);
           if (parsedStruct) {
@@ -1576,11 +1669,13 @@ export function useElectronicWorkspace(
 
       // 2. KPOINTS (Line-mode)
       if (bundle.kpoints) {
+        emitReadStageProgress(bundle.kpoints.entry.name);
         const res = await readNodeFileText(
           bundle.kpoints.nodeId,
           bundle.kpoints.entry.relativePath,
         );
         if (reqSeq !== requestSeqRef.current || controller.signal.aborted) return false;
+        completedReadSteps += 1;
         if (res.ok) {
           nextStash.kpointsText = res.text;
           nextStash.kpointsMeta = {
@@ -1600,11 +1695,13 @@ export function useElectronicWorkspace(
 
       // 3. DOSCAR
       if (bundle.doscar) {
+        emitReadStageProgress(bundle.doscar.entry.name);
         const res = await readNodeFileText(
           bundle.doscar.nodeId,
           bundle.doscar.entry.relativePath,
         );
         if (reqSeq !== requestSeqRef.current || controller.signal.aborted) return false;
+        completedReadSteps += 1;
         if (res.ok) {
           nextStash.doscarText = res.text;
           nextStash.doscarIsSibling = bundle.doscar.isSibling || !bundle.hasBand;
@@ -1625,11 +1722,13 @@ export function useElectronicWorkspace(
 
       // 4. EIGENVAL
       if (bundle.eigenval) {
+        emitReadStageProgress(bundle.eigenval.entry.name);
         const res = await readNodeFileText(
           bundle.eigenval.nodeId,
           bundle.eigenval.entry.relativePath,
         );
         if (reqSeq !== requestSeqRef.current || controller.signal.aborted) return false;
+        completedReadSteps += 1;
         if (res.ok) {
           nextStash.eigenvalText = res.text;
           nextStash.eigenvalMeta = {
@@ -1648,14 +1747,15 @@ export function useElectronicWorkspace(
       }
 
       // 5. OUTCAR tail (256 KB) for Fermi reference
-      const outcarCandidate = bundle.fermiCandidates.find((c) => c.kind === 'outcar') ?? null;
       if (outcarCandidate) {
+        emitReadStageProgress(outcarCandidate.source.entry.name);
         const res = await readProjectFileTailText(
           outcarCandidate.source.nodeId,
           outcarCandidate.source.entry.relativePath,
           OUTCAR_TAIL_BYTES,
         );
         if (reqSeq !== requestSeqRef.current || controller.signal.aborted) return false;
+        completedReadSteps += 1;
         if (res.ok) {
           const ef = extractFermiFromOutcarText(res.text);
           if (ef !== null) {
@@ -1707,7 +1807,11 @@ export function useElectronicWorkspace(
         uncached,
         warnings,
         cacheKey,
-        { isSameGroup, nextGroupId: bundle.groupId },
+        {
+          isSameGroup,
+          nextGroupId: bundle.groupId,
+          cacheSourcePaths,
+        },
       );
     },
     [
@@ -2024,6 +2128,7 @@ export function useElectronicWorkspace(
     setActiveGroup(null);
     setActiveBundle(null);
     setLoadedFromBinaryCache(false);
+    setNeedsHandleReconnect(false);
     setLoadedFiles([]);
     setUncachedFiles([]);
     setProgress(IDLE_PROGRESS);
@@ -2227,6 +2332,7 @@ export function useElectronicWorkspace(
     activeBundle,
     activeSourcePaths,
     loadedFromBinaryCache,
+    needsHandleReconnect,
     loadedFiles,
     uncachedFiles,
     progress,

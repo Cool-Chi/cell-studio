@@ -28,6 +28,7 @@ export interface ElectronicCacheInput {
   readonly projected: ProjectedBandData | null;
   readonly dos: DosData | null;
   readonly fermi: ResolvedFermiResult | null;
+  readonly structureFormula?: string | null;
   readonly savedAt?: number;
 }
 
@@ -94,6 +95,7 @@ export interface SerializedElectronicCachePayload {
   readonly projected: SerializedProjectedBand | null;
   readonly dos: SerializedDos | null;
   readonly fermi: SerializedFermiResult | null;
+  readonly structureFormula?: string | null;
 }
 
 export interface DecodedElectronicCachePayload {
@@ -103,6 +105,7 @@ export interface DecodedElectronicCachePayload {
   readonly projected: ProjectedBandData | null;
   readonly dos: DosData | null;
   readonly fermi: ResolvedFermiResult | null;
+  readonly structureFormula?: string | null;
 }
 
 const VALID_FERMI_SOURCES = new Set<FermiSource>([
@@ -224,6 +227,13 @@ export function encodeElectronicCachePayload(
       }
     : null;
 
+  const structureFormula =
+    typeof input.structureFormula === 'string' && input.structureFormula.trim().length > 0
+      ? input.structureFormula.trim()
+      : input.structureFormula === null
+        ? null
+        : undefined;
+
   return {
     version: ELECTRONIC_CACHE_CODEC_VERSION,
     savedAt,
@@ -231,6 +241,7 @@ export function encodeElectronicCachePayload(
     projected,
     dos,
     fermi,
+    ...(structureFormula !== undefined ? { structureFormula } : {}),
   };
 }
 
@@ -297,6 +308,10 @@ export function estimateElectronicCacheBytes(
 
   if (payload.fermi) {
     bytes += 64 + (payload.fermi.sourceLabel?.length ?? 0) * 2;
+  }
+
+  if (typeof payload.structureFormula === 'string') {
+    bytes += 16 + payload.structureFormula.length * 2;
   }
 
   return Math.max(256, Math.ceil(bytes));
@@ -583,6 +598,20 @@ export function decodeElectronicCachePayload(
   const fermi = raw.fermi === null ? null : decodeFermi(raw.fermi);
   if (raw.fermi !== null && !fermi) return null;
 
+  if (
+    raw.structureFormula !== undefined &&
+    raw.structureFormula !== null &&
+    typeof raw.structureFormula !== 'string'
+  ) {
+    return null;
+  }
+  const structureFormula =
+    typeof raw.structureFormula === 'string'
+      ? raw.structureFormula
+      : raw.structureFormula === null
+        ? null
+        : undefined;
+
   return {
     version: raw.version,
     savedAt: raw.savedAt,
@@ -590,5 +619,6 @@ export function decodeElectronicCachePayload(
     projected,
     dos,
     fermi,
+    ...(structureFormula !== undefined ? { structureFormula } : {}),
   };
 }

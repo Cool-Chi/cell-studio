@@ -892,6 +892,8 @@ export const en = {
   'projectTree.clearProjectAria': 'Clear cache and close project',
   'projectTree.clearProjectTitle': 'Clear cache and close project',
   'projectTree.statusScanning': 'Scanning project structure...',
+  'projectTree.statusScanningProgress': 'Scanning ({dirs} folders, {files} files)...',
+  'projectTree.syncingProgress': 'Syncing ({dirs} folders, {files} files)...',
   'projectTree.statusCaching': 'Caching lightweight structures ({done}/{total})...',
   'projectTree.ignoredLargeNotice': 'Skipped {count} large binary file(s) (WAVECAR/CHGCAR).',
   'projectTree.warningMemoryMode':
@@ -988,8 +990,14 @@ export const en = {
     'You can add files incrementally, such as EIGENVAL first and KPOINTS or PROCAR next.',
   'electronic.projectGroupsTitle': 'Project groups with electronic data',
   'electronic.loadGroupAria': 'Load electronic structure for {name}',
+  'electronic.readingFile': 'Reading {name}...',
+  'electronic.readingProgress': 'Reading {name} ({percent}%)',
   'electronic.parsingFile': 'Parsing {name}...',
   'electronic.parsingProgress': 'Parsing {name} ({percent}%)',
+  'electronic.reconnectRequiredNotice':
+    'Local folder access is paused after reload. Reconnect to read uncached files for this group.',
+  'electronic.reconnectButton': 'Reconnect',
+  'electronic.reconnectButtonAria': 'Reconnect local folder and reload electronic structure',
   'electronic.cancelParse': 'Cancel',
   'electronic.clearWorkspace': 'Clear',
   'electronic.sourceSection': 'Source & paired files',

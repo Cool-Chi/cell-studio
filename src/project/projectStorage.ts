@@ -108,6 +108,8 @@ export interface ElectronicCacheRecord {
   readonly approxBytes: number;
   readonly lastAccessedAt: number;
   readonly savedAt: number;
+  /** Optional relative source file paths used to produce this entry for targeted sync-diff invalidation. */
+  readonly sourcePaths?: readonly string[];
 }
 
 export interface ElectronicCacheEntrySummary {
@@ -115,6 +117,7 @@ export interface ElectronicCacheEntrySummary {
   readonly approxBytes: number;
   readonly lastAccessedAt: number;
   readonly savedAt: number;
+  readonly sourcePaths?: readonly string[];
 }
 
 export interface StorageEstimateLike {
@@ -189,6 +192,8 @@ export interface ElectronicCacheOptions extends ProjectStorageOptions {
   readonly freeSpaceRatio?: number;
   readonly estimateStorage?: () => Promise<StorageEstimateLike | null | undefined>;
   readonly now?: () => number;
+  /** Optional relative source paths associated with the cached electronic bundle for sync-diff invalidation. */
+  readonly sourcePaths?: readonly string[];
 }
 
 export interface SaveElectronicCacheResult {
@@ -519,6 +524,7 @@ export function createMemoryProjectStorage(): ProjectStorageBackend {
         approxBytes: entry.approxBytes,
         lastAccessedAt: entry.lastAccessedAt,
         savedAt: entry.savedAt,
+        ...(entry.sourcePaths ? { sourcePaths: entry.sourcePaths } : {}),
       }));
     },
     async clearElectronicCache(): Promise<void> {
@@ -773,6 +779,7 @@ export function createIndexedDbProjectStorage(factory?: IDBFactory): ProjectStor
         approxBytes: entry.approxBytes,
         lastAccessedAt: entry.lastAccessedAt,
         savedAt: entry.savedAt,
+        ...(entry.sourcePaths ? { sourcePaths: entry.sourcePaths } : {}),
       }));
     },
     async clearElectronicCache(): Promise<void> {
@@ -1433,12 +1440,25 @@ export async function saveElectronicCacheEntry(
     };
   }
 
+  const normalizedSourcePaths = options?.sourcePaths
+    ? Array.from(
+        new Set(
+          options.sourcePaths
+            .map((p) => normalizeCachePath(p))
+            .filter((p) => p.length > 0),
+        ),
+      ).sort()
+    : undefined;
+
   const record: ElectronicCacheRecord = {
     key,
     payload,
     approxBytes,
     lastAccessedAt: timestamp,
     savedAt: payload.savedAt,
+    ...(normalizedSourcePaths && normalizedSourcePaths.length > 0
+      ? { sourcePaths: normalizedSourcePaths }
+      : {}),
   };
 
   const evictAndWrite = async (
@@ -1614,6 +1634,68 @@ export async function deleteElectronicCacheEntry(
   } catch {
     // Ignore delete failures
   }
+}
+
+function normalizeCachePath(rawPath: string): string {
+  return rawPath
+    .replace(/\\/g, '/')
+    .replace(/^\/+/, '')
+    .replace(/^\.\//, '')
+    .trim();
+}
+
+/**
+ * Invalidate all `electronic_cache` entries whose recorded `sourcePaths` (or key)
+ * overlap any path in `changedPaths` (e.g., from `liveFolderSync` modified/removed diff).
+ * Returns the deduplicated list of invalidated cache keys.
+ */
+export async function invalidateElectronicCacheByPaths(
+  changedPaths: readonly string[],
+  options?: ProjectStorageOptions,
+): Promise<readonly string[]> {
+  const normalizedChanged = Array.from(
+    new Set(changedPaths.map((p) => normalizeCachePath(p)).filter((p) => p.length > 0)),
+  );
+  if (normalizedChanged.length === 0) return [];
+  const changedSet = new Set(normalizedChanged);
+
+  const primary = resolvePrimaryBackend(options);
+  const fallback = resolveFallbackBackend(options);
+  const invalidatedKeys = new Set<string>();
+
+  const invalidateInBackend = async (backend: ProjectStorageBackend | null): Promise<void> => {
+    if (!backend?.listElectronicCacheMeta || !backend.deleteElectronicCache) return;
+    let summaries: readonly ElectronicCacheEntrySummary[];
+    try {
+      summaries = await backend.listElectronicCacheMeta();
+    } catch {
+      return;
+    }
+
+    for (const summary of summaries) {
+      let matched = false;
+      if (summary.sourcePaths && summary.sourcePaths.length > 0) {
+        matched = summary.sourcePaths.some((path) => changedSet.has(normalizeCachePath(path)));
+      } else {
+        // Fallback for legacy entries written before `sourcePaths` was persisted
+        matched = normalizedChanged.some((path) => summary.key.includes(path));
+      }
+      if (!matched) continue;
+      try {
+        await backend.deleteElectronicCache(summary.key);
+        invalidatedKeys.add(summary.key);
+      } catch {
+        // Ignore individual delete failures
+      }
+    }
+  };
+
+  await invalidateInBackend(fallback);
+  if (primary && primary !== fallback) {
+    await invalidateInBackend(primary);
+  }
+
+  return Array.from(invalidatedKeys);
 }
 
 /**

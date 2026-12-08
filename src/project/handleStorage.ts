@@ -559,33 +559,16 @@ export async function readHandleFileText(
   return result.text;
 }
 
-/**
- * Zero-copy async byte stream reader for large files (such as `PROCAR`) backed by either
- * a directory handle (`file.stream()`) or a mounted `.zip` file handle (`extractZipEntryStream`).
- */
-export async function* readHandleFileStream(
-  source: HandleFileSource,
-  relativePath: string,
-  chunkSize: number = DEFAULT_HANDLE_STREAM_CHUNK_BYTES,
+export interface HandleStreamWithMetaResult {
+  readonly stream: AsyncIterable<Uint8Array>;
+  readonly totalBytes: number | null;
+  readonly lastModified?: number;
+}
+
+async function* streamFileObject(
+  file: FileSystemFileLike,
+  safeChunkSize: number,
 ): AsyncIterable<Uint8Array> {
-  const safeChunkSize = Math.max(1024, Math.floor(chunkSize));
-
-  if (source.kind === 'zip-file') {
-    let resolved: { readonly file: FileSystemFileLike; readonly entry: ZipEntryRecord };
-    try {
-      resolved = await resolveZipEntryFromHandle(source, relativePath, false);
-    } catch (err) {
-      if (!source.cachedFile || isLikelyPermissionError(err)) {
-        throw err;
-      }
-      resolved = await resolveZipEntryFromHandle(source, relativePath, true);
-    }
-    yield* extractZipEntryStream(resolved.file, resolved.entry, safeChunkSize);
-    return;
-  }
-
-  const fileHandle = await resolveFileHandleByRelativePath(source.handle, relativePath);
-  const file = await fileHandle.getFile();
   if (file.size <= 0) return;
 
   if (typeof file.stream === 'function') {
@@ -619,6 +602,71 @@ export async function* readHandleFileStream(
       yield new Uint8Array(buf);
     }
   }
+}
+
+/**
+ * Open a zero-copy async byte stream from a mounted directory or `.zip` handle in a single
+ * resolution pass, returning the true `totalBytes` (`file.size` or ZIP `uncompressedSize`)
+ * and optional `lastModified` timestamp alongside the stream.
+ */
+export async function openHandleFileStreamWithMeta(
+  source: HandleFileSource,
+  relativePath: string,
+  chunkSize: number = DEFAULT_HANDLE_STREAM_CHUNK_BYTES,
+): Promise<HandleStreamWithMetaResult> {
+  const safeChunkSize = Math.max(1024, Math.floor(chunkSize));
+
+  if (source.kind === 'zip-file') {
+    let resolved: { readonly file: FileSystemFileLike; readonly entry: ZipEntryRecord };
+    try {
+      resolved = await resolveZipEntryFromHandle(source, relativePath, false);
+    } catch (err) {
+      if (!source.cachedFile || isLikelyPermissionError(err)) {
+        throw err;
+      }
+      resolved = await resolveZipEntryFromHandle(source, relativePath, true);
+    }
+    const safeSize =
+      Number.isFinite(resolved.entry.uncompressedSize) && resolved.entry.uncompressedSize > 0
+        ? resolved.entry.uncompressedSize
+        : null;
+    const safeLastModified =
+      Number.isFinite(resolved.file.lastModified) && resolved.file.lastModified >= 0
+        ? resolved.file.lastModified
+        : undefined;
+    return {
+      stream: extractZipEntryStream(resolved.file, resolved.entry, safeChunkSize),
+      totalBytes: safeSize,
+      ...(safeLastModified !== undefined ? { lastModified: safeLastModified } : {}),
+    };
+  }
+
+  const fileHandle = await resolveFileHandleByRelativePath(source.handle, relativePath);
+  const file = await fileHandle.getFile();
+  const safeSize = Number.isFinite(file.size) && file.size > 0 ? file.size : null;
+  const safeLastModified =
+    Number.isFinite(file.lastModified) && file.lastModified >= 0
+      ? file.lastModified
+      : undefined;
+
+  return {
+    stream: streamFileObject(file, safeChunkSize),
+    totalBytes: safeSize,
+    ...(safeLastModified !== undefined ? { lastModified: safeLastModified } : {}),
+  };
+}
+
+/**
+ * Zero-copy async byte stream reader for large files (such as `PROCAR`) backed by either
+ * a directory handle (`file.stream()`) or a mounted `.zip` file handle (`extractZipEntryStream`).
+ */
+export async function* readHandleFileStream(
+  source: HandleFileSource,
+  relativePath: string,
+  chunkSize: number = DEFAULT_HANDLE_STREAM_CHUNK_BYTES,
+): AsyncIterable<Uint8Array> {
+  const opened = await openHandleFileStreamWithMeta(source, relativePath, chunkSize);
+  yield* opened.stream;
 }
 
 /**

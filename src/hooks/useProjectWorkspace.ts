@@ -22,22 +22,22 @@ import {
   extractZipEntryText,
   filterProjectTree,
   findProjectNodeById,
+  invalidateElectronicCacheByPaths,
   isBlacklistedDirSegment,
   isHandlePermissionError,
   isPotentiallyNonEmptyFile,
   loadCachedProjectFile,
   loadPersistedProject,
   normalizeArchivePath,
+  openHandleFileStreamWithMeta,
   persistActiveProjectHandle,
   pickProjectDirectoryHandle,
   pickProjectZipFileWithHandle,
   planStructureCacheSelection,
-  readHandleFileStream,
   readHandleFileTailTextWithMeta,
   readHandleFileTextWithMeta,
   readZipIndex,
   requestHandlePermission,
-  resolveFileHandleByRelativePath,
   restorePersistedProjectHandle,
   savePersistedProject,
   scanDirectoryHandle,
@@ -46,6 +46,7 @@ import {
   supportsFileHandlePicker,
   updatePersistedProjectUiState,
   type ActiveResourceWatchContext,
+  type DirectoryScanProgress,
   type ElectronicGroup,
   type ElectronicGroupOverride,
   type FileSystemDirectoryHandleLike,
@@ -89,6 +90,8 @@ export interface ProjectImportProgress {
   readonly status: ProjectImportStatus;
   readonly processedFiles: number;
   readonly totalFiles: number;
+  readonly scannedDirs?: number;
+  readonly scannedFiles?: number;
   readonly errorMessage: string | null;
   readonly warnings: readonly ProjectCacheWarningCode[];
 }
@@ -219,6 +222,7 @@ export interface UseProjectWorkspaceReturn {
   readonly isHandleMounted: boolean;
   readonly syncEngineMode: LiveSyncEngineMode;
   readonly isSyncing: boolean;
+  readonly syncProgress: DirectoryScanProgress | null;
   readonly lastSyncedAt: number | null;
   readonly staleActiveResource: StaleActiveResource | null;
   readonly dismissStaleActiveResource: () => void;
@@ -677,6 +681,7 @@ export function useProjectWorkspace(
   const [handlePermission, setHandlePermission] = useState<HandlePermissionState>('none');
   const [syncEngineMode, setSyncEngineMode] = useState<LiveSyncEngineMode>('inactive');
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const [syncProgress, setSyncProgress] = useState<DirectoryScanProgress | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const [staleActiveResource, setStaleActiveResource] =
     useState<StaleActiveResource | null>(null);
@@ -754,12 +759,21 @@ export function useProjectWorkspace(
       return;
     }
 
-    // Invalidate in-memory text cache only for modified or removed paths
+    // Invalidate in-memory text cache and persisted electronic_cache only for modified or removed paths
+    const changedPathsForCache: string[] = [];
     for (const path of event.diff.modifiedPaths) {
       memoryTextCacheRef.current.delete(path);
+      changedPathsForCache.push(path);
     }
     for (const path of event.diff.removedPaths) {
       memoryTextCacheRef.current.delete(path);
+      changedPathsForCache.push(path);
+    }
+    if (changedPathsForCache.length > 0) {
+      void invalidateElectronicCacheByPaths(
+        changedPathsForCache,
+        storageOptionsRef.current,
+      );
     }
 
     // Full syncs refresh the project tree index; active-only probes preserve the sidebar tree
@@ -816,6 +830,9 @@ export function useProjectWorkspace(
         onSync: handleWatcherSyncEvent,
         onEngineModeChange: (mode) => {
           setSyncEngineMode(mode);
+        },
+        onScanProgress: (progress) => {
+          setSyncProgress(progress);
         },
         onPermissionLost: () => {
           handlePermissionDowngradeToPrompt();
@@ -896,11 +913,14 @@ export function useProjectWorkspace(
               hydratedIndex?.name ?? restoredHandle.record.name,
               hydratedIndex,
             );
-            if (!cancelled && watcherRef.current === watcher) {
+            // Skip forced full directory rescan when a valid ProjectIndex was already restored;
+            // desktop FileSystemObserver or manual Sync handles tree updates without blocking startup.
+            if (!cancelled && !hydratedIndex && watcherRef.current === watcher) {
               setIsSyncing(true);
+              setSyncProgress(null);
               try {
                 const synced = await watcher.syncNow({ trigger: 'manual' });
-                if (!cancelled && synced && !hydratedIndex) {
+                if (!cancelled && synced) {
                   const defaultExpanded = collectDefaultExpandedIds(
                     synced.nextIndex.rootNodes,
                   );
@@ -914,7 +934,10 @@ export function useProjectWorkspace(
                   });
                 }
               } finally {
-                if (!cancelled) setIsSyncing(false);
+                if (!cancelled) {
+                  setIsSyncing(false);
+                  setSyncProgress(null);
+                }
               }
             }
           } else {
@@ -1120,10 +1143,12 @@ export function useProjectWorkspace(
     const watcher = watcherRef.current;
     if (!watcher) return null;
     setIsSyncing(true);
+    setSyncProgress(null);
     try {
       return await watcher.syncNow({ trigger: 'manual' });
     } finally {
       setIsSyncing(false);
+      setSyncProgress(null);
     }
   }, []);
 
@@ -1149,11 +1174,16 @@ export function useProjectWorkspace(
         currentIndex?.name ?? record.name,
         currentIndex,
       );
-      setIsSyncing(true);
-      try {
-        await watcher.syncNow({ trigger: 'manual' });
-      } finally {
-        setIsSyncing(false);
+      // Instant reconnect when ProjectIndex is already restored; only scan if index is missing.
+      if (!currentIndex) {
+        setIsSyncing(true);
+        setSyncProgress(null);
+        try {
+          await watcher.syncNow({ trigger: 'manual' });
+        } finally {
+          setIsSyncing(false);
+          setSyncProgress(null);
+        }
       }
       return true;
     }
@@ -1172,17 +1202,25 @@ export function useProjectWorkspace(
         cachedFile: zipFile,
         zipEntriesByPath,
       };
+      const zipSig: ZipFileSignature = {
+        size: zipFile.size,
+        lastModified: zipFile.lastModified,
+      };
       const watcher = await startLiveWatcher(
         { kind: 'zip-file', handle: fileHandle },
         currentIndex?.name ?? stripZipExtension(record.name),
         currentIndex,
-        null,
+        currentIndex ? zipSig : null,
       );
-      setIsSyncing(true);
-      try {
-        await watcher.syncNow({ force: true, trigger: 'manual' });
-      } finally {
-        setIsSyncing(false);
+      if (!currentIndex) {
+        setIsSyncing(true);
+        setSyncProgress(null);
+        try {
+          await watcher.syncNow({ force: true, trigger: 'manual' });
+        } finally {
+          setIsSyncing(false);
+          setSyncProgress(null);
+        }
       }
       return true;
     } catch (err) {
@@ -1261,6 +1299,8 @@ export function useProjectWorkspace(
         status: 'scanning',
         processedFiles: 0,
         totalFiles: 0,
+        scannedDirs: 0,
+        scannedFiles: 0,
         errorMessage: null,
         warnings: [],
       });
@@ -1268,6 +1308,18 @@ export function useProjectWorkspace(
       try {
         const scannedResult = await scanDirectoryHandle(dirHandle, {
           projectName: dirHandle.name,
+          onProgress: (scanProg) => {
+            if (importSeq !== importSeqRef.current) return;
+            setImportProgress({
+              status: 'scanning',
+              processedFiles: 0,
+              totalFiles: 0,
+              scannedDirs: scanProg.scannedDirs,
+              scannedFiles: scanProg.scannedFiles,
+              errorMessage: null,
+              warnings: [],
+            });
+          },
         });
         if (importSeq !== importSeqRef.current) return null;
 
@@ -1714,6 +1766,7 @@ export function useProjectWorkspace(
     setMountedHandleKind(null);
     setHandlePermission('none');
     setLastSyncedAt(null);
+    setSyncProgress(null);
     setStaleActiveResource(null);
     setProjectIndex(null);
     setGroupOverridesState({});
@@ -2094,36 +2147,23 @@ export function useProjectWorkspace(
         };
       }
 
-      // 1. Live mounted native handle zero-copy stream (metadata lookup bounded by concurrency limiter)
+      // 1. Live mounted native handle zero-copy stream (single-resolve stream + real totalBytes)
       const handleSource = activeHandleSourceRef.current;
       if (handleSource) {
         try {
-          let totalBytes = fileEntry.size;
-          let observedLastModified = fileEntry.lastModified;
-          if (handleSource.kind === 'directory') {
-            const meta = await handleReadLimiterRef.current.run(async () => {
-              const fh = await resolveFileHandleByRelativePath(
-                handleSource.handle,
-                fileEntry.sourcePath,
-              );
-              const liveFile = await fh.getFile();
-              return {
-                size:
-                  Number.isFinite(liveFile.size) && liveFile.size >= 0
-                    ? liveFile.size
-                    : 0,
-                lastModified:
-                  Number.isFinite(liveFile.lastModified) && liveFile.lastModified >= 0
-                    ? liveFile.lastModified
-                    : undefined,
-              };
-            });
-            totalBytes = meta.size;
-            observedLastModified = meta.lastModified;
+          const opened = await handleReadLimiterRef.current.run(() =>
+            openHandleFileStreamWithMeta(handleSource, fileEntry.sourcePath),
+          );
+          const totalBytes =
+            opened.totalBytes !== null && opened.totalBytes > 0
+              ? opened.totalBytes
+              : fileEntry.size;
+          const observedLastModified = opened.lastModified ?? fileEntry.lastModified;
+          if (handleSource.kind === 'directory' && opened.totalBytes !== null) {
             watcherRef.current?.recordKnownFileStat(
               fileEntry.relativePath,
-              meta.size,
-              meta.lastModified,
+              opened.totalBytes,
+              opened.lastModified,
             );
           }
           const resolvedEntry: ProjectFileEntry =
@@ -2131,7 +2171,7 @@ export function useProjectWorkspace(
               ? {
                   ...fileEntry,
                   size: totalBytes,
-                  sizeKnown: true,
+                  sizeKnown: totalBytes > 0 || fileEntry.sizeKnown === true,
                   ...(observedLastModified !== undefined
                     ? { lastModified: observedLastModified }
                     : {}),
@@ -2139,7 +2179,7 @@ export function useProjectWorkspace(
               : fileEntry;
           return {
             ok: true,
-            stream: readHandleFileStream(handleSource, fileEntry.sourcePath),
+            stream: opened.stream,
             totalBytes,
             node,
             fileEntry: resolvedEntry,
@@ -2386,6 +2426,7 @@ export function useProjectWorkspace(
     isHandleMounted,
     syncEngineMode,
     isSyncing,
+    syncProgress,
     lastSyncedAt,
     staleActiveResource,
     dismissStaleActiveResource,

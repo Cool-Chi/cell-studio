@@ -29,6 +29,7 @@ import {
   isIgnoredNoiseFile,
   scanDirectoryHandle,
   scanProjectFiles,
+  type DirectoryScanProgress,
   type ScanDirectoryHandleOptions,
   type ScanDirectoryHandleResult,
 } from './projectScanner';
@@ -195,6 +196,7 @@ export interface ProjectFolderWatcherOptions {
   readonly onSync: (event: LiveFolderSyncEvent) => void;
   readonly onEngineModeChange?: (mode: LiveSyncEngineMode) => void;
   readonly onPermissionLost?: (reason: 'not-allowed' | 'revoked') => void;
+  readonly onScanProgress?: (progress: DirectoryScanProgress) => void;
   readonly onError?: (error: unknown) => void;
 }
 
@@ -589,6 +591,7 @@ export class ProjectFolderWatcher {
   private readonly onSync: (event: LiveFolderSyncEvent) => void;
   private readonly onEngineModeChange?: (mode: LiveSyncEngineMode) => void;
   private readonly onPermissionLost?: (reason: 'not-allowed' | 'revoked') => void;
+  private readonly onScanProgress?: (progress: DirectoryScanProgress) => void;
   private readonly onError?: (error: unknown) => void;
 
   private mode: LiveSyncEngineMode = 'inactive';
@@ -646,6 +649,7 @@ export class ProjectFolderWatcher {
     this.onSync = options.onSync;
     this.onEngineModeChange = options.onEngineModeChange;
     this.onPermissionLost = options.onPermissionLost;
+    this.onScanProgress = options.onScanProgress;
     this.onError = options.onError;
 
     this.boundFocusHandler = () => {
@@ -1168,6 +1172,7 @@ export class ProjectFolderWatcher {
           projectId: this.currentIndex?.id ?? this.projectId,
           importedAt: this.currentIndex?.importedAt ?? syncedAt,
           ...(probePaths.size > 0 ? { probePaths } : {}),
+          ...(this.onScanProgress ? { onProgress: this.onScanProgress } : {}),
         });
         if (this.stopped && trigger !== 'manual') return null;
 

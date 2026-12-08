@@ -58,6 +58,7 @@ export interface ElectronicPlotCanvasProps {
   readonly theme: 'light' | 'dark';
   readonly onSelectProjectGroup?: (node: ProjectTreeNode) => void;
   readonly onSelectElectronicGroup?: (group: ElectronicGroup) => void;
+  readonly onReconnectHandle?: () => void | Promise<void>;
   readonly onOpenExportModal?: () => void;
   readonly onResetWindowDrag?: () => void;
   readonly mobileSheetSnap?: MobileSheetSnap;
@@ -1609,6 +1610,7 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
   theme,
   onSelectProjectGroup,
   onSelectElectronicGroup,
+  onReconnectHandle,
   onResetWindowDrag,
   mobileSheetSnap = 'collapsed',
   plotPipeline,
@@ -2549,14 +2551,23 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
         >
           <div className="flex items-center justify-between gap-3">
             <p className="min-w-0 truncate text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)] tabular-nums">
-              {workspace.progress.percent !== null
-                ? t('electronic.parsingProgress', {
-                    name: workspace.progress.fileName ?? 'VASP',
-                    percent: workspace.progress.percent,
-                  })
-                : t('electronic.parsingFile', {
-                    name: workspace.progress.fileName ?? 'VASP',
-                  })}
+              {workspace.progress.phase === 'reading'
+                ? workspace.progress.percent !== null
+                  ? t('electronic.readingProgress', {
+                      name: workspace.progress.fileName ?? 'VASP',
+                      percent: workspace.progress.percent,
+                    })
+                  : t('electronic.readingFile', {
+                      name: workspace.progress.fileName ?? 'VASP',
+                    })
+                : workspace.progress.percent !== null
+                  ? t('electronic.parsingProgress', {
+                      name: workspace.progress.fileName ?? 'VASP',
+                      percent: workspace.progress.percent,
+                    })
+                  : t('electronic.parsingFile', {
+                      name: workspace.progress.fileName ?? 'VASP',
+                    })}
             </p>
             <Button
               variant="secondary"
@@ -2568,17 +2579,49 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
             </Button>
           </div>
           <div className="mt-2 h-1.5 w-full overflow-hidden rounded-sm bg-[var(--color-border)]">
-            <div
-              className="h-full origin-left bg-[var(--color-accent)] transition-[transform] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)]"
-              style={{
-                transform: `scaleX(${
-                  workspace.progress.percent !== null
-                    ? Math.max(0.06, workspace.progress.percent / 100)
-                    : 0.3
-                })`,
-              }}
-            />
+            {workspace.progress.percent !== null ? (
+              <div
+                className="h-full origin-left bg-[var(--color-accent)] transition-[transform] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)]"
+                style={{
+                  transform: `scaleX(${Math.max(0.02, Math.min(1, workspace.progress.percent / 100))})`,
+                }}
+              />
+            ) : (
+              <div className="progress-indeterminate-bar h-full bg-[var(--color-accent)]" />
+            )}
           </div>
+        </div>
+      )}
+
+      {/* Prompt-state Handle Reconnect Banner (cache miss while local folder permission is paused) */}
+      {workspace.needsHandleReconnect && !isLoading && (
+        <div
+          role="status"
+          data-testid="electronic-reconnect-banner"
+          className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--color-warning)]/35 bg-[var(--color-surface-subtle)] px-4 py-2.5 text-[length:var(--text-sm)] leading-[1.45] text-[var(--color-text)] md:px-6"
+        >
+          <div className="flex min-w-0 flex-1 items-start gap-2.5">
+            <AlertTriangle
+              className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-warning)]"
+              aria-hidden="true"
+            />
+            <span className="min-w-0 flex-1 break-words">
+              {t('electronic.reconnectRequiredNotice')}
+            </span>
+          </div>
+          {onReconnectHandle && (
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => {
+                void onReconnectHandle();
+              }}
+              aria-label={t('electronic.reconnectButtonAria')}
+              className="shrink-0"
+            >
+              <span>{t('electronic.reconnectButton')}</span>
+            </Button>
+          )}
         </div>
       )}
 

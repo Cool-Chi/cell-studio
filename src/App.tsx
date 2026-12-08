@@ -761,7 +761,7 @@ export function App() {
     return finalizeProjectImport(index);
   }, [projectWorkspace, finalizeProjectImport]);
 
-  const handleReconnectHandle = useCallback(async () => {
+  const handleReconnectHandle = useCallback(async (): Promise<boolean> => {
     const ok = await projectWorkspace.reconnectHandle();
     if (ok) {
       setInfoNotice(
@@ -772,6 +772,7 @@ export function App() {
     } else {
       setInfoNotice(t('projectTree.reconnectFailedNotice'));
     }
+    return ok;
   }, [projectWorkspace, t]);
 
   const handleSyncNow = useCallback(async () => {
@@ -803,7 +804,16 @@ export function App() {
     electronicGroups: projectWorkspace.electronicGroups,
     groupOverrides: projectWorkspace.groupOverrides,
     isHandleMounted: projectWorkspace.isHandleMounted,
+    mountedHandleKind: projectWorkspace.mountedHandleKind,
+    handlePermission: projectWorkspace.handlePermission,
   });
+
+  const handleReconnectForElectronic = useCallback(async () => {
+    const ok = await handleReconnectHandle();
+    if (ok) {
+      void electronicWorkspace.reloadActiveElectronic();
+    }
+  }, [handleReconnectHandle, electronicWorkspace]);
 
   useEffect(() => {
     setElectronicWatchContext({
@@ -1618,6 +1628,7 @@ export function App() {
               handlePermission={projectWorkspace.handlePermission}
               syncEngineMode={projectWorkspace.syncEngineMode}
               isSyncing={projectWorkspace.isSyncing}
+              syncProgress={projectWorkspace.syncProgress}
               onSyncNow={() => {
                 void handleSyncNow();
               }}
@@ -1845,6 +1856,7 @@ export function App() {
                   theme={settings.theme}
                   onSelectProjectGroup={handlePlotElectronicNode}
                   onSelectElectronicGroup={handleSelectElectronicGroup}
+                  onReconnectHandle={handleReconnectForElectronic}
                   onOpenExportModal={handleOpenElectronicExportModal}
                   onResetWindowDrag={resetWindowDragState}
                   mobileSheetSnap={mobileSheetSnap}

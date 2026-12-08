@@ -4,6 +4,7 @@ import {
   ELECTRONIC_PLOT_PREFS_STORAGE_KEY,
   applyLockEnergyWindowToggle,
   clearPersistedElectronicPlotPrefs,
+  computeBundleCacheKey,
   extractPersistedElectronicPlotPrefs,
   loadPersistedElectronicPlotPrefs,
   resolvePlotSettingsForGroupSwitch,
@@ -12,6 +13,11 @@ import {
   type ElectronicPlotSettings,
   type StorageLike,
 } from '../../src/hooks';
+import {
+  buildElectronicGroups,
+  resolveElectronicBundle,
+  scanProjectFiles,
+} from '../../src/project';
 
 function createMemoryStorage(initial: Record<string, string> = {}): StorageLike & {
   readonly dump: () => Record<string, string>;
@@ -262,5 +268,65 @@ describe('applyLockEnergyWindowToggle and resolvePlotSettingsForGroupSwitch', ()
     expect(next.energyWindow).toEqual([-3.0, 5.0]);
     expect(next.dosMax).toBe(14.0);
     expect(next.activeGapPairIndex).toBe(0);
+  });
+});
+
+describe('computeBundleCacheKey handle stability (M10.8.1 Phase 2)', () => {
+  it('produces identical keys across unprobed handle-lazy scans and probed file sizes when stablePathsOnly is enabled', () => {
+    const unprobedIndex = scanProjectFiles(
+      [
+        { path: 'Study/Sn/band/EIGENVAL', size: 0, sizeKnown: false },
+        { path: 'Study/Sn/band/PROCAR', size: 0, sizeKnown: false },
+        { path: 'Study/Sn/band/KPOINTS', size: 0, sizeKnown: false },
+        { path: 'Study/Sn/band/POSCAR', size: 0, sizeKnown: false },
+        { path: 'Study/Sn/dos/DOSCAR', size: 0, sizeKnown: false },
+      ],
+      { projectName: 'Study', sourceType: 'folder', projectId: 'proj-stable' },
+    );
+    const probedIndex = scanProjectFiles(
+      [
+        { path: 'Study/Sn/band/EIGENVAL', size: 42_000, sizeKnown: true, lastModified: 1710000100 },
+        { path: 'Study/Sn/band/PROCAR', size: 5_400_000, sizeKnown: true, lastModified: 1710000200 },
+        { path: 'Study/Sn/band/KPOINTS', size: 512, sizeKnown: true, lastModified: 1710000300 },
+        { path: 'Study/Sn/band/POSCAR', size: 1200, sizeKnown: true, lastModified: 1710000400 },
+        { path: 'Study/Sn/dos/DOSCAR', size: 180_000, sizeKnown: true, lastModified: 1710000500 },
+      ],
+      { projectName: 'Study', sourceType: 'folder', projectId: 'proj-stable' },
+    );
+
+    const unprobedGroup = buildElectronicGroups(unprobedIndex)[0]!;
+    const probedGroup = buildElectronicGroups(probedIndex)[0]!;
+    const unprobedBundle = resolveElectronicBundle(unprobedIndex, unprobedGroup.id)!;
+    const probedBundle = resolveElectronicBundle(probedIndex, probedGroup.id)!;
+    expect(unprobedBundle).not.toBeNull();
+    expect(probedBundle).not.toBeNull();
+
+    const stableKeyBefore = computeBundleCacheKey(unprobedBundle, {
+      projectId: 'proj-stable',
+      stablePathsOnly: true,
+    });
+    const stableKeyAfter = computeBundleCacheKey(probedBundle, {
+      projectId: 'proj-stable',
+      stablePathsOnly: true,
+    });
+    expect(stableKeyBefore).toBe(stableKeyAfter);
+
+    // Different projectId namespaces stable keys separately
+    const otherProjectKey = computeBundleCacheKey(probedBundle, {
+      projectId: 'proj-other',
+      stablePathsOnly: true,
+    });
+    expect(otherProjectKey).not.toBe(stableKeyAfter);
+
+    // Non-handle mode keeps size/lastModified signature sensitivity
+    const snapshotKeyBefore = computeBundleCacheKey(unprobedBundle, {
+      projectId: 'proj-stable',
+      stablePathsOnly: false,
+    });
+    const snapshotKeyAfter = computeBundleCacheKey(probedBundle, {
+      projectId: 'proj-stable',
+      stablePathsOnly: false,
+    });
+    expect(snapshotKeyBefore).not.toBe(snapshotKeyAfter);
   });
 });
