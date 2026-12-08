@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { resolveAppHeaderLayout } from '../../src/components/AppHeader';
+import {
+  formatLeafGroupName,
+  formatLeafStructureFolder,
+  resolveAppHeaderLayout,
+} from '../../src/components/AppHeader';
 import {
   resolveDeviceProfile,
   type DeviceEnvironmentSignals,
@@ -44,7 +48,6 @@ describe('resolveAppHeaderLayout', () => {
     expect(profile.inspectorMode).toBe('bottom-sheet');
     expect(flags).toEqual({
       showLeftContext: false,
-      showInlineCrossViewJump: false,
       showInlineInteractionMode: false,
       showInteractionModeLabels: false,
       showInlineSnapshot: false,
@@ -97,7 +100,6 @@ describe('resolveAppHeaderLayout', () => {
     expect(flags.showMoreMenu).toBe(true);
     expect(flags.showInteractionModeInMore).toBe(true);
     expect(flags.showLeftContext).toBe(false);
-    expect(flags.showInlineCrossViewJump).toBe(false);
   });
 
   it('uses medium header without inspector toggle and avoids duplicate Inspect/Measure in More on Xiaomi Pad 7 portrait (712x1068)', () => {
@@ -120,7 +122,6 @@ describe('resolveAppHeaderLayout', () => {
     expect(profile.inspectorMode).toBe('bottom-sheet');
     expect(flags).toEqual({
       showLeftContext: false,
-      showInlineCrossViewJump: false,
       showInlineInteractionMode: true,
       showInteractionModeLabels: false,
       showInlineSnapshot: false,
@@ -147,7 +148,6 @@ describe('resolveAppHeaderLayout', () => {
     expect(profile.inspectorMode).toBe('overlay-drawer');
     expect(flags).toEqual({
       showLeftContext: false,
-      showInlineCrossViewJump: false,
       showInlineInteractionMode: true,
       showInteractionModeLabels: false,
       showInlineSnapshot: false,
@@ -188,7 +188,6 @@ describe('resolveAppHeaderLayout', () => {
       expect(profile.inspectorMode).toBe('docked');
       expect(flags).toEqual({
         showLeftContext: true,
-        showInlineCrossViewJump: true,
         showInlineInteractionMode: true,
         showInteractionModeLabels: true,
         showInlineSnapshot: true,
@@ -200,5 +199,28 @@ describe('resolveAppHeaderLayout', () => {
         showImportLabel: true,
       });
     }
+  });
+});
+
+describe('AppHeader leaf name formatters (M10.8.2 Q3)', () => {
+  it('extracts the final leaf segment for multi-level electronic group labels', () => {
+    expect(formatLeafGroupName('Mn / ISPIN2')).toBe('ISPIN2');
+    expect(formatLeafGroupName('Vanilla/CsPbBr3_222')).toBe('CsPbBr3_222');
+    expect(formatLeafGroupName('Project / Dopant / Sn_ISPIN2')).toBe('Sn_ISPIN2');
+    expect(formatLeafGroupName('SingleGroup')).toBe('SingleGroup');
+    expect(formatLeafGroupName('  Nested \\ SubGroup  ')).toBe('SubGroup');
+    expect(formatLeafGroupName('   ')).toBeNull();
+    expect(formatLeafGroupName(null)).toBeNull();
+  });
+
+  it('extracts only the leaf folder name for multi-segment 3D structure paths while preserving standalone labels', () => {
+    expect(formatLeafStructureFolder('Vanilla/relax/CONTCAR')).toBe('relax');
+    expect(formatLeafStructureFolder('Study/Sn_doped/scf/POSCAR')).toBe('scf');
+    expect(formatLeafStructureFolder('relax/CONTCAR')).toBe('relax');
+    expect(formatLeafStructureFolder('POSCAR')).toBe('POSCAR');
+    expect(formatLeafStructureFolder('CsPbBr3 (Cubic Perovskite)')).toBe(
+      'CsPbBr3 (Cubic Perovskite)',
+    );
+    expect(formatLeafStructureFolder('Vanilla\\opt\\CONTCAR')).toBe('opt');
   });
 });

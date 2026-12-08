@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { substituteAtoms } from '../../src/core';
 import { applyEdit, createEditorState } from '../../src/editor';
 import type { CameraSnapshotState } from '../../src/io';
-import { DEFAULT_VIEWER_SETTINGS, loadSampleStructure } from '../../src/viewer';
+import {
+  DEFAULT_VIEWER_SETTINGS,
+  loadSampleStructure,
+  resolveElementColor,
+} from '../../src/viewer';
 import {
   MAX_WORKSPACE_TABS,
   addWorkspaceTab,
@@ -14,9 +18,8 @@ import {
   getActiveWorkspaceTab,
   hasAnyDirtyTab,
   openPinnedTab,
-  openPreviewTab,
-  pinWorkspaceTab,
   switchWorkspaceTab,
+  syncWorkspaceColorPalette,
   syncWorkspaceTheme,
   updateTabSnapshot,
 } from '../../src/hooks/workspaceTabs';
@@ -311,12 +314,12 @@ describe('workspaceTabs pure state machine', () => {
   });
 });
 
-describe('workspaceTabs VS Code-style preview tabs (M9.7 Phase 2)', () => {
-  it('replaces the untouched startup default sample tab on first preview click (Q2)', () => {
+describe('workspaceTabs single-click permanent pinned tabs (M10.8.2)', () => {
+  it('replaces the untouched startup default sample tab in place on first project click (Q2)', () => {
     const initial = createInitialWorkspaceTabsState(
       createDefaultWorkspaceTab({ id: 'tab-default' }),
     );
-    const result = openPreviewTab(initial, {
+    const result = openPinnedTab(initial, {
       sourceLabel: 'Vanilla/relax/CONTCAR',
       editor: createEditorState(loadSampleStructure('mg-hcp')),
       projectNodeId: 'Vanilla/relax',
@@ -328,17 +331,16 @@ describe('workspaceTabs VS Code-style preview tabs (M9.7 Phase 2)', () => {
     expect(result.outcome).toBe('replaced-default');
     expect(result.state.tabs).toHaveLength(1);
     expect(result.tab.id).toBe('tab-default');
-    expect(result.tab.isPreview).toBe(true);
     expect(result.tab.projectNodeId).toBe('Vanilla/relax');
     expect(result.tab.projectFilePath).toBe('Vanilla/relax/CONTCAR');
     expect(result.tab.activeSampleId).toBeNull();
   });
 
-  it('overwrites existing preview tab in place while keeping display settings and resetting camera (Q1)', () => {
+  it('opens a new permanent pinned tab on subsequent project clicks without overwriting earlier tabs', () => {
     const initial = createInitialWorkspaceTabsState(
       createDefaultWorkspaceTab({ id: 'tab-default' }),
     );
-    const first = openPreviewTab(initial, {
+    const first = openPinnedTab(initial, {
       sourceLabel: 'Vanilla/relax/CONTCAR',
       editor: createEditorState(loadSampleStructure('mg-hcp')),
       projectNodeId: 'Vanilla/relax',
@@ -346,7 +348,7 @@ describe('workspaceTabs VS Code-style preview tabs (M9.7 Phase 2)', () => {
     });
     if (!first.ok) throw new Error('expected ok');
 
-    // User adjusts display settings and camera while inspecting the preview tab
+    // User adjusts display settings and camera while inspecting the first tab
     const customized = updateTabSnapshot(first.state, first.tab.id, {
       settings: {
         ...first.tab.settings,
@@ -360,8 +362,9 @@ describe('workspaceTabs VS Code-style preview tabs (M9.7 Phase 2)', () => {
       measurementKeys: ['0:0,0,0', '1:0,0,0'],
     });
 
-    // Single-clicking a second calculation node overwrites the same preview slot
-    const second = openPreviewTab(customized, {
+    // Single-clicking a second calculation node opens a new permanent tab beside the first
+    const second = openPinnedTab(customized, {
+      id: 'tab-second',
       sourceLabel: 'Sn_doped/relax/CONTCAR',
       editor: createEditorState(loadSampleStructure('catio3-triclinic')),
       projectNodeId: 'Sn_doped/relax',
@@ -370,21 +373,46 @@ describe('workspaceTabs VS Code-style preview tabs (M9.7 Phase 2)', () => {
 
     expect(second.ok).toBe(true);
     if (!second.ok) return;
-    expect(second.outcome).toBe('replaced-preview');
-    expect(second.state.tabs).toHaveLength(1);
-    expect(second.tab.id).toBe(first.tab.id);
-    expect(second.tab.isPreview).toBe(true);
+    expect(second.outcome).toBe('created-pinned');
+    expect(second.state.tabs).toHaveLength(2);
+    expect(second.state.activeTabId).toBe('tab-second');
     expect(second.tab.projectNodeId).toBe('Sn_doped/relax');
     expect(second.tab.projectFilePath).toBe('Sn_doped/relax/CONTCAR');
 
-    // Q1: Display settings preserved, camera & transient viewport state reset
-    expect(second.tab.settings.colorPalette).toBe('vesta');
-    expect(second.tab.settings.shadingStyle).toBe('glossy');
-    expect(second.tab.settings.showPolyhedra).toBe(true);
-    expect(second.tab.settings.elementColorOverrides).toEqual({ Mg: '#2288CC' });
-    expect(second.tab.cameraState).toBeNull();
-    expect(second.tab.activeAxisPreset).toBeNull();
-    expect(second.tab.measurementKeys).toEqual([]);
+    // First tab remains completely intact with its custom settings and camera
+    const firstRetained = second.state.tabs[0]!;
+    expect(firstRetained.id).toBe('tab-default');
+    expect(firstRetained.projectNodeId).toBe('Vanilla/relax');
+    expect(firstRetained.settings.colorPalette).toBe('vesta');
+    expect(firstRetained.settings.shadingStyle).toBe('glossy');
+    expect(firstRetained.cameraState).toEqual(SAMPLE_CAMERA_A);
+  });
+
+  it('preserves a dirty startup default sample tab by opening a new pinned tab alongside it', () => {
+    const initial = createInitialWorkspaceTabsState(
+      createDefaultWorkspaceTab({ id: 'tab-default' }),
+    );
+    const editedDefault = applyEdit(initial.tabs[0]!.editor, 'Dope Sn', (s) =>
+      substituteAtoms(s, [1], 'Sn'),
+    );
+    const dirtyState = updateTabSnapshot(initial, 'tab-default', {
+      editor: editedDefault,
+    });
+
+    const opened = openPinnedTab(dirtyState, {
+      id: 'tab-project',
+      sourceLabel: 'Vanilla/CONTCAR',
+      editor: createEditorState(loadSampleStructure('mg-hcp')),
+      projectNodeId: 'Vanilla',
+      projectFilePath: 'Vanilla/CONTCAR',
+    });
+
+    expect(opened.ok).toBe(true);
+    if (!opened.ok) return;
+    expect(opened.outcome).toBe('created-pinned');
+    expect(opened.state.tabs).toHaveLength(2);
+    expect(opened.state.tabs[0]?.editor.isDirty).toBe(true);
+    expect(opened.state.activeTabId).toBe('tab-project');
   });
 
   it('deduplicates by switching to an already-open tab matching (projectNodeId, projectFilePath)', () => {
@@ -392,26 +420,26 @@ describe('workspaceTabs VS Code-style preview tabs (M9.7 Phase 2)', () => {
       createDefaultWorkspaceTab({ id: 'tab-1' }),
     );
     const pinnedA = openPinnedTab(initial, {
-      id: 'tab-a',
       sourceLabel: 'A/CONTCAR',
       editor: createEditorState(loadSampleStructure('mg-hcp')),
       projectNodeId: 'A',
       projectFilePath: 'A/CONTCAR',
     });
     if (!pinnedA.ok) throw new Error('expected ok');
+    expect(pinnedA.outcome).toBe('replaced-default');
 
-    const previewB = openPreviewTab(pinnedA.state, {
+    const pinnedB = openPinnedTab(pinnedA.state, {
       id: 'tab-b',
       sourceLabel: 'B/CONTCAR',
       editor: createEditorState(loadSampleStructure('catio3-triclinic')),
       projectNodeId: 'B',
       projectFilePath: 'B/CONTCAR',
     });
-    if (!previewB.ok) throw new Error('expected ok');
-    expect(previewB.state.activeTabId).toBe('tab-b');
+    if (!pinnedB.ok) throw new Error('expected ok');
+    expect(pinnedB.state.activeTabId).toBe('tab-b');
 
-    // Single-clicking A/CONTCAR activates existing pinned tab A without duplicating
-    const switchedToA = openPreviewTab(previewB.state, {
+    // Single-clicking A/CONTCAR activates existing tab A without duplicating
+    const switchedToA = openPinnedTab(pinnedB.state, {
       sourceLabel: 'A/CONTCAR',
       editor: createEditorState(loadSampleStructure('mg-hcp')),
       projectNodeId: 'A',
@@ -420,99 +448,25 @@ describe('workspaceTabs VS Code-style preview tabs (M9.7 Phase 2)', () => {
     expect(switchedToA.ok).toBe(true);
     if (!switchedToA.ok) return;
     expect(switchedToA.outcome).toBe('switched-existing');
-    expect(switchedToA.state.tabs).toHaveLength(3);
-    expect(switchedToA.state.activeTabId).toBe('tab-a');
-    expect(switchedToA.tab.isPreview).toBe(false);
+    expect(switchedToA.state.tabs).toHaveLength(2);
+    expect(switchedToA.state.activeTabId).toBe('tab-1');
+
+    // Opening a different structure file in node A creates a distinct permanent tab
+    const openedPoscarA = openPinnedTab(switchedToA.state, {
+      id: 'tab-a-poscar',
+      sourceLabel: 'A/POSCAR',
+      editor: createEditorState(loadSampleStructure('mg-hcp')),
+      projectNodeId: 'A',
+      projectFilePath: 'A/POSCAR',
+    });
+    expect(openedPoscarA.ok).toBe(true);
+    if (!openedPoscarA.ok) return;
+    expect(openedPoscarA.outcome).toBe('created-pinned');
+    expect(openedPoscarA.state.tabs).toHaveLength(3);
+    expect(openedPoscarA.state.activeTabId).toBe('tab-a-poscar');
   });
 
-  it('promotes preview tab to pinned via openPinnedTab or pinWorkspaceTab', () => {
-    const initial = createInitialWorkspaceTabsState(
-      createDefaultWorkspaceTab({ id: 'tab-default' }),
-    );
-    const preview = openPreviewTab(initial, {
-      sourceLabel: 'Vanilla/CONTCAR',
-      editor: createEditorState(loadSampleStructure('mg-hcp')),
-      projectNodeId: 'Vanilla',
-      projectFilePath: 'Vanilla/CONTCAR',
-    });
-    if (!preview.ok) throw new Error('expected ok');
-    expect(preview.tab.isPreview).toBe(true);
-
-    // Double-clicking the same node promotes the preview tab in place
-    const promoted = openPinnedTab(preview.state, {
-      sourceLabel: 'Vanilla/CONTCAR',
-      editor: createEditorState(loadSampleStructure('mg-hcp')),
-      projectNodeId: 'Vanilla',
-      projectFilePath: 'Vanilla/CONTCAR',
-    });
-    expect(promoted.ok).toBe(true);
-    if (!promoted.ok) return;
-    expect(promoted.outcome).toBe('promoted-preview');
-    expect(promoted.state.tabs).toHaveLength(1);
-    expect(promoted.tab.isPreview).toBe(false);
-
-    // Next single-click creates a fresh preview tab alongside the pinned one
-    const nextPreview = openPreviewTab(promoted.state, {
-      sourceLabel: 'Sn/CONTCAR',
-      editor: createEditorState(loadSampleStructure('catio3-triclinic')),
-      projectNodeId: 'Sn',
-      projectFilePath: 'Sn/CONTCAR',
-    });
-    expect(nextPreview.ok).toBe(true);
-    if (!nextPreview.ok) return;
-    expect(nextPreview.outcome).toBe('created-preview');
-    expect(nextPreview.state.tabs).toHaveLength(2);
-    expect(nextPreview.tab.isPreview).toBe(true);
-
-    // Double-clicking tab title calls pinWorkspaceTab
-    const pinnedDirectly = pinWorkspaceTab(nextPreview.state, nextPreview.tab.id);
-    expect(
-      pinnedDirectly.tabs.find((t) => t.id === nextPreview.tab.id)?.isPreview,
-    ).toBe(false);
-    // Pinning an already-pinned tab is a referential no-op
-    expect(pinWorkspaceTab(pinnedDirectly, nextPreview.tab.id)).toBe(pinnedDirectly);
-  });
-
-  it('auto-pins a preview tab upon structural edit so subsequent preview clicks never overwrite edits', () => {
-    const initial = createInitialWorkspaceTabsState(
-      createDefaultWorkspaceTab({ id: 'tab-default' }),
-    );
-    const preview = openPreviewTab(initial, {
-      sourceLabel: 'Vanilla/CONTCAR',
-      editor: createEditorState(loadSampleStructure('cspbbr3')),
-      projectNodeId: 'Vanilla',
-      projectFilePath: 'Vanilla/CONTCAR',
-    });
-    if (!preview.ok) throw new Error('expected ok');
-    expect(preview.tab.isPreview).toBe(true);
-
-    // Edit an atom inside the preview tab
-    const editedEditor = applyEdit(preview.tab.editor, 'Dope Sn', (s) =>
-      substituteAtoms(s, [1], 'Sn'),
-    );
-    const afterEdit = updateTabSnapshot(preview.state, preview.tab.id, {
-      editor: editedEditor,
-    });
-    const editedTab = getActiveWorkspaceTab(afterEdit);
-    expect(editedTab.isPreview).toBe(false);
-    expect(editedTab.editor.isDirty).toBe(true);
-
-    // Clicking another node opens a brand-new preview slot instead of clobbering the edited tab
-    const nextPreview = openPreviewTab(afterEdit, {
-      sourceLabel: 'Mn/CONTCAR',
-      editor: createEditorState(loadSampleStructure('mg-hcp')),
-      projectNodeId: 'Mn',
-      projectFilePath: 'Mn/CONTCAR',
-    });
-    expect(nextPreview.ok).toBe(true);
-    if (!nextPreview.ok) return;
-    expect(nextPreview.outcome).toBe('created-preview');
-    expect(nextPreview.state.tabs).toHaveLength(2);
-    expect(nextPreview.state.tabs[0]?.editor.isDirty).toBe(true);
-    expect(nextPreview.state.tabs[1]?.isPreview).toBe(true);
-  });
-
-  it('refuses to overwrite pinned tabs when all MAX_WORKSPACE_TABS (12) tabs are pinned', () => {
+  it('refuses to overwrite tabs when all MAX_WORKSPACE_TABS (12) tabs are open', () => {
     let state = createInitialWorkspaceTabsState(
       createDefaultWorkspaceTab({ id: 'tab-1' }),
     );
@@ -527,18 +481,6 @@ describe('workspaceTabs VS Code-style preview tabs (M9.7 Phase 2)', () => {
     }
     expect(state.tabs).toHaveLength(MAX_WORKSPACE_TABS);
 
-    const previewOverflow = openPreviewTab(state, {
-      sourceLabel: 'Overflow/CONTCAR',
-      editor: createEditorState(loadSampleStructure('catio3-triclinic')),
-      projectNodeId: 'Overflow',
-      projectFilePath: 'Overflow/CONTCAR',
-    });
-    expect(previewOverflow.ok).toBe(false);
-    if (!previewOverflow.ok) {
-      expect(previewOverflow.reason).toBe('limit-reached');
-    }
-    expect(previewOverflow.state).toBe(state);
-
     const pinnedOverflow = openPinnedTab(state, {
       sourceLabel: 'Overflow/CONTCAR',
       editor: createEditorState(loadSampleStructure('catio3-triclinic')),
@@ -552,7 +494,7 @@ describe('workspaceTabs VS Code-style preview tabs (M9.7 Phase 2)', () => {
     expect(pinnedOverflow.state).toBe(state);
   });
 
-  it('auto-populates bondSpecs per tab, deep-clones on duplicate, and unconditionally resets bondSpecs on openPreviewTab overwrite (Refinement 5)', () => {
+  it('auto-populates bondSpecs per tab and deep-clones them independently on duplicate', () => {
     const initial = createInitialWorkspaceTabsState(
       createDefaultWorkspaceTab({ id: 'tab-default' }),
     );
@@ -560,18 +502,18 @@ describe('workspaceTabs VS Code-style preview tabs (M9.7 Phase 2)', () => {
     expect(defaultTab.settings.bondSpecs?.some((s) => s.id === 'Br-Pb' && s.enabled)).toBe(true);
     expect(defaultTab.settings.bondRulesMode).toBe('auto');
 
-    // Open a project preview tab for CsPbBr3 and customize its bondSpecs to custom mode
-    const preview1 = openPreviewTab(initial, {
+    // Open a project tab for CsPbBr3 and customize its bondSpecs to custom mode
+    const opened1 = openPinnedTab(initial, {
       sourceLabel: 'CsPbBr3/CONTCAR',
       editor: createEditorState(loadSampleStructure('cspbbr3')),
       projectNodeId: 'CsPbBr3',
       projectFilePath: 'CsPbBr3/CONTCAR',
     });
-    if (!preview1.ok) throw new Error('expected ok');
+    if (!opened1.ok) throw new Error('expected ok');
 
-    const customizedPreview = updateTabSnapshot(preview1.state, preview1.tab.id, {
+    const customized = updateTabSnapshot(opened1.state, opened1.tab.id, {
       settings: {
-        ...preview1.tab.settings,
+        ...opened1.tab.settings,
         colorPalette: 'vesta',
         bondRulesMode: 'custom',
         bondSpecs: [
@@ -589,34 +531,137 @@ describe('workspaceTabs VS Code-style preview tabs (M9.7 Phase 2)', () => {
     });
 
     // Duplicating a tab deep-clones bondSpecs independently
-    const dup = duplicateWorkspaceTab(customizedPreview, preview1.tab.id);
+    const dup = duplicateWorkspaceTab(customized, opened1.tab.id);
     if (!dup.ok) throw new Error('expected ok');
     expect(dup.tab.settings.bondSpecs).toEqual(
-      customizedPreview.tabs[0]!.settings.bondSpecs,
+      customized.tabs[0]!.settings.bondSpecs,
     );
     expect(dup.tab.settings.bondSpecs).not.toBe(
-      customizedPreview.tabs[0]!.settings.bondSpecs,
+      customized.tabs[0]!.settings.bondSpecs,
     );
     expect(dup.tab.settings.bondSpecs![0]).not.toBe(
-      customizedPreview.tabs[0]!.settings.bondSpecs![0],
+      customized.tabs[0]!.settings.bondSpecs![0],
     );
 
-    // Refinement 5: Overwriting the customized preview tab with a DIFFERENT structure
-    // unconditionally recomputes bondSpecs for the new structure and resets bondRulesMode to 'auto',
-    // while keeping display preferences like colorPalette.
-    const preview2 = openPreviewTab(customizedPreview, {
+    // Opening another structure computes fresh auto bondSpecs without mutating tab 1
+    const opened2 = openPinnedTab(customized, {
       sourceLabel: 'CaTiO3/CONTCAR',
       editor: createEditorState(loadSampleStructure('catio3-triclinic')),
       projectNodeId: 'CaTiO3',
       projectFilePath: 'CaTiO3/CONTCAR',
     });
-    if (!preview2.ok) throw new Error('expected ok');
-    expect(preview2.outcome).toBe('replaced-preview');
-    expect(preview2.tab.settings.colorPalette).toBe('vesta');
-    expect(preview2.tab.settings.bondRulesMode).toBe('auto');
-    expect(preview2.tab.settings.bondSpecs?.some((s) => s.id === 'O-Ti' && s.enabled)).toBe(true);
-    expect(preview2.tab.settings.bondSpecs?.some((s) => s.id === 'Br-Cs')).toBe(false);
+    if (!opened2.ok) throw new Error('expected ok');
+    expect(opened2.outcome).toBe('created-pinned');
+    expect(opened2.tab.settings.bondRulesMode).toBe('auto');
+    expect(opened2.tab.settings.bondSpecs?.some((s) => s.id === 'O-Ti' && s.enabled)).toBe(true);
+    expect(opened2.state.tabs[0]?.settings.bondRulesMode).toBe('custom');
   });
 });
+
+describe('workspaceTabs M10.8.3 global base palette sync and transient polyhedra flags', () => {
+  it('syncs global base palette only to tabs without manual per-tab palette overrides (Q3)', () => {
+    const tabA = createDefaultWorkspaceTab({ id: 'tab-a', colorPalette: 'cpk' });
+    let state = createInitialWorkspaceTabsState(tabA);
+
+    const addedB = addWorkspaceTab(state, {
+      id: 'tab-b',
+      sourceLabel: 'Mg HCP',
+      editor: createEditorState(loadSampleStructure('mg-hcp')),
+      colorPalette: 'cpk',
+    });
+    if (!addedB.ok) throw new Error('expected ok');
+    state = addedB.state;
+
+    const addedC = addWorkspaceTab(state, {
+      id: 'tab-c',
+      sourceLabel: 'CaTiO3',
+      editor: createEditorState(loadSampleStructure('catio3-triclinic')),
+      colorPalette: 'muted',
+      hasCustomColorPalette: true,
+    });
+    if (!addedC.ok) throw new Error('expected ok');
+    state = addedC.state;
+
+    // Tab A also has an explicit per-tab element color override for Br (ADR-23: Palette < Global < Per-Tab)
+    state = updateTabSnapshot(state, 'tab-a', {
+      settings: {
+        ...state.tabs[0]!.settings,
+        elementColorOverrides: { Br: '#123456' },
+      },
+    });
+
+    // Global palette switch to 'vesta' initiated from tab-b updates tab-a & tab-b, leaving custom tab-c untouched
+    const synced = syncWorkspaceColorPalette(state, 'vesta', {
+      clearCustomOnTabId: 'tab-b',
+    });
+
+    const nextA = synced.tabs.find((t) => t.id === 'tab-a')!;
+    const nextB = synced.tabs.find((t) => t.id === 'tab-b')!;
+    const nextC = synced.tabs.find((t) => t.id === 'tab-c')!;
+
+    expect(nextA.settings.colorPalette).toBe('vesta');
+    expect(nextA.settings.elementColorOverrides).toEqual({ Br: '#123456' });
+    expect(nextB.settings.colorPalette).toBe('vesta');
+    expect(nextB.hasCustomColorPalette).toBe(false);
+    expect(nextC.settings.colorPalette).toBe('muted');
+    expect(nextC.hasCustomColorPalette).toBe(true);
+
+    // Verify ADR-23 3-tier resolution on tab-a: Per-Tab Br wins, Global Pb wins, Palette Cs updates to VESTA
+    const globalOverrides = { Pb: '#ABCDEF' };
+    expect(
+      resolveElementColor('Br', nextA.settings.colorPalette, globalOverrides, nextA.settings.elementColorOverrides),
+    ).toBe('#123456');
+    expect(
+      resolveElementColor('Pb', nextA.settings.colorPalette, globalOverrides, nextA.settings.elementColorOverrides),
+    ).toBe('#ABCDEF');
+    expect(
+      resolveElementColor('Cs', nextA.settings.colorPalette, globalOverrides, nextA.settings.elementColorOverrides),
+    ).toBe(resolveElementColor('Cs', 'vesta'));
+
+    // Switching globally from the previously custom tab-c clears its custom flag and syncs it back
+    const resyncedFromC = syncWorkspaceColorPalette(synced, 'cpk', {
+      clearCustomOnTabId: 'tab-c',
+    });
+    expect(resyncedFromC.tabs.every((t) => t.settings.colorPalette === 'cpk')).toBe(true);
+    expect(resyncedFromC.tabs.find((t) => t.id === 'tab-c')?.hasCustomColorPalette).toBe(false);
+  });
+
+  it('inherits global colorPalette on new project tabs and rebuilt default tabs, and preserves polyhedraAutoEnabled across switches', () => {
+    const initial = createInitialWorkspaceTabsState(
+      createDefaultWorkspaceTab({ id: 'tab-1', colorPalette: 'vesta' }),
+    );
+    expect(getActiveWorkspaceTab(initial).settings.colorPalette).toBe('vesta');
+
+    const withAutoPoly = updateTabSnapshot(initial, 'tab-1', {
+      settings: {
+        ...getActiveWorkspaceTab(initial).settings,
+        style: 'polyhedral',
+        showPolyhedra: true,
+      },
+      polyhedraAutoEnabled: true,
+    });
+
+    const opened = openPinnedTab(withAutoPoly, {
+      id: 'tab-2',
+      sourceLabel: 'Sn/CONTCAR',
+      editor: createEditorState(loadSampleStructure('mg-hcp')),
+      projectNodeId: 'Sn',
+      projectFilePath: 'Sn/CONTCAR',
+      colorPalette: 'muted',
+    });
+    if (!opened.ok) throw new Error('expected ok');
+    expect(opened.tab.settings.colorPalette).toBe('muted');
+    expect(opened.tab.polyhedraAutoEnabled).toBe(false);
+
+    // Closing the last remaining tab inherits fallbackColorPalette
+    const single = createInitialWorkspaceTabsState(
+      createDefaultWorkspaceTab({ id: 'only', colorPalette: 'vesta' }),
+    );
+    const closed = closeWorkspaceTab(single, 'only', { fallbackColorPalette: 'muted' });
+    expect(closed.rebuiltDefault).toBe(true);
+    expect(getActiveWorkspaceTab(closed.state).settings.colorPalette).toBe('muted');
+  });
+});
+
 
 

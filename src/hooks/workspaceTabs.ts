@@ -16,6 +16,7 @@ import {
   getSampleById,
   loadSampleStructure,
   type AxisPreset,
+  type ColorPaletteId,
   type ThemeMode,
   type VectorFieldData,
   type ViewerSettings,
@@ -39,12 +40,14 @@ export interface WorkspaceTab {
   readonly interactionMode: InteractionMode;
   readonly measurementKeys: readonly string[];
   readonly activeAxisPreset: AxisPreset | null;
-  /** VS Code-style ephemeral preview slot (at most one active preview tab at a time). */
-  readonly isPreview?: boolean;
   /** Associated M9.7 project calculation node id, if opened from a project tree. */
   readonly projectNodeId?: string;
   /** Associated project-relative structure file path, if opened from a project tree. */
   readonly projectFilePath?: string;
+  /** Transient M10.8.3 flag: true when polyhedra were auto-enabled by entering polyhedral style. */
+  readonly polyhedraAutoEnabled?: boolean;
+  /** M10.8.3 flag: true when user manually changed this tab's base palette while global sync was off. */
+  readonly hasCustomColorPalette?: boolean;
 }
 
 export interface WorkspaceTabSnapshotPatch {
@@ -60,9 +63,10 @@ export interface WorkspaceTabSnapshotPatch {
   readonly interactionMode?: InteractionMode;
   readonly measurementKeys?: readonly string[];
   readonly activeAxisPreset?: AxisPreset | null;
-  readonly isPreview?: boolean;
   readonly projectNodeId?: string;
   readonly projectFilePath?: string;
+  readonly polyhedraAutoEnabled?: boolean;
+  readonly hasCustomColorPalette?: boolean;
 }
 
 export interface WorkspaceTabsState {
@@ -77,6 +81,7 @@ export interface CreateWorkspaceTabInput {
   readonly editor: EditorState;
   readonly settings?: ViewerSettings;
   readonly theme?: ThemeMode;
+  readonly colorPalette?: ColorPaletteId;
   readonly vectorField?: VectorFieldData | null;
   readonly cameraState?: CameraSnapshotState | null;
   readonly symprec?: number;
@@ -85,9 +90,10 @@ export interface CreateWorkspaceTabInput {
   readonly interactionMode?: InteractionMode;
   readonly measurementKeys?: readonly string[];
   readonly activeAxisPreset?: AxisPreset | null;
-  readonly isPreview?: boolean;
   readonly projectNodeId?: string;
   readonly projectFilePath?: string;
+  readonly polyhedraAutoEnabled?: boolean;
+  readonly hasCustomColorPalette?: boolean;
 }
 
 export interface OpenProjectTabInput {
@@ -98,32 +104,14 @@ export interface OpenProjectTabInput {
   readonly projectFilePath: string;
   readonly settings?: ViewerSettings;
   readonly theme?: ThemeMode;
+  readonly colorPalette?: ColorPaletteId;
   readonly ioWarnings?: readonly IoWarning[];
   readonly symprec?: number;
 }
 
-export type OpenPreviewTabOutcome =
-  | 'switched-existing'
-  | 'replaced-preview'
-  | 'replaced-default'
-  | 'created-preview';
-
-export type OpenPreviewTabResult =
-  | {
-      readonly ok: true;
-      readonly outcome: OpenPreviewTabOutcome;
-      readonly state: WorkspaceTabsState;
-      readonly tab: WorkspaceTab;
-    }
-  | {
-      readonly ok: false;
-      readonly reason: 'limit-reached';
-      readonly state: WorkspaceTabsState;
-    };
-
 export type OpenPinnedTabOutcome =
-  | 'promoted-preview'
   | 'switched-existing'
+  | 'replaced-default'
   | 'created-pinned';
 
 export type OpenPinnedTabResult =
@@ -289,14 +277,18 @@ export function formatDuplicateSourceLabel(
 
 export function createWorkspaceTab(input: CreateWorkspaceTabInput): WorkspaceTab {
   const baseSettings = input.settings ?? DEFAULT_VIEWER_SETTINGS;
+  const paletteAdjustedSettings: ViewerSettings =
+    input.colorPalette !== undefined
+      ? { ...baseSettings, colorPalette: input.colorPalette }
+      : baseSettings;
   const resolvedSettings: ViewerSettings =
-    baseSettings.bondSpecs !== undefined
-      ? baseSettings
+    paletteAdjustedSettings.bondSpecs !== undefined
+      ? paletteAdjustedSettings
       : {
-          ...baseSettings,
+          ...paletteAdjustedSettings,
           bondSpecs: detectBondSpecs(input.editor.current),
-          bondRulesMode: baseSettings.bondRulesMode ?? 'auto',
-          completeBoundaryLigands: baseSettings.completeBoundaryLigands ?? true,
+          bondRulesMode: paletteAdjustedSettings.bondRulesMode ?? 'auto',
+          completeBoundaryLigands: paletteAdjustedSettings.completeBoundaryLigands ?? true,
         };
   return {
     id: input.id ?? generateWorkspaceTabId(),
@@ -312,17 +304,19 @@ export function createWorkspaceTab(input: CreateWorkspaceTabInput): WorkspaceTab
     interactionMode: input.interactionMode ?? 'inspect',
     measurementKeys: input.measurementKeys ? [...input.measurementKeys] : [],
     activeAxisPreset: input.activeAxisPreset ?? null,
-    ...(input.isPreview !== undefined ? { isPreview: input.isPreview } : {}),
     ...(input.projectNodeId !== undefined ? { projectNodeId: input.projectNodeId } : {}),
     ...(input.projectFilePath !== undefined
       ? { projectFilePath: input.projectFilePath }
       : {}),
+    polyhedraAutoEnabled: input.polyhedraAutoEnabled ?? false,
+    hasCustomColorPalette: input.hasCustomColorPalette ?? false,
   };
 }
 
 export function createDefaultWorkspaceTab(options?: {
   readonly id?: string;
   readonly theme?: ThemeMode;
+  readonly colorPalette?: ColorPaletteId;
 }): WorkspaceTab {
   const sample = getSampleById(DEFAULT_SAMPLE_ID);
   const structure = loadSampleStructure(sample.id);
@@ -333,6 +327,9 @@ export function createDefaultWorkspaceTab(options?: {
     editor: createEditorState(structure),
     settings: DEFAULT_VIEWER_SETTINGS,
     theme: options?.theme ?? DEFAULT_VIEWER_SETTINGS.theme,
+    colorPalette: options?.colorPalette,
+    polyhedraAutoEnabled: false,
+    hasCustomColorPalette: false,
   });
 }
 
@@ -362,16 +359,6 @@ export function updateTabSnapshot(
   const nextTabs = state.tabs.map((tab) => {
     if (tab.id !== tabId) return tab;
     changed = true;
-    const editorEdited =
-      patch.editor !== undefined &&
-      (patch.editor.isDirty || patch.editor.past.length > 0);
-    // Auto-pin preview tab as soon as structural edits occur
-    const resolvedIsPreview =
-      patch.isPreview !== undefined
-        ? patch.isPreview
-        : tab.isPreview && editorEdited
-          ? false
-          : tab.isPreview;
 
     return {
       ...tab,
@@ -395,10 +382,15 @@ export function updateTabSnapshot(
       ...(patch.activeAxisPreset !== undefined
         ? { activeAxisPreset: patch.activeAxisPreset }
         : {}),
-      ...(resolvedIsPreview !== undefined ? { isPreview: resolvedIsPreview } : {}),
       ...(patch.projectNodeId !== undefined ? { projectNodeId: patch.projectNodeId } : {}),
       ...(patch.projectFilePath !== undefined
         ? { projectFilePath: patch.projectFilePath }
+        : {}),
+      ...(patch.polyhedraAutoEnabled !== undefined
+        ? { polyhedraAutoEnabled: patch.polyhedraAutoEnabled }
+        : {}),
+      ...(patch.hasCustomColorPalette !== undefined
+        ? { hasCustomColorPalette: patch.hasCustomColorPalette }
         : {}),
     };
   });
@@ -553,6 +545,8 @@ export function duplicateWorkspaceTab(
     interactionMode: sourceTab.interactionMode,
     measurementKeys: [],
     activeAxisPreset: sourceTab.activeAxisPreset,
+    polyhedraAutoEnabled: sourceTab.polyhedraAutoEnabled ?? false,
+    hasCustomColorPalette: sourceTab.hasCustomColorPalette ?? false,
   };
 
   const nextTabs = [
@@ -576,6 +570,7 @@ export function closeWorkspaceTab(
   tabId: string,
   options?: {
     readonly fallbackTheme?: ThemeMode;
+    readonly fallbackColorPalette?: ColorPaletteId;
     readonly fallbackTabFactory?: () => WorkspaceTab;
   },
 ): CloseWorkspaceTabResult {
@@ -600,6 +595,7 @@ export function closeWorkspaceTab(
       createDefaultWorkspaceTab({
         id: generateWorkspaceTabId(new Set([tabId])),
         theme,
+        colorPalette: options?.fallbackColorPalette,
       });
     return {
       state: {
@@ -650,6 +646,48 @@ export function syncWorkspaceTheme(
   };
 }
 
+/**
+ * Synchronizes a global base color palette across all workspace tabs that have NOT
+ * manually overridden their base palette while global sync was disabled (M10.8.3 Q3).
+ * Optionally clears `hasCustomColorPalette` on the initiating tab (e.g. when the user
+ * re-enables global sync and explicitly chooses a new global base palette on that tab).
+ */
+export function syncWorkspaceColorPalette(
+  state: WorkspaceTabsState,
+  palette: ColorPaletteId,
+  options?: {
+    readonly clearCustomOnTabId?: string;
+  },
+): WorkspaceTabsState {
+  let changed = false;
+  const nextTabs = state.tabs.map((tab) => {
+    const isInitiatingTab =
+      options?.clearCustomOnTabId !== undefined && tab.id === options.clearCustomOnTabId;
+    if (tab.hasCustomColorPalette && !isInitiatingTab) {
+      return tab;
+    }
+    const currentPalette = tab.settings.colorPalette ?? DEFAULT_VIEWER_SETTINGS.colorPalette;
+    const needsCustomClear = isInitiatingTab && Boolean(tab.hasCustomColorPalette);
+    if (currentPalette === palette && !needsCustomClear) {
+      return tab;
+    }
+    changed = true;
+    return {
+      ...tab,
+      hasCustomColorPalette: false,
+      settings: {
+        ...tab.settings,
+        colorPalette: palette,
+      },
+    };
+  });
+  if (!changed) return state;
+  return {
+    ...state,
+    tabs: nextTabs,
+  };
+}
+
 export function hasAnyDirtyTab(
   state: WorkspaceTabsState,
   liveActiveDirty?: boolean,
@@ -670,7 +708,6 @@ export function hasAnyDirtyTab(
 export function isUntouchedDefaultSampleTab(tab: WorkspaceTab): boolean {
   return (
     tab.activeSampleId === DEFAULT_SAMPLE_ID &&
-    !tab.isPreview &&
     !tab.projectNodeId &&
     !tab.editor.isDirty &&
     tab.editor.past.length === 0 &&
@@ -727,6 +764,7 @@ function buildFreshProjectSettings(
   return cloneViewerSettings(
     {
       ...base,
+      colorPalette: input.colorPalette ?? base.colorPalette,
       showBonds: isLarge ? false : base.showBonds,
       showPolyhedra: isLarge ? false : base.showPolyhedra,
       polyhedronRules: isLarge ? [] : base.polyhedronRules,
@@ -745,187 +783,13 @@ function buildFreshProjectSettings(
 }
 
 /**
- * Promote a preview tab to a permanent pinned tab (`isPreview = false`).
- */
-export function pinWorkspaceTab(
-  state: WorkspaceTabsState,
-  tabId: string,
-): WorkspaceTabsState {
-  let changed = false;
-  const nextTabs = state.tabs.map((tab) => {
-    if (tab.id !== tabId || !tab.isPreview) return tab;
-    changed = true;
-    return {
-      ...tab,
-      isPreview: false,
-    };
-  });
-  if (!changed) return state;
-  return {
-    ...state,
-    tabs: nextTabs,
-  };
-}
-
-/**
- * VS Code-style single-click preview tab transition:
- * 1. If a tab with the exact `(projectNodeId, projectFilePath)` already exists
- *    (pinned or preview), activate it without duplicating.
- * 2. Else if an existing preview tab exists, overwrite it in place while keeping
- *    its display settings and resetting camera/transient state (Q1).
- * 3. Else if the workspace has only the untouched startup default sample tab,
- *    replace it in place as the preview tab (Q2).
- * 4. Else if `tabs.length < MAX_WORKSPACE_TABS`, append a new preview tab.
- * 5. Else (all 12 tabs are pinned), return `limit-reached` without overwriting.
- */
-export function openPreviewTab(
-  state: WorkspaceTabsState,
-  input: OpenProjectTabInput,
-  options?: {
-    readonly leavingSnapshot?: WorkspaceTabSnapshotPatch;
-  },
-): OpenPreviewTabResult {
-  const baseState = options?.leavingSnapshot
-    ? updateTabSnapshot(state, state.activeTabId, options.leavingSnapshot)
-    : state;
-
-  // 1. Deduplicate against any existing tab for the same node + file path
-  const existingMatch = baseState.tabs.find((tab) =>
-    matchesProjectNodeTab(tab, input.projectNodeId, input.projectFilePath),
-  );
-  if (existingMatch) {
-    return {
-      ok: true,
-      outcome: 'switched-existing',
-      tab: existingMatch,
-      state:
-        baseState.activeTabId === existingMatch.id
-          ? baseState
-          : {
-              ...baseState,
-              activeTabId: existingMatch.id,
-            },
-    };
-  }
-
-  // 2. Overwrite existing preview slot in place (Q1: keep display settings, reset camera)
-  const previewIndex = baseState.tabs.findIndex((tab) => tab.isPreview === true);
-  if (previewIndex >= 0) {
-    const prevTab = baseState.tabs[previewIndex]!;
-    const replacedTab: WorkspaceTab = {
-      id: prevTab.id,
-      sourceLabel: input.sourceLabel,
-      activeSampleId: null,
-      editor: input.editor,
-      settings: buildFreshProjectSettings(input, prevTab.settings),
-      vectorField: null,
-      cameraState: null,
-      symprec: input.symprec ?? DEFAULT_TAB_SYMPREC,
-      symmetryAnalysis: null,
-      ioWarnings: input.ioWarnings ? [...input.ioWarnings] : [],
-      interactionMode: 'inspect',
-      measurementKeys: [],
-      activeAxisPreset: null,
-      isPreview: true,
-      projectNodeId: input.projectNodeId,
-      projectFilePath: input.projectFilePath,
-    };
-    const nextTabs = baseState.tabs.map((t, idx) =>
-      idx === previewIndex ? replacedTab : t,
-    );
-    return {
-      ok: true,
-      outcome: 'replaced-preview',
-      tab: replacedTab,
-      state: {
-        tabs: nextTabs,
-        activeTabId: replacedTab.id,
-      },
-    };
-  }
-
-  // 3. Replace untouched startup default sample tab in place (Q2)
-  if (baseState.tabs.length === 1 && isUntouchedDefaultSampleTab(baseState.tabs[0]!)) {
-    const defaultTab = baseState.tabs[0]!;
-    const replacedTab: WorkspaceTab = {
-      id: defaultTab.id,
-      sourceLabel: input.sourceLabel,
-      activeSampleId: null,
-      editor: input.editor,
-      settings: buildFreshProjectSettings(input, defaultTab.settings),
-      vectorField: null,
-      cameraState: null,
-      symprec: input.symprec ?? DEFAULT_TAB_SYMPREC,
-      symmetryAnalysis: null,
-      ioWarnings: input.ioWarnings ? [...input.ioWarnings] : [],
-      interactionMode: 'inspect',
-      measurementKeys: [],
-      activeAxisPreset: null,
-      isPreview: true,
-      projectNodeId: input.projectNodeId,
-      projectFilePath: input.projectFilePath,
-    };
-    return {
-      ok: true,
-      outcome: 'replaced-default',
-      tab: replacedTab,
-      state: {
-        tabs: [replacedTab],
-        activeTabId: replacedTab.id,
-      },
-    };
-  }
-
-  // 4. Enforce 12-tab limit without overwriting pinned tabs
-  if (baseState.tabs.length >= MAX_WORKSPACE_TABS) {
-    return {
-      ok: false,
-      reason: 'limit-reached',
-      state,
-    };
-  }
-
-  const existingIds = new Set(baseState.tabs.map((t) => t.id));
-  const newTab = createWorkspaceTab({
-    id:
-      input.id && !existingIds.has(input.id)
-        ? input.id
-        : generateWorkspaceTabId(existingIds),
-    sourceLabel: input.sourceLabel,
-    activeSampleId: null,
-    editor: input.editor,
-    settings: buildFreshProjectSettings(input),
-    theme: input.theme,
-    vectorField: null,
-    cameraState: null,
-    symprec: input.symprec,
-    symmetryAnalysis: null,
-    ioWarnings: input.ioWarnings,
-    interactionMode: 'inspect',
-    measurementKeys: [],
-    activeAxisPreset: null,
-    isPreview: true,
-    projectNodeId: input.projectNodeId,
-    projectFilePath: input.projectFilePath,
-  });
-
-  return {
-    ok: true,
-    outcome: 'created-preview',
-    tab: newTab,
-    state: {
-      tabs: [...baseState.tabs, newTab],
-      activeTabId: newTab.id,
-    },
-  };
-}
-
-/**
- * VS Code-style double-click or "+" pinned tab transition:
- * 1. If the target `(projectNodeId, projectFilePath)` is currently open in the
- *    preview tab, promote it in place to a pinned tab (`isPreview = false`).
- * 2. Else if already open as a pinned tab, activate it without duplicating.
- * 3. Else create a new pinned tab (subject to `MAX_WORKSPACE_TABS = 12`).
+ * Single-click project node tab transition (M10.8.2):
+ * 1. If a tab with the exact `(projectNodeId, projectFilePath)` already exists,
+ *    activate it without duplicating.
+ * 2. Else if the workspace has only the untouched startup default sample tab (`CsPbBr3`),
+ *    replace it in place with a permanent tab while inheriting display aesthetics.
+ * 3. Else if `tabs.length < MAX_WORKSPACE_TABS (12)`, append a new permanent tab.
+ * 4. Else return `limit-reached` without overwriting any existing tab.
  */
 export function openPinnedTab(
   state: WorkspaceTabsState,
@@ -938,29 +802,11 @@ export function openPinnedTab(
     ? updateTabSnapshot(state, state.activeTabId, options.leavingSnapshot)
     : state;
 
-  const existingIndex = baseState.tabs.findIndex((tab) =>
+  // 1. Deduplicate against any existing tab for the same node + file path
+  const existing = baseState.tabs.find((tab) =>
     matchesProjectNodeTab(tab, input.projectNodeId, input.projectFilePath),
   );
-  if (existingIndex >= 0) {
-    const existing = baseState.tabs[existingIndex]!;
-    if (existing.isPreview) {
-      const promoted: WorkspaceTab = {
-        ...existing,
-        isPreview: false,
-      };
-      const nextTabs = baseState.tabs.map((t, idx) =>
-        idx === existingIndex ? promoted : t,
-      );
-      return {
-        ok: true,
-        outcome: 'promoted-preview',
-        tab: promoted,
-        state: {
-          tabs: nextTabs,
-          activeTabId: promoted.id,
-        },
-      };
-    }
+  if (existing) {
     return {
       ok: true,
       outcome: 'switched-existing',
@@ -975,6 +821,45 @@ export function openPinnedTab(
     };
   }
 
+  // 2. Replace untouched startup default sample tab in place on first project open
+  if (baseState.tabs.length === 1 && isUntouchedDefaultSampleTab(baseState.tabs[0]!)) {
+    const defaultTab = baseState.tabs[0]!;
+    const inheritedCustomPalette = defaultTab.hasCustomColorPalette ?? false;
+    const inheritedSettings: ViewerSettings =
+      !inheritedCustomPalette && input.colorPalette !== undefined
+        ? { ...defaultTab.settings, colorPalette: input.colorPalette }
+        : defaultTab.settings;
+    const replacedTab: WorkspaceTab = {
+      id: defaultTab.id,
+      sourceLabel: input.sourceLabel,
+      activeSampleId: null,
+      editor: input.editor,
+      settings: buildFreshProjectSettings(input, inheritedSettings),
+      vectorField: null,
+      cameraState: null,
+      symprec: input.symprec ?? DEFAULT_TAB_SYMPREC,
+      symmetryAnalysis: null,
+      ioWarnings: input.ioWarnings ? [...input.ioWarnings] : [],
+      interactionMode: 'inspect',
+      measurementKeys: [],
+      activeAxisPreset: null,
+      projectNodeId: input.projectNodeId,
+      projectFilePath: input.projectFilePath,
+      polyhedraAutoEnabled: false,
+      hasCustomColorPalette: inheritedCustomPalette,
+    };
+    return {
+      ok: true,
+      outcome: 'replaced-default',
+      tab: replacedTab,
+      state: {
+        tabs: [replacedTab],
+        activeTabId: replacedTab.id,
+      },
+    };
+  }
+
+  // 3. Enforce 12-tab limit without overwriting existing tabs
   if (baseState.tabs.length >= MAX_WORKSPACE_TABS) {
     return {
       ok: false,
@@ -994,6 +879,7 @@ export function openPinnedTab(
     editor: input.editor,
     settings: buildFreshProjectSettings(input),
     theme: input.theme,
+    colorPalette: input.colorPalette,
     vectorField: null,
     cameraState: null,
     symprec: input.symprec,
@@ -1002,9 +888,10 @@ export function openPinnedTab(
     interactionMode: 'inspect',
     measurementKeys: [],
     activeAxisPreset: null,
-    isPreview: false,
     projectNodeId: input.projectNodeId,
     projectFilePath: input.projectFilePath,
+    polyhedraAutoEnabled: false,
+    hasCustomColorPalette: false,
   });
 
   return {

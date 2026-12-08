@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Activity,
-  ArrowUpRight,
   Box,
   Camera,
   Download,
@@ -33,16 +32,41 @@ import { Button, SegmentedControl, type SegmentedControlOption } from './ui';
 
 export type MainCanvasView = '3d' | 'electronic';
 
-export interface CrossViewJumpTarget {
-  readonly label: string;
-  readonly title: string;
-  readonly targetView: MainCanvasView;
-  readonly onJump: () => void;
+/**
+ * Extract the leaf segment from a multi-segment electronic group name
+ * (e.g. `"Mn / ISPIN2"` -> `"ISPIN2"`, `"Vanilla/CsPbBr3_222"` -> `"CsPbBr3_222"`).
+ */
+export function formatLeafGroupName(groupName: string | null | undefined): string | null {
+  if (!groupName) return null;
+  const segments = groupName
+    .split(/[/\\]/)
+    .map((segment) => segment.trim())
+    .filter((segment) => segment.length > 0);
+  if (segments.length === 0) {
+    const trimmed = groupName.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+  return segments[segments.length - 1]!;
+}
+
+/**
+ * Extract the leaf subfolder name from a multi-segment 3D structure path
+ * (e.g. `"Vanilla/relax/CONTCAR"` -> `"relax"`). Single-segment filenames or
+ * built-in sample titles are preserved as-is.
+ */
+export function formatLeafStructureFolder(sourceLabel: string): string {
+  const segments = sourceLabel
+    .split(/[/\\]/)
+    .map((segment) => segment.trim())
+    .filter((segment) => segment.length > 0);
+  if (segments.length >= 2) {
+    return segments[segments.length - 2]!;
+  }
+  return segments[0] ?? sourceLabel;
 }
 
 export interface AppHeaderLayoutFlags {
   readonly showLeftContext: boolean;
-  readonly showInlineCrossViewJump: boolean;
   readonly showInlineInteractionMode: boolean;
   readonly showInteractionModeLabels: boolean;
   readonly showInlineSnapshot: boolean;
@@ -67,7 +91,6 @@ export function resolveAppHeaderLayout(
   const isWide = headerTier === 'wide';
   return {
     showLeftContext: isWide,
-    showInlineCrossViewJump: isWide,
     showInlineInteractionMode: !isCompact,
     showInteractionModeLabels: isWide,
     showInlineSnapshot: isWide,
@@ -89,7 +112,6 @@ export interface AppHeaderProps {
   readonly electronicGroupName?: string | null;
   readonly electronicGapSummary?: string | null;
   readonly hasElectronicData?: boolean;
-  readonly crossViewJumpTarget?: CrossViewJumpTarget | null;
   readonly zenMode?: boolean;
   readonly interactionMode: InteractionMode;
   readonly theme: ThemeMode;
@@ -122,7 +144,6 @@ export function AppHeader({
   electronicGroupName = null,
   electronicGapSummary = null,
   hasElectronicData = false,
-  crossViewJumpTarget = null,
   zenMode = false,
   interactionMode,
   theme,
@@ -273,6 +294,9 @@ export function AppHeader({
     ? '[&>button]:min-h-9! [&>button]:min-w-9! [&>button]:px-2.5!'
     : '[&>button]:min-h-7! [&>button]:px-2.5!';
 
+  const displaySourceLabel = formatLeafStructureFolder(sourceLabel);
+  const displayElectronicGroupName = formatLeafGroupName(electronicGroupName);
+
   return (
     <header
       data-header-tier={headerTier}
@@ -328,8 +352,12 @@ export function AppHeader({
                 <span aria-hidden="true" className="hidden xl:inline">
                   ·
                 </span>
-                <span title={sourceLabel} className="hidden max-w-[150px] truncate xl:inline">
-                  {sourceLabel}
+                <span
+                  title={sourceLabel}
+                  data-testid="header-source-label"
+                  className="hidden max-w-[150px] truncate xl:inline"
+                >
+                  {displaySourceLabel}
                 </span>
               </div>
 
@@ -349,13 +377,14 @@ export function AppHeader({
             >
               <span
                 title={electronicGroupName ?? t('header.electronicEmptyContext')}
+                data-testid="header-electronic-group-name"
                 className={`max-w-[150px] truncate font-medium ${
-                  electronicGroupName
+                  displayElectronicGroupName
                     ? 'text-[var(--color-text)]'
                     : 'text-[var(--color-text-muted)]'
                 }`}
               >
-                {electronicGroupName ?? t('header.electronicEmptyContext')}
+                {displayElectronicGroupName ?? t('header.electronicEmptyContext')}
               </span>
               {electronicGapSummary && (
                 <>
@@ -371,10 +400,50 @@ export function AppHeader({
           ))}
       </div>
 
-      {/* Center: Main View switcher (3D / Band & DOS) + wide same-material jump + medium/wide Inspect / Measure */}
+      {/* Center: 3D-only interaction mode (Inspect / Measure) + wide Snapshot (keeps right cluster horizontally locked) */}
+      {mainView === '3d' &&
+        (layout.showInlineInteractionMode || layout.showInlineSnapshot) && (
+          <div
+            data-testid="header-center-3d-tools"
+            className="flex shrink-0 items-center gap-2"
+          >
+            {layout.showInlineInteractionMode && (
+              <SegmentedControl
+                options={modeOptions}
+                value={interactionMode}
+                onChange={onToggleMode}
+                ariaLabel={t('header.interactionModeAria')}
+                size="sm"
+                className={modeSegmentedClass}
+              />
+            )}
+
+            {layout.showInlineSnapshot && (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={onOpenSnapshot}
+                aria-label={t('header.snapshotAria')}
+                title={t('header.snapshotAria')}
+                data-testid="header-snapshot-btn"
+                className={
+                  useTouchTargetSizing
+                    ? 'h-9! w-9! px-0! xl:w-auto! xl:px-3!'
+                    : 'w-8! px-0! xl:w-auto! xl:px-3!'
+                }
+              >
+                <Camera className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="hidden xl:inline">{t('header.snapshot')}</span>
+              </Button>
+            )}
+          </div>
+        )}
+
+      {/* Right: Fixed-position [3D | Band & DOS] + Import + Export + wide utilities or compact/medium More + inspector toggle */}
       <div
+        data-testid="header-right-actions"
         className={`flex shrink-0 items-center ${
-          headerTier === 'compact' ? 'gap-1.5' : 'gap-2'
+          headerTier === 'compact' ? 'gap-1' : 'gap-1.5'
         }`}
       >
         <SegmentedControl
@@ -386,55 +455,6 @@ export function AppHeader({
           className={viewSegmentedClass}
         />
 
-        {layout.showInlineCrossViewJump && crossViewJumpTarget && (
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={crossViewJumpTarget.onJump}
-            aria-label={crossViewJumpTarget.title}
-            title={crossViewJumpTarget.title}
-            data-testid="cross-view-jump-btn"
-            className={`max-w-[136px] shrink-0 gap-1! px-2.5! xl:max-w-[152px] ${
-              useTouchTargetSizing ? 'h-9!' : ''
-            }`}
-          >
-            {crossViewJumpTarget.targetView === 'electronic' ? (
-              <Activity
-                className="h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]"
-                aria-hidden="true"
-              />
-            ) : (
-              <Box
-                className="h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]"
-                aria-hidden="true"
-              />
-            )}
-            <span className="truncate">{crossViewJumpTarget.label}</span>
-            <ArrowUpRight
-              className="h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)]"
-              aria-hidden="true"
-            />
-          </Button>
-        )}
-
-        {mainView === '3d' && layout.showInlineInteractionMode && (
-          <SegmentedControl
-            options={modeOptions}
-            value={interactionMode}
-            onChange={onToggleMode}
-            ariaLabel={t('header.interactionModeAria')}
-            size="sm"
-            className={modeSegmentedClass}
-          />
-        )}
-      </div>
-
-      {/* Right: Import + wide Snapshot + primary Export + wide utilities or compact/medium More menu + inspector toggle */}
-      <div
-        className={`flex shrink-0 items-center ${
-          headerTier === 'compact' ? 'gap-1' : 'gap-1.5'
-        }`}
-      >
         <Button
           variant="secondary"
           size="sm"
@@ -457,25 +477,6 @@ export function AppHeader({
           />
           {layout.showImportLabel && <span>{t('header.import')}</span>}
         </Button>
-
-        {mainView === '3d' && layout.showInlineSnapshot && (
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={onOpenSnapshot}
-            aria-label={t('header.snapshotAria')}
-            title={t('header.snapshotAria')}
-            data-testid="header-snapshot-btn"
-            className={
-              useTouchTargetSizing
-                ? 'h-9! w-9! px-0! xl:w-auto! xl:px-3!'
-                : 'w-8! px-0! xl:w-auto! xl:px-3!'
-            }
-          >
-            <Camera className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span className="hidden xl:inline">{t('header.snapshot')}</span>
-          </Button>
-        )}
 
         <Button
           variant="primary"
@@ -606,31 +607,6 @@ export function AppHeader({
                   effectiveMoreOpen ? '' : 'pointer-events-none'
                 }`.trim()}
               >
-                {crossViewJumpTarget && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setMoreMenuOpen(false);
-                      crossViewJumpTarget.onJump();
-                    }}
-                    className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[length:var(--text-body)] font-medium leading-[1.4] text-[var(--color-text)] transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]"
-                  >
-                    {crossViewJumpTarget.targetView === 'electronic' ? (
-                      <Activity
-                        className="h-4 w-4 shrink-0 text-[var(--color-accent)]"
-                        aria-hidden="true"
-                      />
-                    ) : (
-                      <Box
-                        className="h-4 w-4 shrink-0 text-[var(--color-accent)]"
-                        aria-hidden="true"
-                      />
-                    )}
-                    <span className="truncate">{crossViewJumpTarget.title}</span>
-                  </button>
-                )}
-
                 {mainView === '3d' && layout.showInteractionModeInMore && (
                   <button
                     type="button"

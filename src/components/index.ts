@@ -26,6 +26,7 @@ export * from './VectorOverlaySection';
 export type { ViewportCanvasHandle, ViewportCanvasProps } from './ViewportCanvas';
 export * from './electronic';
 export * from './WarningBanner';
+export * from './warningBannerLogic';
 export * from './WorkspaceTabBar';
 
 

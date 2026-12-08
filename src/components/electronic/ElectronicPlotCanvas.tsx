@@ -47,6 +47,7 @@ import {
   type ProjectIndex,
   type ProjectTreeNode,
 } from '../../project';
+import { formatLeafGroupName } from '../AppHeader';
 import type { MobileSheetSnap } from '../InspectorPanel';
 import { Button, SegmentedControl, Switch, type SegmentedControlOption } from '../ui';
 import { PlotCrosshairHud } from './PlotCrosshairHud';
@@ -2520,6 +2521,68 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     ((workspace.plotSettings.activeGapPairIndex % totalGapPairs) + totalGapPairs) %
     totalGapPairs;
 
+  const fullGroupTitle = workspace.groupName ?? t('electronic.panelTitle');
+  const displayGroupTitle =
+    formatLeafGroupName(workspace.groupName) ?? t('electronic.panelTitle');
+
+  const loadingStatusLabel =
+    workspace.progress.phase === 'reading'
+      ? workspace.progress.percent !== null
+        ? t('electronic.readingProgress', {
+            name: workspace.progress.fileName ?? 'VASP',
+            percent: workspace.progress.percent,
+          })
+        : t('electronic.readingFile', {
+            name: workspace.progress.fileName ?? 'VASP',
+          })
+      : workspace.progress.percent !== null
+        ? t('electronic.parsingProgress', {
+            name: workspace.progress.fileName ?? 'VASP',
+            percent: workspace.progress.percent,
+          })
+        : t('electronic.parsingFile', {
+            name: workspace.progress.fileName ?? 'VASP',
+          });
+
+  const renderInPlaceLoadingBar = (isWideBar: boolean) => (
+    <div
+      aria-live="polite"
+      data-testid="electronic-inline-progress"
+      className="flex min-w-0 flex-1 items-center gap-3"
+    >
+      <span
+        title={loadingStatusLabel}
+        className={`min-w-0 shrink truncate text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)] tabular-nums ${
+          isWideBar ? 'max-w-[300px]' : 'max-w-[168px]'
+        }`}
+      >
+        {loadingStatusLabel}
+      </span>
+      <div className="h-1.5 min-w-[64px] flex-1 overflow-hidden rounded-sm bg-[var(--color-border)]">
+        {workspace.progress.percent !== null ? (
+          <div
+            className="h-full origin-left bg-[var(--color-accent)] transition-[transform] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)]"
+            style={{
+              transform: `scaleX(${Math.max(0.02, Math.min(1, workspace.progress.percent / 100))})`,
+            }}
+          />
+        ) : (
+          <div className="progress-indeterminate-bar h-full bg-[var(--color-accent)]" />
+        )}
+      </div>
+      <Button
+        variant="secondary"
+        size="sm"
+        onClick={workspace.cancelElectronicLoad}
+        data-testid="electronic-inline-cancel-btn"
+        className="h-7! shrink-0 px-2.5!"
+      >
+        <X className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span>{t('electronic.cancelParse')}</span>
+      </Button>
+    </div>
+  );
+
   return (
     <section
       aria-label={t('electronic.canvasAria')}
@@ -2543,53 +2606,18 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
         className="sr-only"
       />
 
-      {/* Non-blocking streaming parse progress strip */}
-      {isLoading && (
+      {/* Initial empty-state load: occupy the exact same fixed-height top bar slot */}
+      {!hasData && isLoading && (
         <div
-          aria-live="polite"
-          className="shrink-0 border-b border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-2.5 md:px-6"
+          data-testid={
+            headerTier === 'wide' ? 'electronic-desktop-top-bar' : 'electronic-mobile-top-bar'
+          }
+          data-loading="true"
+          className={`flex shrink-0 flex-nowrap items-center border-b border-[var(--color-border)] bg-[var(--color-surface)] ${
+            headerTier === 'wide' ? 'h-11 gap-2.5 px-5' : 'h-10 gap-2 px-3'
+          }`}
         >
-          <div className="flex items-center justify-between gap-3">
-            <p className="min-w-0 truncate text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)] tabular-nums">
-              {workspace.progress.phase === 'reading'
-                ? workspace.progress.percent !== null
-                  ? t('electronic.readingProgress', {
-                      name: workspace.progress.fileName ?? 'VASP',
-                      percent: workspace.progress.percent,
-                    })
-                  : t('electronic.readingFile', {
-                      name: workspace.progress.fileName ?? 'VASP',
-                    })
-                : workspace.progress.percent !== null
-                  ? t('electronic.parsingProgress', {
-                      name: workspace.progress.fileName ?? 'VASP',
-                      percent: workspace.progress.percent,
-                    })
-                  : t('electronic.parsingFile', {
-                      name: workspace.progress.fileName ?? 'VASP',
-                    })}
-            </p>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={workspace.cancelElectronicLoad}
-            >
-              <X className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>{t('electronic.cancelParse')}</span>
-            </Button>
-          </div>
-          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-sm bg-[var(--color-border)]">
-            {workspace.progress.percent !== null ? (
-              <div
-                className="h-full origin-left bg-[var(--color-accent)] transition-[transform] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)]"
-                style={{
-                  transform: `scaleX(${Math.max(0.02, Math.min(1, workspace.progress.percent / 100))})`,
-                }}
-              />
-            ) : (
-              <div className="progress-indeterminate-bar h-full bg-[var(--color-accent)]" />
-            )}
-          </div>
+          {renderInPlaceLoadingBar(headerTier === 'wide')}
         </div>
       )}
 
@@ -2798,136 +2826,159 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
       {/* Loaded Interactive Plot Workspace */}
       {hasData && layout && (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          {/* Top Instrument Bar: wide single row vs compact/medium strict h-10 horizontal scroll bar */}
-          {!zenMode &&
+          {/* Top Instrument Bar: fixed height h-11 (wide) / h-10 (compact/medium) with in-place loading replacement (0px stage jump) */}
+          {(!zenMode || isLoading) &&
             (headerTier === 'wide' ? (
               <div
                 data-testid="electronic-desktop-top-bar"
-                className="flex shrink-0 flex-nowrap items-center justify-between gap-2.5 overflow-x-auto border-b border-[var(--color-border)] bg-[var(--color-surface)] px-5 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                data-loading={isLoading ? 'true' : 'false'}
+                className="flex h-11 shrink-0 flex-nowrap items-center justify-between gap-2.5 overflow-x-auto border-b border-[var(--color-border)] bg-[var(--color-surface)] px-5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
               >
-                <div className="flex min-w-0 flex-nowrap items-baseline gap-2.5">
-                  <h1 className="truncate text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)]">
-                    {workspace.groupName ?? t('electronic.panelTitle')}
-                  </h1>
-                  {workspace.bandGap && (
-                    <span className="shrink-0 whitespace-nowrap font-mono text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-accent)] tabular-nums">
-                      {formatGapSummary(workspace.bandGap.overall, gapLabels)}
-                    </span>
-                  )}
-                </div>
+                {isLoading ? (
+                  renderInPlaceLoadingBar(true)
+                ) : (
+                  <>
+                    <div className="flex min-w-0 flex-nowrap items-baseline gap-2.5">
+                      <h1
+                        title={fullGroupTitle}
+                        data-testid="electronic-desktop-group-title"
+                        className="truncate text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)]"
+                      >
+                        {displayGroupTitle}
+                      </h1>
+                      {workspace.bandGap && (
+                        <span className="shrink-0 whitespace-nowrap font-mono text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-accent)] tabular-nums">
+                          {formatGapSummary(workspace.bandGap.overall, gapLabels)}
+                        </span>
+                      )}
+                    </div>
 
-                <div className="flex shrink-0 flex-nowrap items-center gap-2">
-                  {hasBand && hasDos && (
-                    <SegmentedControl
-                      options={layoutOptions}
-                      value={layout.resolvedLayout}
-                      onChange={(next) => workspace.updatePlotSettings({ layoutMode: next })}
-                      ariaLabel={t('electronic.plotLayoutAria')}
-                      size="sm"
-                    />
-                  )}
+                    <div className="flex shrink-0 flex-nowrap items-center gap-2">
+                      {hasBand && hasDos && (
+                        <SegmentedControl
+                          options={layoutOptions}
+                          value={layout.resolvedLayout}
+                          onChange={(next) => workspace.updatePlotSettings({ layoutMode: next })}
+                          ariaLabel={t('electronic.plotLayoutAria')}
+                          size="sm"
+                        />
+                      )}
 
-                  {hasBand && workspace.projectedBand && (
-                    <SegmentedControl
-                      options={projectionOptions}
-                      value={workspace.plotSettings.projectionStyle}
-                      onChange={(next) => workspace.updatePlotSettings({ projectionStyle: next })}
-                      ariaLabel={t('electronic.projectionStyleAria')}
-                      size="sm"
-                    />
-                  )}
+                      {hasBand && workspace.projectedBand && (
+                        <SegmentedControl
+                          options={projectionOptions}
+                          value={workspace.plotSettings.projectionStyle}
+                          onChange={(next) =>
+                            workspace.updatePlotSettings({ projectionStyle: next })
+                          }
+                          ariaLabel={t('electronic.projectionStyleAria')}
+                          size="sm"
+                        />
+                      )}
 
-                  {activeSpinGap && !activeSpinGap.isMetal && (
-                    <Button
-                      variant={workspace.plotSettings.showGapMarkers ? 'secondary' : 'ghost'}
-                      size="sm"
-                      aria-pressed={workspace.plotSettings.showGapMarkers}
-                      onClick={workspace.cycleGapMarkerPair}
-                      className="shrink-0"
-                    >
-                      <Crosshair className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      <span>{t('electronic.gapMarkersToggle')}</span>
-                      <span className="font-mono text-[var(--color-text-muted)] tabular-nums">
-                        {workspace.plotSettings.showGapMarkers
-                          ? `${activeGapPairIdx + 1}/${totalGapPairs}`
-                          : t('electronic.gapMarkersOff')}
-                      </span>
-                    </Button>
-                  )}
+                      {activeSpinGap && !activeSpinGap.isMetal && (
+                        <Button
+                          variant={workspace.plotSettings.showGapMarkers ? 'secondary' : 'ghost'}
+                          size="sm"
+                          aria-pressed={workspace.plotSettings.showGapMarkers}
+                          onClick={workspace.cycleGapMarkerPair}
+                          className="shrink-0"
+                        >
+                          <Crosshair className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>{t('electronic.gapMarkersToggle')}</span>
+                          <span className="font-mono text-[var(--color-text-muted)] tabular-nums">
+                            {workspace.plotSettings.showGapMarkers
+                              ? `${activeGapPairIdx + 1}/${totalGapPairs}`
+                              : t('electronic.gapMarkersOff')}
+                          </span>
+                        </Button>
+                      )}
 
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="shrink-0"
-                  >
-                    <Upload className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span>{t('electronic.addFiles')}</span>
-                  </Button>
-                </div>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="shrink-0"
+                      >
+                        <Upload className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>{t('electronic.addFiles')}</span>
+                      </Button>
+                    </div>
+                  </>
+                )}
               </div>
             ) : (
               <div
                 data-testid="electronic-mobile-top-bar"
+                data-loading={isLoading ? 'true' : 'false'}
                 className="flex h-10 shrink-0 flex-nowrap items-center gap-2 overflow-x-auto border-b border-[var(--color-border)] bg-[var(--color-surface)] px-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
               >
-                <span
-                  title={workspace.groupName ?? t('electronic.panelTitle')}
-                  className="max-w-[116px] shrink-0 truncate text-[length:var(--text-sm)] font-semibold leading-[1.4] text-[var(--color-text)]"
-                >
-                  {workspace.groupName ?? t('electronic.panelTitle')}
-                </span>
-                {workspace.bandGap && (
-                  <span className="shrink-0 whitespace-nowrap font-mono text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-accent)] tabular-nums">
-                    {workspace.bandGap.overall.isMetal
-                      ? compactGapLabels.metal
-                      : `${workspace.bandGap.overall.gapEv.toFixed(2)} eV · ${
-                          workspace.bandGap.overall.isDirect
-                            ? compactGapLabels.direct
-                            : compactGapLabels.indirect
-                        }`}
-                  </span>
-                )}
-                {hasBand && hasDos && (
-                  <div className="shrink-0">
-                    <SegmentedControl
-                      options={layoutOptions}
-                      value={layout.resolvedLayout}
-                      onChange={(next) => workspace.updatePlotSettings({ layoutMode: next })}
-                      ariaLabel={t('electronic.plotLayoutAria')}
-                      size="sm"
-                    />
-                  </div>
-                )}
-                {hasBand && workspace.projectedBand && (
-                  <div className="shrink-0">
-                    <SegmentedControl
-                      options={projectionOptions}
-                      value={workspace.plotSettings.projectionStyle}
-                      onChange={(next) => workspace.updatePlotSettings({ projectionStyle: next })}
-                      ariaLabel={t('electronic.projectionStyleAria')}
-                      size="sm"
-                    />
-                  </div>
-                )}
-                {activeSpinGap && !activeSpinGap.isMetal && (
-                  <Button
-                    variant={workspace.plotSettings.showGapMarkers ? 'secondary' : 'ghost'}
-                    size="sm"
-                    aria-pressed={workspace.plotSettings.showGapMarkers}
-                    aria-label={t('electronic.gapMarkersToggle')}
-                    title={t('electronic.gapMarkersToggle')}
-                    data-testid="electronic-compact-gap-markers-btn"
-                    onClick={workspace.cycleGapMarkerPair}
-                    className="h-7! shrink-0 gap-1! px-2!"
-                  >
-                    <Crosshair className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span className="font-mono text-[length:var(--text-sm)] tabular-nums">
-                      {workspace.plotSettings.showGapMarkers
-                        ? `${activeGapPairIdx + 1}/${totalGapPairs}`
-                        : t('electronic.gapMarkersOff')}
+                {isLoading ? (
+                  renderInPlaceLoadingBar(false)
+                ) : (
+                  <>
+                    <span
+                      title={fullGroupTitle}
+                      data-testid="electronic-mobile-group-title"
+                      className="max-w-[116px] shrink-0 truncate text-[length:var(--text-sm)] font-semibold leading-[1.4] text-[var(--color-text)]"
+                    >
+                      {displayGroupTitle}
                     </span>
-                  </Button>
+                    {workspace.bandGap && (
+                      <span className="shrink-0 whitespace-nowrap font-mono text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-accent)] tabular-nums">
+                        {workspace.bandGap.overall.isMetal
+                          ? compactGapLabels.metal
+                          : `${workspace.bandGap.overall.gapEv.toFixed(2)} eV · ${
+                              workspace.bandGap.overall.isDirect
+                                ? compactGapLabels.direct
+                                : compactGapLabels.indirect
+                            }`}
+                      </span>
+                    )}
+                    {hasBand && hasDos && (
+                      <div className="shrink-0">
+                        <SegmentedControl
+                          options={layoutOptions}
+                          value={layout.resolvedLayout}
+                          onChange={(next) => workspace.updatePlotSettings({ layoutMode: next })}
+                          ariaLabel={t('electronic.plotLayoutAria')}
+                          size="sm"
+                        />
+                      </div>
+                    )}
+                    {hasBand && workspace.projectedBand && (
+                      <div className="shrink-0">
+                        <SegmentedControl
+                          options={projectionOptions}
+                          value={workspace.plotSettings.projectionStyle}
+                          onChange={(next) =>
+                            workspace.updatePlotSettings({ projectionStyle: next })
+                          }
+                          ariaLabel={t('electronic.projectionStyleAria')}
+                          size="sm"
+                        />
+                      </div>
+                    )}
+                    {activeSpinGap && !activeSpinGap.isMetal && (
+                      <Button
+                        variant={workspace.plotSettings.showGapMarkers ? 'secondary' : 'ghost'}
+                        size="sm"
+                        aria-pressed={workspace.plotSettings.showGapMarkers}
+                        aria-label={t('electronic.gapMarkersToggle')}
+                        title={t('electronic.gapMarkersToggle')}
+                        data-testid="electronic-compact-gap-markers-btn"
+                        onClick={workspace.cycleGapMarkerPair}
+                        className="h-7! shrink-0 gap-1! px-2!"
+                      >
+                        <Crosshair className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span className="font-mono text-[length:var(--text-sm)] tabular-nums">
+                          {workspace.plotSettings.showGapMarkers
+                            ? `${activeGapPairIdx + 1}/${totalGapPairs}`
+                            : t('electronic.gapMarkersOff')}
+                        </span>
+                      </Button>
+                    )}
+                  </>
                 )}
               </div>
             ))}
