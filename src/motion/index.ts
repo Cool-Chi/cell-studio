@@ -145,3 +145,26 @@ export {
   type UseMagneticSheetOptions,
   type UseMagneticSheetReturn,
 } from './useMagneticSheet';
+
+export {
+  SWIPE_DRAWER_DISMISS_DISTANCE_RATIO,
+  SWIPE_DRAWER_DISMISS_VELOCITY_PX_PER_MS,
+  SWIPE_DRAWER_MAX_RUBBER_BAND_PX,
+  SWIPE_DRAWER_SETTLE_DISMISS_MS,
+  SWIPE_DRAWER_SETTLE_REBOUND_MS,
+  SWIPE_DRAWER_SLOP_PX,
+  SWIPE_DRAWER_VELOCITY_STALE_MS,
+  SWIPE_DRAWER_VELOCITY_WINDOW_MS,
+  SWIPE_DRAWER_VERTICAL_RATIO,
+  computeDrawerDragOffset,
+  computeDrawerScrimOpacity,
+  computeHorizontalSwipeVelocity,
+  resolveDrawerSettleDurationMs,
+  resolveDrawerSwipeAxis,
+  shouldDismissDrawerOnRelease,
+  useSwipeDismissDrawer,
+  type DrawerSwipeAxis,
+  type HorizontalVelocitySample,
+  type UseSwipeDismissDrawerOptions,
+  type UseSwipeDismissDrawerReturn,
+} from './useSwipeDismissDrawer';

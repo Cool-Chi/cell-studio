@@ -51,6 +51,7 @@ import {
 } from '../io';
 import { DEFAULT_SAMPLE_ID, getSampleById, loadSampleStructure } from '../viewer';
 import { isZipSignature } from '../project';
+import { useI18n } from '../i18n';
 import type { ParseErrorState } from '../components';
 import type { FileSystemEntryLike } from './useProjectWorkspace';
 
@@ -266,6 +267,10 @@ export function useEditorSession({
   onOperationError,
   onInfoNotice,
 }: UseEditorSessionParams): UseEditorSessionReturn {
+  const { t } = useI18n();
+  const tRef = useRef(t);
+  tRef.current = t;
+
   const [editor, setEditor] = useState<EditorState>(
     () => initialEditor ?? createEditorState(loadSampleStructure(DEFAULT_SAMPLE_ID)),
   );
@@ -368,7 +373,7 @@ export function useEditorSession({
       onNewStructureViewportReset(isLarge, next);
       onInfoNotice(
         isLarge
-          ? `Large structure (${next.atoms.length} atoms): bonds and polyhedra disabled automatically for smooth rendering. You can re-enable them in the Display tab.`
+          ? tRef.current('runtime.largeStructureDisabled', { count: next.atoms.length })
           : null,
       );
     },
@@ -410,10 +415,11 @@ export function useEditorSession({
       onOperationError(null);
       onResetSymmetryForLoad(archive.symmetry.symprec);
       onProjectArchiveViewportRestore(archive);
+      const projectLabel = archive.sourceLabel || fallbackLabel;
       onInfoNotice(
-        `Restored CellStudio project "${archive.sourceLabel || fallbackLabel}"${
-          archive.cameraState ? ' with saved 3D camera pose.' : '.'
-        }`,
+        archive.cameraState
+          ? tRef.current('runtime.restoredProjectWithCamera', { name: projectLabel })
+          : tRef.current('runtime.restoredProject', { name: projectLabel }),
       );
     },
     [
@@ -472,7 +478,10 @@ export function useEditorSession({
           });
         } else {
           onParseError({
-            message: err instanceof Error ? err.message : 'Unable to parse structure file.',
+            message:
+              err instanceof Error
+                ? err.message
+                : tRef.current('runtime.parseStructureFallback'),
             format,
           });
         }
@@ -525,7 +534,7 @@ export function useEditorSession({
         const message =
           err instanceof StructureOperationError || err instanceof Error
             ? err.message
-            : 'Structure edit operation failed.';
+            : tRef.current('runtime.editOperationFailed');
         onOperationError(message);
         return false;
       }
@@ -571,8 +580,14 @@ export function useEditorSession({
       if (indices.length === 0) return;
       const label =
         indices.length === 1
-          ? `Substitute #${indices[0]! + 1} → ${newElement}`
-          : `Substitute ${indices.length} atoms → ${newElement}`;
+          ? tRef.current('history.substituteOne', {
+              index: indices[0]! + 1,
+              element: newElement,
+            })
+          : tRef.current('history.substituteMany', {
+              count: indices.length,
+              element: newElement,
+            });
       runEdit(label, (s) => substituteAtoms(s, indices, newElement));
     },
     [runEdit],
@@ -588,7 +603,9 @@ export function useEditorSession({
 
   const handleSetPosition = useCallback(
     (index: number, coord: Vec3, mode: 'Direct' | 'Cartesian') => {
-      runEdit(`Move atom #${index + 1}`, (s) => setAtomPosition(s, index, coord, mode));
+      runEdit(tRef.current('history.moveAtom', { index: index + 1 }), (s) =>
+        setAtomPosition(s, index, coord, mode),
+      );
     },
     [runEdit],
   );
@@ -596,7 +613,9 @@ export function useEditorSession({
   const handleBatchShift = useCallback(
     (indices: readonly number[], delta: Vec3, mode: 'Direct' | 'Cartesian') => {
       if (indices.length === 0) return;
-      runEdit(`Shift ${indices.length} atoms`, (s) => batchShiftAtoms(s, indices, delta, mode));
+      runEdit(tRef.current('history.shiftAtoms', { count: indices.length }), (s) =>
+        batchShiftAtoms(s, indices, delta, mode),
+      );
     },
     [runEdit],
   );
@@ -605,8 +624,9 @@ export function useEditorSession({
     (indices: readonly number[], flags: SelectiveDynamicsFlags) => {
       if (indices.length === 0) return;
       const code = `${flags.x ? 'T' : 'F'}${flags.y ? 'T' : 'F'}${flags.z ? 'T' : 'F'}`;
-      runEdit(`Set SD [${code}] (${indices.length})`, (s) =>
-        setSelectiveDynamics(s, indices, flags),
+      runEdit(
+        tRef.current('history.setSelectiveDynamics', { code, count: indices.length }),
+        (s) => setSelectiveDynamics(s, indices, flags),
       );
     },
     [runEdit],
@@ -616,13 +636,13 @@ export function useEditorSession({
     const indices = idsToIndices(editor.current, editor.selectedAtomIds);
     if (indices.length === 0) return;
     if (indices.length >= editor.current.atoms.length) {
-      onOperationError('Cannot delete all atoms: a VASP POSCAR requires at least 1 atom.');
+      onOperationError(tRef.current('runtime.cannotDeleteAllAtoms'));
       return;
     }
     const label =
       indices.length === 1
-        ? `Delete atom #${indices[0]! + 1}`
-        : `Delete ${indices.length} atoms`;
+        ? tRef.current('history.deleteOne', { index: indices[0]! + 1 })
+        : tRef.current('history.deleteMany', { count: indices.length });
     const ok = runEdit(label, (s) => deleteAtoms(s, indices));
     if (ok) {
       onClearTransientViewport({ clearLastPicked: true });
@@ -636,7 +656,7 @@ export function useEditorSession({
   ]);
 
   const handleWrapCoordinates = useCallback(() => {
-    runEdit('Wrap coordinates [0, 1)', (s) => wrapCoordinates(s));
+    runEdit(tRef.current('history.wrapCoordinates'), (s) => wrapCoordinates(s));
   }, [runEdit]);
 
   const handleInsertMidpoint = useCallback(() => {
@@ -651,14 +671,18 @@ export function useEditorSession({
       readonly frac: Vec3;
       readonly selectiveDynamics?: SelectiveDynamicsFlags;
     }) => {
-      runEdit(`Add ${params.element} atom`, (s) => addAtom(s, params));
+      runEdit(tRef.current('history.addAtom', { element: params.element }), (s) =>
+        addAtom(s, params),
+      );
     },
     [runEdit],
   );
 
   const handleSupercellConfirm = useCallback(
     (matrix: Mat3, disableBonds: boolean) => {
-      const ok = runEdit('Generate supercell', (s) => makeSupercell(s, matrix));
+      const ok = runEdit(tRef.current('history.generateSupercell'), (s) =>
+        makeSupercell(s, matrix),
+      );
       if (ok) {
         onClearTransientViewport({ resetAxisPreset: true, clearLastPicked: true });
         setCameraResetKey((k) => k + 1);
@@ -666,13 +690,9 @@ export function useEditorSession({
         const exceedsLimit = atomCount > LARGE_STRUCTURE_ATOM_THRESHOLD;
         onLargeEditViewportGuard({ exceedsLimit, disableBonds });
         if (exceedsLimit) {
-          onInfoNotice(
-            `Large supercell (${atomCount} atoms): bonds and polyhedra disabled automatically for smooth rendering. You can re-enable them anytime in the Display tab.`,
-          );
+          onInfoNotice(tRef.current('runtime.largeSupercellDisabled', { count: atomCount }));
         } else if (disableBonds) {
-          onInfoNotice(
-            'Bonds disabled for large supercell. You can re-enable Show Bonds anytime in the Display tab.',
-          );
+          onInfoNotice(tRef.current('runtime.supercellBondsDisabled'));
         }
       }
     },
@@ -686,7 +706,7 @@ export function useEditorSession({
         h >= 0 && k >= 0 && l >= 0 && h <= 9 && k <= 9 && l <= 9
           ? `(${h}${k}${l})`
           : `(${h},${k},${l})`;
-      const ok = runEdit(`Build ${hklLabel} slab`, () => result.structure);
+      const ok = runEdit(tRef.current('history.buildSlab', { hkl: hklLabel }), () => result.structure);
       if (ok) {
         onClearTransientViewport({ resetAxisPreset: true, clearLastPicked: true });
         setCameraResetKey((k) => k + 1);
@@ -694,13 +714,9 @@ export function useEditorSession({
         const exceedsLimit = atomCount > LARGE_STRUCTURE_ATOM_THRESHOLD;
         onLargeEditViewportGuard({ exceedsLimit, disableBonds });
         if (exceedsLimit) {
-          onInfoNotice(
-            `Large slab (${atomCount} atoms): bonds and polyhedra disabled automatically for smooth rendering. You can re-enable them anytime in the Display tab.`,
-          );
+          onInfoNotice(tRef.current('runtime.largeSlabDisabled', { count: atomCount }));
         } else if (disableBonds) {
-          onInfoNotice(
-            'Bonds disabled for large slab. You can re-enable Show Bonds anytime in the Display tab.',
-          );
+          onInfoNotice(tRef.current('runtime.slabBondsDisabled'));
         }
       }
     },

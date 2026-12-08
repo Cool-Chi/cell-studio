@@ -18,6 +18,7 @@ import {
   type WyckoffOrbit,
 } from '../symmetry';
 import { SYMMETRY_AUTO_ATOM_LIMIT } from '../components';
+import { useI18n } from '../i18n';
 
 export interface UseSymmetryStateParams {
   readonly structure: StructureState;
@@ -63,6 +64,10 @@ export function useSymmetryState({
   onStandardizeCameraReset,
   onOperationError,
 }: UseSymmetryStateParams): UseSymmetryStateReturn {
+  const { t } = useI18n();
+  const tRef = useRef(t);
+  tRef.current = t;
+
   const [symprec, setSymprec] = useState<number>(DEFAULT_SYMPREC);
   const [symmetryTabActive, setSymmetryTabActive] = useState<boolean>(false);
   const [symmetryAnalysis, setSymmetryAnalysis] = useState<SymmetryAnalysisResult | null>(null);
@@ -179,7 +184,7 @@ export function useSymmetryState({
           symprecRef.current === reqSymprec
         ) {
           setSymmetryError(
-            err instanceof Error ? err.message : 'Space group analysis failed.',
+            err instanceof Error ? err.message : tRef.current('runtime.spaceGroupFailed'),
           );
         }
       } finally {
@@ -258,7 +263,7 @@ export function useSymmetryState({
         symprecRef.current === reqSymprec
       ) {
         onOperationError(
-          err instanceof Error ? err.message : 'Unable to determine symmetry-equivalent sites.',
+          err instanceof Error ? err.message : tRef.current('runtime.equivalentSitesFailed'),
         );
       }
     } finally {
@@ -290,8 +295,8 @@ export function useSymmetryState({
         }
         const label =
           mode === 'conventional'
-            ? 'Standardize to conventional cell'
-            : 'Standardize to primitive cell';
+            ? tRef.current('history.standardizeConventional')
+            : tRef.current('history.standardizePrimitive');
         const ok = runEdit(label, (s) => buildStandardizedStructure(s, std, mode));
         if (ok) {
           const atomCount = editorRef.current.current.atoms.length;
@@ -304,7 +309,7 @@ export function useSymmetryState({
           symprecRef.current === reqSymprec
         ) {
           setSymmetryError(
-            err instanceof Error ? err.message : 'Cell standardization failed.',
+            err instanceof Error ? err.message : tRef.current('runtime.standardizeCellFailed'),
           );
         }
       } finally {

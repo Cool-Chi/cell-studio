@@ -7,6 +7,7 @@ import {
   Download,
   FolderOpen,
   FolderTree,
+  HelpCircle,
   Languages,
   Maximize2,
   Minimize2,
@@ -57,6 +58,7 @@ export interface AppHeaderProps {
   readonly onToggleMode: (mode: InteractionMode) => void;
   readonly onToggleProjectTree: () => void;
   readonly onToggleZenMode?: () => void;
+  readonly onOpenShortcuts?: () => void;
   readonly onOpenImport: () => void;
   readonly onOpenSnapshot: () => void;
   readonly onOpenExport: () => void;
@@ -86,6 +88,7 @@ export function AppHeader({
   onToggleMode,
   onToggleProjectTree,
   onToggleZenMode,
+  onOpenShortcuts,
   onOpenImport,
   onOpenSnapshot,
   onOpenExport,
@@ -389,6 +392,21 @@ export function AppHeader({
             </Button>
           )}
 
+          {onOpenShortcuts && (
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
+              onClick={onOpenShortcuts}
+              aria-label={t('header.shortcutsAria')}
+              title={t('header.shortcutsTitle')}
+              data-testid="shortcuts-modal-trigger"
+              className="w-8! text-[var(--color-text)]"
+            >
+              <HelpCircle className="h-4 w-4" aria-hidden="true" />
+            </Button>
+          )}
+
           <Button
             variant="ghost"
             size="sm"
@@ -537,6 +555,24 @@ export function AppHeader({
                     />
                   )}
                   <span>{zenButtonLabel}</span>
+                </button>
+              )}
+
+              {onOpenShortcuts && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    onOpenShortcuts();
+                  }}
+                  className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[length:var(--text-body)] font-medium leading-[1.4] text-[var(--color-text)] transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]"
+                >
+                  <HelpCircle
+                    className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]"
+                    aria-hidden="true"
+                  />
+                  <span>{t('header.shortcutsLabel')}</span>
                 </button>
               )}
 
