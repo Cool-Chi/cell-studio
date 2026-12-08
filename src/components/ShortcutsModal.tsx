@@ -1,9 +1,16 @@
+import { RefreshCw } from 'lucide-react';
+import type { AppUpdateStatus } from '../hooks';
 import { useI18n } from '../i18n';
 import { Button, ModalShell } from './ui';
 
 export interface ShortcutsModalProps {
   readonly open: boolean;
   readonly onClose: () => void;
+  readonly appVersion?: string;
+  readonly updateStatus?: AppUpdateStatus;
+  readonly isApplyingUpdate?: boolean;
+  readonly onCheckForUpdates?: () => void;
+  readonly onApplyUpdate?: () => void;
 }
 
 interface ShortcutRow {
@@ -16,7 +23,15 @@ interface ShortcutGroup {
   readonly rows: readonly ShortcutRow[];
 }
 
-export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
+export function ShortcutsModal({
+  open,
+  onClose,
+  appVersion,
+  updateStatus = 'idle',
+  isApplyingUpdate = false,
+  onCheckForUpdates,
+  onApplyUpdate,
+}: ShortcutsModalProps) {
   const { t } = useI18n();
 
   const groups: readonly ShortcutGroup[] = [
@@ -76,6 +91,19 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
     },
   ];
 
+  const statusText =
+    updateStatus === 'checking'
+      ? t('appUpdate.statusChecking')
+      : updateStatus === 'up-to-date'
+        ? t('appUpdate.statusUpToDate')
+        : updateStatus === 'update-available'
+          ? t('appUpdate.statusUpdateAvailable')
+          : updateStatus === 'offline'
+            ? t('appUpdate.statusOffline')
+            : updateStatus === 'unsupported'
+              ? t('appUpdate.statusUnsupported')
+              : null;
+
   return (
     <ModalShell
       open={open}
@@ -117,6 +145,80 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
           </section>
         ))}
       </div>
+
+      {appVersion && (
+        <section
+          data-testid="shortcuts-modal-version-section"
+          className="mt-5 border-t border-[var(--color-border)] pt-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-baseline gap-2">
+                <span className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
+                  {t('shortcutsModal.versionLabel')}
+                </span>
+                <span
+                  data-testid="shortcuts-modal-version-value"
+                  className="font-mono text-[length:var(--text-sm)] font-semibold leading-[1.4] text-[var(--color-text)] tabular-nums"
+                >
+                  v{appVersion}
+                </span>
+              </div>
+              {statusText && (
+                <p
+                  role="status"
+                  aria-live="polite"
+                  data-testid="shortcuts-modal-update-status"
+                  className={`mt-1 text-[length:var(--text-sm)] leading-[1.4] ${
+                    updateStatus === 'update-available'
+                      ? 'font-medium text-[var(--color-accent)]'
+                      : updateStatus === 'offline'
+                        ? 'text-[var(--color-warning)]'
+                        : 'text-[var(--color-text-muted)]'
+                  }`}
+                >
+                  {statusText}
+                </p>
+              )}
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2">
+              {updateStatus === 'update-available' && onApplyUpdate && (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={isApplyingUpdate}
+                  onClick={onApplyUpdate}
+                  data-testid="shortcuts-modal-apply-update"
+                >
+                  {isApplyingUpdate ? t('appUpdate.updating') : t('appUpdate.updateNow')}
+                </Button>
+              )}
+              {onCheckForUpdates && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={updateStatus === 'checking' || isApplyingUpdate}
+                  onClick={onCheckForUpdates}
+                  data-testid="shortcuts-modal-check-updates"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      updateStatus === 'checking' ? 'animate-spin motion-reduce:animate-none' : ''
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span>
+                    {updateStatus === 'checking'
+                      ? t('appUpdate.checkingButton')
+                      : t('appUpdate.checkButton')}
+                  </span>
+                </Button>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
     </ModalShell>
   );
 }

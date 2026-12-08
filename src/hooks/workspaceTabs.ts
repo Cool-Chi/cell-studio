@@ -16,6 +16,7 @@ import {
   getSampleById,
   loadSampleStructure,
   type AxisPreset,
+  type ColorPaletteId,
   type ThemeMode,
   type VectorFieldData,
   type ViewerSettings,
@@ -43,6 +44,10 @@ export interface WorkspaceTab {
   readonly projectNodeId?: string;
   /** Associated project-relative structure file path, if opened from a project tree. */
   readonly projectFilePath?: string;
+  /** Transient M10.8.3 flag: true when polyhedra were auto-enabled by entering polyhedral style. */
+  readonly polyhedraAutoEnabled?: boolean;
+  /** M10.8.3 flag: true when user manually changed this tab's base palette while global sync was off. */
+  readonly hasCustomColorPalette?: boolean;
 }
 
 export interface WorkspaceTabSnapshotPatch {
@@ -60,6 +65,8 @@ export interface WorkspaceTabSnapshotPatch {
   readonly activeAxisPreset?: AxisPreset | null;
   readonly projectNodeId?: string;
   readonly projectFilePath?: string;
+  readonly polyhedraAutoEnabled?: boolean;
+  readonly hasCustomColorPalette?: boolean;
 }
 
 export interface WorkspaceTabsState {
@@ -74,6 +81,7 @@ export interface CreateWorkspaceTabInput {
   readonly editor: EditorState;
   readonly settings?: ViewerSettings;
   readonly theme?: ThemeMode;
+  readonly colorPalette?: ColorPaletteId;
   readonly vectorField?: VectorFieldData | null;
   readonly cameraState?: CameraSnapshotState | null;
   readonly symprec?: number;
@@ -84,6 +92,8 @@ export interface CreateWorkspaceTabInput {
   readonly activeAxisPreset?: AxisPreset | null;
   readonly projectNodeId?: string;
   readonly projectFilePath?: string;
+  readonly polyhedraAutoEnabled?: boolean;
+  readonly hasCustomColorPalette?: boolean;
 }
 
 export interface OpenProjectTabInput {
@@ -94,6 +104,7 @@ export interface OpenProjectTabInput {
   readonly projectFilePath: string;
   readonly settings?: ViewerSettings;
   readonly theme?: ThemeMode;
+  readonly colorPalette?: ColorPaletteId;
   readonly ioWarnings?: readonly IoWarning[];
   readonly symprec?: number;
 }
@@ -266,14 +277,18 @@ export function formatDuplicateSourceLabel(
 
 export function createWorkspaceTab(input: CreateWorkspaceTabInput): WorkspaceTab {
   const baseSettings = input.settings ?? DEFAULT_VIEWER_SETTINGS;
+  const paletteAdjustedSettings: ViewerSettings =
+    input.colorPalette !== undefined
+      ? { ...baseSettings, colorPalette: input.colorPalette }
+      : baseSettings;
   const resolvedSettings: ViewerSettings =
-    baseSettings.bondSpecs !== undefined
-      ? baseSettings
+    paletteAdjustedSettings.bondSpecs !== undefined
+      ? paletteAdjustedSettings
       : {
-          ...baseSettings,
+          ...paletteAdjustedSettings,
           bondSpecs: detectBondSpecs(input.editor.current),
-          bondRulesMode: baseSettings.bondRulesMode ?? 'auto',
-          completeBoundaryLigands: baseSettings.completeBoundaryLigands ?? true,
+          bondRulesMode: paletteAdjustedSettings.bondRulesMode ?? 'auto',
+          completeBoundaryLigands: paletteAdjustedSettings.completeBoundaryLigands ?? true,
         };
   return {
     id: input.id ?? generateWorkspaceTabId(),
@@ -293,12 +308,15 @@ export function createWorkspaceTab(input: CreateWorkspaceTabInput): WorkspaceTab
     ...(input.projectFilePath !== undefined
       ? { projectFilePath: input.projectFilePath }
       : {}),
+    polyhedraAutoEnabled: input.polyhedraAutoEnabled ?? false,
+    hasCustomColorPalette: input.hasCustomColorPalette ?? false,
   };
 }
 
 export function createDefaultWorkspaceTab(options?: {
   readonly id?: string;
   readonly theme?: ThemeMode;
+  readonly colorPalette?: ColorPaletteId;
 }): WorkspaceTab {
   const sample = getSampleById(DEFAULT_SAMPLE_ID);
   const structure = loadSampleStructure(sample.id);
@@ -309,6 +327,9 @@ export function createDefaultWorkspaceTab(options?: {
     editor: createEditorState(structure),
     settings: DEFAULT_VIEWER_SETTINGS,
     theme: options?.theme ?? DEFAULT_VIEWER_SETTINGS.theme,
+    colorPalette: options?.colorPalette,
+    polyhedraAutoEnabled: false,
+    hasCustomColorPalette: false,
   });
 }
 
@@ -364,6 +385,12 @@ export function updateTabSnapshot(
       ...(patch.projectNodeId !== undefined ? { projectNodeId: patch.projectNodeId } : {}),
       ...(patch.projectFilePath !== undefined
         ? { projectFilePath: patch.projectFilePath }
+        : {}),
+      ...(patch.polyhedraAutoEnabled !== undefined
+        ? { polyhedraAutoEnabled: patch.polyhedraAutoEnabled }
+        : {}),
+      ...(patch.hasCustomColorPalette !== undefined
+        ? { hasCustomColorPalette: patch.hasCustomColorPalette }
         : {}),
     };
   });
@@ -518,6 +545,8 @@ export function duplicateWorkspaceTab(
     interactionMode: sourceTab.interactionMode,
     measurementKeys: [],
     activeAxisPreset: sourceTab.activeAxisPreset,
+    polyhedraAutoEnabled: sourceTab.polyhedraAutoEnabled ?? false,
+    hasCustomColorPalette: sourceTab.hasCustomColorPalette ?? false,
   };
 
   const nextTabs = [
@@ -541,6 +570,7 @@ export function closeWorkspaceTab(
   tabId: string,
   options?: {
     readonly fallbackTheme?: ThemeMode;
+    readonly fallbackColorPalette?: ColorPaletteId;
     readonly fallbackTabFactory?: () => WorkspaceTab;
   },
 ): CloseWorkspaceTabResult {
@@ -565,6 +595,7 @@ export function closeWorkspaceTab(
       createDefaultWorkspaceTab({
         id: generateWorkspaceTabId(new Set([tabId])),
         theme,
+        colorPalette: options?.fallbackColorPalette,
       });
     return {
       state: {
@@ -605,6 +636,48 @@ export function syncWorkspaceTheme(
       settings: {
         ...tab.settings,
         theme,
+      },
+    };
+  });
+  if (!changed) return state;
+  return {
+    ...state,
+    tabs: nextTabs,
+  };
+}
+
+/**
+ * Synchronizes a global base color palette across all workspace tabs that have NOT
+ * manually overridden their base palette while global sync was disabled (M10.8.3 Q3).
+ * Optionally clears `hasCustomColorPalette` on the initiating tab (e.g. when the user
+ * re-enables global sync and explicitly chooses a new global base palette on that tab).
+ */
+export function syncWorkspaceColorPalette(
+  state: WorkspaceTabsState,
+  palette: ColorPaletteId,
+  options?: {
+    readonly clearCustomOnTabId?: string;
+  },
+): WorkspaceTabsState {
+  let changed = false;
+  const nextTabs = state.tabs.map((tab) => {
+    const isInitiatingTab =
+      options?.clearCustomOnTabId !== undefined && tab.id === options.clearCustomOnTabId;
+    if (tab.hasCustomColorPalette && !isInitiatingTab) {
+      return tab;
+    }
+    const currentPalette = tab.settings.colorPalette ?? DEFAULT_VIEWER_SETTINGS.colorPalette;
+    const needsCustomClear = isInitiatingTab && Boolean(tab.hasCustomColorPalette);
+    if (currentPalette === palette && !needsCustomClear) {
+      return tab;
+    }
+    changed = true;
+    return {
+      ...tab,
+      hasCustomColorPalette: false,
+      settings: {
+        ...tab.settings,
+        colorPalette: palette,
       },
     };
   });
@@ -691,6 +764,7 @@ function buildFreshProjectSettings(
   return cloneViewerSettings(
     {
       ...base,
+      colorPalette: input.colorPalette ?? base.colorPalette,
       showBonds: isLarge ? false : base.showBonds,
       showPolyhedra: isLarge ? false : base.showPolyhedra,
       polyhedronRules: isLarge ? [] : base.polyhedronRules,
@@ -750,12 +824,17 @@ export function openPinnedTab(
   // 2. Replace untouched startup default sample tab in place on first project open
   if (baseState.tabs.length === 1 && isUntouchedDefaultSampleTab(baseState.tabs[0]!)) {
     const defaultTab = baseState.tabs[0]!;
+    const inheritedCustomPalette = defaultTab.hasCustomColorPalette ?? false;
+    const inheritedSettings: ViewerSettings =
+      !inheritedCustomPalette && input.colorPalette !== undefined
+        ? { ...defaultTab.settings, colorPalette: input.colorPalette }
+        : defaultTab.settings;
     const replacedTab: WorkspaceTab = {
       id: defaultTab.id,
       sourceLabel: input.sourceLabel,
       activeSampleId: null,
       editor: input.editor,
-      settings: buildFreshProjectSettings(input, defaultTab.settings),
+      settings: buildFreshProjectSettings(input, inheritedSettings),
       vectorField: null,
       cameraState: null,
       symprec: input.symprec ?? DEFAULT_TAB_SYMPREC,
@@ -766,6 +845,8 @@ export function openPinnedTab(
       activeAxisPreset: null,
       projectNodeId: input.projectNodeId,
       projectFilePath: input.projectFilePath,
+      polyhedraAutoEnabled: false,
+      hasCustomColorPalette: inheritedCustomPalette,
     };
     return {
       ok: true,
@@ -798,6 +879,7 @@ export function openPinnedTab(
     editor: input.editor,
     settings: buildFreshProjectSettings(input),
     theme: input.theme,
+    colorPalette: input.colorPalette,
     vectorField: null,
     cameraState: null,
     symprec: input.symprec,
@@ -808,6 +890,8 @@ export function openPinnedTab(
     activeAxisPreset: null,
     projectNodeId: input.projectNodeId,
     projectFilePath: input.projectFilePath,
+    polyhedraAutoEnabled: false,
+    hasCustomColorPalette: false,
   });
 
   return {

@@ -1,19 +1,27 @@
 import { describe, expect, it } from 'vitest';
 import { makeSupercell, substituteAtoms } from '../../src/core';
-import { detectBondSpecs, loadSampleStructure } from '../../src/viewer';
+import {
+  DEFAULT_VIEWER_SETTINGS,
+  detectBondSpecs,
+  loadSampleStructure,
+} from '../../src/viewer';
 import {
   APPLY_ELEMENT_COLOR_GLOBALLY_STORAGE_KEY,
+  GLOBAL_COLOR_PALETTE_STORAGE_KEY,
   GLOBAL_ELEMENT_COLORS_STORAGE_KEY,
   applyAddBondSpec,
+  applyDisplayStyleTransition,
   applyElementColorOverride,
   applyRemoveBondSpec,
   applyResetAllElementColors,
   applyResetElementColor,
   applyUpdateBondSpec,
   loadApplyElementColorGlobally,
+  loadGlobalColorPalette,
   loadGlobalElementColors,
   reconcileBondSpecsForStructure,
   saveApplyElementColorGlobally,
+  saveGlobalColorPalette,
   saveGlobalElementColors,
   type StorageLike,
 } from '../../src/hooks/useViewportSettings';
@@ -229,4 +237,131 @@ describe('useViewportSettings M9.9 bondSpecs reconciliation and mutations', () =
     ).toBe(specs);
   });
 });
+
+describe('useViewportSettings M10.8.3 polyhedral style auto-enable and global color palette', () => {
+  it('auto-enables showPolyhedra and auto-detects rules on polyhedral style, then auto-hides on leave (Q1)', () => {
+    const cspbbr3 = loadSampleStructure('cspbbr3');
+    const baseSettings = {
+      ...DEFAULT_VIEWER_SETTINGS,
+      style: 'ball-and-stick' as const,
+      showPolyhedra: false,
+      polyhedronRules: [],
+      bondSpecs: detectBondSpecs(cspbbr3),
+    };
+
+    const entered = applyDisplayStyleTransition({
+      structure: cspbbr3,
+      prevSettings: baseSettings,
+      nextStyle: 'polyhedral',
+      polyhedraAutoEnabled: false,
+    });
+
+    expect(entered.settings.style).toBe('polyhedral');
+    expect(entered.settings.showPolyhedra).toBe(true);
+    expect(entered.polyhedraAutoEnabled).toBe(true);
+    expect(entered.settings.polyhedronRules?.some((r) => r.enabled)).toBe(true);
+
+    // Leaving polyhedral style while still auto-enabled hides polyhedra automatically
+    const left = applyDisplayStyleTransition({
+      structure: cspbbr3,
+      prevSettings: entered.settings,
+      nextStyle: 'ball-and-stick',
+      polyhedraAutoEnabled: entered.polyhedraAutoEnabled,
+    });
+    expect(left.settings.style).toBe('ball-and-stick');
+    expect(left.settings.showPolyhedra).toBe(false);
+    expect(left.polyhedraAutoEnabled).toBe(false);
+  });
+
+  it('preserves showPolyhedra on leave when user manually enabled or took over polyhedra (Q1)', () => {
+    const cspbbr3 = loadSampleStructure('cspbbr3');
+    const manualBase = {
+      ...DEFAULT_VIEWER_SETTINGS,
+      style: 'ball-and-stick' as const,
+      showPolyhedra: true,
+      polyhedronRules: [],
+      bondSpecs: detectBondSpecs(cspbbr3),
+    };
+
+    const enteredFromManual = applyDisplayStyleTransition({
+      structure: cspbbr3,
+      prevSettings: manualBase,
+      nextStyle: 'polyhedral',
+      polyhedraAutoEnabled: false,
+    });
+    expect(enteredFromManual.settings.showPolyhedra).toBe(true);
+    expect(enteredFromManual.polyhedraAutoEnabled).toBe(false);
+
+    const leftFromManual = applyDisplayStyleTransition({
+      structure: cspbbr3,
+      prevSettings: enteredFromManual.settings,
+      nextStyle: 'space-filling',
+      polyhedraAutoEnabled: enteredFromManual.polyhedraAutoEnabled,
+    });
+    expect(leftFromManual.settings.style).toBe('space-filling');
+    expect(leftFromManual.settings.showPolyhedra).toBe(true);
+    expect(leftFromManual.polyhedraAutoEnabled).toBe(false);
+  });
+
+  it('re-enables disabled rules or handles non-polyhedral structures safely without crashing', () => {
+    const mgHcp = loadSampleStructure('mg-hcp');
+    const disabledRuleSettings = {
+      ...DEFAULT_VIEWER_SETTINGS,
+      style: 'ball-and-stick' as const,
+      showPolyhedra: false,
+      polyhedronRules: [
+        {
+          id: 'custom-1',
+          centerElement: 'Mg',
+          ligandElement: 'Mg',
+          maxDistance: 3.4,
+          minCoordination: 4,
+          colorHex: '#2288CC',
+          enabled: false,
+        },
+      ],
+    };
+
+    const reenabled = applyDisplayStyleTransition({
+      structure: mgHcp,
+      prevSettings: disabledRuleSettings,
+      nextStyle: 'polyhedral',
+      polyhedraAutoEnabled: false,
+    });
+    expect(reenabled.settings.showPolyhedra).toBe(true);
+    expect(reenabled.settings.polyhedronRules?.[0]?.enabled).toBe(true);
+    expect(reenabled.polyhedraAutoEnabled).toBe(true);
+
+    const emptyRulesMg = applyDisplayStyleTransition({
+      structure: mgHcp,
+      prevSettings: {
+        ...DEFAULT_VIEWER_SETTINGS,
+        style: 'ball-and-stick',
+        showPolyhedra: false,
+        polyhedronRules: [],
+      },
+      nextStyle: 'polyhedral',
+      polyhedraAutoEnabled: false,
+    });
+    expect(emptyRulesMg.settings.style).toBe('polyhedral');
+    expect(emptyRulesMg.settings.showPolyhedra).toBe(true);
+    expect(emptyRulesMg.polyhedraAutoEnabled).toBe(true);
+  });
+
+  it('persists and sanitizes globalColorPalette in localStorage', () => {
+    const storage = createMemoryStorage();
+    expect(loadGlobalColorPalette(storage)).toBe('cpk');
+
+    saveGlobalColorPalette('vesta', storage);
+    expect(storage.data.get(GLOBAL_COLOR_PALETTE_STORAGE_KEY)).toBe('vesta');
+    expect(loadGlobalColorPalette(storage)).toBe('vesta');
+
+    saveGlobalColorPalette('muted', storage);
+    expect(loadGlobalColorPalette(storage)).toBe('muted');
+
+    storage.setItem(GLOBAL_COLOR_PALETTE_STORAGE_KEY, 'unknown-palette');
+    expect(loadGlobalColorPalette(storage)).toBe('cpk');
+  });
+});
+
 
