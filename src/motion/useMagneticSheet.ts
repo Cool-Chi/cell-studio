@@ -27,8 +27,8 @@ export interface SheetAnchorMetrics {
 }
 
 export const SHEET_COLLAPSED_HEIGHT_PX = 48;
-export const SHEET_HALF_MAX_HEIGHT_PX = 340;
-export const SHEET_HALF_VIEWPORT_RATIO = 0.4;
+export const SHEET_HALF_MAX_HEIGHT_PX = 440;
+export const SHEET_HALF_VIEWPORT_RATIO = 0.48;
 export const SHEET_FULL_VIEWPORT_RATIO = 0.78;
 
 export const SHEET_ENTER_RADIUS_PX = 72;
@@ -550,7 +550,7 @@ export function useMagneticSheet({
       const finalHeight = getAnchorPosition(anchors, targetSnap);
       springStateRef.current = { value: finalHeight, velocity: 0 };
       targetHeightRef.current = finalHeight;
-      emitVisualHeight(finalHeight, anchors, 'frame');
+      emitVisualHeight(finalHeight, anchors, 'commit');
 
       committedByHookSnapRef.current = targetSnap;
       visualSnapRef.current = targetSnap;

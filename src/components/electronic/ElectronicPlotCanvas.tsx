@@ -1753,7 +1753,7 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
       if (candidate > 0.5) return candidate;
       if (!getInitialBottomInset && mobileSheetSnap !== 'collapsed') {
         const vh = typeof window !== 'undefined' ? window.innerHeight : 844;
-        const halfHeight = Math.max(96, Math.min(Math.round(vh * 0.4), 340));
+        const halfHeight = Math.max(96, Math.min(Math.round(vh * 0.48), 440));
         return Math.max(0, halfHeight - 48);
       }
       return 0;
@@ -1816,7 +1816,6 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
 
   const applyMobileStageTransformToDom = useCallback(
     (explicitInsetPx?: number) => {
-      measureStageMetrics();
       const stageResult = computeCurrentStageMetrics(explicitInsetPx);
 
       const svgEl = plotSvgRef.current;
@@ -1842,7 +1841,7 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
         }
       }
     },
-    [computeCurrentStageMetrics, measureStageMetrics],
+    [computeCurrentStageMetrics],
   );
 
   const setPreviewContainerSizeRef = useRef(workspace.setPreviewContainerSize);
@@ -1851,7 +1850,6 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
   const syncPreviewContainerSize = useCallback(
     (explicitInsetPx?: number, options?: { readonly flush?: boolean }): boolean => {
       if (!plotStageHostRef.current) return false;
-      measureStageMetrics();
       const stageResult = computeCurrentStageMetrics(explicitInsetPx);
       const availW = stageResult.availableWidthPx;
       const availH = stageResult.availableHeightPx;
@@ -1872,22 +1870,18 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
       setPreviewContainerSizeRef.current({ width: availW, height: availH });
       return false;
     },
-    [computeCurrentStageMetrics, measureStageMetrics],
+    [computeCurrentStageMetrics],
   );
 
-  // Subscribe to 60fps magnetic sheet visual height updates
+  // Subscribe to 60fps magnetic sheet visual height updates:
+  // Strictly zero React re-renders and zero DOM layout reads during 'frame' phase;
+  // only update previewContainerSize once when the sheet settles ('commit' phase).
   useEffect(() => {
     if (!registerBottomInsetListener) return;
     registerBottomInsetListener((insetPx: number, phase: 'frame' | 'commit' = 'frame') => {
       liveBottomInsetPxRef.current = insetPx;
-      if (aspectRatioPresetRef.current === 'auto') {
-        const flushed = syncPreviewContainerSize(insetPx, {
-          flush: phase === 'frame',
-        });
-        if (!flushed) {
-          applyMobileStageTransformToDom(insetPx);
-        }
-        return;
+      if (phase === 'commit' && aspectRatioPresetRef.current === 'auto') {
+        syncPreviewContainerSize(insetPx, { flush: false });
       }
       applyMobileStageTransformToDom(insetPx);
     });
@@ -1903,6 +1897,7 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     } else if (getInitialBottomInset) {
       liveBottomInsetPxRef.current = getInitialBottomInset();
     }
+    measureStageMetrics();
     const targetInset = resolveEffectiveSheetInsetPx();
     syncPreviewContainerSize(targetInset, { flush: false });
     applyMobileStageTransformToDom(targetInset);
@@ -1915,6 +1910,7 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     layout?.viewBox.width,
     layout?.viewBox.height,
     getInitialBottomInset,
+    measureStageMetrics,
     resolveEffectiveSheetInsetPx,
     syncPreviewContainerSize,
     applyMobileStageTransformToDom,
@@ -1925,7 +1921,9 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     const host = plotStageHostRef.current;
     const inner = plotInnerStageRef.current;
     if (!host || typeof ResizeObserver === 'undefined') return;
+    measureStageMetrics();
     const observer = new ResizeObserver(() => {
+      measureStageMetrics();
       applyMobileStageTransformToDom(undefined);
       if (resizeRafRef.current !== null) {
         window.cancelAnimationFrame(resizeRafRef.current);
@@ -1946,7 +1944,7 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
         resizeRafRef.current = null;
       }
     };
-  }, [hasData, applyMobileStageTransformToDom, syncPreviewContainerSize]);
+  }, [hasData, measureStageMetrics, applyMobileStageTransformToDom, syncPreviewContainerSize]);
 
   const initialStageTransform = useMemo(() => {
     return computeCurrentStageMetrics();

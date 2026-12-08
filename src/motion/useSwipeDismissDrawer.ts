@@ -2,14 +2,16 @@ import {
   useCallback,
   useEffect,
   useRef,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from 'react';
 import { getPrefersReducedMotion } from './reducedMotion';
-import { isWithinEdgeSwipeGuard } from './useImeAnchor';
 
-export const SWIPE_DRAWER_SLOP_PX = 8;
-export const SWIPE_DRAWER_VERTICAL_RATIO = 1.15;
+export const SWIPE_DRAWER_SLOP_PX = 6;
+export const SWIPE_DRAWER_HORIZONTAL_MIN_RATIO = 0.85;
+export const SWIPE_DRAWER_VERTICAL_RATIO = 1.25;
+export const SWIPE_DRAWER_LEFT_EDGE_GUARD_PX = 20;
 export const SWIPE_DRAWER_MAX_RUBBER_BAND_PX = 12;
 export const SWIPE_DRAWER_DISMISS_DISTANCE_RATIO = 0.3;
 export const SWIPE_DRAWER_DISMISS_VELOCITY_PX_PER_MS = -0.45;
@@ -41,12 +43,14 @@ export interface UseSwipeDismissDrawerReturn {
   readonly onPointerMove: (event: ReactPointerEvent<HTMLElement>) => void;
   readonly onPointerUp: (event: ReactPointerEvent<HTMLElement>) => void;
   readonly onPointerCancel: (event: ReactPointerEvent<HTMLElement>) => void;
+  readonly onClickCapture: (event: ReactMouseEvent<HTMLElement>) => void;
 }
 
 /**
- * Pure directional intent lock once pointer movement exceeds `SWIPE_DRAWER_SLOP_PX`.
- * Returns `'vertical'` when `|dy| > |dx| * 1.15` so native vertical tree scrolling wins;
- * otherwise locks `'horizontal'` for 1:1 drawer dismissal tracking.
+ * Pure directional intent lock once pointer movement exceeds `SWIPE_DRAWER_SLOP_PX` (6px).
+ * - Locks `'horizontal'` immediately for natural thumb-arc left swipes (`dx < 0 && |dx| >= |dy| * 0.85`).
+ * - Locks `'vertical'` only when `|dy| > |dx| * 1.25` so native vertical tree scrolling wins.
+ * - Otherwise locks `'horizontal'` (e.g. rightward pull rubber-band damping).
  */
 export function resolveDrawerSwipeAxis(
   dx: number,
@@ -57,6 +61,9 @@ export function resolveDrawerSwipeAxis(
   const absY = Math.abs(dy);
   if (Math.hypot(absX, absY) < slopPx) {
     return 'pending';
+  }
+  if (dx < 0 && absX >= absY * SWIPE_DRAWER_HORIZONTAL_MIN_RATIO) {
+    return 'horizontal';
   }
   if (absY > absX * SWIPE_DRAWER_VERTICAL_RATIO) {
     return 'vertical';
@@ -153,12 +160,17 @@ export function resolveDrawerSettleDurationMs(
   return willDismiss ? SWIPE_DRAWER_SETTLE_DISMISS_MS : SWIPE_DRAWER_SETTLE_REBOUND_MS;
 }
 
-function isSwipeIgnoredTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof Element)) return false;
-  const interactive = target.closest(
-    'input, textarea, select, [contenteditable="true"], [role="slider"]',
-  );
-  return interactive !== null;
+export const SWIPE_IGNORED_TARGET_SELECTOR =
+  'input, textarea, select, [contenteditable="true"], [role="slider"], [data-no-drawer-swipe]';
+
+/**
+ * Allows starting a drawer swipe from anywhere inside the drawer (including `<button>`,
+ * `[role="treeitem"]`, header, or scrim) except text inputs, selects, sliders, or explicit
+ * `[data-no-drawer-swipe]` elements.
+ */
+export function isSwipeIgnoredTarget(target: EventTarget | null): boolean {
+  if (!target || typeof (target as Element).closest !== 'function') return false;
+  return (target as Element).closest(SWIPE_IGNORED_TARGET_SELECTOR) !== null;
 }
 
 interface ActiveSwipeSession {
@@ -173,7 +185,9 @@ interface ActiveSwipeSession {
 
 /**
  * Zero-React-re-render left-swipe drawer dismissal gesture (ADR-15 compliant).
- * Mutates only GPU-composited `transform: translate3d(...)` and scrim `opacity` via DOM refs.
+ * Mutates only GPU-composited `transform: translate3d(...)` and scrim `opacity` via DOM refs,
+ * disables CSS transition immediately upon horizontal lock, and suppresses synthetic post-drag
+ * clicks in the capture phase so swiping across tree rows or buttons never triggers accidental clicks.
  */
 export function useSwipeDismissDrawer({
   enabled,
@@ -186,9 +200,18 @@ export function useSwipeDismissDrawer({
   const drawerRef = useRef<HTMLElement | null>(null);
   const scrimRef = useRef<HTMLDivElement | null>(null);
   const sessionRef = useRef<ActiveSwipeSession | null>(null);
+  const suppressNextClickRef = useRef<boolean>(false);
+  const suppressClickTimerRef = useRef<number | null>(null);
   const cleanupTimerRef = useRef<number | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+
+  const clearClickSuppressionTimer = useCallback(() => {
+    if (suppressClickTimerRef.current !== null) {
+      window.clearTimeout(suppressClickTimerRef.current);
+      suppressClickTimerRef.current = null;
+    }
+  }, []);
 
   const clearInlineStyles = useCallback(() => {
     if (cleanupTimerRef.current !== null) {
@@ -210,13 +233,17 @@ export function useSwipeDismissDrawer({
   useEffect(() => {
     if (!open || !enabled) {
       sessionRef.current = null;
+      suppressNextClickRef.current = false;
+      clearClickSuppressionTimer();
       clearInlineStyles();
     }
     return () => {
       sessionRef.current = null;
+      suppressNextClickRef.current = false;
+      clearClickSuppressionTimer();
       clearInlineStyles();
     };
-  }, [open, enabled, clearInlineStyles]);
+  }, [open, enabled, clearClickSuppressionTimer, clearInlineStyles]);
 
   const applyDragFrame = useCallback((offsetPx: number, drawerWidth: number) => {
     const drawer = drawerRef.current;
@@ -238,6 +265,15 @@ export function useSwipeDismissDrawer({
         clearInlineStyles();
         return;
       }
+
+      // Keep click suppression armed briefly across the macrotask so the synthetic
+      // click emitted right after pointerup is swallowed in the capture phase.
+      suppressNextClickRef.current = true;
+      clearClickSuppressionTimer();
+      suppressClickTimerRef.current = window.setTimeout(() => {
+        suppressClickTimerRef.current = null;
+        suppressNextClickRef.current = false;
+      }, 120);
 
       const velocity = canceled
         ? 0
@@ -285,7 +321,7 @@ export function useSwipeDismissDrawer({
         clearInlineStyles();
       }, settleMs + 20);
     },
-    [clearInlineStyles, dismissDistanceRatio, dismissVelocityPxPerMs],
+    [clearClickSuppressionTimer, clearInlineStyles, dismissDistanceRatio, dismissVelocityPxPerMs],
   );
 
   const onPointerDown = useCallback(
@@ -293,7 +329,8 @@ export function useSwipeDismissDrawer({
       if (!enabled || !open) return;
       if (event.pointerType === 'mouse' && event.button !== 0) return;
       if (isSwipeIgnoredTarget(event.target)) return;
-      if (isWithinEdgeSwipeGuard(event.clientX, window.innerWidth)) return;
+      // Only guard the leftmost 20px system back-swipe edge; never block right side of drawer or scrim
+      if (event.clientX < SWIPE_DRAWER_LEFT_EDGE_GUARD_PX) return;
 
       const drawer = drawerRef.current;
       if (!drawer) return;
@@ -301,6 +338,8 @@ export function useSwipeDismissDrawer({
         window.clearTimeout(cleanupTimerRef.current);
         cleanupTimerRef.current = null;
       }
+      suppressNextClickRef.current = false;
+      clearClickSuppressionTimer();
 
       const drawerWidth = Math.max(1, drawer.getBoundingClientRect().width || 300);
       const now = event.timeStamp || performance.now();
@@ -314,7 +353,7 @@ export function useSwipeDismissDrawer({
         samples: [{ x: event.clientX, t: now }],
       };
     },
-    [enabled, open],
+    [clearClickSuppressionTimer, enabled, open],
   );
 
   const onPointerMove = useCallback(
@@ -332,6 +371,15 @@ export function useSwipeDismissDrawer({
         if (resolved === 'vertical') {
           sessionRef.current = null;
           return;
+        }
+        suppressNextClickRef.current = true;
+        const drawer = drawerRef.current;
+        const scrim = scrimRef.current;
+        if (drawer) {
+          drawer.style.transition = 'none';
+        }
+        if (scrim) {
+          scrim.style.transition = 'none';
         }
         try {
           event.currentTarget.setPointerCapture(event.pointerId);
@@ -387,6 +435,17 @@ export function useSwipeDismissDrawer({
     [finishGesture],
   );
 
+  const onClickCapture = useCallback(
+    (event: ReactMouseEvent<HTMLElement>) => {
+      if (!suppressNextClickRef.current) return;
+      suppressNextClickRef.current = false;
+      clearClickSuppressionTimer();
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    [clearClickSuppressionTimer],
+  );
+
   return {
     drawerRef,
     scrimRef,
@@ -394,5 +453,6 @@ export function useSwipeDismissDrawer({
     onPointerMove,
     onPointerUp,
     onPointerCancel,
+    onClickCapture,
   };
 }

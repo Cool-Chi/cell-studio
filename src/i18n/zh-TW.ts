@@ -1036,7 +1036,7 @@ export const zhTW = {
   'electronic.dosAxisTitle': 'DOS (states/eV)',
   'electronic.totalDosLabel': '總態密度',
   'electronic.plotSvgAria': '互動式能帶結構與態密度圖表',
-  'electronic.crosshairHint': '懸停或觸控拖曳圖表可檢視能量、能帶編號與前 3 大軌域權重',
+  'electronic.crosshairHint': '觸控或懸停圖表以檢視能量與軌域權重',
   'electronic.crosshairEnergy': 'E - E_F',
   'electronic.crosshairBand': '能帶',
   'electronic.crosshairSegment': '路徑',

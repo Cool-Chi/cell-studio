@@ -41,6 +41,7 @@ import type {
   ReadNodeFileTextResult,
 } from './useProjectWorkspace';
 import type { StorageLike } from './useViewportSettings';
+import { formatChemicalFormula } from './useEditorSession';
 import { useI18n } from '../i18n';
 
 const OUTCAR_TAIL_BYTES = 256 * 1024;
@@ -372,6 +373,7 @@ export interface UseElectronicWorkspaceReturn {
   readonly sourceMode: ElectronicSourceMode;
   readonly groupId: string | null;
   readonly groupName: string | null;
+  readonly structureFormula: string | null;
   readonly activeGroup: ElectronicGroup | null;
   readonly activeBundle: ResolvedElectronicBundle | null;
   readonly activeSourcePaths: readonly string[];
@@ -926,6 +928,7 @@ export function useElectronicWorkspace(
   const [sourceMode, setSourceMode] = useState<ElectronicSourceMode>('none');
   const [groupId, setGroupId] = useState<string | null>(null);
   const [groupName, setGroupName] = useState<string | null>(null);
+  const [structureFormula, setStructureFormula] = useState<string | null>(null);
   const [activeGroup, setActiveGroup] = useState<ElectronicGroup | null>(null);
   const [activeBundle, setActiveBundle] = useState<ResolvedElectronicBundle | null>(null);
   const [loadedFromBinaryCache, setLoadedFromBinaryCache] = useState<boolean>(false);
@@ -1329,6 +1332,9 @@ export function useElectronicWorkspace(
       });
 
       setLoadedFromBinaryCache(false);
+      setStructureFormula(
+        stash.structure ? formatChemicalFormula(stash.structure) : null,
+      );
       setBandData(nextBand);
       setProjectedBand(nextProjected);
       setDosData(nextDos);
@@ -1458,8 +1464,28 @@ export function useElectronicWorkspace(
                 : null,
           };
 
+          let cachedFormula: string | null = null;
+          const structSourceForCache = bundle.bandStructureFile ?? bundle.dosStructureFile;
+          if (structSourceForCache) {
+            const structRes = await readNodeFileText(
+              structSourceForCache.nodeId,
+              structSourceForCache.entry.relativePath,
+            );
+            if (reqSeq !== requestSeqRef.current || controller.signal.aborted) return false;
+            if (structRes.ok) {
+              const parsedStruct = parseStructureTextSafe(
+                structRes.text,
+                structSourceForCache.entry.name,
+              );
+              if (parsedStruct) {
+                cachedFormula = formatChemicalFormula(parsedStruct);
+              }
+            }
+          }
+
           stashRef.current = createEmptyStash();
           setRawFermiInputs(nextRawFermi);
+          setStructureFormula(cachedFormula);
           setBandData(cached.data.band);
           setProjectedBand(cached.data.projected);
           setDosData(cached.data.dos);
@@ -1994,6 +2020,7 @@ export function useElectronicWorkspace(
     setSourceMode('none');
     setGroupId(null);
     setGroupName(null);
+    setStructureFormula(null);
     setActiveGroup(null);
     setActiveBundle(null);
     setLoadedFromBinaryCache(false);
@@ -2195,6 +2222,7 @@ export function useElectronicWorkspace(
     sourceMode,
     groupId,
     groupName,
+    structureFormula,
     activeGroup,
     activeBundle,
     activeSourcePaths,

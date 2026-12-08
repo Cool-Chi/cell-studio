@@ -804,7 +804,7 @@ export function InspectorPanel({
             mobileSheetSnap === 'full'
               ? 'h-[78dvh] rounded-t-xl shadow-2xl'
               : mobileSheetSnap === 'half'
-                ? 'h-[min(40dvh,340px)] rounded-t-xl shadow-lg'
+                ? 'h-[min(48dvh,440px)] rounded-t-xl shadow-lg'
                 : magneticSheet.isTransitioning
                   ? 'rounded-t-xl shadow-2xl'
                   : 'h-[calc(48px+env(safe-area-inset-bottom))] shadow-lg'

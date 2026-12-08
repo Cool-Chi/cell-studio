@@ -84,15 +84,15 @@ describe('motion/useExpandingTabs pure helpers', () => {
 });
 
 describe('motion/useMagneticSheet pure helpers', () => {
-  it('computes collapsed (48px), half (min 40dvh / 340px), and full (78dvh) anchors', () => {
+  it('computes collapsed (48px), half (min 48dvh / 440px), and full (78dvh) anchors', () => {
     const mobileAnchors = computeSheetAnchors(844);
     expect(getAnchorPosition(mobileAnchors, 'collapsed')).toBe(
       SHEET_COLLAPSED_HEIGHT_PX,
     );
-    expect(getAnchorPosition(mobileAnchors, 'half')).toBe(Math.round(844 * 0.4));
+    expect(getAnchorPosition(mobileAnchors, 'half')).toBe(Math.round(844 * 0.48));
     expect(getAnchorPosition(mobileAnchors, 'full')).toBe(Math.round(844 * 0.78));
 
-    // Tall viewport caps half-sheet at 340px
+    // Tall viewport caps half-sheet at 440px
     const tallAnchors = computeSheetAnchors(1000);
     expect(getAnchorPosition(tallAnchors, 'half')).toBe(SHEET_HALF_MAX_HEIGHT_PX);
     expect(getAnchorPosition(tallAnchors, 'full')).toBe(780);
@@ -100,7 +100,7 @@ describe('motion/useMagneticSheet pure helpers', () => {
 
   it('blends pointer height toward active magnetic anchor using weight = clamp(1 - d/72, 0, 1)^1.6', () => {
     const anchors = computeSheetAnchors(844);
-    const halfPos = getAnchorPosition(anchors, 'half'); // 338
+    const halfPos = getAnchorPosition(anchors, 'half'); // 405
 
     // 36px away from half anchor (inside 72px enterRadius)
     const pointerHeight = halfPos - 36;
@@ -127,7 +127,7 @@ describe('motion/useMagneticSheet pure helpers', () => {
 
   it('commits magnetic anchor when release weight >= 0.35, respects fast flicks, and falls back to nearest', () => {
     const anchors = computeSheetAnchors(844);
-    const halfPos = getAnchorPosition(anchors, 'half'); // 338
+    const halfPos = getAnchorPosition(anchors, 'half'); // 405
 
     // Strong pull near half (d = 20 => weight ~ 0.60 >= 0.35)
     const nearHalfMagnet = resolveMagneticSnap1D(
@@ -162,7 +162,7 @@ describe('motion/useMagneticSheet pure helpers', () => {
     // Fast downward flick from full commits half
     expect(
       resolveSheetReleaseSnap(
-        520,
+        560,
         -(SHEET_FLICK_VELOCITY_PX_PER_SEC + 100),
         anchors,
         noMagnet,
@@ -171,7 +171,7 @@ describe('motion/useMagneticSheet pure helpers', () => {
     ).toBe('half');
 
     // Low velocity mid-way with zero magnetic lock falls back to nearest anchor
-    expect(resolveSheetReleaseSnap(540, 20, anchors, noMagnet, 'half')).toBe('full');
+    expect(resolveSheetReleaseSnap(560, 20, anchors, noMagnet, 'half')).toBe('full');
     expect(resolveSheetReleaseSnap(120, -20, anchors, noMagnet, 'half')).toBe(
       'collapsed',
     );
@@ -180,7 +180,7 @@ describe('motion/useMagneticSheet pure helpers', () => {
   it('clamps 3D viewport inset continuously within [collapsed, half] and locks at half in full mode (Q1)', () => {
     const anchors = computeSheetAnchors(844, 34);
     const collapsed = getAnchorPosition(anchors, 'collapsed'); // 48 + 34 = 82
-    const half = getAnchorPosition(anchors, 'half'); // 338
+    const half = getAnchorPosition(anchors, 'half'); // 405
     const full = getAnchorPosition(anchors, 'full'); // 658
 
     expect(collapsed).toBe(82);
@@ -195,7 +195,7 @@ describe('motion/useMagneticSheet pure helpers', () => {
 
   it('maps full-sheet backdrop progress linearly in [0, 1] strictly between half and full', () => {
     const anchors = computeSheetAnchors(844);
-    const half = getAnchorPosition(anchors, 'half'); // 338
+    const half = getAnchorPosition(anchors, 'half'); // 405
     const full = getAnchorPosition(anchors, 'full'); // 658
 
     expect(computeBackdropProgress(48, half, full)).toBe(0);
@@ -207,8 +207,8 @@ describe('motion/useMagneticSheet pure helpers', () => {
 
   it('fades portrait floating toolbar smoothly in initial rise and fades back on collapse (Q1)', () => {
     const anchors = extractAnchorMetrics(computeSheetAnchors(844));
-    const lowerSpan = anchors.half - anchors.collapsed; // 290
-    const upperSpan = anchors.full - anchors.half; // 320
+    const lowerSpan = anchors.half - anchors.collapsed; // 357
+    const upperSpan = anchors.full - anchors.half; // 253
 
     // General toolbar: 1 at collapsed, ~0.5 at 22.5% travel, 0 at >= 45% travel
     expect(computeMobileToolbarProgress(anchors.collapsed, anchors, false)).toBe(1);
@@ -229,7 +229,7 @@ describe('motion/useMagneticSheet pure helpers', () => {
     ).toBeCloseTo(0.5, 5);
     expect(
       computeMobileToolbarProgress(anchors.half + upperSpan * 0.55, anchors, true),
-    ).toBe(0);
+    ).toBeCloseTo(0, 6);
     expect(computeMobileToolbarProgress(anchors.full, anchors, true)).toBe(0);
 
     // Disabled / desktop fallback stays fully visible
@@ -238,14 +238,14 @@ describe('motion/useMagneticSheet pure helpers', () => {
 
   it('derives visualSnap with hysteresis to prevent header button jitter during drag', () => {
     const anchors = extractAnchorMetrics(computeSheetAnchors(844));
-    // Rising from collapsed requires crossing ~28% of lower span (~129px)
+    // Rising from collapsed requires crossing ~28% of lower span (~148px)
     expect(computeVisualSnapFromHeight(100, anchors, 'collapsed')).toBe('collapsed');
-    expect(computeVisualSnapFromHeight(140, anchors, 'collapsed')).toBe('half');
-    // Once at half, staying inside the hysteresis band [106, 510] stays half
-    expect(computeVisualSnapFromHeight(120, anchors, 'half')).toBe('half');
+    expect(computeVisualSnapFromHeight(160, anchors, 'collapsed')).toBe('half');
+    // Once at half, staying inside the hysteresis band [119, 541] stays half
+    expect(computeVisualSnapFromHeight(130, anchors, 'half')).toBe('half');
     expect(computeVisualSnapFromHeight(95, anchors, 'half')).toBe('collapsed');
-    expect(computeVisualSnapFromHeight(520, anchors, 'half')).toBe('full');
-    expect(computeVisualSnapFromHeight(470, anchors, 'full')).toBe('half');
+    expect(computeVisualSnapFromHeight(550, anchors, 'half')).toBe('full');
+    expect(computeVisualSnapFromHeight(490, anchors, 'full')).toBe('half');
   });
 
   it('computes sliding-window velocity resistant to lift-off deceleration jitter while zeroing stale pauses', () => {

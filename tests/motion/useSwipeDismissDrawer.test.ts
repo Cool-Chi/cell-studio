@@ -1,24 +1,66 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   SWIPE_DRAWER_DISMISS_VELOCITY_PX_PER_MS,
+  SWIPE_DRAWER_HORIZONTAL_MIN_RATIO,
+  SWIPE_DRAWER_LEFT_EDGE_GUARD_PX,
   SWIPE_DRAWER_MAX_RUBBER_BAND_PX,
   SWIPE_DRAWER_SETTLE_DISMISS_MS,
   SWIPE_DRAWER_SETTLE_REBOUND_MS,
+  SWIPE_DRAWER_SLOP_PX,
+  SWIPE_DRAWER_VERTICAL_RATIO,
   computeDrawerDragOffset,
   computeDrawerScrimOpacity,
   computeHorizontalSwipeVelocity,
+  isSwipeIgnoredTarget,
   resolveDrawerSettleDurationMs,
   resolveDrawerSwipeAxis,
   shouldDismissDrawerOnRelease,
 } from '../../src/motion/useSwipeDismissDrawer';
 
 describe('useSwipeDismissDrawer pure gesture physics', () => {
-  it('waits for 8px slop and locks vertical scroll when |dy| > |dx| * 1.15', () => {
-    expect(resolveDrawerSwipeAxis(-4, 3)).toBe('pending');
-    expect(resolveDrawerSwipeAxis(-6, 10)).toBe('vertical');
-    expect(resolveDrawerSwipeAxis(5, -14)).toBe('vertical');
-    expect(resolveDrawerSwipeAxis(-12, 6)).toBe('horizontal');
+  it('uses 6px slop, locks horizontal on thumb-arc left swipes (|dx| >= |dy| * 0.85), and locks vertical when |dy| > |dx| * 1.25', () => {
+    expect(SWIPE_DRAWER_SLOP_PX).toBe(6);
+    expect(SWIPE_DRAWER_HORIZONTAL_MIN_RATIO).toBe(0.85);
+    expect(SWIPE_DRAWER_VERTICAL_RATIO).toBe(1.25);
+    expect(SWIPE_DRAWER_LEFT_EDGE_GUARD_PX).toBe(20);
+
+    // Below 6px slop stays pending
+    expect(resolveDrawerSwipeAxis(-3, 2)).toBe('pending');
+    // At >= 6px displacement: thumb-arc left swipe with mild vertical drift locks horizontal
+    expect(resolveDrawerSwipeAxis(-6, 5)).toBe('horizontal');
     expect(resolveDrawerSwipeAxis(-10, -11)).toBe('horizontal');
+    expect(resolveDrawerSwipeAxis(-12, 6)).toBe('horizontal');
+    // Steep vertical motion locks vertical so tree scroll wins
+    expect(resolveDrawerSwipeAxis(-4, 10)).toBe('vertical');
+    expect(resolveDrawerSwipeAxis(5, -14)).toBe('vertical');
+  });
+
+  it('allows starting a left swipe on buttons, treeitems, and scrim while excluding form inputs, sliders, and [data-no-drawer-swipe]', () => {
+    const createStubTarget = (matchedTagsAndSelectors: readonly string[]): EventTarget =>
+      ({
+        closest: (selectorList: string) => {
+          const selectors = selectorList.split(',').map((s) => s.trim());
+          return selectors.some((sel) => matchedTagsAndSelectors.includes(sel)) ? ({} as Element) : null;
+        },
+      }) as unknown as EventTarget;
+
+    const button = createStubTarget(['button']);
+    const treeItem = createStubTarget(['div', '[role="treeitem"]']);
+    const scrim = createStubTarget(['div']);
+
+    expect(isSwipeIgnoredTarget(null)).toBe(false);
+    expect(isSwipeIgnoredTarget(button)).toBe(false);
+    expect(isSwipeIgnoredTarget(treeItem)).toBe(false);
+    expect(isSwipeIgnoredTarget(scrim)).toBe(false);
+
+    const input = createStubTarget(['input']);
+    const slider = createStubTarget(['div', '[role="slider"]']);
+    const childInsideNoSwipe = createStubTarget(['button', '[data-no-drawer-swipe]']);
+
+    expect(isSwipeIgnoredTarget(input)).toBe(true);
+    expect(isSwipeIgnoredTarget(slider)).toBe(true);
+    expect(isSwipeIgnoredTarget(childInsideNoSwipe)).toBe(true);
+    expect(vi.isMockFunction(isSwipeIgnoredTarget)).toBe(false);
   });
 
   it('tracks leftward drag 1:1 and clamps rightward rubber-band strictly <= 12px', () => {

@@ -6,7 +6,7 @@ import {
   useState,
   type ChangeEvent,
   type KeyboardEvent,
-  type PointerEvent as ReactPointerEvent,
+  type MouseEvent as ReactMouseEvent,
 } from 'react';
 import {
   Activity,
@@ -516,7 +516,7 @@ export function ProjectTreeSidebar({
         ? t('projectTree.liveWatching')
         : t('projectTree.localFolderLinked');
 
-  const handleScrimPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+  const handleScrimClick = (event: ReactMouseEvent<HTMLDivElement>) => {
     if (typeof window !== 'undefined') {
       if (isWithinEdgeSwipeGuard(event.clientX, window.innerWidth)) {
         return;
@@ -547,7 +547,7 @@ export function ProjectTreeSidebar({
       )}
 
       {/* Sidebar Header */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--color-border)] px-3 py-2.5">
+      <div className="flex shrink-0 touch-none items-center justify-between gap-2 border-b border-[var(--color-border)] px-3 py-2.5">
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline gap-2">
             <h2
@@ -865,7 +865,7 @@ export function ProjectTreeSidebar({
           <div
             role="tree"
             aria-label={t('projectTree.panelAria')}
-            className="min-h-0 flex-1 overflow-y-auto py-1"
+            className="min-h-0 flex-1 touch-pan-y overflow-y-auto py-1"
           >
             {visibleRows.length === 0 ? (
               <p className="px-3 py-6 text-center text-[length:var(--text-sm)] leading-[1.5] text-[var(--color-text-muted)]">
@@ -1251,7 +1251,7 @@ export function ProjectTreeSidebar({
               </div>
 
               {/* Complete Un-truncated Scrollable Electronic Groups List */}
-              <div className="min-h-0 flex-1 overflow-y-auto divide-y divide-[var(--color-border)]">
+              <div className="min-h-0 flex-1 touch-pan-y overflow-y-auto divide-y divide-[var(--color-border)]">
                 {visibleElectronicGroups.length === 0 ? (
                   <p className="px-3 py-6 text-center text-[length:var(--text-sm)] leading-[1.5] text-[var(--color-text-muted)]">
                     {electronicGroups.length === 0
@@ -1376,13 +1376,18 @@ export function ProjectTreeSidebar({
       aria-modal="true"
       aria-label={t('projectTree.drawerAria')}
       data-testid="project-tree-mobile-drawer"
+      onPointerDown={swipeDrawer.onPointerDown}
+      onPointerMove={swipeDrawer.onPointerMove}
+      onPointerUp={swipeDrawer.onPointerUp}
+      onPointerCancel={swipeDrawer.onPointerCancel}
+      onClickCapture={swipeDrawer.onClickCapture}
     >
-      {/* Scrim backdrop (ignores < 28px horizontal edges to protect system back-swipe) */}
+      {/* Scrim backdrop (supports both tap-to-close and left-swipe dismiss) */}
       <div
         ref={swipeDrawer.scrimRef}
         aria-hidden="true"
-        onPointerDown={handleScrimPointerDown}
-        className={`fixed inset-0 bg-black/40 transition-[opacity] ${durationClass} [transition-timing-function:var(--ease-instrument)] ${
+        onClick={handleScrimClick}
+        className={`fixed inset-0 touch-none bg-black/40 transition-[opacity] ${durationClass} [transition-timing-function:var(--ease-instrument)] ${
           drawerVisible ? 'opacity-100' : 'pointer-events-none opacity-0'
         }`}
       />
@@ -1390,10 +1395,6 @@ export function ProjectTreeSidebar({
       {/* Slide-over drawer sheet (explicit GPU transform: translate3d + left-swipe dismiss) */}
       <aside
         ref={swipeDrawer.drawerRef}
-        onPointerDown={swipeDrawer.onPointerDown}
-        onPointerMove={swipeDrawer.onPointerMove}
-        onPointerUp={swipeDrawer.onPointerUp}
-        onPointerCancel={swipeDrawer.onPointerCancel}
         className={`relative z-10 flex h-full w-[min(84vw,312px)] max-w-full touch-pan-y flex-col border-r border-[var(--color-border)] bg-[var(--color-surface)] shadow-2xl will-change-transform transition-[transform] ${durationClass} [transition-timing-function:var(--ease-instrument)] ${
           drawerVisible
             ? '[transform:translate3d(0,0,0)]'
