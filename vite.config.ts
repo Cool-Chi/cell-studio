@@ -80,6 +80,52 @@ export default defineConfig({
       },
     }),
   ],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          const normalized = id.replace(/\\/g, '/');
+          if (
+            normalized.includes('/node_modules/react/') ||
+            normalized.includes('/node_modules/react-dom/') ||
+            normalized.includes('/node_modules/scheduler/')
+          ) {
+            return 'react-vendor';
+          }
+          if (normalized.includes('/node_modules/three/examples/')) {
+            return 'three-addons';
+          }
+          if (normalized.includes('/node_modules/three/')) {
+            return 'three-vendor';
+          }
+          if (normalized.includes('/node_modules/lucide-react/')) {
+            return 'lucide-vendor';
+          }
+          if (normalized.includes('/src/i18n/')) {
+            return 'i18n';
+          }
+          if (normalized.includes('/src/motion/')) {
+            return 'motion';
+          }
+          if (normalized.includes('/src/project/')) {
+            return 'project-engine';
+          }
+          if (
+            normalized.includes('/src/core/') ||
+            normalized.includes('/src/io/') ||
+            normalized.includes('/src/viewer/') ||
+            normalized.includes('/src/editor/')
+          ) {
+            return 'crystal-core';
+          }
+          if (normalized.includes('/src/analysis/structure/')) {
+            return 'structure-analysis';
+          }
+          return undefined;
+        },
+      },
+    },
+  },
   optimizeDeps: {
     exclude: ['@spglib/moyo-wasm'],
   },
