@@ -592,6 +592,14 @@ export function useViewportSettings({
   const [measurementKeys, setMeasurementKeys] = useState<readonly string[]>([]);
   const [disambiguation, setDisambiguation] = useState<DisambiguationState | null>(null);
   const [activeAxisPreset, setActiveAxisPreset] = useState<AxisPreset | null>(null);
+  const interactionModeRef = useRef<InteractionMode>(interactionMode);
+  interactionModeRef.current = interactionMode;
+  const disambiguationRef = useRef<DisambiguationState | null>(disambiguation);
+  disambiguationRef.current = disambiguation;
+  const activeAxisPresetRef = useRef<AxisPreset | null>(activeAxisPreset);
+  activeAxisPresetRef.current = activeAxisPreset;
+  const multiSelectModeRef = useRef<boolean>(editor.multiSelectMode);
+  multiSelectModeRef.current = editor.multiSelectMode;
   const skipPruneForStructureRef = useRef<StructureState | null>(null);
   const skipBondReconcileForStructureRef = useRef<StructureState | null>(null);
 
@@ -763,6 +771,8 @@ export function useViewportSettings({
     () => new Map(sceneData.atoms.map((a) => [a.instanceKey, a])),
     [sceneData.atoms],
   );
+  const atomByKeyRef = useRef<ReadonlyMap<string, RenderAtomInstance>>(atomByKey);
+  atomByKeyRef.current = atomByKey;
 
   const measurementAtoms: readonly RenderAtomInstance[] = useMemo(() => {
     const resolved: RenderAtomInstance[] = [];
@@ -773,22 +783,19 @@ export function useViewportSettings({
     return resolved;
   }, [measurementKeys, atomByKey]);
 
-  const resolveCandidateAtomId = useCallback(
-    (candidate: HitCandidate): string | null => {
-      if (candidate.atomId) return candidate.atomId;
-      const inst = atomByKey.get(candidate.instanceKey);
-      if (inst) return inst.atomId;
-      return editor.current.atoms[candidate.atomIndex]?.id ?? null;
-    },
-    [atomByKey, editor.current.atoms],
-  );
+  const resolveCandidateAtomId = useCallback((candidate: HitCandidate): string | null => {
+    if (candidate.atomId) return candidate.atomId;
+    const inst = atomByKeyRef.current.get(candidate.instanceKey);
+    if (inst) return inst.atomId;
+    return structureRef.current.atoms[candidate.atomIndex]?.id ?? null;
+  }, []);
 
   const commitAtomPick = useCallback(
     (candidate: HitCandidate, isToggleMode: boolean) => {
-      if (interactionMode === 'inspect') {
+      if (interactionModeRef.current === 'inspect') {
         const atomId = resolveCandidateAtomId(candidate);
         if (!atomId) return;
-        const pickedInst = atomByKey.get(candidate.instanceKey) ?? null;
+        const pickedInst = atomByKeyRef.current.get(candidate.instanceKey) ?? null;
         setLastPickedAtom(pickedInst);
         setEditor((prev) =>
           isToggleMode ? toggleAtomSelection(prev, atomId) : setSelectedAtomIds(prev, [atomId]),
@@ -800,19 +807,19 @@ export function useViewportSettings({
         );
       }
     },
-    [interactionMode, resolveCandidateAtomId, atomByKey, setEditor],
+    [resolveCandidateAtomId, setEditor],
   );
 
   const handleViewportPick = useCallback(
     (candidates: readonly HitCandidate[], point: PickScreenPoint) => {
       const isToggleMode =
-        editor.multiSelectMode || point.shiftKey || point.ctrlKey || point.metaKey;
+        multiSelectModeRef.current || point.shiftKey || point.ctrlKey || point.metaKey;
 
       if (candidates.length === 0) {
         setDisambiguation(null);
         // Empty click clears selection in inspect mode (unless in multi-select toggle);
         // preserves measurement points in measure mode.
-        if (interactionMode === 'inspect' && !isToggleMode) {
+        if (interactionModeRef.current === 'inspect' && !isToggleMode) {
           setEditor((prev) => clearSelection(prev));
           setLastPickedAtom(null);
         }
@@ -834,16 +841,16 @@ export function useViewportSettings({
         isToggleMode,
       });
     },
-    [editor.multiSelectMode, interactionMode, commitAtomPick, setEditor],
+    [commitAtomPick, setEditor],
   );
 
   const handleDisambiguationSelect = useCallback(
     (candidate: HitCandidate) => {
-      const isToggleMode = disambiguation?.isToggleMode ?? false;
+      const isToggleMode = disambiguationRef.current?.isToggleMode ?? false;
       commitAtomPick(candidate, isToggleMode);
       setDisambiguation(null);
     },
-    [disambiguation, commitAtomPick],
+    [commitAtomPick],
   );
 
   const handleUpdateSettings = useCallback((patch: Partial<ViewerSettings>) => {
@@ -976,14 +983,16 @@ export function useViewportSettings({
     (axis: BaseAxis) => {
       const posPreset = `+${axis}` as AxisPreset;
       const negPreset = `-${axis}` as AxisPreset;
-      const nextPreset = activeAxisPreset === posPreset ? negPreset : posPreset;
+      const nextPreset = activeAxisPresetRef.current === posPreset ? negPreset : posPreset;
+      activeAxisPresetRef.current = nextPreset;
       setActiveAxisPreset(nextPreset);
       viewportRef.current?.alignToAxis(nextPreset);
     },
-    [activeAxisPreset, viewportRef],
+    [viewportRef],
   );
 
   const handleResetView = useCallback(() => {
+    activeAxisPresetRef.current = null;
     setActiveAxisPreset(null);
     viewportRef.current?.resetView();
   }, [viewportRef]);
@@ -1201,52 +1210,95 @@ export function useViewportSettings({
     setDisambiguation(null);
   }, []);
 
-  return {
-    settings,
-    setSettings,
-    polyhedraAutoEnabled,
-    setPolyhedraAutoEnabled,
-    globalColorPalette,
-    hasCustomColorPalette,
-    setHasCustomColorPalette,
-    globalElementColors,
-    applyElementColorGlobally,
-    resolveEffectiveElementColor,
-    handleSetColorPalette,
-    handleSetApplyElementColorGlobally,
-    handleSetElementColor,
-    handleResetElementColor,
-    handleResetAllElementColors,
-    vectorField,
-    setVectorField,
-    interactionMode,
-    setInteractionMode,
-    lastPickedAtom,
-    setLastPickedAtom,
-    measurementKeys,
-    setMeasurementKeys,
-    measurementAtoms,
-    disambiguation,
-    setDisambiguation,
-    activeAxisPreset,
-    setActiveAxisPreset,
-    sceneData,
-    latticePlaneRules,
-    latticePlanesData,
-    vectorOverlaySettings,
-    vectorFieldRenderData,
-    hydrateViewportSession,
-    markBondSpecsHydrated,
-    handleUpdateSettings,
-    handleUpdateBondSpec,
-    handleAddBondSpec,
-    handleRemoveBondSpec,
-    handleSetBondSpecs,
-    resetBondSpecsAuto,
-    handleViewportPick,
-    handleDisambiguationSelect,
-    handleAxisClick,
-    handleResetView,
-    handleToggleMode,
-  };
+  return useMemo(
+    () => ({
+      settings,
+      setSettings,
+      polyhedraAutoEnabled,
+      setPolyhedraAutoEnabled,
+      globalColorPalette,
+      hasCustomColorPalette,
+      setHasCustomColorPalette,
+      globalElementColors,
+      applyElementColorGlobally,
+      resolveEffectiveElementColor,
+      handleSetColorPalette,
+      handleSetApplyElementColorGlobally,
+      handleSetElementColor,
+      handleResetElementColor,
+      handleResetAllElementColors,
+      vectorField,
+      setVectorField,
+      interactionMode,
+      setInteractionMode,
+      lastPickedAtom,
+      setLastPickedAtom,
+      measurementKeys,
+      setMeasurementKeys,
+      measurementAtoms,
+      disambiguation,
+      setDisambiguation,
+      activeAxisPreset,
+      setActiveAxisPreset,
+      sceneData,
+      latticePlaneRules,
+      latticePlanesData,
+      vectorOverlaySettings,
+      vectorFieldRenderData,
+      hydrateViewportSession,
+      markBondSpecsHydrated,
+      handleUpdateSettings,
+      handleUpdateBondSpec,
+      handleAddBondSpec,
+      handleRemoveBondSpec,
+      handleSetBondSpecs,
+      resetBondSpecsAuto,
+      handleViewportPick,
+      handleDisambiguationSelect,
+      handleAxisClick,
+      handleResetView,
+      handleToggleMode,
+    }),
+    [
+      settings,
+      polyhedraAutoEnabled,
+      setPolyhedraAutoEnabled,
+      globalColorPalette,
+      hasCustomColorPalette,
+      setHasCustomColorPalette,
+      globalElementColors,
+      applyElementColorGlobally,
+      resolveEffectiveElementColor,
+      handleSetColorPalette,
+      handleSetApplyElementColorGlobally,
+      handleSetElementColor,
+      handleResetElementColor,
+      handleResetAllElementColors,
+      vectorField,
+      interactionMode,
+      lastPickedAtom,
+      measurementKeys,
+      measurementAtoms,
+      disambiguation,
+      activeAxisPreset,
+      sceneData,
+      latticePlaneRules,
+      latticePlanesData,
+      vectorOverlaySettings,
+      vectorFieldRenderData,
+      hydrateViewportSession,
+      markBondSpecsHydrated,
+      handleUpdateSettings,
+      handleUpdateBondSpec,
+      handleAddBondSpec,
+      handleRemoveBondSpec,
+      handleSetBondSpecs,
+      resetBondSpecsAuto,
+      handleViewportPick,
+      handleDisambiguationSelect,
+      handleAxisClick,
+      handleResetView,
+      handleToggleMode,
+    ],
+  );
 }

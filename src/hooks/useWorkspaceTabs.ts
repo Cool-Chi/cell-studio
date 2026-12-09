@@ -714,25 +714,52 @@ export function useWorkspaceTabs({
     [tabsState.tabs, tabsState.activeTabId, formula, sourceLabel, editor.current],
   );
 
-  return {
-    tabItems,
-    analysisTabs,
-    activeTabId: tabsState.activeTabId,
-    tabCount: tabsState.tabs.length,
-    canAddTab: tabsState.tabs.length < MAX_WORKSPACE_TABS,
-    anyTabDirty,
-    pendingCloseTab,
-    handleSwitchTab,
-    handleDuplicateActiveTab,
-    handleRequestCloseTab,
-    handleConfirmCloseTab,
-    handleCancelCloseTab,
-    handleImportLoadText,
-    handleImportSelectSample,
-    handleWindowDropFile,
-    handleSyncTheme,
-    handleSyncColorPalette,
-    handleOpenProjectPinnedTab,
-    allowNextUnloadOnce,
-  };
+  const activeTabId = tabsState.activeTabId;
+  const tabCount = tabsState.tabs.length;
+  const canAddTab = tabCount < MAX_WORKSPACE_TABS;
+
+  return useMemo(
+    () => ({
+      tabItems,
+      analysisTabs,
+      activeTabId,
+      tabCount,
+      canAddTab,
+      anyTabDirty,
+      pendingCloseTab,
+      handleSwitchTab,
+      handleDuplicateActiveTab,
+      handleRequestCloseTab,
+      handleConfirmCloseTab,
+      handleCancelCloseTab,
+      handleImportLoadText,
+      handleImportSelectSample,
+      handleWindowDropFile,
+      handleSyncTheme,
+      handleSyncColorPalette,
+      handleOpenProjectPinnedTab,
+      allowNextUnloadOnce,
+    }),
+    [
+      tabItems,
+      analysisTabs,
+      activeTabId,
+      tabCount,
+      canAddTab,
+      anyTabDirty,
+      pendingCloseTab,
+      handleSwitchTab,
+      handleDuplicateActiveTab,
+      handleRequestCloseTab,
+      handleConfirmCloseTab,
+      handleCancelCloseTab,
+      handleImportLoadText,
+      handleImportSelectSample,
+      handleWindowDropFile,
+      handleSyncTheme,
+      handleSyncColorPalette,
+      handleOpenProjectPinnedTab,
+      allowNextUnloadOnce,
+    ],
+  );
 }
