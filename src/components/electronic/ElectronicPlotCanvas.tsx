@@ -1602,7 +1602,7 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
  * Renders the headless SVG layout 1:1 with 2-stage memoized data caching, batched
  * SVG paths, live crosshair snapping, circular 2.8x vector magnifier loupe
  * (desktop Shift-hold / mobile long-press), empty-state dual-track drop zone
- * (zero `accept=`), and non-blocking PROCAR stream progress.
+ * (unfiltered file input), and non-blocking PROCAR stream progress.
  */
 export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
   workspace,
@@ -2596,7 +2596,7 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
         isMobileSheetFlip ? 'pb-12' : 'pb-0'
       } ${dragActive ? 'ring-2 ring-inset ring-[var(--color-accent)]' : ''}`}
     >
-      {/* Intentionally zero accept= attribute across all file inputs */}
+      {/* Intentionally omit file extension filter attribute across all file inputs */}
       <input
         ref={fileInputRef}
         type="file"
