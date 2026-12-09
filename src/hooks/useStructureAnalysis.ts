@@ -772,8 +772,8 @@ export function useStructureAnalysis({
     setIsLoadingReference(true);
     setReferenceLoadError(null);
 
-    void loadProjectNodeStructure(externalRequestNodeId, externalRequestFilePath).then(
-      (result) => {
+    void loadProjectNodeStructure(externalRequestNodeId, externalRequestFilePath)
+      .then((result) => {
         if (seq !== loadSeqRef.current) return;
         setIsLoadingReference(false);
         if (!result.ok) {
@@ -786,8 +786,14 @@ export function useStructureAnalysis({
           structure: result.structure,
           label: externalRequestLabel,
         });
-      },
-    );
+      })
+      .catch((err) => {
+        if (seq !== loadSeqRef.current) return;
+        setIsLoadingReference(false);
+        setReferenceLoadError(
+          err instanceof Error ? err.message : 'Failed to load reference structure',
+        );
+      });
   }, [
     isAnalysisTabActive,
     externalRequestKey,

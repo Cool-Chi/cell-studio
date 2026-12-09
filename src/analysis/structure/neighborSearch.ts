@@ -63,8 +63,10 @@ export function computeShellLatticeInfo(lattice: Mat3): PeriodicShellLatticeInfo
   };
 }
 
+export const MAX_ANALYSIS_SHELL_HALF_WIDTH = 24;
+
 /**
- * Compute dynamic shell search half-widths N_i = ceil(R_cut / h_i + 0.5).
+ * Compute dynamic shell search half-widths N_i = min(MAX_ANALYSIS_SHELL_HALF_WIDTH, ceil(R_cut / h_i + 0.5)).
  */
 export function computeShellBounds(
   info: PeriodicShellLatticeInfo,
@@ -75,9 +77,9 @@ export function computeShellBounds(
   }
   const [h1, h2, h3] = info.planeSpacings;
   return [
-    Math.ceil(cutoff / h1 + 0.5),
-    Math.ceil(cutoff / h2 + 0.5),
-    Math.ceil(cutoff / h3 + 0.5),
+    Math.min(MAX_ANALYSIS_SHELL_HALF_WIDTH, Math.ceil(cutoff / h1 + 0.5)),
+    Math.min(MAX_ANALYSIS_SHELL_HALF_WIDTH, Math.ceil(cutoff / h2 + 0.5)),
+    Math.min(MAX_ANALYSIS_SHELL_HALF_WIDTH, Math.ceil(cutoff / h3 + 0.5)),
   ];
 }
 

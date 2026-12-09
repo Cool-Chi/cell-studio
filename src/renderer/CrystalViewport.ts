@@ -71,6 +71,18 @@ export interface SnapshotOptions {
   readonly includeMeasurements: boolean;
 }
 
+export interface ViewportCanvasHandle {
+  alignToAxis: (preset: AxisPreset) => void;
+  resetView: () => void;
+  getCameraState: () => CameraSnapshotState | null;
+  setCameraState: (state: CameraSnapshotState) => void;
+  syncThemeImmediate: (theme: ThemeMode) => void;
+  setViewportBottomInset: (insetPx: number) => void;
+  captureSnapshot: (options: SnapshotOptions) => Promise<Blob>;
+  getViewportSize: () => { readonly width: number; readonly height: number };
+  getMaxSnapshotSize: () => number;
+}
+
 export interface PickScreenPoint {
   readonly clientX: number;
   readonly clientY: number;
@@ -1785,7 +1797,7 @@ export class CrystalViewport {
     options: SnapshotOptions,
     gizmo?: AxisGizmo | null,
   ): Promise<Blob> {
-    if (this.disposed || this.contextLost) {
+    if (this.isContextUnavailable()) {
       throw new Error('Viewport is unavailable for snapshot capture.');
     }
 
@@ -1826,12 +1838,14 @@ export class CrystalViewport {
     const outCanvas = document.createElement('canvas');
     outCanvas.width = targetW;
     outCanvas.height = targetH;
-    const ctx = outCanvas.getContext('2d');
-    if (!ctx) {
-      throw new Error('Unable to create 2D canvas context for PNG export.');
-    }
 
     try {
+      const ctx = outCanvas.getContext('2d');
+      if (!ctx) {
+        throw new Error('Unable to create 2D canvas context for PNG export.');
+      }
+
+      try {
       this.renderer.setPixelRatio(1);
       this.renderer.setSize(targetW, targetH, false);
 
@@ -1943,25 +1957,31 @@ export class CrystalViewport {
         this.measurementLine.visible = origMeasureLineVis;
       }
 
-      this.syncKeyLightWithCamera();
-      this.lastDynamicVisualSignature = '';
-      this.syncDynamicVisuals(true);
-      this.renderer.render(this.scene, this.activeCamera);
-      this.requestRender();
-    }
+        this.syncKeyLightWithCamera();
+        this.lastDynamicVisualSignature = '';
+        this.syncDynamicVisuals(true);
+        if (!this.isContextUnavailable()) {
+          this.renderer.render(this.scene, this.activeCamera);
+          this.requestRender();
+        }
+      }
 
-    return new Promise<Blob>((resolve, reject) => {
-      outCanvas.toBlob(
-        (blob) => {
-          if (blob) {
-            resolve(blob);
-          } else {
-            reject(new Error('Failed to encode snapshot PNG image.'));
-          }
-        },
-        'image/png',
-      );
-    });
+      return await new Promise<Blob>((resolve, reject) => {
+        outCanvas.toBlob(
+          (blob) => {
+            if (blob) {
+              resolve(blob);
+            } else {
+              reject(new Error('Failed to encode snapshot PNG image.'));
+            }
+          },
+          'image/png',
+        );
+      });
+    } finally {
+      outCanvas.width = 0;
+      outCanvas.height = 0;
+    }
   }
 
   private readonly handleControlsStart = (): void => {
@@ -2196,9 +2216,24 @@ export class CrystalViewport {
     }
   };
 
+  private isContextUnavailable(): boolean {
+    if (this.disposed || this.contextLost) return true;
+    try {
+      return this.renderer.getContext().isContextLost();
+    } catch {
+      return true;
+    }
+  }
+
   private readonly handleContextLost = (event: Event): void => {
     event.preventDefault();
     this.contextLost = true;
+    window.cancelAnimationFrame(this.frameHandle);
+    window.clearTimeout(this.timeoutHandle);
+    this.frameHandle = 0;
+    this.timeoutHandle = 0;
+    this.renderBusy = false;
+    this.renderDirty = false;
     this.callbacks.onContextLostChange?.(true);
   };
 
@@ -2271,14 +2306,21 @@ export class CrystalViewport {
   }
 
   private afterDraw(cb: () => void): void {
+    if (this.isContextUnavailable()) {
+      this.renderBusy = false;
+      this.renderDirty = false;
+      return;
+    }
     const gl = this.renderer.getContext();
     if (typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext) {
       const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       gl.flush();
       const startedAt = performance.now();
       const poll = () => {
-        if (this.disposed) {
-          if (sync) gl.deleteSync(sync);
+        if (this.isContextUnavailable()) {
+          if (sync && !gl.isContextLost()) gl.deleteSync(sync);
+          this.renderBusy = false;
+          this.renderDirty = false;
           return;
         }
         const timedOut = performance.now() - startedAt >= 200;
@@ -2298,7 +2340,7 @@ export class CrystalViewport {
   }
 
   public requestRender(): void {
-    if (this.disposed || this.contextLost) return;
+    if (this.isContextUnavailable()) return;
     if (this.renderBusy) {
       this.renderDirty = true;
       return;
@@ -2306,7 +2348,11 @@ export class CrystalViewport {
 
     this.renderBusy = true;
     this.frameHandle = window.requestAnimationFrame((now) => {
-      if (this.disposed) return;
+      if (this.isContextUnavailable()) {
+        this.renderBusy = false;
+        this.renderDirty = false;
+        return;
+      }
       this.renderDirty = false;
 
       const transitioning = this.stepCameraTransition(now);
@@ -2320,7 +2366,10 @@ export class CrystalViewport {
 
       const finishFrame = () => {
         this.renderBusy = false;
-        if (!this.disposed && (this.renderDirty || transitioning || (this.controls.enableDamping && damped))) {
+        if (
+          !this.isContextUnavailable() &&
+          (this.renderDirty || transitioning || (this.controls.enableDamping && damped))
+        ) {
           this.requestRender();
         }
       };

@@ -11,13 +11,13 @@ import type { StructureState } from '../core';
 import { setSelectedAtomIds, type EditorState } from '../editor';
 import {
   DEFAULT_SYMPREC,
+  SYMMETRY_AUTO_ATOM_LIMIT,
   buildStandardizedStructure,
   moyoSymmetryEngine,
   selectEquivalentSites,
   type SymmetryAnalysisResult,
   type WyckoffOrbit,
 } from '../symmetry';
-import { SYMMETRY_AUTO_ATOM_LIMIT } from '../components';
 import { useI18n } from '../i18n';
 
 export interface UseSymmetryStateParams {

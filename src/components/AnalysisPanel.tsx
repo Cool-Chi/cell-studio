@@ -1269,25 +1269,25 @@ export function AnalysisPanel({
                 </div>
               )}
 
-              {hasDopantBridges && (
+              {hasDopantBridges && octahedral.tiltDopantAdjacent && octahedral.tiltRemoteHost && (
                 <div className="space-y-1.5 border-t border-[var(--color-border)] pt-2 text-[length:var(--text-sm)] leading-[1.4]">
                   <div className="text-[var(--color-text-muted)]">
                     {t('analysis.dopantVsRemoteBridges')}
                   </div>
                   <div className="flex items-baseline justify-between gap-2">
                     <span className="font-medium text-[var(--color-accent)]">
-                      {t('analysis.dopantBridgeTag')} ({octahedral.tiltDopantAdjacent!.count})
+                      {t('analysis.dopantBridgeTag')} ({octahedral.tiltDopantAdjacent.count})
                     </span>
                     <span className="text-[var(--color-text)]">
-                      φ={formatNumber(octahedral.tiltDopantAdjacent!.meanTiltDeg, 2)}°
+                      φ={formatNumber(octahedral.tiltDopantAdjacent.meanTiltDeg, 2)}°
                     </span>
                   </div>
                   <div className="flex items-baseline justify-between gap-2">
                     <span className="font-medium text-[var(--color-text)]">
-                      {t('analysis.hostBridgeTag')} ({octahedral.tiltRemoteHost!.count})
+                      {t('analysis.hostBridgeTag')} ({octahedral.tiltRemoteHost.count})
                     </span>
                     <span className="text-[var(--color-text)]">
-                      φ={formatNumber(octahedral.tiltRemoteHost!.meanTiltDeg, 2)}°
+                      φ={formatNumber(octahedral.tiltRemoteHost.meanTiltDeg, 2)}°
                     </span>
                   </div>
                 </div>

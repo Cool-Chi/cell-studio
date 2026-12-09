@@ -77,28 +77,34 @@ async function rasterizeSvgToPngBlob(
     const canvas = document.createElement('canvas');
     canvas.width = targetWidth;
     canvas.height = targetHeight;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      throw new Error('2D canvas context is unavailable.');
+
+    try {
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        throw new Error('2D canvas context is unavailable.');
+      }
+
+      if (opaqueBackground !== null) {
+        ctx.fillStyle = opaqueBackground;
+        ctx.fillRect(0, 0, targetWidth, targetHeight);
+      }
+      ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+
+      const pngBlob = await new Promise<Blob>((resolve, reject) => {
+        canvas.toBlob((blob) => {
+          if (blob) {
+            resolve(blob);
+          } else {
+            reject(new Error('Failed to encode PNG blob.'));
+          }
+        }, 'image/png');
+      });
+
+      return pngBlob;
+    } finally {
+      canvas.width = 0;
+      canvas.height = 0;
     }
-
-    if (opaqueBackground !== null) {
-      ctx.fillStyle = opaqueBackground;
-      ctx.fillRect(0, 0, targetWidth, targetHeight);
-    }
-    ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
-
-    const pngBlob = await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob((blob) => {
-        if (blob) {
-          resolve(blob);
-        } else {
-          reject(new Error('Failed to encode PNG blob.'));
-        }
-      }, 'image/png');
-    });
-
-    return pngBlob;
   } finally {
     URL.revokeObjectURL(svgUrl);
   }

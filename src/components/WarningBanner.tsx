@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, AlertTriangle, ChevronDown, ChevronUp, Info, X } from 'lucide-react';
 import type { ParseWarning } from '../core';
 import { useI18n, type TranslateFn } from '../i18n';
-import type { ImportFormat, IoWarning } from '../io';
+import type { IoWarning } from '../io';
 import { useExitPresence } from '../motion';
 import { Button } from './ui';
 import {
@@ -13,15 +13,11 @@ import {
   partitionStructureNotices,
   shouldTriggerInfoWarningsBanner,
   type NoticeAutoDismissController,
+  type ParseErrorState,
 } from './warningBannerLogic';
 
 export type StructureNotice = ParseWarning | IoWarning;
-
-export interface ParseErrorState {
-  readonly message: string;
-  readonly lineNumber?: number;
-  readonly format?: ImportFormat;
-}
+export type { ParseErrorState };
 
 export interface WarningBannerProps {
   readonly warnings: readonly StructureNotice[];
