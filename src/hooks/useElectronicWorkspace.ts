@@ -1130,6 +1130,29 @@ export function useElectronicWorkspace(
     return computeBandGap(bandData, resolvedFermi.eFermi);
   }, [bandData, resolvedFermi.eFermi]);
 
+  const sourceModeRef = useRef<ElectronicSourceMode>(sourceMode);
+  sourceModeRef.current = sourceMode;
+  const groupIdRef = useRef<string | null>(groupId);
+  groupIdRef.current = groupId;
+  const groupNameRef = useRef<string | null>(groupName);
+  groupNameRef.current = groupName;
+  const activeGroupRef = useRef<ElectronicGroup | null>(activeGroup);
+  activeGroupRef.current = activeGroup;
+  const activeBundleRef = useRef<ResolvedElectronicBundle | null>(activeBundle);
+  activeBundleRef.current = activeBundle;
+  const bandDataRef = useRef<BandStructureData | null>(bandData);
+  bandDataRef.current = bandData;
+  const dosDataRef = useRef<DosData | null>(dosData);
+  dosDataRef.current = dosData;
+  const bandGapRef = useRef<BandGapResult | null>(bandGap);
+  bandGapRef.current = bandGap;
+  const uncachedFilesRef = useRef<readonly ElectronicLoadedFileItem[]>(uncachedFiles);
+  uncachedFilesRef.current = uncachedFiles;
+  const availableSpeciesRef = useRef<readonly string[]>(availableSpecies);
+  availableSpeciesRef.current = availableSpecies;
+  const availableOrbitalsRef = useRef<readonly string[]>(availableOrbitals);
+  availableOrbitalsRef.current = availableOrbitals;
+
   // Live M9.5 palette linkage + two-tier custom override resolution
   const projectionChannels = useMemo<readonly ResolvedElectronicProjectionChannel[]>(() => {
     return channelsState.map((ch, idx) => {
@@ -2077,8 +2100,9 @@ export function useElectronicWorkspace(
         files.length === 1
           ? (files[0]?.name ?? tRef.current('runtime.electronicStandaloneGroupName'))
           : tRef.current('runtime.electronicStandaloneGroupName');
+      const currentSourceMode = sourceModeRef.current;
       const nextSessionMeta =
-        shouldReplace || sourceMode === 'none'
+        shouldReplace || currentSourceMode === 'none'
           ? {
               sourceMode: 'standalone' as const,
               groupId: null,
@@ -2088,11 +2112,11 @@ export function useElectronicWorkspace(
               activeProjectTarget: null,
             }
           : {
-              sourceMode,
-              groupId,
-              groupName,
-              activeGroup,
-              activeBundle,
+              sourceMode: currentSourceMode,
+              groupId: groupIdRef.current,
+              groupName: groupNameRef.current,
+              activeGroup: activeGroupRef.current,
+              activeBundle: activeBundleRef.current,
               activeProjectTarget: activeProjectTargetRef.current,
             };
 
@@ -2105,7 +2129,7 @@ export function useElectronicWorkspace(
       }
 
       setStatus('loading');
-      if (shouldReplace || sourceMode === 'none') {
+      if (shouldReplace || currentSourceMode === 'none') {
         setSourceMode('standalone');
         setGroupName(nextStandaloneName);
       }
@@ -2221,7 +2245,7 @@ export function useElectronicWorkspace(
       if (matchedCount === 0) {
         setProgress(IDLE_PROGRESS);
         const committed = committedSessionSnapshotRef.current;
-        if ((bandData || dosData) && committed) {
+        if ((bandDataRef.current || dosDataRef.current) && committed) {
           activeProjectTargetRef.current = committed.activeProjectTarget;
           setSourceMode(committed.sourceMode);
           setGroupId(committed.groupId);
@@ -2244,7 +2268,7 @@ export function useElectronicWorkspace(
       stashRef.current = baseStash;
 
       // Filter out any previously uncached roles that were just supplemented by standalone drop
-      const remainingUncached = uncachedFiles.filter((item) => {
+      const remainingUncached = uncachedFilesRef.current.filter((item) => {
         if (item.role === 'procar' && baseStash.procarFile) return false;
         if (item.role === 'outcar' && baseStash.outcarFermi !== null) return false;
         if (item.role === 'doscar' && baseStash.doscarText !== null) return false;
@@ -2267,17 +2291,7 @@ export function useElectronicWorkspace(
         },
       );
     },
-    [
-      activeBundle,
-      activeGroup,
-      bandData,
-      dosData,
-      groupId,
-      groupName,
-      rebuildFromStash,
-      sourceMode,
-      uncachedFiles,
-    ],
+    [rebuildFromStash],
   );
 
   const cancelElectronicLoad = useCallback(() => {
@@ -2288,7 +2302,7 @@ export function useElectronicWorkspace(
     setErrorMessage(null);
 
     const committed = committedSessionSnapshotRef.current;
-    if ((bandData !== null || dosData !== null) && committed) {
+    if ((bandDataRef.current !== null || dosDataRef.current !== null) && committed) {
       activeProjectTargetRef.current = committed.activeProjectTarget;
       setSourceMode(committed.sourceMode);
       setGroupId(committed.groupId);
@@ -2316,7 +2330,7 @@ export function useElectronicWorkspace(
     setUncachedFiles([]);
     setWarningMessages([]);
     setStatus('idle');
-  }, [bandData, dosData]);
+  }, []);
 
   const clearElectronicWorkspace = useCallback(() => {
     requestSeqRef.current += 1;
@@ -2425,46 +2439,45 @@ export function useElectronicWorkspace(
     );
   }, []);
 
-  const applyProjectionPreset = useCallback(
-    (preset: 'by-element' | 'by-shell') => {
-      if (availableSpecies.length === 0) return;
-      if (preset === 'by-element') {
-        setChannelsState(buildDefaultChannels(availableSpecies));
-        return;
-      }
+  const applyProjectionPreset = useCallback((preset: 'by-element' | 'by-shell') => {
+    const speciesList = availableSpeciesRef.current;
+    const orbitalList = availableOrbitalsRef.current;
+    if (speciesList.length === 0) return;
+    if (preset === 'by-element') {
+      setChannelsState(buildDefaultChannels(speciesList));
+      return;
+    }
 
-      const shells: string[] = [];
-      const hasS = availableOrbitals.some((o) => o.startsWith('s'));
-      const hasP = availableOrbitals.some((o) => o.startsWith('p'));
-      const hasD = availableOrbitals.some((o) => o.startsWith('d'));
-      const hasF = availableOrbitals.some((o) => o.startsWith('f'));
-      if (hasS) shells.push('s');
-      if (hasP) shells.push('p');
-      if (hasD) shells.push('d');
-      if (hasF) shells.push('f');
+    const shells: string[] = [];
+    const hasS = orbitalList.some((o) => o.startsWith('s'));
+    const hasP = orbitalList.some((o) => o.startsWith('p'));
+    const hasD = orbitalList.some((o) => o.startsWith('d'));
+    const hasF = orbitalList.some((o) => o.startsWith('f'));
+    if (hasS) shells.push('s');
+    if (hasP) shells.push('p');
+    if (hasD) shells.push('d');
+    if (hasF) shells.push('f');
 
-      if (shells.length === 0) {
-        setChannelsState(buildDefaultChannels(availableSpecies));
-        return;
-      }
+    if (shells.length === 0) {
+      setChannelsState(buildDefaultChannels(speciesList));
+      return;
+    }
 
-      const next: ElectronicProjectionChannel[] = [];
-      for (const sp of availableSpecies) {
-        for (const shell of shells) {
-          next.push({
-            id: buildChannelId(sp, shell),
-            species: sp,
-            orbital: shell,
-            label: buildChannelLabel(sp, shell),
-            enabled: true,
-            customColor: null,
-          });
-        }
+    const next: ElectronicProjectionChannel[] = [];
+    for (const sp of speciesList) {
+      for (const shell of shells) {
+        next.push({
+          id: buildChannelId(sp, shell),
+          species: sp,
+          orbital: shell,
+          label: buildChannelLabel(sp, shell),
+          enabled: true,
+          customColor: null,
+        });
       }
-      setChannelsState(next);
-    },
-    [availableOrbitals, availableSpecies],
-  );
+    }
+    setChannelsState(next);
+  }, []);
 
   const updatePlotSettings = useCallback((patch: Partial<ElectronicPlotSettings>) => {
     setPlotSettings((prev) => {
@@ -2476,13 +2489,16 @@ export function useElectronicWorkspace(
 
   const cycleGapMarkerPair = useCallback(() => {
     setPlotSettings((prev) => {
-      const isSpinPol = bandData?.spinMode === 2 || dosData?.spinMode === 2;
+      const currentBandData = bandDataRef.current;
+      const currentDosData = dosDataRef.current;
+      const currentBandGap = bandGapRef.current;
+      const isSpinPol = currentBandData?.spinMode === 2 || currentDosData?.spinMode === 2;
       const activeGap =
-        isSpinPol && prev.spinDisplay === 'up' && bandGap?.spinUp
-          ? bandGap.spinUp
-          : isSpinPol && prev.spinDisplay === 'down' && bandGap?.spinDown
-            ? bandGap.spinDown
-            : bandGap?.overall ?? null;
+        isSpinPol && prev.spinDisplay === 'up' && currentBandGap?.spinUp
+          ? currentBandGap.spinUp
+          : isSpinPol && prev.spinDisplay === 'down' && currentBandGap?.spinDown
+            ? currentBandGap.spinDown
+            : currentBandGap?.overall ?? null;
       const totalPairs = Math.max(1, activeGap?.degeneratePairs.length ?? 1);
       if (!prev.showGapMarkers) {
         return {
@@ -2505,7 +2521,7 @@ export function useElectronicWorkspace(
         activeGapPairIndex: 0,
       };
     });
-  }, [bandData?.spinMode, bandGap, dosData?.spinMode]);
+  }, []);
 
   const resetPlotSettings = useCallback(() => {
     clearPersistedElectronicPlotPrefs(resolvePrefsStorage());
@@ -2528,51 +2544,98 @@ export function useElectronicWorkspace(
     [],
   );
 
-  return {
-    status,
-    sourceMode,
-    groupId,
-    groupName,
-    structureFormula,
-    activeGroup,
-    activeBundle,
-    activeSourcePaths,
-    loadedFromBinaryCache,
-    needsHandleReconnect,
-    loadedFiles,
-    uncachedFiles,
-    progress,
-    errorMessage,
-    warningMessages,
-    bandData,
-    projectedBand,
-    dosData,
-    bandGap,
-    fermiMode,
-    setFermiMode,
-    manualEFermi,
-    setManualEFermi,
-    resolvedFermi,
-    availableSpecies,
-    availableOrbitals,
-    projectionChannels,
-    loadElectronicFromProjectNode,
-    loadElectronicFromGroup,
-    reloadActiveElectronic,
-    loadStandaloneElectronicFiles,
-    cancelElectronicLoad,
-    clearElectronicWorkspace,
-    toggleProjectionChannel,
-    addProjectionChannel,
-    removeProjectionChannel,
-    setProjectionChannelColor,
-    resetProjectionChannelColors,
-    applyProjectionPreset,
-    plotSettings,
-    updatePlotSettings,
-    cycleGapMarkerPair,
-    resetPlotSettings,
-    previewContainerSize,
-    setPreviewContainerSize,
-  };
+  return useMemo(
+    () => ({
+      status,
+      sourceMode,
+      groupId,
+      groupName,
+      structureFormula,
+      activeGroup,
+      activeBundle,
+      activeSourcePaths,
+      loadedFromBinaryCache,
+      needsHandleReconnect,
+      loadedFiles,
+      uncachedFiles,
+      progress,
+      errorMessage,
+      warningMessages,
+      bandData,
+      projectedBand,
+      dosData,
+      bandGap,
+      fermiMode,
+      setFermiMode,
+      manualEFermi,
+      setManualEFermi,
+      resolvedFermi,
+      availableSpecies,
+      availableOrbitals,
+      projectionChannels,
+      loadElectronicFromProjectNode,
+      loadElectronicFromGroup,
+      reloadActiveElectronic,
+      loadStandaloneElectronicFiles,
+      cancelElectronicLoad,
+      clearElectronicWorkspace,
+      toggleProjectionChannel,
+      addProjectionChannel,
+      removeProjectionChannel,
+      setProjectionChannelColor,
+      resetProjectionChannelColors,
+      applyProjectionPreset,
+      plotSettings,
+      updatePlotSettings,
+      cycleGapMarkerPair,
+      resetPlotSettings,
+      previewContainerSize,
+      setPreviewContainerSize,
+    }),
+    [
+      status,
+      sourceMode,
+      groupId,
+      groupName,
+      structureFormula,
+      activeGroup,
+      activeBundle,
+      activeSourcePaths,
+      loadedFromBinaryCache,
+      needsHandleReconnect,
+      loadedFiles,
+      uncachedFiles,
+      progress,
+      errorMessage,
+      warningMessages,
+      bandData,
+      projectedBand,
+      dosData,
+      bandGap,
+      fermiMode,
+      manualEFermi,
+      resolvedFermi,
+      availableSpecies,
+      availableOrbitals,
+      projectionChannels,
+      loadElectronicFromProjectNode,
+      loadElectronicFromGroup,
+      reloadActiveElectronic,
+      loadStandaloneElectronicFiles,
+      cancelElectronicLoad,
+      clearElectronicWorkspace,
+      toggleProjectionChannel,
+      addProjectionChannel,
+      removeProjectionChannel,
+      setProjectionChannelColor,
+      resetProjectionChannelColors,
+      applyProjectionPreset,
+      plotSettings,
+      updatePlotSettings,
+      cycleGapMarkerPair,
+      resetPlotSettings,
+      previewContainerSize,
+      setPreviewContainerSize,
+    ],
+  );
 }

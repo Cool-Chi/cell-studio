@@ -619,10 +619,10 @@ export function useEditorSession({
 
   const handleQuickSubstitute = useCallback(
     (newElement: string) => {
-      const indices = idsToIndices(editor.current, editor.selectedAtomIds);
+      const indices = idsToIndices(editorRef.current.current, editorRef.current.selectedAtomIds);
       handleSubstitute(indices, newElement);
     },
-    [editor.current, editor.selectedAtomIds, handleSubstitute],
+    [handleSubstitute],
   );
 
   const handleSetPosition = useCallback(
@@ -657,9 +657,10 @@ export function useEditorSession({
   );
 
   const handleDeleteSelected = useCallback(() => {
-    const indices = idsToIndices(editor.current, editor.selectedAtomIds);
+    const current = editorRef.current.current;
+    const indices = idsToIndices(current, editorRef.current.selectedAtomIds);
     if (indices.length === 0) return;
-    if (indices.length >= editor.current.atoms.length) {
+    if (indices.length >= current.atoms.length) {
       onOperationError(tRef.current('runtime.cannotDeleteAllAtoms'));
       return;
     }
@@ -671,23 +672,18 @@ export function useEditorSession({
     if (ok) {
       onClearTransientViewport({ clearLastPicked: true });
     }
-  }, [
-    editor.current,
-    editor.selectedAtomIds,
-    onOperationError,
-    runEdit,
-    onClearTransientViewport,
-  ]);
+  }, [onOperationError, runEdit, onClearTransientViewport]);
 
   const handleWrapCoordinates = useCallback(() => {
     runEdit(tRef.current('history.wrapCoordinates'), (s) => wrapCoordinates(s));
   }, [runEdit]);
 
   const handleInsertMidpoint = useCallback(() => {
-    const indices = idsToIndices(editor.current, editor.selectedAtomIds);
-    const centroid = computeSelectionCentroid(editor.current, indices);
+    const current = editorRef.current.current;
+    const indices = idsToIndices(current, editorRef.current.selectedAtomIds);
+    const centroid = computeSelectionCentroid(current, indices);
     onOpenAddAtomWithFrac(centroid ? centroid.frac : null);
-  }, [editor.current, editor.selectedAtomIds, onOpenAddAtomWithFrac]);
+  }, [onOpenAddAtomWithFrac]);
 
   const handleAddAtomConfirm = useCallback(
     (params: {
@@ -875,52 +871,98 @@ export function useEditorSession({
   const lastRedoLabel =
     editor.future.length > 0 ? editor.future[editor.future.length - 1]!.actionLabel : null;
 
-  return {
-    editor,
-    setEditor,
-    editorRef,
-    structure,
-    formula,
-    structureKey,
-    loadNoticeKey: infoWarningsGate.loadNoticeKey,
-    infoWarningsEligible: infoWarningsGate.eligible,
-    dismissInfoWarnings,
-    cameraResetKey,
-    bumpCameraResetKey,
-    activeSampleId,
-    sourceLabel,
-    ioWarnings,
-    combinedWarnings,
-    xyzVacuumPadding,
-    setXyzVacuumPadding,
-    pendingLoad,
-    setPendingLoad,
-    windowDragActive,
-    resetWindowDragState,
-    lastUndoLabel,
-    lastRedoLabel,
-    consumePendingCameraState,
-    hydrateEditorSession,
-    parseTextToAction,
-    requestLoadAction,
-    executePendingLoad,
-    handleLoadText,
-    handleSelectSample,
-    runEdit,
-    handleUndo,
-    handleRedo,
-    handleResetToBase,
-    handleSubstitute,
-    handleQuickSubstitute,
-    handleSetPosition,
-    handleBatchShift,
-    handleSetSelectiveDynamics,
-    handleDeleteSelected,
-    handleWrapCoordinates,
-    handleInsertMidpoint,
-    handleAddAtomConfirm,
-    handleSupercellConfirm,
-    handleSlabConfirm,
-    handleExportSuccess,
-  };
+  return useMemo(
+    () => ({
+      editor,
+      setEditor,
+      editorRef,
+      structure,
+      formula,
+      structureKey,
+      loadNoticeKey: infoWarningsGate.loadNoticeKey,
+      infoWarningsEligible: infoWarningsGate.eligible,
+      dismissInfoWarnings,
+      cameraResetKey,
+      bumpCameraResetKey,
+      activeSampleId,
+      sourceLabel,
+      ioWarnings,
+      combinedWarnings,
+      xyzVacuumPadding,
+      setXyzVacuumPadding,
+      pendingLoad,
+      setPendingLoad,
+      windowDragActive,
+      resetWindowDragState,
+      lastUndoLabel,
+      lastRedoLabel,
+      consumePendingCameraState,
+      hydrateEditorSession,
+      parseTextToAction,
+      requestLoadAction,
+      executePendingLoad,
+      handleLoadText,
+      handleSelectSample,
+      runEdit,
+      handleUndo,
+      handleRedo,
+      handleResetToBase,
+      handleSubstitute,
+      handleQuickSubstitute,
+      handleSetPosition,
+      handleBatchShift,
+      handleSetSelectiveDynamics,
+      handleDeleteSelected,
+      handleWrapCoordinates,
+      handleInsertMidpoint,
+      handleAddAtomConfirm,
+      handleSupercellConfirm,
+      handleSlabConfirm,
+      handleExportSuccess,
+    }),
+    [
+      editor,
+      structure,
+      formula,
+      structureKey,
+      infoWarningsGate.loadNoticeKey,
+      infoWarningsGate.eligible,
+      dismissInfoWarnings,
+      cameraResetKey,
+      bumpCameraResetKey,
+      activeSampleId,
+      sourceLabel,
+      ioWarnings,
+      combinedWarnings,
+      xyzVacuumPadding,
+      pendingLoad,
+      windowDragActive,
+      resetWindowDragState,
+      lastUndoLabel,
+      lastRedoLabel,
+      consumePendingCameraState,
+      hydrateEditorSession,
+      parseTextToAction,
+      requestLoadAction,
+      executePendingLoad,
+      handleLoadText,
+      handleSelectSample,
+      runEdit,
+      handleUndo,
+      handleRedo,
+      handleResetToBase,
+      handleSubstitute,
+      handleQuickSubstitute,
+      handleSetPosition,
+      handleBatchShift,
+      handleSetSelectiveDynamics,
+      handleDeleteSelected,
+      handleWrapCoordinates,
+      handleInsertMidpoint,
+      handleAddAtomConfirm,
+      handleSupercellConfirm,
+      handleSlabConfirm,
+      handleExportSuccess,
+    ],
+  );
 }

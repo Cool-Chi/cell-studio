@@ -756,70 +756,89 @@ export function App() {
     [revealProjectTreePanel, t],
   );
 
+  const {
+    importProjectFromZip,
+    importProjectFromFolder,
+    importProjectFromDirectoryHandle,
+    importProjectFromZipHandle,
+    pickAndImportDirectoryHandle,
+    pickAndImportZipHandle,
+    reconnectHandle: reconnectProjectHandle,
+    syncNow: syncProjectNow,
+    clearStaleActiveResourceForTarget,
+    setGroupOverride: setProjectGroupOverride,
+    resetGroupOverride: resetProjectGroupOverride,
+    loadNodeStructure: loadProjectNodeStructure,
+    clearProject,
+    setActiveNodeId: setProjectActiveNodeId,
+  } = projectWorkspace;
+
   const handleImportProjectZip = useCallback(
     async (file: File): Promise<boolean> => {
       setOperationError(null);
-      const index = await projectWorkspace.importProjectFromZip(file);
+      const index = await importProjectFromZip(file);
       return finalizeProjectImport(index);
     },
-    [projectWorkspace, finalizeProjectImport],
+    [importProjectFromZip, finalizeProjectImport],
   );
 
   const handleImportProjectFolder = useCallback(
     async (input: FolderImportInput): Promise<boolean> => {
       setOperationError(null);
-      const index = await projectWorkspace.importProjectFromFolder(input);
+      const index = await importProjectFromFolder(input);
       return finalizeProjectImport(index);
     },
-    [projectWorkspace, finalizeProjectImport],
+    [importProjectFromFolder, finalizeProjectImport],
   );
 
   const handleImportProjectDirectoryHandle = useCallback(
     async (dirHandle: FileSystemDirectoryHandleLike): Promise<boolean> => {
       setOperationError(null);
-      const index = await projectWorkspace.importProjectFromDirectoryHandle(dirHandle);
+      const index = await importProjectFromDirectoryHandle(dirHandle);
       return finalizeProjectImport(index);
     },
-    [projectWorkspace, finalizeProjectImport],
+    [importProjectFromDirectoryHandle, finalizeProjectImport],
   );
 
   const handleImportProjectZipHandle = useCallback(
     async (fileHandle: FileSystemFileHandleLike): Promise<boolean> => {
       setOperationError(null);
-      const index = await projectWorkspace.importProjectFromZipHandle(fileHandle);
+      const index = await importProjectFromZipHandle(fileHandle);
       return finalizeProjectImport(index);
     },
-    [projectWorkspace, finalizeProjectImport],
+    [importProjectFromZipHandle, finalizeProjectImport],
   );
 
   const handlePickProjectDirectoryHandle = useCallback(async (): Promise<boolean> => {
     setOperationError(null);
-    const index = await projectWorkspace.pickAndImportDirectoryHandle();
+    const index = await pickAndImportDirectoryHandle();
     return finalizeProjectImport(index);
-  }, [projectWorkspace, finalizeProjectImport]);
+  }, [pickAndImportDirectoryHandle, finalizeProjectImport]);
 
   const handlePickProjectZipHandle = useCallback(async (): Promise<boolean> => {
     setOperationError(null);
-    const index = await projectWorkspace.pickAndImportZipHandle();
+    const index = await pickAndImportZipHandle();
     return finalizeProjectImport(index);
-  }, [projectWorkspace, finalizeProjectImport]);
+  }, [pickAndImportZipHandle, finalizeProjectImport]);
+
+  const projectName = projectWorkspace.projectIndex?.name ?? '';
 
   const handleReconnectHandle = useCallback(async (): Promise<boolean> => {
-    const ok = await projectWorkspace.reconnectHandle();
+    const ok = await reconnectProjectHandle();
     if (ok) {
       setInfoNotice(
         t('projectTree.reconnectSuccessNotice', {
-          name: projectWorkspace.projectIndex?.name ?? '',
+          name: projectName,
         }),
       );
     } else {
       setInfoNotice(t('projectTree.reconnectFailedNotice'));
     }
     return ok;
-  }, [projectWorkspace, t]);
+  }, [reconnectProjectHandle, projectName, t]);
 
   const handleSyncNow = useCallback(async () => {
-    const event = await projectWorkspace.syncNow();
+    const event = await syncProjectNow();
     if (!event) return;
     const totalChanged =
       event.diff.addedPaths.length +
@@ -836,7 +855,7 @@ export function App() {
     } else {
       setInfoNotice(t('projectTree.syncUpToDate'));
     }
-  }, [projectWorkspace, t]);
+  }, [syncProjectNow, t]);
 
   const electronicWorkspace = useElectronicWorkspace({
     projectIndex: projectWorkspace.projectIndex,
@@ -852,12 +871,19 @@ export function App() {
     handlePermission: projectWorkspace.handlePermission,
   });
 
+  const {
+    reloadActiveElectronic,
+    loadElectronicFromProjectNode,
+    loadElectronicFromGroup,
+    clearElectronicWorkspace,
+  } = electronicWorkspace;
+
   const handleReconnectForElectronic = useCallback(async () => {
     const ok = await handleReconnectHandle();
     if (ok) {
-      void electronicWorkspace.reloadActiveElectronic();
+      void reloadActiveElectronic();
     }
-  }, [handleReconnectHandle, electronicWorkspace]);
+  }, [handleReconnectHandle, reloadActiveElectronic]);
 
   useEffect(() => {
     setElectronicWatchContext({
@@ -882,31 +908,30 @@ export function App() {
     (node: ProjectTreeNode) => {
       dismissInfoWarnings();
       setMainView('electronic');
-      projectWorkspace.clearStaleActiveResourceForTarget('electronic');
-      void electronicWorkspace.loadElectronicFromProjectNode(node.id);
+      clearStaleActiveResourceForTarget('electronic');
+      void loadElectronicFromProjectNode(node.id);
     },
-    [dismissInfoWarnings, electronicWorkspace, projectWorkspace],
+    [dismissInfoWarnings, clearStaleActiveResourceForTarget, loadElectronicFromProjectNode],
   );
 
   const handleSelectElectronicGroup = useCallback(
     (group: ElectronicGroup) => {
       dismissInfoWarnings();
       setMainView('electronic');
-      projectWorkspace.clearStaleActiveResourceForTarget('electronic');
-      void electronicWorkspace.loadElectronicFromGroup(group);
+      clearStaleActiveResourceForTarget('electronic');
+      void loadElectronicFromGroup(group);
     },
-    [dismissInfoWarnings, electronicWorkspace, projectWorkspace],
+    [dismissInfoWarnings, clearStaleActiveResourceForTarget, loadElectronicFromGroup],
   );
+
+  const activeElectronicGroupId = electronicWorkspace.activeGroup?.id ?? null;
 
   const handleSetGroupOverride = useCallback(
     (groupId: string, override: ElectronicGroupOverride) => {
-      projectWorkspace.setGroupOverride(groupId, override);
+      setProjectGroupOverride(groupId, override);
       const index = projectWorkspace.projectIndex;
       if (!index) return;
-      if (
-        electronicWorkspace.activeGroup?.id === groupId ||
-        electronicWorkspace.groupId === groupId
-      ) {
+      if (activeElectronicGroupId === groupId || electronicWorkspace.groupId === groupId) {
         const baseGroup = buildElectronicGroups(index).find((g) => g.id === groupId);
         if (baseGroup) {
           const mergedOverride: ElectronicGroupOverride = {
@@ -914,33 +939,43 @@ export function App() {
             ...override,
           };
           const updatedGroup = applyManualGroupOverride(baseGroup, mergedOverride, index);
-          void electronicWorkspace.loadElectronicFromGroup(updatedGroup, {
+          void loadElectronicFromGroup(updatedGroup, {
             bypassCache: true,
           });
         }
       }
     },
-    [projectWorkspace, electronicWorkspace],
+    [
+      setProjectGroupOverride,
+      projectWorkspace.projectIndex,
+      projectWorkspace.groupOverrides,
+      activeElectronicGroupId,
+      electronicWorkspace.groupId,
+      loadElectronicFromGroup,
+    ],
   );
 
   const handleResetGroupOverride = useCallback(
     (groupId: string) => {
-      projectWorkspace.resetGroupOverride(groupId);
+      resetProjectGroupOverride(groupId);
       const index = projectWorkspace.projectIndex;
       if (!index) return;
-      if (
-        electronicWorkspace.activeGroup?.id === groupId ||
-        electronicWorkspace.groupId === groupId
-      ) {
+      if (activeElectronicGroupId === groupId || electronicWorkspace.groupId === groupId) {
         const baseGroup = buildElectronicGroups(index).find((g) => g.id === groupId);
         if (baseGroup) {
-          void electronicWorkspace.loadElectronicFromGroup(baseGroup, {
+          void loadElectronicFromGroup(baseGroup, {
             bypassCache: true,
           });
         }
       }
     },
-    [projectWorkspace, electronicWorkspace],
+    [
+      resetProjectGroupOverride,
+      projectWorkspace.projectIndex,
+      activeElectronicGroupId,
+      electronicWorkspace.groupId,
+      loadElectronicFromGroup,
+    ],
   );
 
   const handleReloadStaleResource = useCallback(async () => {
@@ -948,22 +983,22 @@ export function App() {
     if (!stale || stale.isRemoved) return;
 
     if (stale.target === 'electronic') {
-      projectWorkspace.clearStaleActiveResourceForTarget('electronic');
-      await electronicWorkspace.reloadActiveElectronic();
+      clearStaleActiveResourceForTarget('electronic');
+      await reloadActiveElectronic();
       return;
     }
 
     const targetNodeId =
       activeWorkspaceTabItem?.projectNodeId ?? projectWorkspace.activeNodeId;
     if (!targetNodeId) {
-      projectWorkspace.clearStaleActiveResourceForTarget('structure');
+      clearStaleActiveResourceForTarget('structure');
       return;
     }
-    const loaded = await projectWorkspace.loadNodeStructure(
+    const loaded = await loadProjectNodeStructure(
       targetNodeId,
       activeTreeFilePath ?? undefined,
     );
-    projectWorkspace.clearStaleActiveResourceForTarget('structure');
+    clearStaleActiveResourceForTarget('structure');
     if (!loaded.ok) {
       setOperationError(
         t('projectTree.loadErrorNotice', {
@@ -981,8 +1016,11 @@ export function App() {
       ioWarnings: loaded.ioWarnings,
     });
   }, [
-    projectWorkspace,
-    electronicWorkspace,
+    projectWorkspace.staleActiveResource,
+    projectWorkspace.activeNodeId,
+    clearStaleActiveResourceForTarget,
+    reloadActiveElectronic,
+    loadProjectNodeStructure,
     activeWorkspaceTabItem,
     activeTreeFilePath,
     requestLoadAction,
@@ -990,13 +1028,13 @@ export function App() {
   ]);
 
   const handleClearProject = useCallback(() => {
-    void projectWorkspace.clearProject();
+    void clearProject();
     if (electronicWorkspace.sourceMode === 'project') {
-      electronicWorkspace.clearElectronicWorkspace();
+      clearElectronicWorkspace();
     }
     setDockedProjectTreeOpen(false);
     setOverlayProjectTreeOpen(false);
-  }, [projectWorkspace, electronicWorkspace]);
+  }, [clearProject, electronicWorkspace.sourceMode, clearElectronicWorkspace]);
 
   const openNodeSeqRef = useRef<number>(0);
 
@@ -1004,7 +1042,7 @@ export function App() {
     async (node: ProjectTreeNode, overrideFilePath?: string) => {
       const seq = ++openNodeSeqRef.current;
       setOperationError(null);
-      const loaded = await projectWorkspace.loadNodeStructure(node.id, overrideFilePath);
+      const loaded = await loadProjectNodeStructure(node.id, overrideFilePath);
       if (seq !== openNodeSeqRef.current) return;
       if (!loaded.ok) {
         setOperationError(
@@ -1022,11 +1060,11 @@ export function App() {
       };
       const opened = handleOpenProjectPinnedTab(payload);
       if (opened) {
-        projectWorkspace.setActiveNodeId(node.id);
+        setProjectActiveNodeId(node.id);
         setMainView('3d');
       }
     },
-    [projectWorkspace, handleOpenProjectPinnedTab, t],
+    [loadProjectNodeStructure, handleOpenProjectPinnedTab, setProjectActiveNodeId, t],
   );
 
   const {
@@ -1518,8 +1556,8 @@ export function App() {
         ) {
           return;
         }
-        projectWorkspace.clearStaleActiveResourceForTarget('electronic');
-        void electronicWorkspace.loadElectronicFromGroup(matchedGroup);
+        clearStaleActiveResourceForTarget('electronic');
+        void loadElectronicFromGroup(matchedGroup);
         return;
       }
 
@@ -1550,9 +1588,14 @@ export function App() {
     [
       mainView,
       dismissInfoWarnings,
-      projectWorkspace,
+      projectWorkspace.projectIndex,
+      projectWorkspace.electronicGroups,
+      clearStaleActiveResourceForTarget,
       activeTreeNodeId,
-      electronicWorkspace,
+      electronicWorkspace.activeGroup,
+      electronicWorkspace.groupId,
+      electronicWorkspace.status,
+      loadElectronicFromGroup,
       tabItems,
       handleSwitchTab,
       handleOpenProjectNode,
