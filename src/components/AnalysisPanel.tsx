@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -316,7 +316,7 @@ function PairGroupTable({ title, rows }: PairGroupTableProps) {
   );
 }
 
-export function AnalysisPanel({
+export const AnalysisPanel = memo(function AnalysisPanel({
   report,
   sourceLabel,
   analysisTabs,
@@ -1430,4 +1430,4 @@ export function AnalysisPanel({
       </CollapsibleSection>
     </div>
   );
-}
+});

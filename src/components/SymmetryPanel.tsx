@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { AlertCircle, Loader2, RefreshCw } from 'lucide-react';
 import type { StructureState } from '../core';
 import { useI18n, type TranslationKey } from '../i18n';
@@ -50,7 +51,7 @@ const KNOWN_CRYSTAL_SYSTEMS = new Set<string>([
 
 export { SYMMETRY_AUTO_ATOM_LIMIT };
 
-export function SymmetryPanel({
+export const SymmetryPanel = memo(function SymmetryPanel({
   structure,
   symprec,
   analysis,
@@ -322,4 +323,4 @@ export function SymmetryPanel({
       )}
     </div>
   );
-}
+});
