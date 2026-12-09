@@ -2,29 +2,16 @@ import {
   memo,
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ChangeEvent,
   type DragEvent,
-  type PointerEvent as ReactPointerEvent,
+  type MutableRefObject,
 } from 'react';
-import { flushSync } from 'react-dom';
-import {
-  Activity,
-  AlertTriangle,
-  Crosshair,
-  FolderTree,
-  Search,
-  Upload,
-  X,
-} from 'lucide-react';
+import { AlertTriangle } from 'lucide-react';
 import {
   computeElectronicPlotLayout,
-  computeMagnifierScreenPosition,
-  computeMagnifierViewBox,
-  computeMobilePlotStageMetrics,
   evaluatePlotCrosshair,
   prepareElectronicPlotDataCache,
   type BandProjectionStyle,
@@ -32,7 +19,6 @@ import {
   type PlotLayoutMode,
   type PlotLayoutResult,
   type PlotProjectionChannel,
-  type SpinGapInfo,
 } from '../../analysis/electronic';
 import type {
   ElectronicPlotPipeline,
@@ -47,10 +33,26 @@ import {
   type ProjectIndex,
   type ProjectTreeNode,
 } from '../../project';
-import { formatLeafGroupName } from '../AppHeader';
-import type { MobileSheetSnap } from '../InspectorPanel';
-import { Button, SegmentedControl, Switch, type SegmentedControlOption } from '../ui';
+import type { MobileSheetSnap } from '../RightPanelShell';
+import { Button } from '../ui';
+import { ElectronicCanvasTopBar } from './ElectronicCanvasTopBar';
+import { ElectronicEmptyState } from './ElectronicEmptyState';
 import { PlotCrosshairHud } from './PlotCrosshairHud';
+import { usePlotMobileFlip } from './usePlotMobileFlip';
+import {
+  resolveLoupePointerConfig,
+  shouldDismissTouchCrosshair,
+  usePlotPointerLoupe,
+  type LoupePointerConfig,
+  type PlotPointerKind,
+} from './usePlotPointerLoupe';
+
+export {
+  resolveLoupePointerConfig,
+  shouldDismissTouchCrosshair,
+  type LoupePointerConfig,
+  type PlotPointerKind,
+};
 
 export interface ElectronicPlotCanvasProps {
   readonly workspace: UseElectronicWorkspaceReturn;
@@ -75,120 +77,6 @@ export interface ElectronicPlotCanvasProps {
 
 const MAJOR_TICK_LEN = 6;
 const MINOR_TICK_LEN = 3.5;
-
-export type PlotPointerKind = 'mouse' | 'pen' | 'touch';
-
-export interface LoupePointerConfig {
-  readonly diameter: number;
-  readonly offsetY: number;
-  readonly avoidFingerOcclusion: boolean;
-}
-
-const LOUPE_ZOOM = 2.5;
-const DESKTOP_LOUPE_DIAMETER = 176;
-const MOBILE_LOUPE_DIAMETER = 156;
-const PEN_LOUPE_OFFSET_Y = -36;
-const MOBILE_LOUPE_OFFSET_Y = -104;
-const LONG_PRESS_DELAY_MS = 320;
-const LONG_PRESS_MOVE_TOLERANCE_PX = 10;
-const TOUCH_DISMISS_TAP_THRESHOLD_PX = 8;
-
-export function resolveLoupePointerConfig(pointerKind: PlotPointerKind): LoupePointerConfig {
-  if (pointerKind === 'mouse') {
-    return {
-      diameter: DESKTOP_LOUPE_DIAMETER,
-      offsetY: 0,
-      avoidFingerOcclusion: false,
-    };
-  }
-  if (pointerKind === 'pen') {
-    return {
-      diameter: MOBILE_LOUPE_DIAMETER,
-      offsetY: PEN_LOUPE_OFFSET_Y,
-      avoidFingerOcclusion: false,
-    };
-  }
-  return {
-    diameter: MOBILE_LOUPE_DIAMETER,
-    offsetY: MOBILE_LOUPE_OFFSET_Y,
-    avoidFingerOcclusion: true,
-  };
-}
-
-export function shouldDismissTouchCrosshair(
-  travelPx: number,
-  insidePlotFrame: boolean,
-  loupeTriggered: boolean,
-): boolean {
-  return !loupeTriggered && !insidePlotFrame && travelPx < TOUCH_DISMISS_TAP_THRESHOLD_PX;
-}
-
-interface LoupeRenderState {
-  readonly svgX: number;
-  readonly svgY: number;
-  readonly clientX: number;
-  readonly clientY: number;
-  readonly viewportWidth: number;
-  readonly viewportHeight: number;
-  readonly svgWidth: number;
-  readonly svgHeight: number;
-  readonly pointerKind: PlotPointerKind;
-}
-
-function formatGapSummary(
-  info: SpinGapInfo,
-  labels: { readonly direct: string; readonly indirect: string; readonly metal: string },
-): string {
-  if (info.isMetal) return labels.metal;
-  const kind = info.isDirect ? labels.direct : labels.indirect;
-  return `${info.gapEv.toFixed(3)} eV · ${kind}`;
-}
-
-function clientToSvgCoords(
-  svg: SVGSVGElement,
-  clientX: number,
-  clientY: number,
-  viewBoxWidth: number,
-  viewBoxHeight: number,
-): { readonly x: number; readonly y: number } | null {
-  const ctm = svg.getScreenCTM();
-  if (ctm && typeof DOMPoint === 'function') {
-    try {
-      const pt = new DOMPoint(clientX, clientY).matrixTransform(ctm.inverse());
-      if (Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
-        return { x: pt.x, y: pt.y };
-      }
-    } catch {
-      // Fallback to bounding-box scaling below
-    }
-  }
-  const rect = svg.getBoundingClientRect();
-  if (rect.width <= 0 || rect.height <= 0) return null;
-  return {
-    x: ((clientX - rect.left) / rect.width) * viewBoxWidth,
-    y: ((clientY - rect.top) / rect.height) * viewBoxHeight,
-  };
-}
-
-function isPointInActivePlotFrame(
-  svgX: number,
-  svgY: number,
-  layout: PlotLayoutResult,
-): boolean {
-  if (layout.bandPanel) {
-    const f = layout.bandPanel.frame;
-    if (svgX >= f.x && svgX <= f.x + f.width && svgY >= f.y && svgY <= f.y + f.height) {
-      return true;
-    }
-  }
-  if (layout.dosPanel) {
-    const f = layout.dosPanel.frame;
-    if (svgX >= f.x && svgX <= f.x + f.width && svgY >= f.y && svgY <= f.y + f.height) {
-      return true;
-    }
-  }
-  return false;
-}
 
 interface ElectronicPlotSceneProps {
   readonly layout: PlotLayoutResult;
@@ -1043,7 +931,7 @@ interface ElectronicSvgPlotProps {
   readonly crosshair: PlotCrosshairHit | null;
   readonly ariaLabel: string;
   readonly loupeAriaLabel: string;
-  readonly plotSvgRef?: React.MutableRefObject<SVGSVGElement | null>;
+  readonly plotSvgRef?: MutableRefObject<SVGSVGElement | null>;
   readonly initialPlotTransformCss?: string;
   readonly isMobileReframed?: boolean;
   readonly onPointerSvgMove: (svgX: number, svgY: number) => void;
@@ -1063,357 +951,29 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
   onPointerSvgLeave,
   onLoupeActiveChange,
 }: ElectronicSvgPlotProps) {
-  const stageRef = useRef<HTMLDivElement | null>(null);
-  const svgRef = useRef<SVGSVGElement | null>(null);
-  const [loupe, setLoupe] = useState<LoupeRenderState | null>(null);
-
-  const setSvgElementRef = useCallback(
-    (node: SVGSVGElement | null) => {
-      svgRef.current = node;
-      if (plotSvgRef) {
-        plotSvgRef.current = node;
-      }
-    },
-    [plotSvgRef],
-  );
-
-  const activeTouchPointerRef = useRef<number | null>(null);
-  const activePointerKindRef = useRef<'pen' | 'touch' | null>(null);
-  const touchStartClientRef = useRef<{ readonly x: number; readonly y: number } | null>(null);
-  const stageTouchStartRef = useRef<{
-    readonly pointerId: number;
-    readonly x: number;
-    readonly y: number;
-  } | null>(null);
-  const longPressTimerRef = useRef<number | null>(null);
-  const touchLoupeActiveRef = useRef<boolean>(false);
-  const lastMouseClientRef = useRef<{ readonly x: number; readonly y: number } | null>(null);
-  const shiftHeldRef = useRef<boolean>(false);
-
-  const layoutRef = useRef(layout);
-  layoutRef.current = layout;
-
-  const clearLongPressTimer = useCallback(() => {
-    if (longPressTimerRef.current !== null) {
-      window.clearTimeout(longPressTimerRef.current);
-      longPressTimerRef.current = null;
-    }
-  }, []);
-
-  const dismissLoupe = useCallback(() => {
-    touchLoupeActiveRef.current = false;
-    setLoupe((prev) => (prev === null ? prev : null));
-  }, []);
-
-  useEffect(() => {
-    onLoupeActiveChange(loupe !== null);
-  }, [loupe, onLoupeActiveChange]);
-
-  useEffect(() => {
-    return () => {
-      clearLongPressTimer();
-      onLoupeActiveChange(false);
-    };
-  }, [clearLongPressTimer, onLoupeActiveChange]);
-
-  const computeLoupeFromClient = useCallback(
-    (clientX: number, clientY: number, pointerKind: PlotPointerKind): LoupeRenderState | null => {
-      const svg = svgRef.current;
-      const currentLayout = layoutRef.current;
-      if (!svg) return null;
-
-      const svgCoords = clientToSvgCoords(
-        svg,
-        clientX,
-        clientY,
-        currentLayout.viewBox.width,
-        currentLayout.viewBox.height,
-      );
-      if (!svgCoords || !isPointInActivePlotFrame(svgCoords.x, svgCoords.y, currentLayout)) {
-        return null;
-      }
-
-      const svgRect = svg.getBoundingClientRect();
-      if (svgRect.width <= 0 || svgRect.height <= 0) {
-        return null;
-      }
-
-      const viewportWidth =
-        typeof window !== 'undefined' && window.innerWidth > 0
-          ? window.innerWidth
-          : Math.max(320, Math.round(svgRect.right + 16));
-      const viewportHeight =
-        typeof window !== 'undefined' && window.innerHeight > 0
-          ? window.innerHeight
-          : Math.max(480, Math.round(svgRect.bottom + 16));
-
-      return {
-        svgX: svgCoords.x,
-        svgY: svgCoords.y,
-        clientX,
-        clientY,
-        viewportWidth,
-        viewportHeight,
-        svgWidth: svgRect.width,
-        svgHeight: svgRect.height,
-        pointerKind,
-      };
-    },
-    [],
-  );
-
-  // Desktop Shift-hold listener (instant activation while hovering inside plot frame)
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Shift') return;
-      shiftHeldRef.current = true;
-      const last = lastMouseClientRef.current;
-      if (!last) return;
-      const nextLoupe = computeLoupeFromClient(last.x, last.y, 'mouse');
-      if (nextLoupe) {
-        onPointerSvgLeave();
-        setLoupe(nextLoupe);
-      }
-    };
-
-    const handleKeyUp = (event: KeyboardEvent) => {
-      if (event.key !== 'Shift') return;
-      shiftHeldRef.current = false;
-      setLoupe((prev) => (prev && prev.pointerKind === 'mouse' ? null : prev));
-    };
-
-    const handleBlur = () => {
-      shiftHeldRef.current = false;
-      clearLongPressTimer();
-      dismissLoupe();
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('keyup', handleKeyUp);
-    window.addEventListener('blur', handleBlur);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('keyup', handleKeyUp);
-      window.removeEventListener('blur', handleBlur);
-    };
-  }, [clearLongPressTimer, computeLoupeFromClient, dismissLoupe, onPointerSvgLeave]);
-
-  const emitCrosshairFromClient = useCallback(
-    (clientX: number, clientY: number) => {
-      const svg = svgRef.current;
-      if (!svg) return;
-      const coords = clientToSvgCoords(
-        svg,
-        clientX,
-        clientY,
-        layout.viewBox.width,
-        layout.viewBox.height,
-      );
-      if (coords) {
-        onPointerSvgMove(coords.x, coords.y);
-      }
-    },
-    [layout.viewBox.height, layout.viewBox.width, onPointerSvgMove],
-  );
-
-  const isClientInsidePlotFrame = useCallback((clientX: number, clientY: number): boolean => {
-    const svg = svgRef.current;
-    const currentLayout = layoutRef.current;
-    if (!svg) return false;
-    const coords = clientToSvgCoords(
-      svg,
-      clientX,
-      clientY,
-      currentLayout.viewBox.width,
-      currentLayout.viewBox.height,
-    );
-    return coords !== null && isPointInActivePlotFrame(coords.x, coords.y, currentLayout);
-  }, []);
-
-  const handlePointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
-    if (event.pointerType === 'touch' || event.pointerType === 'pen') {
-      const pointerKind: 'pen' | 'touch' = event.pointerType === 'pen' ? 'pen' : 'touch';
-      activeTouchPointerRef.current = event.pointerId;
-      activePointerKindRef.current = pointerKind;
-      touchStartClientRef.current = { x: event.clientX, y: event.clientY };
-      touchLoupeActiveRef.current = false;
-      clearLongPressTimer();
-
-      try {
-        event.currentTarget.setPointerCapture(event.pointerId);
-      } catch {
-        // Ignore capture failure on synthetic events
-      }
-
-      const startX = event.clientX;
-      const startY = event.clientY;
-      longPressTimerRef.current = window.setTimeout(() => {
-        longPressTimerRef.current = null;
-        if (activeTouchPointerRef.current !== event.pointerId) return;
-        const nextLoupe = computeLoupeFromClient(startX, startY, pointerKind);
-        if (nextLoupe) {
-          touchLoupeActiveRef.current = true;
-          onPointerSvgLeave();
-          setLoupe(nextLoupe);
-        }
-      }, LONG_PRESS_DELAY_MS);
-
-      if (pointerKind === 'pen' || isClientInsidePlotFrame(event.clientX, event.clientY)) {
-        emitCrosshairFromClient(event.clientX, event.clientY);
-      }
-    }
-  };
-
-  const handlePointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
-    if (event.pointerType === 'mouse') {
-      lastMouseClientRef.current = { x: event.clientX, y: event.clientY };
-      shiftHeldRef.current = event.shiftKey;
-
-      if (event.shiftKey) {
-        const nextLoupe = computeLoupeFromClient(event.clientX, event.clientY, 'mouse');
-        if (nextLoupe) {
-          onPointerSvgLeave();
-          setLoupe(nextLoupe);
-        } else {
-          setLoupe((prev) => (prev && prev.pointerKind === 'mouse' ? null : prev));
-        }
-        return;
-      }
-
-      if (loupe && loupe.pointerKind === 'mouse') {
-        setLoupe(null);
-      }
-      emitCrosshairFromClient(event.clientX, event.clientY);
-      return;
-    }
-
-    if (event.pointerType === 'pen') {
-      if (activeTouchPointerRef.current === event.pointerId) {
-        if (touchLoupeActiveRef.current) {
-          const nextLoupe = computeLoupeFromClient(event.clientX, event.clientY, 'pen');
-          if (nextLoupe) {
-            setLoupe(nextLoupe);
-          }
-          return;
-        }
-
-        const start = touchStartClientRef.current;
-        if (start && longPressTimerRef.current !== null) {
-          const dist = Math.hypot(event.clientX - start.x, event.clientY - start.y);
-          if (dist > LONG_PRESS_MOVE_TOLERANCE_PX) {
-            clearLongPressTimer();
-          }
-        }
-      }
-      // Stylus hover and drag both update the crosshair readout in real time
-      emitCrosshairFromClient(event.clientX, event.clientY);
-      return;
-    }
-
-    if (activeTouchPointerRef.current === event.pointerId) {
-      if (touchLoupeActiveRef.current) {
-        const nextLoupe = computeLoupeFromClient(event.clientX, event.clientY, 'touch');
-        if (nextLoupe) {
-          setLoupe(nextLoupe);
-        }
-        return;
-      }
-
-      const start = touchStartClientRef.current;
-      if (start && longPressTimerRef.current !== null) {
-        const dist = Math.hypot(event.clientX - start.x, event.clientY - start.y);
-        if (dist > LONG_PRESS_MOVE_TOLERANCE_PX) {
-          clearLongPressTimer();
-        }
-      }
-      emitCrosshairFromClient(event.clientX, event.clientY);
-    }
-  };
-
-  const handlePointerUpOrCancel = (event: ReactPointerEvent<SVGSVGElement>) => {
-    if (activeTouchPointerRef.current === event.pointerId) {
-      const start = touchStartClientRef.current;
-      const pointerKind = activePointerKindRef.current;
-      const wasLoupeActive = touchLoupeActiveRef.current;
-
-      activeTouchPointerRef.current = null;
-      activePointerKindRef.current = null;
-      touchStartClientRef.current = null;
-      clearLongPressTimer();
-      if (wasLoupeActive) {
-        dismissLoupe();
-      }
-      try {
-        if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-          event.currentTarget.releasePointerCapture(event.pointerId);
-        }
-      } catch {
-        // Ignore capture release failure
-      }
-
-      if (event.type === 'pointerup' && pointerKind === 'touch' && start) {
-        const travelPx = Math.hypot(event.clientX - start.x, event.clientY - start.y);
-        const insideFrame = isClientInsidePlotFrame(event.clientX, event.clientY);
-        if (shouldDismissTouchCrosshair(travelPx, insideFrame, wasLoupeActive)) {
-          onPointerSvgLeave();
-        }
-      }
-    }
-  };
-
-  const handleStagePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.pointerType !== 'touch') return;
-    if (svgRef.current && svgRef.current.contains(event.target as Node)) return;
-    stageTouchStartRef.current = {
-      pointerId: event.pointerId,
-      x: event.clientX,
-      y: event.clientY,
-    };
-  };
-
-  const handleStagePointerUpOrCancel = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const start = stageTouchStartRef.current;
-    if (!start || start.pointerId !== event.pointerId) return;
-    stageTouchStartRef.current = null;
-    if (event.type !== 'pointerup' || event.pointerType !== 'touch') return;
-    const travelPx = Math.hypot(event.clientX - start.x, event.clientY - start.y);
-    if (shouldDismissTouchCrosshair(travelPx, false, false)) {
-      onPointerSvgLeave();
-    }
-  };
+  const {
+    loupeActive,
+    loupeMetrics,
+    setSvgElementRef,
+    handlePointerDown,
+    handlePointerMove,
+    handlePointerUpOrCancel,
+    handlePointerLeave,
+    handleStagePointerDown,
+    handleStagePointerUpOrCancel,
+  } = usePlotPointerLoupe({
+    layout,
+    plotSvgRef,
+    onPointerSvgMove,
+    onPointerSvgLeave,
+    onLoupeActiveChange,
+  });
 
   const { viewBox, colors, bandPanel, dosPanel } = layout;
-
-  const loupeMetrics = useMemo(() => {
-    if (!loupe) return null;
-    const config = resolveLoupePointerConfig(loupe.pointerKind);
-    const magVb = computeMagnifierViewBox(
-      loupe.svgX,
-      loupe.svgY,
-      viewBox,
-      loupe.svgWidth,
-      loupe.svgHeight,
-      config.diameter,
-      LOUPE_ZOOM,
-    );
-    const screenPos = computeMagnifierScreenPosition(
-      loupe.clientX,
-      loupe.clientY,
-      loupe.viewportWidth,
-      loupe.viewportHeight,
-      config.diameter,
-      config.offsetY,
-      8,
-      config.avoidFingerOcclusion,
-    );
-    return { diameter: config.diameter, magVb, screenPos };
-  }, [loupe, viewBox]);
-
   const aspectRatio = viewBox.width / Math.max(1, viewBox.height);
 
   return (
     <div
-      ref={stageRef}
       onPointerDown={handleStagePointerDown}
       onPointerUp={handleStagePointerUpOrCancel}
       onPointerCancel={handleStagePointerUpOrCancel}
@@ -1423,91 +983,54 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
       <div className="flex h-full w-full min-h-0 min-w-0 items-center justify-center overflow-hidden [container-type:size]">
         <svg
           ref={setSvgElementRef}
-        viewBox={`0 0 ${viewBox.width} ${viewBox.height}`}
-        preserveAspectRatio="xMidYMid meet"
-        role="img"
-        aria-label={ariaLabel}
-        data-testid="electronic-plot-svg"
-        data-mobile-reframed={isMobileReframed ? 'true' : 'false'}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUpOrCancel}
-        onPointerCancel={handlePointerUpOrCancel}
-        onPointerLeave={(event) => {
-          if (event.pointerType === 'touch') {
-            // Preserve touch crosshair after finger lift; blank-area taps dismiss it explicitly.
-            return;
-          }
-          lastMouseClientRef.current = null;
-          activeTouchPointerRef.current = null;
-          activePointerKindRef.current = null;
-          clearLongPressTimer();
-          dismissLoupe();
-          onPointerSvgLeave();
-        }}
-        style={{
-          width: `min(100cqw, calc(100cqh * ${aspectRatio}))`,
-          height: `min(100cqh, calc(100cqw / ${aspectRatio}))`,
-          transform: initialPlotTransformCss,
-          transformOrigin: 'center center',
-        }}
-        className="block max-h-full max-w-full touch-none select-none [-webkit-touch-callout:none]"
-      >
-        {/* Memoized Pure Plot Scene (never re-renders on crosshair hover) */}
-        <ElectronicPlotScene layout={layout} clipPrefix="live" />
+          viewBox={`0 0 ${viewBox.width} ${viewBox.height}`}
+          preserveAspectRatio="xMidYMid meet"
+          role="img"
+          aria-label={ariaLabel}
+          data-testid="electronic-plot-svg"
+          data-mobile-reframed={isMobileReframed ? 'true' : 'false'}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUpOrCancel}
+          onPointerCancel={handlePointerUpOrCancel}
+          onPointerLeave={handlePointerLeave}
+          style={{
+            width: `min(100cqw, calc(100cqh * ${aspectRatio}))`,
+            height: `min(100cqh, calc(100cqw / ${aspectRatio}))`,
+            transform: initialPlotTransformCss,
+            transformOrigin: 'center center',
+          }}
+          className="block max-h-full max-w-full touch-none select-none [-webkit-touch-callout:none]"
+        >
+          {/* Memoized Pure Plot Scene (never re-renders on crosshair hover) */}
+          <ElectronicPlotScene layout={layout} clipPrefix="live" />
 
-        {/* Interactive Crosshair Overlay (hidden while magnifier loupe is active) */}
-        {crosshair && !loupe && (
-          <g data-panel="crosshair" pointerEvents="none">
-            {crosshair.kind === 'band' && bandPanel && (
-              <>
-                <line
-                  x1={crosshair.svgX}
-                  y1={bandPanel.frame.y}
-                  x2={crosshair.svgX}
-                  y2={bandPanel.frame.y + bandPanel.frame.height}
-                  stroke={colors.gapAccent}
-                  strokeWidth={1}
-                  strokeDasharray="3 3"
-                  strokeOpacity={0.85}
-                />
-                <line
-                  x1={bandPanel.frame.x}
-                  y1={crosshair.svgY}
-                  x2={bandPanel.frame.x + bandPanel.frame.width}
-                  y2={crosshair.svgY}
-                  stroke={colors.gapAccent}
-                  strokeWidth={1}
-                  strokeDasharray="3 3"
-                  strokeOpacity={0.85}
-                />
-                {dosPanel && dosPanel.orientation === 'vertical' && (
+          {/* Interactive Crosshair Overlay (hidden while magnifier loupe is active) */}
+          {crosshair && !loupeActive && (
+            <g data-panel="crosshair" pointerEvents="none">
+              {crosshair.kind === 'band' && bandPanel && (
+                <>
                   <line
-                    x1={dosPanel.frame.x}
+                    x1={crosshair.svgX}
+                    y1={bandPanel.frame.y}
+                    x2={crosshair.svgX}
+                    y2={bandPanel.frame.y + bandPanel.frame.height}
+                    stroke={colors.gapAccent}
+                    strokeWidth={1}
+                    strokeDasharray="3 3"
+                    strokeOpacity={0.85}
+                  />
+                  <line
+                    x1={bandPanel.frame.x}
                     y1={crosshair.svgY}
-                    x2={dosPanel.frame.x + dosPanel.frame.width}
+                    x2={bandPanel.frame.x + bandPanel.frame.width}
                     y2={crosshair.svgY}
                     stroke={colors.gapAccent}
                     strokeWidth={1}
                     strokeDasharray="3 3"
-                    strokeOpacity={0.55}
+                    strokeOpacity={0.85}
                   />
-                )}
-                <circle
-                  cx={crosshair.svgX}
-                  cy={crosshair.svgY}
-                  r={4.5}
-                  fill={colors.gapAccent}
-                  stroke={colors.background ?? '#FFFFFF'}
-                  strokeWidth={1.8}
-                />
-              </>
-            )}
-
-            {crosshair.kind === 'dos' && dosPanel && (
-              <>
-                {dosPanel.orientation === 'vertical' ? (
-                  <>
+                  {dosPanel && dosPanel.orientation === 'vertical' && (
                     <line
                       x1={dosPanel.frame.x}
                       y1={crosshair.svgY}
@@ -1516,45 +1039,71 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
                       stroke={colors.gapAccent}
                       strokeWidth={1}
                       strokeDasharray="3 3"
-                      strokeOpacity={0.85}
+                      strokeOpacity={0.55}
                     />
-                    {bandPanel && (
+                  )}
+                  <circle
+                    cx={crosshair.svgX}
+                    cy={crosshair.svgY}
+                    r={4.5}
+                    fill={colors.gapAccent}
+                    stroke={colors.background ?? '#FFFFFF'}
+                    strokeWidth={1.8}
+                  />
+                </>
+              )}
+
+              {crosshair.kind === 'dos' && dosPanel && (
+                <>
+                  {dosPanel.orientation === 'vertical' ? (
+                    <>
                       <line
-                        x1={bandPanel.frame.x}
+                        x1={dosPanel.frame.x}
                         y1={crosshair.svgY}
-                        x2={bandPanel.frame.x + bandPanel.frame.width}
+                        x2={dosPanel.frame.x + dosPanel.frame.width}
                         y2={crosshair.svgY}
                         stroke={colors.gapAccent}
                         strokeWidth={1}
                         strokeDasharray="3 3"
-                        strokeOpacity={0.55}
+                        strokeOpacity={0.85}
                       />
-                    )}
-                  </>
-                ) : (
-                  <line
-                    x1={crosshair.svgX}
-                    y1={dosPanel.frame.y}
-                    x2={crosshair.svgX}
-                    y2={dosPanel.frame.y + dosPanel.frame.height}
-                    stroke={colors.gapAccent}
-                    strokeWidth={1}
-                    strokeDasharray="3 3"
-                    strokeOpacity={0.85}
+                      {bandPanel && (
+                        <line
+                          x1={bandPanel.frame.x}
+                          y1={crosshair.svgY}
+                          x2={bandPanel.frame.x + bandPanel.frame.width}
+                          y2={crosshair.svgY}
+                          stroke={colors.gapAccent}
+                          strokeWidth={1}
+                          strokeDasharray="3 3"
+                          strokeOpacity={0.55}
+                        />
+                      )}
+                    </>
+                  ) : (
+                    <line
+                      x1={crosshair.svgX}
+                      y1={dosPanel.frame.y}
+                      x2={crosshair.svgX}
+                      y2={dosPanel.frame.y + dosPanel.frame.height}
+                      stroke={colors.gapAccent}
+                      strokeWidth={1}
+                      strokeDasharray="3 3"
+                      strokeOpacity={0.85}
+                    />
+                  )}
+                  <circle
+                    cx={crosshair.svgX}
+                    cy={crosshair.svgY}
+                    r={4}
+                    fill={colors.gapAccent}
+                    stroke={colors.background ?? '#FFFFFF'}
+                    strokeWidth={1.6}
                   />
-                )}
-                <circle
-                  cx={crosshair.svgX}
-                  cy={crosshair.svgY}
-                  r={4}
-                  fill={colors.gapAccent}
-                  stroke={colors.background ?? '#FFFFFF'}
-                  strokeWidth={1.6}
-                />
-              </>
-            )}
-          </g>
-        )}
+                </>
+              )}
+            </g>
+          )}
         </svg>
       </div>
 
@@ -1600,7 +1149,7 @@ const ElectronicSvgPlot = memo(function ElectronicSvgPlot({
  * Interactive Band Structure & Density of States plot canvas (M10).
  *
  * Renders the headless SVG layout 1:1 with 2-stage memoized data caching, batched
- * SVG paths, live crosshair snapping, circular 2.8x vector magnifier loupe
+ * SVG paths, live crosshair snapping, circular 2.5x vector magnifier loupe
  * (desktop Shift-hold / mobile long-press), empty-state dual-track drop zone
  * (unfiltered file input), and non-blocking PROCAR stream progress.
  */
@@ -1631,49 +1180,8 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
   const [dragActive, setDragActive] = useState(false);
   const [crosshair, setCrosshair] = useState<PlotCrosshairHit | null>(null);
   const [loupeActive, setLoupeActive] = useState(false);
-  const [groupSearch, setGroupSearch] = useState('');
-  const [showAuxiliaryGroups, setShowAuxiliaryGroups] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const dragCounterRef = useRef<number>(0);
-
-  // Refs for frame-locked mobile bottom-sheet synchronization (zero document reflow)
-  const plotStageHostRef = useRef<HTMLDivElement | null>(null);
-  const plotInnerStageRef = useRef<HTMLDivElement | null>(null);
-  const plotSvgRef = useRef<SVGSVGElement | null>(null);
-  const hudFloatingWrapperRef = useRef<HTMLDivElement | null>(null);
-  const liveBottomInsetPxRef = useRef<number>(getInitialBottomInset?.() ?? 0);
-  const resizeRafRef = useRef<number | null>(null);
-  const lastCommittedContainerSizeRef = useRef<{ width: number; height: number } | null>(null);
-  const prevMobileSheetFlipRef = useRef<boolean>(isMobileSheetFlip);
-  const prevAspectRatioPresetRef = useRef(workspace.plotSettings.aspectRatioPreset);
-  const pendingMobileFlipRef = useRef<{
-    readonly firstRect: {
-      readonly left: number;
-      readonly top: number;
-      readonly width: number;
-      readonly height: number;
-    };
-    readonly prevViewBox: {
-      readonly width: number;
-      readonly height: number;
-    };
-  } | null>(null);
-  const activeFlipAnimationRef = useRef<Animation | null>(null);
-  const stageMetricsRef = useRef<{
-    hostWidth: number;
-    hostHeight: number;
-    innerTopOffset: number;
-    innerWidth: number;
-    innerHeight: number;
-  }>({
-    hostWidth: 390,
-    hostHeight: 640,
-    innerTopOffset: 8,
-    innerWidth: 374,
-    innerHeight: 624,
-  });
-
-  const hideHudForMobileSheet = isMobileSheetFlip && mobileSheetSnap !== 'collapsed';
 
   const resetLocalDragState = useCallback(() => {
     dragCounterRef.current = 0;
@@ -1685,28 +1193,6 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     if (!projectIndex) return [];
     return buildElectronicGroups(projectIndex);
   }, [electronicGroups, projectIndex]);
-
-  const primaryElectronicGroups = useMemo(
-    () => resolvedElectronicGroups.filter((group) => group.tier === 'primary'),
-    [resolvedElectronicGroups],
-  );
-  const auxiliaryElectronicGroups = useMemo(
-    () => resolvedElectronicGroups.filter((group) => group.tier === 'auxiliary'),
-    [resolvedElectronicGroups],
-  );
-
-  const visibleElectronicGroups = useMemo(() => {
-    const pool = showAuxiliaryGroups ? resolvedElectronicGroups : primaryElectronicGroups;
-    const trimmed = groupSearch.trim().toLowerCase();
-    if (!trimmed) return pool;
-    return pool.filter((group) => {
-      return (
-        group.displayName.toLowerCase().includes(trimmed) ||
-        group.sourceSummary.toLowerCase().includes(trimmed) ||
-        (group.variantSuffix !== null && group.variantSuffix.toLowerCase().includes(trimmed))
-      );
-    });
-  }, [resolvedElectronicGroups, primaryElectronicGroups, showAuxiliaryGroups, groupSearch]);
 
   const handleEmptyGroupSelect = useCallback(
     (group: ElectronicGroup) => {
@@ -1731,7 +1217,7 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
       }
       void workspace.loadElectronicFromGroup(group);
     },
-    [onSelectElectronicGroup, onSelectProjectGroup, projectIndex, workspace],
+    [onSelectElectronicGroup, onSelectProjectGroup, projectIndex, workspace.loadElectronicFromGroup],
   );
 
   const plotChannels = useMemo<readonly PlotProjectionChannel[]>(() => {
@@ -1895,511 +1381,23 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     };
   }, []);
 
-  const latestViewBoxRef = useRef<{ readonly width: number; readonly height: number }>(
-    layout?.viewBox ?? { width: 960, height: 540 },
-  );
-  latestViewBoxRef.current = layout?.viewBox ?? { width: 960, height: 540 };
-
-  const aspectRatioPresetRef = useRef(workspace.plotSettings.aspectRatioPreset);
-  aspectRatioPresetRef.current = workspace.plotSettings.aspectRatioPreset;
-
-  // Resolve effective extra sheet inset above the 48px collapsed bar (Pipeline B mobile-sheet-flip only)
-  const resolveEffectiveSheetInsetPx = useCallback(
-    (explicitInsetPx?: number): number => {
-      if (!isMobileSheetFlip) return 0;
-      if (explicitInsetPx !== undefined) {
-        return Number.isFinite(explicitInsetPx) ? Math.max(0, explicitInsetPx) : 0;
-      }
-      const candidate = liveBottomInsetPxRef.current;
-      if (candidate > 0.5) return candidate;
-      if (!getInitialBottomInset && mobileSheetSnap !== 'collapsed') {
-        const vh = typeof window !== 'undefined' ? window.innerHeight : 844;
-        const halfHeight = Math.max(96, Math.min(Math.round(vh * 0.48), 440));
-        return Math.max(0, halfHeight - 48);
-      }
-      return 0;
-    },
-    [getInitialBottomInset, isMobileSheetFlip, mobileSheetSnap],
-  );
-
-  const measureStageMetrics = useCallback(() => {
-    const host = plotStageHostRef.current;
-    const inner = plotInnerStageRef.current;
-    if (host) {
-      const hostRect = host.getBoundingClientRect();
-      if (hostRect.width > 0 && hostRect.height > 0) {
-        if (inner) {
-          const innerRect = inner.getBoundingClientRect();
-          if (innerRect.width > 0 && innerRect.height > 0) {
-            stageMetricsRef.current = {
-              hostWidth: hostRect.width,
-              hostHeight: hostRect.height,
-              innerTopOffset: innerRect.top - hostRect.top,
-              innerWidth: innerRect.width,
-              innerHeight: innerRect.height,
-            };
-            return;
-          }
-        }
-        const padBottom = isMobileSheetFlip ? 8 : 48;
-        const padSide = isMobileSheetFlip ? 8 : 16;
-        const padTop = isMobileSheetFlip ? 8 : 10;
-        stageMetricsRef.current = {
-          hostWidth: hostRect.width,
-          hostHeight: hostRect.height,
-          innerTopOffset: padTop,
-          innerWidth: Math.max(160, hostRect.width - padSide * 2),
-          innerHeight: Math.max(120, hostRect.height - padTop - padBottom),
-        };
-      }
-    }
-  }, [isMobileSheetFlip]);
-
-  const computeCurrentStageMetrics = useCallback(
-    (explicitInsetPx?: number) => {
-      const insetPx = resolveEffectiveSheetInsetPx(explicitInsetPx);
-      const metrics = stageMetricsRef.current;
-      return computeMobilePlotStageMetrics({
-        isPortraitMobile: isMobileSheetFlip,
-        aspectRatioPreset: aspectRatioPresetRef.current,
-        extraSheetInsetPx: insetPx,
-        isHudHiddenForSheet: hideHudForMobileSheet,
-        hostWidthPx: metrics.hostWidth,
-        hostHeightPx: metrics.hostHeight,
-        innerTopOffsetPx: metrics.innerTopOffset,
-        innerWidthPx: metrics.innerWidth,
-        innerHeightPx: metrics.innerHeight,
-        viewBox: latestViewBoxRef.current,
-      });
-    },
-    [hideHudForMobileSheet, isMobileSheetFlip, resolveEffectiveSheetInsetPx],
-  );
-
-  const cancelActiveFlipAnimation = useCallback(() => {
-    const anim = activeFlipAnimationRef.current;
-    if (anim) {
-      activeFlipAnimationRef.current = null;
-      try {
-        anim.cancel();
-      } catch {
-        // Ignore cancellation error on completed or synthetic Animation objects
-      }
-    }
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      cancelActiveFlipAnimation();
-    };
-  }, [cancelActiveFlipAnimation]);
-
-  // Desktop-only DOM reset: guarantees transform is always 'none' and cancels any residual animation
-  const applyDesktopStageResetToDom = useCallback(() => {
-    cancelActiveFlipAnimation();
-    pendingMobileFlipRef.current = null;
-
-    const svgEl = plotSvgRef.current;
-    if (svgEl) {
-      svgEl.style.transition = '';
-      svgEl.style.transform = 'none';
-      svgEl.setAttribute('data-mobile-reframed', 'false');
-    }
-
-    const hudEl = hudFloatingWrapperRef.current;
-    if (hudEl) {
-      hudEl.style.transitionDuration = '0ms';
-      hudEl.style.opacity = '1.000';
-      hudEl.style.transform = 'translate3d(0px, 0px, 0)';
-      hudEl.style.visibility = 'visible';
-      hudEl.removeAttribute('aria-hidden');
-    }
-  }, [cancelActiveFlipAnimation]);
-
-  // Mobile-only DOM transform application: guards against interrupting active WAAPI FLIP unless forced
-  const applyMobileStageTransformToDom = useCallback(
-    (
-      explicitInsetPx?: number,
-      options?: { readonly forceCancelAnimation?: boolean },
-    ) => {
-      if (options?.forceCancelAnimation) {
-        cancelActiveFlipAnimation();
-      }
-      const stageResult = computeCurrentStageMetrics(explicitInsetPx);
-
-      const svgEl = plotSvgRef.current;
-      if (svgEl && activeFlipAnimationRef.current === null) {
-        svgEl.style.transition = '';
-        svgEl.style.transform = stageResult.plotTransformCss;
-        svgEl.setAttribute(
-          'data-mobile-reframed',
-          stageResult.active ? 'true' : 'false',
-        );
-      }
-
-      const hudEl = hudFloatingWrapperRef.current;
-      if (hudEl) {
-        hudEl.style.transitionDuration = '0ms';
-        hudEl.style.opacity = stageResult.hudOpacity.toFixed(3);
-        hudEl.style.transform = stageResult.hudTransformCss;
-        hudEl.style.visibility = stageResult.hudHidden ? 'hidden' : 'visible';
-        if (stageResult.hudHidden) {
-          hudEl.setAttribute('aria-hidden', 'true');
-        } else {
-          hudEl.removeAttribute('aria-hidden');
-        }
-      }
-      return stageResult;
-    },
-    [cancelActiveFlipAnimation, computeCurrentStageMetrics],
-  );
-
-  const setPreviewContainerSizeRef = useRef(workspace.setPreviewContainerSize);
-  setPreviewContainerSizeRef.current = workspace.setPreviewContainerSize;
-
-  const syncPreviewContainerSize = useCallback(
-    (
-      explicitInsetPx?: number,
-      options?: {
-        readonly flush?: boolean;
-        readonly force?: boolean;
-        readonly skipFlipSnapshot?: boolean;
-      },
-    ): boolean => {
-      if (!plotStageHostRef.current) return false;
-
-      let availW: number;
-      let availH: number;
-      if (!isMobileSheetFlip) {
-        // Pipeline A (desktop-resize): directly use measured inner stage dimensions
-        availW = Math.round(stageMetricsRef.current.innerWidth);
-        availH = Math.round(stageMetricsRef.current.innerHeight);
-      } else {
-        const stageResult = computeCurrentStageMetrics(explicitInsetPx);
-        availW = stageResult.availableWidthPx;
-        availH = stageResult.availableHeightPx;
-      }
-
-      if (availW <= 0 || availH <= 0) return false;
-
-      const prev = lastCommittedContainerSizeRef.current;
-      if (
-        !options?.force &&
-        prev &&
-        Math.abs(prev.width - availW) < 1 &&
-        Math.abs(prev.height - availH) < 1
-      ) {
-        return false;
-      }
-
-      // Pipeline B (mobile-sheet-flip) Auto mode: snapshot pre-commit bounding box for 240ms WAAPI FLIP
-      if (
-        !options?.skipFlipSnapshot &&
-        prev &&
-        isMobileSheetFlip &&
-        aspectRatioPresetRef.current === 'auto'
-      ) {
-        const svgEl = plotSvgRef.current;
-        if (svgEl) {
-          const rect = svgEl.getBoundingClientRect();
-          if (rect.width > 0 && rect.height > 0) {
-            pendingMobileFlipRef.current = {
-              firstRect: {
-                left: rect.left,
-                top: rect.top,
-                width: rect.width,
-                height: rect.height,
-              },
-              prevViewBox: {
-                width: latestViewBoxRef.current.width,
-                height: latestViewBoxRef.current.height,
-              },
-            };
-          }
-        }
-      }
-
-      lastCommittedContainerSizeRef.current = { width: availW, height: availH };
-      if (options?.flush) {
-        flushSync(() => {
-          setPreviewContainerSizeRef.current({ width: availW, height: availH });
-        });
-        return true;
-      }
-      setPreviewContainerSizeRef.current({ width: availW, height: availH });
-      return true;
-    },
-    [computeCurrentStageMetrics, isMobileSheetFlip],
-  );
-
-  // Subscribe to 60fps magnetic sheet visual height updates (strictly Pipeline B mobile-sheet-flip only):
-  // Zero React re-renders during 'frame' phase and immediate .cancel() of any active WAAPI FLIP;
-  // commit new previewContainerSize only once when the sheet settles ('commit' phase).
-  useEffect(() => {
-    if (!registerBottomInsetListener || !isMobileSheetFlip) return;
-    registerBottomInsetListener((insetPx: number, phase: 'frame' | 'commit' = 'frame') => {
-      liveBottomInsetPxRef.current = insetPx;
-      if (phase === 'frame') {
-        pendingMobileFlipRef.current = null;
-        applyMobileStageTransformToDom(insetPx, { forceCancelAnimation: true });
-        return;
-      }
-      if (phase === 'commit' && aspectRatioPresetRef.current === 'auto') {
-        const willRecomputeViewBox = syncPreviewContainerSize(insetPx, { flush: false });
-        if (willRecomputeViewBox) {
-          return;
-        }
-      }
-      applyMobileStageTransformToDom(insetPx, {
-        forceCancelAnimation: insetPx <= 0.5,
-      });
-    });
-    return () => {
-      registerBottomInsetListener(null);
-    };
-  }, [
-    registerBottomInsetListener,
-    isMobileSheetFlip,
-    applyMobileStageTransformToDom,
-    syncPreviewContainerSize,
-  ]);
-
-  // Synchronously apply desktop reset or mobile stage transform + 240ms WAAPI FLIP morph before paint
-  useLayoutEffect(() => {
-    const breakpointChanged = prevMobileSheetFlipRef.current !== isMobileSheetFlip;
-    const presetChanged =
-      prevAspectRatioPresetRef.current !== workspace.plotSettings.aspectRatioPreset;
-    prevMobileSheetFlipRef.current = isMobileSheetFlip;
-    prevAspectRatioPresetRef.current = workspace.plotSettings.aspectRatioPreset;
-
-    if (!isMobileSheetFlip) {
-      liveBottomInsetPxRef.current = 0;
-      measureStageMetrics();
-      applyDesktopStageResetToDom();
-      syncPreviewContainerSize(undefined, {
-        flush: false,
-        force: breakpointChanged || presetChanged,
-        skipFlipSnapshot: true,
-      });
-      return;
-    }
-
-    if (getInitialBottomInset) {
-      liveBottomInsetPxRef.current = getInitialBottomInset();
-    } else if (mobileSheetSnap === 'collapsed') {
-      liveBottomInsetPxRef.current = 0;
-    }
-
-    measureStageMetrics();
-    const targetInset = resolveEffectiveSheetInsetPx();
-    const isCollapsedResting = mobileSheetSnap === 'collapsed' && targetInset <= 0.5;
-
-    // Cleanly reset residual WAAPI animation and inline transform/transition on breakpoint or preset switch
-    if (breakpointChanged || presetChanged) {
-      cancelActiveFlipAnimation();
-      pendingMobileFlipRef.current = null;
-      applyMobileStageTransformToDom(targetInset, { forceCancelAnimation: true });
-      syncPreviewContainerSize(targetInset, {
-        flush: false,
-        force: true,
-        skipFlipSnapshot: true,
-      });
-      return;
-    }
-
-    const willRecomputeViewBox = syncPreviewContainerSize(targetInset, { flush: false });
-    if (willRecomputeViewBox) {
-      return;
-    }
-
-    const pendingFlip = pendingMobileFlipRef.current;
-    if (pendingFlip && aspectRatioPresetRef.current === 'auto') {
-      pendingMobileFlipRef.current = null;
-
-      // 1. Cancel any previous WAAPI animation and apply final resting transform
-      //    (at portrait-mobile collapsed resting, settledMetrics retains the 48px HUD clearance shift)
-      const settledMetrics = applyMobileStageTransformToDom(targetInset, {
-        forceCancelAnimation: true,
-      });
-
-      const reducedMotion =
-        typeof window !== 'undefined' &&
-        typeof window.matchMedia === 'function' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      const svgEl = plotSvgRef.current;
-
-      if (!reducedMotion && svgEl && typeof svgEl.animate === 'function') {
-        // 2. Measure new resting bounding box
-        const lastRect = svgEl.getBoundingClientRect();
-        if (lastRect.width > 0 && lastRect.height > 0) {
-          const { firstRect } = pendingFlip;
-          // 3. Compute center offset (dx, dy) and scale ratio (sx, sy)
-          const dx =
-            firstRect.left + firstRect.width / 2 - (lastRect.left + lastRect.width / 2);
-          const dy =
-            firstRect.top + firstRect.height / 2 - (lastRect.top + lastRect.height / 2);
-          const sx = firstRect.width / lastRect.width;
-          const sy = firstRect.height / lastRect.height;
-
-          // 4. Launch 240ms WAAPI FLIP keyframe morph when delta exceeds perceptual threshold
-          if (
-            Math.abs(dx) > 1 ||
-            Math.abs(dy) > 1 ||
-            Math.abs(sx - 1) > 0.015 ||
-            Math.abs(sy - 1) > 0.015
-          ) {
-            const rx = 0;
-            const ry = settledMetrics.shiftYPx;
-            const rs = settledMetrics.scale;
-            try {
-              const anim = svgEl.animate(
-                [
-                  {
-                    transform: `translate3d(${rx + dx}px, ${ry + dy}px, 0) scale(${rs * sx}, ${rs * sy})`,
-                  },
-                  {
-                    transform: `translate3d(${rx}px, ${ry}px, 0) scale(${rs}, ${rs})`,
-                  },
-                ],
-                {
-                  duration: 240,
-                  easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
-                  fill: 'none',
-                },
-              );
-              activeFlipAnimationRef.current = anim;
-              const clearRef = () => {
-                if (activeFlipAnimationRef.current === anim) {
-                  activeFlipAnimationRef.current = null;
-                }
-                if (!settledMetrics.active && plotSvgRef.current) {
-                  plotSvgRef.current.style.transition = '';
-                  plotSvgRef.current.style.transform = 'none';
-                  plotSvgRef.current.setAttribute('data-mobile-reframed', 'false');
-                }
-              };
-              anim.onfinish = clearRef;
-              anim.oncancel = clearRef;
-            } catch {
-              activeFlipAnimationRef.current = null;
-            }
-          }
-        }
-      }
-      return;
-    }
-
-    // Standard mobile stage update: apply settled transform (retaining 48px HUD clearance at collapsed resting)
-    applyMobileStageTransformToDom(targetInset, {
-      forceCancelAnimation: isCollapsedResting && activeFlipAnimationRef.current === null,
-    });
-  }, [
-    hasData,
+  const {
+    plotStageHostRef,
+    plotInnerStageRef,
+    plotSvgRef,
+    hudFloatingWrapperRef,
+    initialStageTransform,
+  } = usePlotMobileFlip({
     isMobileSheetFlip,
     mobileSheetSnap,
-    hideHudForMobileSheet,
-    workspace.plotSettings.aspectRatioPreset,
-    workspace.previewContainerSize?.width,
-    workspace.previewContainerSize?.height,
-    layout?.viewBox.width,
-    layout?.viewBox.height,
+    aspectRatioPreset: workspace.plotSettings.aspectRatioPreset,
+    hasData,
+    previewContainerSize: workspace.previewContainerSize,
+    viewBox: layout?.viewBox ?? null,
+    setPreviewContainerSize: workspace.setPreviewContainerSize,
     getInitialBottomInset,
-    measureStageMetrics,
-    resolveEffectiveSheetInsetPx,
-    cancelActiveFlipAnimation,
-    syncPreviewContainerSize,
-    applyDesktopStageResetToDom,
-    applyMobileStageTransformToDom,
-  ]);
-
-  // Track stage container resize via ResizeObserver with strict Pipeline A vs Pipeline B separation
-  useEffect(() => {
-    const host = plotStageHostRef.current;
-    const inner = plotInnerStageRef.current;
-    if (!host || typeof ResizeObserver === 'undefined') return;
-    measureStageMetrics();
-    const observer = new ResizeObserver(() => {
-      if (!isMobileSheetFlip) {
-        // Pipeline A (desktop-resize):
-        // immediate rAF-throttled container size update, transform strictly 'none'
-        measureStageMetrics();
-        applyDesktopStageResetToDom();
-        if (resizeRafRef.current !== null) {
-          window.cancelAnimationFrame(resizeRafRef.current);
-        }
-        resizeRafRef.current = window.requestAnimationFrame(() => {
-          resizeRafRef.current = null;
-          syncPreviewContainerSize(undefined, {
-            flush: false,
-            skipFlipSnapshot: true,
-          });
-        });
-        return;
-      }
-
-      // Pipeline B (mobile-sheet-flip): guard against interrupting active WAAPI FLIP on <= 1px jitter
-      const prevHostW = stageMetricsRef.current.hostWidth;
-      const prevHostH = stageMetricsRef.current.hostHeight;
-      measureStageMetrics();
-      const hostSizeChanged =
-        Math.abs(stageMetricsRef.current.hostWidth - prevHostW) > 1 ||
-        Math.abs(stageMetricsRef.current.hostHeight - prevHostH) > 1;
-
-      if (activeFlipAnimationRef.current !== null && !hostSizeChanged) {
-        return;
-      }
-      if (hostSizeChanged && activeFlipAnimationRef.current !== null) {
-        cancelActiveFlipAnimation();
-      }
-
-      const currentInset = resolveEffectiveSheetInsetPx();
-      const isCollapsed = mobileSheetSnap === 'collapsed' && currentInset <= 0.5;
-      applyMobileStageTransformToDom(currentInset);
-      if (resizeRafRef.current !== null) {
-        window.cancelAnimationFrame(resizeRafRef.current);
-      }
-      resizeRafRef.current = window.requestAnimationFrame(() => {
-        resizeRafRef.current = null;
-        syncPreviewContainerSize(currentInset, {
-          flush: false,
-          skipFlipSnapshot: isCollapsed,
-        });
-      });
-    });
-    observer.observe(host);
-    if (inner) {
-      observer.observe(inner);
-    }
-    return () => {
-      observer.disconnect();
-      if (resizeRafRef.current !== null) {
-        window.cancelAnimationFrame(resizeRafRef.current);
-        resizeRafRef.current = null;
-      }
-    };
-  }, [
-    hasData,
-    isMobileSheetFlip,
-    mobileSheetSnap,
-    measureStageMetrics,
-    resolveEffectiveSheetInsetPx,
-    applyDesktopStageResetToDom,
-    applyMobileStageTransformToDom,
-    cancelActiveFlipAnimation,
-    syncPreviewContainerSize,
-  ]);
-
-  const initialStageTransform = useMemo(() => {
-    if (!isMobileSheetFlip) {
-      return {
-        active: false,
-        plotTransformCss: 'none',
-        hudOpacity: 1,
-        hudHidden: false,
-        hudTransformCss: 'translate3d(0px, 0px, 0)',
-      };
-    }
-    return computeCurrentStageMetrics();
-  }, [computeCurrentStageMetrics, isMobileSheetFlip]);
+    registerBottomInsetListener,
+  });
 
   const handlePointerSvgMove = useCallback(
     (svgX: number, svgY: number) => {
@@ -2430,6 +1428,24 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
   const handlePointerSvgLeave = useCallback(() => {
     setCrosshair(null);
   }, []);
+
+  const handleTriggerAddFiles = useCallback(() => {
+    fileInputRef.current?.click();
+  }, []);
+
+  const handleChangeLayoutMode = useCallback(
+    (next: PlotLayoutMode) => {
+      workspace.updatePlotSettings({ layoutMode: next });
+    },
+    [workspace.updatePlotSettings],
+  );
+
+  const handleChangeProjectionStyle = useCallback(
+    (next: BandProjectionStyle) => {
+      workspace.updatePlotSettings({ projectionStyle: next });
+    },
+    [workspace.updatePlotSettings],
+  );
 
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
     resetLocalDragState();
@@ -2480,30 +1496,6 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     }
   };
 
-  const layoutOptions: readonly SegmentedControlOption<PlotLayoutMode>[] = [
-    { value: 'linked', label: t('electronic.layoutLinked') },
-    { value: 'band', label: t('electronic.layoutBand') },
-    { value: 'dos', label: t('electronic.layoutDos') },
-  ];
-
-  const projectionOptions: readonly SegmentedControlOption<BandProjectionStyle>[] = [
-    { value: 'plain', label: t('electronic.projPlain') },
-    { value: 'colorline', label: t('electronic.projColorline') },
-    { value: 'fatband', label: t('electronic.projFatband') },
-  ];
-
-  const gapLabels = {
-    direct: t('electronic.gapDirect'),
-    indirect: t('electronic.gapIndirect'),
-    metal: t('electronic.gapMetal'),
-  };
-
-  const compactGapLabels = {
-    direct: t('header.gapDirectShort'),
-    indirect: t('header.gapIndirectShort'),
-    metal: t('header.gapMetalShort'),
-  };
-
   const isSpinPolarized =
     workspace.bandData?.spinMode === 2 || workspace.dosData?.spinMode === 2;
   const activeSpinGap =
@@ -2520,68 +1512,6 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
   const activeGapPairIdx =
     ((workspace.plotSettings.activeGapPairIndex % totalGapPairs) + totalGapPairs) %
     totalGapPairs;
-
-  const fullGroupTitle = workspace.groupName ?? t('electronic.panelTitle');
-  const displayGroupTitle =
-    formatLeafGroupName(workspace.groupName) ?? t('electronic.panelTitle');
-
-  const loadingStatusLabel =
-    workspace.progress.phase === 'reading'
-      ? workspace.progress.percent !== null
-        ? t('electronic.readingProgress', {
-            name: workspace.progress.fileName ?? 'VASP',
-            percent: workspace.progress.percent,
-          })
-        : t('electronic.readingFile', {
-            name: workspace.progress.fileName ?? 'VASP',
-          })
-      : workspace.progress.percent !== null
-        ? t('electronic.parsingProgress', {
-            name: workspace.progress.fileName ?? 'VASP',
-            percent: workspace.progress.percent,
-          })
-        : t('electronic.parsingFile', {
-            name: workspace.progress.fileName ?? 'VASP',
-          });
-
-  const renderInPlaceLoadingBar = (isWideBar: boolean) => (
-    <div
-      aria-live="polite"
-      data-testid="electronic-inline-progress"
-      className="flex min-w-0 flex-1 items-center gap-3"
-    >
-      <span
-        title={loadingStatusLabel}
-        className={`min-w-0 shrink truncate text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)] tabular-nums ${
-          isWideBar ? 'max-w-[300px]' : 'max-w-[168px]'
-        }`}
-      >
-        {loadingStatusLabel}
-      </span>
-      <div className="h-1.5 min-w-[64px] flex-1 overflow-hidden rounded-sm bg-[var(--color-border)]">
-        {workspace.progress.percent !== null ? (
-          <div
-            className="h-full origin-left bg-[var(--color-accent)] transition-[transform] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)]"
-            style={{
-              transform: `scaleX(${Math.max(0.02, Math.min(1, workspace.progress.percent / 100))})`,
-            }}
-          />
-        ) : (
-          <div className="progress-indeterminate-bar h-full bg-[var(--color-accent)]" />
-        )}
-      </div>
-      <Button
-        variant="secondary"
-        size="sm"
-        onClick={workspace.cancelElectronicLoad}
-        data-testid="electronic-inline-cancel-btn"
-        className="h-7! shrink-0 px-2.5!"
-      >
-        <X className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        <span>{t('electronic.cancelParse')}</span>
-      </Button>
-    </div>
-  );
 
   return (
     <section
@@ -2608,17 +1538,29 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
 
       {/* Initial empty-state load: occupy the exact same fixed-height top bar slot */}
       {!hasData && isLoading && (
-        <div
-          data-testid={
-            headerTier === 'wide' ? 'electronic-desktop-top-bar' : 'electronic-mobile-top-bar'
-          }
-          data-loading="true"
-          className={`flex shrink-0 flex-nowrap items-center border-b border-[var(--color-border)] bg-[var(--color-surface)] ${
-            headerTier === 'wide' ? 'h-11 gap-2.5 px-5' : 'h-10 gap-2 px-3'
-          }`}
-        >
-          {renderInPlaceLoadingBar(headerTier === 'wide')}
-        </div>
+        <ElectronicCanvasTopBar
+          headerTier={headerTier}
+          hasData={false}
+          isLoading={isLoading}
+          zenMode={zenMode}
+          progress={workspace.progress}
+          groupName={workspace.groupName}
+          bandGap={workspace.bandGap}
+          activeSpinGap={activeSpinGap}
+          hasBand={hasBand}
+          hasDos={hasDos}
+          hasProjectedBand={workspace.projectedBand !== null}
+          resolvedLayout={null}
+          projectionStyle={workspace.plotSettings.projectionStyle}
+          showGapMarkers={workspace.plotSettings.showGapMarkers}
+          activeGapPairIdx={activeGapPairIdx}
+          totalGapPairs={totalGapPairs}
+          onCancelLoad={workspace.cancelElectronicLoad}
+          onChangeLayoutMode={handleChangeLayoutMode}
+          onChangeProjectionStyle={handleChangeProjectionStyle}
+          onCycleGapMarkerPair={workspace.cycleGapMarkerPair}
+          onTriggerAddFiles={handleTriggerAddFiles}
+        />
       )}
 
       {/* Prompt-state Handle Reconnect Banner (cache miss while local folder permission is paused) */}
@@ -2666,322 +1608,39 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
 
       {/* Empty State: Dual-Track Drop Zone + Project Group Shortcuts */}
       {!hasData && !isLoading && (
-        <div className="flex min-h-0 flex-1 overflow-y-auto px-4 py-6 md:px-8">
-          <div className="mx-auto my-auto flex w-full max-w-xl flex-col gap-6">
-            <div className="space-y-2">
-              <div className="flex items-center gap-2 text-[var(--color-accent)]">
-                <Activity className="h-5 w-5 shrink-0" aria-hidden="true" />
-                <h1 className="text-[length:var(--text-lg)] font-semibold leading-[1.3] text-[var(--color-text)]">
-                  {t('electronic.emptyTitle')}
-                </h1>
-              </div>
-              <p className="text-[length:var(--text-body)] leading-[1.55] text-[var(--color-text-muted)]">
-                {t('electronic.emptyDesc')}
-              </p>
-            </div>
-
-            <div className="flex flex-col items-start gap-3 rounded-lg border border-dashed border-[var(--color-border-strong)] bg-[var(--color-surface)] p-5">
-              <Button
-                variant="primary"
-                size="md"
-                onClick={() => fileInputRef.current?.click()}
-              >
-                <Upload className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>{t('electronic.selectFiles')}</span>
-              </Button>
-              <p className="text-[length:var(--text-sm)] leading-[1.45] text-[var(--color-text-muted)]">
-                {t('electronic.dropHint')}
-              </p>
-            </div>
-
-            {resolvedElectronicGroups.length > 0 && (
-              <div
-                data-testid="electronic-empty-groups-list"
-                className="space-y-2.5 border-t border-[var(--color-border)] pt-4"
-              >
-                <div className="flex items-baseline justify-between gap-2">
-                  <p className="text-[length:var(--text-sm)] font-semibold leading-[1.4] text-[var(--color-text)]">
-                    {t('electronic.projectGroupsTitle')}
-                  </p>
-                  <span className="shrink-0 font-mono text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
-                    {t('electronic.groupCountSummary', {
-                      shown: visibleElectronicGroups.length,
-                      total: showAuxiliaryGroups
-                        ? resolvedElectronicGroups.length
-                        : primaryElectronicGroups.length,
-                    })}
-                  </span>
-                </div>
-
-                {/* Live keyword filter */}
-                <div className="relative flex items-center">
-                  <Search
-                    className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--color-text-muted)]"
-                    aria-hidden="true"
-                  />
-                  <input
-                    type="text"
-                    value={groupSearch}
-                    onChange={(e) => setGroupSearch(e.target.value)}
-                    placeholder={t('electronic.groupSearchPlaceholder')}
-                    aria-label={t('electronic.groupSearchAria')}
-                    className="h-8 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] pl-8 pr-7 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)] placeholder:text-[var(--color-text-muted)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
-                  />
-                  {groupSearch && (
-                    <button
-                      type="button"
-                      onClick={() => setGroupSearch('')}
-                      aria-label={t('projectTree.clearSearchAria')}
-                      className="absolute right-1.5 inline-flex h-6 w-6 items-center justify-center rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
-                    >
-                      <X className="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
-                  )}
-                </div>
-
-                {/* Un-truncated scrollable list of all matching electronic groups */}
-                <div className="max-h-[300px] overflow-y-auto divide-y divide-[var(--color-border)] border-y border-[var(--color-border)]">
-                  {visibleElectronicGroups.length === 0 ? (
-                    <p className="px-2 py-4 text-center text-[length:var(--text-sm)] leading-[1.45] text-[var(--color-text-muted)]">
-                      {t('electronic.noGroupMatches')}
-                    </p>
-                  ) : (
-                    visibleElectronicGroups.map((group) => (
-                      <button
-                        key={group.id}
-                        type="button"
-                        onClick={() => handleEmptyGroupSelect(group)}
-                        aria-label={t('electronic.loadGroupAria', { name: group.displayName })}
-                        className="flex min-h-11 w-full flex-col gap-0.5 px-2.5 py-2 text-left text-[length:var(--text-body)] leading-[1.4] text-[var(--color-text)] transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]"
-                      >
-                        <div className="flex w-full items-baseline justify-between gap-3">
-                          <span className="inline-flex min-w-0 flex-1 items-center gap-2">
-                            <FolderTree
-                              className="h-4 w-4 shrink-0 text-[var(--color-accent)]"
-                              aria-hidden="true"
-                            />
-                            <span
-                              title={group.displayName}
-                              className="truncate text-[length:var(--text-body)] font-medium"
-                            >
-                              {group.displayName}
-                            </span>
-                          </span>
-                          <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-[length:var(--text-sm)] text-[var(--color-text-muted)]">
-                            {group.tier === 'auxiliary' && (
-                              <span className="font-sans text-[var(--color-text-muted)]">
-                                {t('projectTree.auxiliaryBadge')}
-                              </span>
-                            )}
-                            {group.hasManualOverride && (
-                              <span className="font-sans text-[var(--color-accent)]">
-                                {t('projectTree.manualOverrideMarker')}
-                              </span>
-                            )}
-                            {group.capabilities.hasBand && (
-                              <span title={t('projectTree.capBandTitle')}>B</span>
-                            )}
-                            {group.capabilities.hasDos && (
-                              <span title={t('projectTree.capDosTitle')}>D</span>
-                            )}
-                            {group.capabilities.hasProcar && (
-                              <span title={t('projectTree.capProcarTitle')}>P</span>
-                            )}
-                          </span>
-                        </div>
-                        {group.sourceSummary && (
-                          <span
-                            title={group.sourceSummary}
-                            className="w-full truncate pl-6 font-mono text-[length:var(--text-sm)] leading-[1.35] text-[var(--color-text-muted)]"
-                          >
-                            {group.sourceSummary}
-                          </span>
-                        )}
-                      </button>
-                    ))
-                  )}
-                </div>
-
-                {/* Auxiliary calculations (SCF / Bulk) toggle */}
-                {auxiliaryElectronicGroups.length > 0 && (
-                  <div className="flex items-center justify-between gap-2 pt-0.5">
-                    <span className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
-                      {t('projectTree.showAuxiliaryCount', {
-                        count: auxiliaryElectronicGroups.length,
-                      })}
-                    </span>
-                    <Switch
-                      checked={showAuxiliaryGroups}
-                      onChange={setShowAuxiliaryGroups}
-                      ariaLabel={t('projectTree.showAuxiliaryToggle')}
-                    />
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
+        <ElectronicEmptyState
+          electronicGroups={resolvedElectronicGroups}
+          onSelectFilesClick={handleTriggerAddFiles}
+          onSelectGroup={handleEmptyGroupSelect}
+        />
       )}
 
       {/* Loaded Interactive Plot Workspace */}
       {hasData && layout && (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          {/* Top Instrument Bar: fixed height h-11 (wide) / h-10 (compact/medium) with in-place loading replacement (0px stage jump) */}
-          {(!zenMode || isLoading) &&
-            (headerTier === 'wide' ? (
-              <div
-                data-testid="electronic-desktop-top-bar"
-                data-loading={isLoading ? 'true' : 'false'}
-                className="flex h-11 shrink-0 flex-nowrap items-center justify-between gap-2.5 overflow-x-auto border-b border-[var(--color-border)] bg-[var(--color-surface)] px-5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-              >
-                {isLoading ? (
-                  renderInPlaceLoadingBar(true)
-                ) : (
-                  <>
-                    <div className="flex min-w-0 flex-nowrap items-baseline gap-2.5">
-                      <h1
-                        title={fullGroupTitle}
-                        data-testid="electronic-desktop-group-title"
-                        className="truncate text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)]"
-                      >
-                        {displayGroupTitle}
-                      </h1>
-                      {workspace.bandGap && (
-                        <span className="shrink-0 whitespace-nowrap font-mono text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-accent)] tabular-nums">
-                          {formatGapSummary(workspace.bandGap.overall, gapLabels)}
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex shrink-0 flex-nowrap items-center gap-2">
-                      {hasBand && hasDos && (
-                        <SegmentedControl
-                          options={layoutOptions}
-                          value={layout.resolvedLayout}
-                          onChange={(next) => workspace.updatePlotSettings({ layoutMode: next })}
-                          ariaLabel={t('electronic.plotLayoutAria')}
-                          size="sm"
-                        />
-                      )}
-
-                      {hasBand && workspace.projectedBand && (
-                        <SegmentedControl
-                          options={projectionOptions}
-                          value={workspace.plotSettings.projectionStyle}
-                          onChange={(next) =>
-                            workspace.updatePlotSettings({ projectionStyle: next })
-                          }
-                          ariaLabel={t('electronic.projectionStyleAria')}
-                          size="sm"
-                        />
-                      )}
-
-                      {activeSpinGap && !activeSpinGap.isMetal && (
-                        <Button
-                          variant={workspace.plotSettings.showGapMarkers ? 'secondary' : 'ghost'}
-                          size="sm"
-                          aria-pressed={workspace.plotSettings.showGapMarkers}
-                          onClick={workspace.cycleGapMarkerPair}
-                          className="shrink-0"
-                        >
-                          <Crosshair className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                          <span>{t('electronic.gapMarkersToggle')}</span>
-                          <span className="font-mono text-[var(--color-text-muted)] tabular-nums">
-                            {workspace.plotSettings.showGapMarkers
-                              ? `${activeGapPairIdx + 1}/${totalGapPairs}`
-                              : t('electronic.gapMarkersOff')}
-                          </span>
-                        </Button>
-                      )}
-
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => fileInputRef.current?.click()}
-                        className="shrink-0"
-                      >
-                        <Upload className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        <span>{t('electronic.addFiles')}</span>
-                      </Button>
-                    </div>
-                  </>
-                )}
-              </div>
-            ) : (
-              <div
-                data-testid="electronic-mobile-top-bar"
-                data-loading={isLoading ? 'true' : 'false'}
-                className="flex h-10 shrink-0 flex-nowrap items-center gap-2 overflow-x-auto border-b border-[var(--color-border)] bg-[var(--color-surface)] px-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-              >
-                {isLoading ? (
-                  renderInPlaceLoadingBar(false)
-                ) : (
-                  <>
-                    <span
-                      title={fullGroupTitle}
-                      data-testid="electronic-mobile-group-title"
-                      className="max-w-[116px] shrink-0 truncate text-[length:var(--text-sm)] font-semibold leading-[1.4] text-[var(--color-text)]"
-                    >
-                      {displayGroupTitle}
-                    </span>
-                    {workspace.bandGap && (
-                      <span className="shrink-0 whitespace-nowrap font-mono text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-accent)] tabular-nums">
-                        {workspace.bandGap.overall.isMetal
-                          ? compactGapLabels.metal
-                          : `${workspace.bandGap.overall.gapEv.toFixed(2)} eV · ${
-                              workspace.bandGap.overall.isDirect
-                                ? compactGapLabels.direct
-                                : compactGapLabels.indirect
-                            }`}
-                      </span>
-                    )}
-                    {hasBand && hasDos && (
-                      <div className="shrink-0">
-                        <SegmentedControl
-                          options={layoutOptions}
-                          value={layout.resolvedLayout}
-                          onChange={(next) => workspace.updatePlotSettings({ layoutMode: next })}
-                          ariaLabel={t('electronic.plotLayoutAria')}
-                          size="sm"
-                        />
-                      </div>
-                    )}
-                    {hasBand && workspace.projectedBand && (
-                      <div className="shrink-0">
-                        <SegmentedControl
-                          options={projectionOptions}
-                          value={workspace.plotSettings.projectionStyle}
-                          onChange={(next) =>
-                            workspace.updatePlotSettings({ projectionStyle: next })
-                          }
-                          ariaLabel={t('electronic.projectionStyleAria')}
-                          size="sm"
-                        />
-                      </div>
-                    )}
-                    {activeSpinGap && !activeSpinGap.isMetal && (
-                      <Button
-                        variant={workspace.plotSettings.showGapMarkers ? 'secondary' : 'ghost'}
-                        size="sm"
-                        aria-pressed={workspace.plotSettings.showGapMarkers}
-                        aria-label={t('electronic.gapMarkersToggle')}
-                        title={t('electronic.gapMarkersToggle')}
-                        data-testid="electronic-compact-gap-markers-btn"
-                        onClick={workspace.cycleGapMarkerPair}
-                        className="h-7! shrink-0 gap-1! px-2!"
-                      >
-                        <Crosshair className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        <span className="font-mono text-[length:var(--text-sm)] tabular-nums">
-                          {workspace.plotSettings.showGapMarkers
-                            ? `${activeGapPairIdx + 1}/${totalGapPairs}`
-                            : t('electronic.gapMarkersOff')}
-                        </span>
-                      </Button>
-                    )}
-                  </>
-                )}
-              </div>
-            ))}
+          <ElectronicCanvasTopBar
+            headerTier={headerTier}
+            hasData={true}
+            isLoading={isLoading}
+            zenMode={zenMode}
+            progress={workspace.progress}
+            groupName={workspace.groupName}
+            bandGap={workspace.bandGap}
+            activeSpinGap={activeSpinGap}
+            hasBand={hasBand}
+            hasDos={hasDos}
+            hasProjectedBand={workspace.projectedBand !== null}
+            resolvedLayout={layout.resolvedLayout}
+            projectionStyle={workspace.plotSettings.projectionStyle}
+            showGapMarkers={workspace.plotSettings.showGapMarkers}
+            activeGapPairIdx={activeGapPairIdx}
+            totalGapPairs={totalGapPairs}
+            onCancelLoad={workspace.cancelElectronicLoad}
+            onChangeLayoutMode={handleChangeLayoutMode}
+            onChangeProjectionStyle={handleChangeProjectionStyle}
+            onCycleGapMarkerPair={workspace.cycleGapMarkerPair}
+            onTriggerAddFiles={handleTriggerAddFiles}
+          />
 
           {/* Uncached Large Files Gentle Notice */}
           {workspace.uncachedFiles.length > 0 && (
