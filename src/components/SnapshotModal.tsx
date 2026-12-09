@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, Camera, Download, Eye, Loader2 } from 'lucide-react';
 import { useI18n } from '../i18n';
+import { downloadBlobFile } from '../platform';
 import type { SnapshotBackground, SnapshotOptions } from '../renderer';
 import {
   Button,
@@ -195,14 +196,7 @@ export function SnapshotModal({
         includeMeasurements,
       });
       if (unmountedRef.current) return;
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `${sanitizeFileStem(sourceLabel)}_snapshot.png`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      downloadBlobFile(blob, `${sanitizeFileStem(sourceLabel)}_snapshot.png`);
     } catch (err) {
       if (unmountedRef.current) return;
       setErrorState({

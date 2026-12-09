@@ -1,0 +1,78 @@
+/**
+ * Platform-neutral I/O capability and bridge contracts for CellStudio.
+ *
+ * Architecture invariant:
+ * - Zero React, Three.js, `src/components/`, `src/hooks/`, Node.js, or WASM imports.
+ * - Isolates browser/desktop file pickers, Blob/text export downloads, and clipboard
+ *   operations behind a single replaceable boundary for future native shells (e.g. Tauri).
+ */
+import type {
+  FileSystemDirectoryHandleLike,
+  PickedZipFileHandle,
+} from '../project/handleStorage';
+
+export type PlatformRuntimeKind = 'web' | 'tauri';
+
+export interface PlatformCapabilities {
+  readonly runtime: PlatformRuntimeKind;
+  readonly supportsDirectoryHandle: boolean;
+  readonly supportsFileHandle: boolean;
+  readonly supportsLiveDirectoryObserver: boolean;
+  readonly supportsWebkitDirectoryInput: boolean;
+}
+
+export interface PlatformFilePicker {
+  /** Open native read-only directory picker; returns `null` if cancelled. */
+  pickDirectory(options?: {
+    readonly id?: string;
+  }): Promise<FileSystemDirectoryHandleLike | null>;
+  /**
+   * Open native archive file picker with zero extension filtering (ADR-02/43;
+   * callers validate ZIP magic bytes). Returns `null` if cancelled.
+   */
+  pickZipArchive(options?: {
+    readonly id?: string;
+  }): Promise<PickedZipFileHandle | null>;
+}
+
+export interface PlatformDownloadOptions {
+  /**
+   * Milliseconds to wait before calling `URL.revokeObjectURL` after triggering
+   * a download (default `1500ms` for Safari/Chromium async download start).
+   */
+  readonly revokeDelayMs?: number;
+}
+
+export interface PlatformExporter {
+  /** Download a binary `Blob` and manage its temporary ObjectURL lifecycle. */
+  downloadBlob(
+    blob: Blob,
+    filename: string,
+    options?: PlatformDownloadOptions,
+  ): void;
+  /**
+   * Download plain text or crystal structure content (default MIME
+   * `'application/octet-stream'` per ADR-05 to prevent browsers appending `.txt`).
+   */
+  downloadText(
+    content: string,
+    filename: string,
+    mimeType?: string,
+    options?: PlatformDownloadOptions,
+  ): void;
+}
+
+export interface PlatformClipboard {
+  /**
+   * Write plain text to the system clipboard (with offscreen `<textarea>` fallback
+   * for restricted contexts). Never throws; resolves `true` on success.
+   */
+  writeText(text: string): Promise<boolean>;
+}
+
+export interface PlatformBridge {
+  getCapabilities(): PlatformCapabilities;
+  readonly picker: PlatformFilePicker;
+  readonly exporter: PlatformExporter;
+  readonly clipboard: PlatformClipboard;
+}

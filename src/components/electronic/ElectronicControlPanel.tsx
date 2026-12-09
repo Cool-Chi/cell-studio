@@ -46,6 +46,7 @@ import {
   type UseElectronicWorkspaceReturn,
 } from '../../hooks';
 import { useI18n } from '../../i18n';
+import { copyTextToClipboard } from '../../platform';
 import {
   isWithinDrawerEdgeGuard,
   useExitPresence,
@@ -598,8 +599,8 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
       overall: t('electronic.gapOverall'),
     });
     if (!summaryText) return;
-    try {
-      await navigator.clipboard.writeText(summaryText);
+    const ok = await copyTextToClipboard(summaryText);
+    if (ok) {
       setCopiedGap(true);
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
@@ -608,8 +609,6 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
         setCopiedGap(false);
         copyTimerRef.current = null;
       }, 1800);
-    } catch {
-      // Clipboard API unavailable in restricted contexts
     }
   };
 

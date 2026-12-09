@@ -3,6 +3,7 @@ import { AlertTriangle, Check, Copy, Trash2, Upload } from 'lucide-react';
 import { parsePoscar, type StructureState, type Vec3 } from '../core';
 import { useI18n } from '../i18n';
 import { deserializeProjectArchive, detectImportFormat, parseCif, parseXyz } from '../io';
+import { copyTextToClipboard } from '../platform';
 import {
   computeRelaxationDiff,
   DEFAULT_VECTOR_OVERLAY_SETTINGS,
@@ -147,30 +148,7 @@ export function VectorOverlaySection({
   const handleCopyMagmom = async () => {
     if (!vectorField) return;
     const content = formatMagmomString(structure.atoms, vectorField, nonCollinear);
-    let ok = false;
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-      try {
-        await navigator.clipboard.writeText(content);
-        ok = true;
-      } catch {
-        // Fallback below
-      }
-    }
-    if (!ok) {
-      try {
-        const ta = document.createElement('textarea');
-        ta.value = content;
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        document.body.appendChild(ta);
-        ta.focus();
-        ta.select();
-        ok = document.execCommand('copy');
-        document.body.removeChild(ta);
-      } catch {
-        ok = false;
-      }
-    }
+    const ok = await copyTextToClipboard(content);
     if (ok) {
       setCopiedMagmom(true);
       if (copyTimerRef.current !== null) {

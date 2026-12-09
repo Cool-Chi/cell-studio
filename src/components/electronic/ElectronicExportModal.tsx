@@ -10,6 +10,7 @@ import {
 } from '../../analysis/electronic';
 import type { UseElectronicWorkspaceReturn } from '../../hooks';
 import { useI18n } from '../../i18n';
+import { downloadBlobFile, downloadTextFile } from '../../platform';
 import {
   Button,
   ModalShell,
@@ -40,20 +41,6 @@ function sanitizeFileStem(label: string): string {
     .replace(/[^a-zA-Z0-9_-]+/g, '_')
     .replace(/^_+|_+$/g, '');
   return stem || 'cellstudio';
-}
-
-function triggerBlobDownload(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.rel = 'noopener';
-  document.body.appendChild(anchor);
-  anchor.click();
-  document.body.removeChild(anchor);
-  window.setTimeout(() => {
-    URL.revokeObjectURL(url);
-  }, 1500);
 }
 
 async function rasterizeSvgToPngBlob(
@@ -300,8 +287,7 @@ export function ElectronicExportModal({
     setIsExporting(true);
     try {
       if (format === 'svg') {
-        const blob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
-        triggerBlobDownload(blob, outputFilename);
+        downloadTextFile(svgString, outputFilename, 'image/svg+xml;charset=utf-8');
       } else {
         const pngBlob = await rasterizeSvgToPngBlob(
           svgString,
@@ -309,7 +295,7 @@ export function ElectronicExportModal({
           pngDimensions.height,
           exportLayout.colors.background,
         );
-        triggerBlobDownload(pngBlob, outputFilename);
+        downloadBlobFile(pngBlob, outputFilename);
       }
     } catch (err) {
       setErrorMessage(
