@@ -17,10 +17,9 @@ export default defineConfig({
     VitePWA({
       registerType: 'prompt',
       includeAssets: [
-        'icons/pwa-192x192.png',
-        'icons/pwa-512x512.png',
-        'icons/pwa-maskable-512x512.png',
-        'icons/icon.svg',
+        'icons/app-icon-192x192.png',
+        'icons/app-icon-512x512.png',
+        'icons/app-icon-maskable-512x512.png',
       ],
       manifest: {
         name: 'CellStudio',
@@ -33,17 +32,17 @@ export default defineConfig({
         display: 'standalone',
         icons: [
           {
-            src: 'icons/pwa-192x192.png',
+            src: 'icons/app-icon-192x192.png',
             sizes: '192x192',
             type: 'image/png',
           },
           {
-            src: 'icons/pwa-512x512.png',
+            src: 'icons/app-icon-512x512.png',
             sizes: '512x512',
             type: 'image/png',
           },
           {
-            src: 'icons/pwa-maskable-512x512.png',
+            src: 'icons/app-icon-maskable-512x512.png',
             sizes: '512x512',
             type: 'image/png',
             purpose: 'maskable',
