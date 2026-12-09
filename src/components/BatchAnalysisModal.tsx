@@ -40,7 +40,7 @@ export interface BatchAnalysisModalProps {
   ) => Promise<LoadNodeStructureResult>;
   readonly onSetReferenceTabId: (tabId: string | null) => void;
   readonly onSelectTab: (tabId: string) => void;
-  readonly onOpenProjectNodePreview?: (node: ProjectTreeNode) => void;
+  readonly onOpenProjectNode?: (node: ProjectTreeNode) => void;
   readonly onClose: () => void;
 }
 
@@ -130,7 +130,7 @@ export function BatchAnalysisModal({
   loadProjectNodeStructure,
   onSetReferenceTabId,
   onSelectTab,
-  onOpenProjectNodePreview,
+  onOpenProjectNode,
   onClose,
 }: BatchAnalysisModalProps) {
   const { t, locale } = useI18n();
@@ -374,8 +374,8 @@ export function BatchAnalysisModal({
   const handleRowSelect = (rowId: string) => {
     if (isProjectMode) {
       const targetNode = projectNodesById.get(rowId);
-      if (targetNode && onOpenProjectNodePreview) {
-        onOpenProjectNodePreview(targetNode);
+      if (targetNode && onOpenProjectNode) {
+        onOpenProjectNode(targetNode);
       }
       onClose();
       return;

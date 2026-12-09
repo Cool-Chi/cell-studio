@@ -56,8 +56,8 @@ import {
   INITIAL_INFO_WARNINGS_GATE_STATE,
   reduceInfoWarningsGate,
   type InfoWarningsGateState,
-} from '../components/warningBannerLogic';
-import type { ParseErrorState } from '../components';
+  type ParseErrorState,
+} from './warningBannerLogic';
 import type { FileSystemEntryLike } from './useProjectWorkspace';
 
 export const LARGE_STRUCTURE_ATOM_THRESHOLD = 2000;
@@ -748,7 +748,9 @@ export function useEditorSession({
   );
 
   const handleExportSuccess = useCallback(() => {
-    setEditor((prev) => markClean(prev));
+    const next = markClean(editorRef.current);
+    editorRef.current = next;
+    setEditor(next);
   }, []);
 
   // Full-window Drag & Drop for instant POSCAR / CONTCAR / CIF / XYZ / .cellstudio.json loading

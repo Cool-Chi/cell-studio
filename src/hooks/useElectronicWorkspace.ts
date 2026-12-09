@@ -39,6 +39,7 @@ import {
   type ResolvedElectronicBundle,
 } from '../project';
 import type {
+  ElectronicCacheGuard,
   OpenProjectFileStreamResult,
   ReadNodeFileTextResult,
 } from './useProjectWorkspace';
@@ -357,6 +358,8 @@ export interface UseElectronicWorkspaceOptions {
   readonly electronicGroups?: readonly ElectronicGroup[];
   /** Optional manual group pairing overrides from `useProjectWorkspace`. */
   readonly groupOverrides?: Readonly<Record<string, ElectronicGroupOverride>>;
+  /** Optional synchronous mutation-epoch guard from `useProjectWorkspace` for cache coherence. */
+  readonly electronicCacheGuard?: ElectronicCacheGuard;
   /**
    * When `true`, the active project is backed by a live File System Access handle.
    * Electronic bundles still use Write-Through + Cache-First `electronic_cache` with
@@ -882,7 +885,7 @@ export function applyElectronicChannelColorOverride(
  * Dual-track electronic structure workspace hook (M10 Phase 2).
  *
  * - Track 1: Project tree cross-directory automatic pairing + on-demand streaming.
- * - Track 2: Standalone file drop / incremental supplement merging (zero `accept=`).
+ * - Track 2: Standalone file drop / incremental supplement merging (unfiltered file input).
  * - Live M9.5 palette linkage via `resolveEffectiveElementColor`.
  */
 export function useElectronicWorkspace(
@@ -900,6 +903,7 @@ export function useElectronicWorkspace(
     resolveEffectiveElementColor,
     electronicGroups: providedElectronicGroups,
     groupOverrides,
+    electronicCacheGuard,
     isHandleMounted = false,
     mountedHandleKind = null,
     handlePermission = 'none',
@@ -931,6 +935,11 @@ export function useElectronicWorkspace(
     electronicCacheOptions,
   );
   electronicCacheOptionsRef.current = electronicCacheOptions;
+
+  const electronicCacheGuardRef = useRef<ElectronicCacheGuard | undefined>(
+    electronicCacheGuard,
+  );
+  electronicCacheGuardRef.current = electronicCacheGuard;
 
   const groupOverridesRef = useRef<
     Readonly<Record<string, ElectronicGroupOverride>> | undefined
@@ -1008,8 +1017,42 @@ export function useElectronicWorkspace(
     | { readonly kind: 'node'; readonly nodeId: string }
     | null
   >(null);
+  const committedSessionSnapshotRef = useRef<{
+    readonly sourceMode: ElectronicSourceMode;
+    readonly groupId: string | null;
+    readonly groupName: string | null;
+    readonly activeGroup: ElectronicGroup | null;
+    readonly activeBundle: ResolvedElectronicBundle | null;
+    readonly activeProjectTarget:
+      | { readonly kind: 'group'; readonly groupId: string }
+      | { readonly kind: 'node'; readonly nodeId: string }
+      | null;
+    readonly loadedFromBinaryCache: boolean;
+    readonly needsHandleReconnect: boolean;
+    readonly loadedFiles: readonly ElectronicLoadedFileItem[];
+    readonly uncachedFiles: readonly ElectronicLoadedFileItem[];
+    readonly warningMessages: readonly string[];
+  } | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const requestSeqRef = useRef<number>(0);
+
+  const clearLoadedPayloadForError = useCallback(() => {
+    stashRef.current = createEmptyStash();
+    loadedGroupIdRef.current = null;
+    committedSessionSnapshotRef.current = null;
+    setBandData(null);
+    setProjectedBand(null);
+    setDosData(null);
+    setStructureFormula(null);
+    setRawFermiInputs({
+      siblingDoscar: null,
+      siblingOutcar: null,
+      localDoscar: null,
+      localOutcar: null,
+    });
+    setChannelsState([]);
+    setLoadedFromBinaryCache(false);
+  }, []);
 
   const activeSourcePaths = useMemo<readonly string[]>(() => {
     if (sourceMode !== 'project') return [];
@@ -1148,6 +1191,18 @@ export function useElectronicWorkspace(
         readonly isSameGroup: boolean;
         readonly nextGroupId: string | null;
         readonly cacheSourcePaths?: readonly string[];
+        readonly cacheWriteStartEpoch?: number;
+        readonly sessionMeta?: {
+          readonly sourceMode: ElectronicSourceMode;
+          readonly groupId: string | null;
+          readonly groupName: string | null;
+          readonly activeGroup: ElectronicGroup | null;
+          readonly activeBundle: ResolvedElectronicBundle | null;
+          readonly activeProjectTarget:
+            | { readonly kind: 'group'; readonly groupId: string }
+            | { readonly kind: 'node'; readonly nodeId: string }
+            | null;
+        };
       } = {
         isSameGroup: true,
         nextGroupId: loadedGroupIdRef.current,
@@ -1273,6 +1328,7 @@ export function useElectronicWorkspace(
               totalBytes,
               signal,
               onProgress: (bytesRead, total) => {
+                if (reqSeq !== requestSeqRef.current || signal.aborted) return;
                 const percent =
                   total !== null && total > 0
                     ? Math.min(100, Math.round((bytesRead / total) * 100))
@@ -1322,6 +1378,7 @@ export function useElectronicWorkspace(
       if (nextBand === null && nextDos === null) {
         const promptReconnectNeeded =
           handlePermissionRef.current === 'prompt' && uncached.length > 0;
+        clearLoadedPayloadForError();
         setLoadedFiles(loaded);
         setUncachedFiles(uncached);
         setWarningMessages(warnings);
@@ -1383,6 +1440,16 @@ export function useElectronicWorkspace(
       setProgress(IDLE_PROGRESS);
       setStatus('ready');
       loadedGroupIdRef.current = groupTransition.nextGroupId;
+      if (groupTransition.sessionMeta) {
+        committedSessionSnapshotRef.current = {
+          ...groupTransition.sessionMeta,
+          loadedFromBinaryCache: false,
+          needsHandleReconnect: promptPartialUncached,
+          loadedFiles: loaded,
+          uncachedFiles: uncached,
+          warningMessages: warnings,
+        };
+      }
       setPlotSettings((prev) =>
         resolvePlotSettingsForGroupSwitch(prev, groupTransition.isSameGroup),
       );
@@ -1397,8 +1464,17 @@ export function useElectronicWorkspace(
 
       // Universal Write-Through binary electronic cache across all project sources
       // (native directory handles, mounted ZIP handles, and dropped archives).
-      // Only skip writing when partial files were uncached due to paused permission.
-      if (binaryCacheWriteKey && !promptPartialUncached) {
+      // Skip writing when partial files were uncached or when any source file mutated
+      // after this load started (DW-03 / A2-04).
+      const guard = electronicCacheGuardRef.current;
+      const cacheSourcePaths = groupTransition.cacheSourcePaths ?? [];
+      const cacheWriteStartEpoch = groupTransition.cacheWriteStartEpoch ?? 0;
+      const mutatedDuringRead =
+        cacheSourcePaths.length > 0 &&
+        guard !== undefined &&
+        guard.hasPathMutatedSince(cacheSourcePaths, cacheWriteStartEpoch);
+
+      if (binaryCacheWriteKey && !promptPartialUncached && !mutatedDuringRead) {
         const autoFermi = resolveReferenceFermi({
           siblingDoscar,
           siblingOutcar,
@@ -1417,17 +1493,20 @@ export function useElectronicWorkspace(
           },
           {
             ...electronicCacheOptionsRef.current,
-            ...(groupTransition.cacheSourcePaths &&
-            groupTransition.cacheSourcePaths.length > 0
-              ? { sourcePaths: groupTransition.cacheSourcePaths }
-              : {}),
+            ...(cacheSourcePaths.length > 0 ? { sourcePaths: cacheSourcePaths } : {}),
           },
-        );
+        )
+          .then((saveResult) => {
+            if (saveResult.saved && cacheSourcePaths.length > 0) {
+              guard?.markPathsRevalidated(cacheSourcePaths, cacheWriteStartEpoch);
+            }
+          })
+          .catch(() => {});
       }
 
       return true;
     },
-    [openProjectFileStream, syncChannelsForSpecies],
+    [clearLoadedPayloadForError, openProjectFileStream, syncChannelsForSpecies],
   );
 
   const loadResolvedProjectBundle = useCallback(
@@ -1470,17 +1549,38 @@ export function useElectronicWorkspace(
         stablePathsOnly: usesStableHandleKey,
       });
       const cacheSourcePaths = collectBundleSourcePaths(bundle);
+      const pendingSessionMeta = {
+        sourceMode: 'project' as const,
+        groupId: bundle.groupId,
+        groupName: bundle.groupName,
+        activeGroup: matchedGroup,
+        activeBundle: bundle,
+        activeProjectTarget: activeProjectTargetRef.current,
+      };
+      const guard = electronicCacheGuardRef.current;
+      const cacheLookupEpoch = guard?.captureReadEpoch() ?? 0;
+      const hasDirtyInvalidated =
+        guard?.hasDirtyInvalidatedPath(cacheSourcePaths) ?? false;
 
       // Universal Cache-First binary lookup across all project modes (including native handles
       // and cold browser reopen while permission is still `'prompt'`).
-      if (cacheKey && !bypassCache) {
+      if (cacheKey && !bypassCache && !hasDirtyInvalidated) {
         const cached = await loadElectronicCacheEntry(
           cacheKey,
           electronicCacheOptionsRef.current,
         );
         if (reqSeq !== requestSeqRef.current || controller.signal.aborted) return false;
 
-        if (cached.data && (cached.data.band !== null || cached.data.dos !== null)) {
+        const cacheMutatedDuringLookup =
+          guard !== undefined &&
+          (guard.hasDirtyInvalidatedPath(cacheSourcePaths) ||
+            guard.hasPathMutatedSince(cacheSourcePaths, cacheLookupEpoch));
+
+        if (
+          !cacheMutatedDuringLookup &&
+          cached.data &&
+          (cached.data.band !== null || cached.data.dos !== null)
+        ) {
           const cachedFermi = cached.data.fermi;
           const nextRawFermi = {
             siblingDoscar:
@@ -1545,13 +1645,14 @@ export function useElectronicWorkspace(
             }
           }
 
+          const cachedLoadedFiles = buildLoadedFilesFromBundle(bundle);
           stashRef.current = createEmptyStash();
           setRawFermiInputs(nextRawFermi);
           setStructureFormula(cachedFormula);
           setBandData(cached.data.band);
           setProjectedBand(cached.data.projected);
           setDosData(cached.data.dos);
-          setLoadedFiles(buildLoadedFilesFromBundle(bundle));
+          setLoadedFiles(cachedLoadedFiles);
           setUncachedFiles([]);
           setWarningMessages([]);
           setErrorMessage(null);
@@ -1561,6 +1662,14 @@ export function useElectronicWorkspace(
             loadedGroupIdRef.current !== null &&
             loadedGroupIdRef.current === bundle.groupId;
           loadedGroupIdRef.current = bundle.groupId;
+          committedSessionSnapshotRef.current = {
+            ...pendingSessionMeta,
+            loadedFromBinaryCache: true,
+            needsHandleReconnect: false,
+            loadedFiles: cachedLoadedFiles,
+            uncachedFiles: [],
+            warningMessages: [],
+          };
           setProgress(IDLE_PROGRESS);
           setStatus('ready');
           setPlotSettings((prev) => resolvePlotSettingsForGroupSwitch(prev, isSameGroup));
@@ -1578,6 +1687,7 @@ export function useElectronicWorkspace(
         }
       }
 
+      const diskReadStartEpoch = electronicCacheGuardRef.current?.captureReadEpoch() ?? 0;
       const nextStash = createEmptyStash();
       const uncached: ElectronicLoadedFileItem[] = [];
       const warnings: string[] = [];
@@ -1616,6 +1726,7 @@ export function useElectronicWorkspace(
       let completedReadSteps = 0;
 
       const emitReadStageProgress = (fileName: string) => {
+        if (reqSeq !== requestSeqRef.current || controller.signal.aborted) return;
         const percent =
           totalReadSteps > 0
             ? Math.min(99, Math.round((completedReadSteps / totalReadSteps) * 100))
@@ -1809,6 +1920,8 @@ export function useElectronicWorkspace(
           isSameGroup,
           nextGroupId: bundle.groupId,
           cacheSourcePaths,
+          cacheWriteStartEpoch: diskReadStartEpoch,
+          sessionMeta: pendingSessionMeta,
         },
       );
     },
@@ -1820,6 +1933,29 @@ export function useElectronicWorkspace(
     ],
   );
 
+  const failPreLoadError = useCallback(
+    (message: string) => {
+      requestSeqRef.current += 1;
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+      activeProjectTargetRef.current = null;
+      clearLoadedPayloadForError();
+      setSourceMode('none');
+      setGroupId(null);
+      setGroupName(null);
+      setActiveGroup(null);
+      setActiveBundle(null);
+      setNeedsHandleReconnect(false);
+      setLoadedFiles([]);
+      setUncachedFiles([]);
+      setWarningMessages([]);
+      setProgress(IDLE_PROGRESS);
+      setStatus('error');
+      setErrorMessage(message);
+    },
+    [clearLoadedPayloadForError],
+  );
+
   const loadElectronicFromGroup = useCallback(
     async (
       groupOrId: ElectronicGroup | string,
@@ -1827,8 +1963,7 @@ export function useElectronicWorkspace(
     ): Promise<boolean> => {
       const index = projectIndexRef.current;
       if (!index) {
-        setStatus('error');
-        setErrorMessage(tRef.current('runtime.projectNoActive'));
+        failPreLoadError(tRef.current('runtime.projectNoActive'));
         return false;
       }
 
@@ -1845,15 +1980,13 @@ export function useElectronicWorkspace(
       }
 
       if (!targetGroup) {
-        setStatus('error');
-        setErrorMessage(tRef.current('runtime.electronicGroupNotFound'));
+        failPreLoadError(tRef.current('runtime.electronicGroupNotFound'));
         return false;
       }
 
       const bundle = resolveElectronicBundleForGroup(index, targetGroup);
       if (!bundle || (!bundle.hasBand && !bundle.hasDos)) {
-        setStatus('error');
-        setErrorMessage(tRef.current('runtime.electronicGroupEmpty'));
+        failPreLoadError(tRef.current('runtime.electronicGroupEmpty'));
         return false;
       }
 
@@ -1864,15 +1997,14 @@ export function useElectronicWorkspace(
         Boolean(loadOptions?.bypassCache),
       );
     },
-    [loadResolvedProjectBundle],
+    [failPreLoadError, loadResolvedProjectBundle],
   );
 
   const loadElectronicFromProjectNode = useCallback(
     async (nodeId: string): Promise<boolean> => {
       const index = projectIndexRef.current;
       if (!index) {
-        setStatus('error');
-        setErrorMessage(tRef.current('runtime.projectNoActive'));
+        failPreLoadError(tRef.current('runtime.projectNoActive'));
         return false;
       }
 
@@ -1891,15 +2023,14 @@ export function useElectronicWorkspace(
 
       const bundle = resolveElectronicBundle(index, nodeId);
       if (!bundle || (!bundle.hasBand && !bundle.hasDos)) {
-        setStatus('error');
-        setErrorMessage(tRef.current('runtime.electronicFolderEmpty'));
+        failPreLoadError(tRef.current('runtime.electronicFolderEmpty'));
         return false;
       }
 
       activeProjectTargetRef.current = { kind: 'node', nodeId };
       return await loadResolvedProjectBundle(bundle, null, false);
     },
-    [loadResolvedProjectBundle],
+    [failPreLoadError, loadResolvedProjectBundle],
   );
 
   const reloadActiveElectronic = useCallback(async (): Promise<boolean> => {
@@ -1942,6 +2073,29 @@ export function useElectronicWorkspace(
         ? createEmptyStash()
         : { ...stashRef.current };
 
+      const nextStandaloneName =
+        files.length === 1
+          ? (files[0]?.name ?? tRef.current('runtime.electronicStandaloneGroupName'))
+          : tRef.current('runtime.electronicStandaloneGroupName');
+      const nextSessionMeta =
+        shouldReplace || sourceMode === 'none'
+          ? {
+              sourceMode: 'standalone' as const,
+              groupId: null,
+              groupName: nextStandaloneName,
+              activeGroup: null,
+              activeBundle: null,
+              activeProjectTarget: null,
+            }
+          : {
+              sourceMode,
+              groupId,
+              groupName,
+              activeGroup,
+              activeBundle,
+              activeProjectTarget: activeProjectTargetRef.current,
+            };
+
       if (shouldReplace) {
         activeProjectTargetRef.current = null;
         setActiveGroup(null);
@@ -1953,11 +2107,7 @@ export function useElectronicWorkspace(
       setStatus('loading');
       if (shouldReplace || sourceMode === 'none') {
         setSourceMode('standalone');
-        setGroupName(
-          files.length === 1
-            ? files[0]!.name
-            : tRef.current('runtime.electronicStandaloneGroupName'),
-        );
+        setGroupName(nextStandaloneName);
       }
       setErrorMessage(null);
       setProgress({
@@ -2070,7 +2220,23 @@ export function useElectronicWorkspace(
 
       if (matchedCount === 0) {
         setProgress(IDLE_PROGRESS);
-        setStatus(bandData || dosData ? 'ready' : 'error');
+        const committed = committedSessionSnapshotRef.current;
+        if ((bandData || dosData) && committed) {
+          activeProjectTargetRef.current = committed.activeProjectTarget;
+          setSourceMode(committed.sourceMode);
+          setGroupId(committed.groupId);
+          setGroupName(committed.groupName);
+          setActiveGroup(committed.activeGroup);
+          setActiveBundle(committed.activeBundle);
+          setLoadedFromBinaryCache(committed.loadedFromBinaryCache);
+          setNeedsHandleReconnect(committed.needsHandleReconnect);
+          setLoadedFiles(committed.loadedFiles);
+          setUncachedFiles(committed.uncachedFiles);
+          setWarningMessages(committed.warningMessages);
+          setStatus('ready');
+        } else {
+          setStatus('error');
+        }
         setErrorMessage(warnings[0] ?? tRef.current('runtime.electronicNoRecognizedFiles'));
         return false;
       }
@@ -2097,10 +2263,21 @@ export function useElectronicWorkspace(
         {
           isSameGroup: !shouldReplace,
           nextGroupId: shouldReplace ? null : loadedGroupIdRef.current,
+          sessionMeta: nextSessionMeta,
         },
       );
     },
-    [bandData, dosData, rebuildFromStash, sourceMode, uncachedFiles],
+    [
+      activeBundle,
+      activeGroup,
+      bandData,
+      dosData,
+      groupId,
+      groupName,
+      rebuildFromStash,
+      sourceMode,
+      uncachedFiles,
+    ],
   );
 
   const cancelElectronicLoad = useCallback(() => {
@@ -2108,7 +2285,37 @@ export function useElectronicWorkspace(
     abortControllerRef.current?.abort();
     abortControllerRef.current = null;
     setProgress(IDLE_PROGRESS);
-    setStatus(bandData !== null || dosData !== null ? 'ready' : 'idle');
+    setErrorMessage(null);
+
+    const committed = committedSessionSnapshotRef.current;
+    if ((bandData !== null || dosData !== null) && committed) {
+      activeProjectTargetRef.current = committed.activeProjectTarget;
+      setSourceMode(committed.sourceMode);
+      setGroupId(committed.groupId);
+      setGroupName(committed.groupName);
+      setActiveGroup(committed.activeGroup);
+      setActiveBundle(committed.activeBundle);
+      setLoadedFromBinaryCache(committed.loadedFromBinaryCache);
+      setNeedsHandleReconnect(committed.needsHandleReconnect);
+      setLoadedFiles(committed.loadedFiles);
+      setUncachedFiles(committed.uncachedFiles);
+      setWarningMessages(committed.warningMessages);
+      setStatus('ready');
+      return;
+    }
+
+    activeProjectTargetRef.current = null;
+    setSourceMode('none');
+    setGroupId(null);
+    setGroupName(null);
+    setActiveGroup(null);
+    setActiveBundle(null);
+    setLoadedFromBinaryCache(false);
+    setNeedsHandleReconnect(false);
+    setLoadedFiles([]);
+    setUncachedFiles([]);
+    setWarningMessages([]);
+    setStatus('idle');
   }, [bandData, dosData]);
 
   const clearElectronicWorkspace = useCallback(() => {
@@ -2118,6 +2325,7 @@ export function useElectronicWorkspace(
     stashRef.current = createEmptyStash();
     loadedGroupIdRef.current = null;
     activeProjectTargetRef.current = null;
+    committedSessionSnapshotRef.current = null;
     setStatus('idle');
     setSourceMode('none');
     setGroupId(null);

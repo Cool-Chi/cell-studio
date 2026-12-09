@@ -100,9 +100,11 @@ export function ShortcutsModal({
           ? t('appUpdate.statusUpdateAvailable')
           : updateStatus === 'offline'
             ? t('appUpdate.statusOffline')
-            : updateStatus === 'unsupported'
-              ? t('appUpdate.statusUnsupported')
-              : null;
+            : updateStatus === 'error'
+              ? t('appUpdate.statusError')
+              : updateStatus === 'unsupported'
+                ? t('appUpdate.statusUnsupported')
+                : null;
 
   return (
     <ModalShell
@@ -174,7 +176,9 @@ export function ShortcutsModal({
                       ? 'font-medium text-[var(--color-accent)]'
                       : updateStatus === 'offline'
                         ? 'text-[var(--color-warning)]'
-                        : 'text-[var(--color-text-muted)]'
+                        : updateStatus === 'error'
+                          ? 'text-[var(--color-danger)]'
+                          : 'text-[var(--color-text-muted)]'
                   }`}
                 >
                   {statusText}
