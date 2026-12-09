@@ -2,7 +2,7 @@
 
 本文件為 `cell-studio` 儲存庫的專案級工程規範與固定工作流契約。
 
-> **規則不重述原則（Prompt Deduplication Rule）**：凡本文件已明確記載之通用規範（含按需讀檔、派工格式、` @路徑 ` 引用、零新增套件、設計系統 6 項紅線、雙語同步、AI Studio 端驗證與文檔職責、白名單回流、保留分支與遠端限制），後續每輪任務提示詞**不再重複提及**；Agent 執行任何任務時仍須自動全數遵守，僅於使用者明確指定例外覆寫時才可調整。
+> **規則不重述原則（Prompt Deduplication Rule）**：凡本文件已明確記載之通用規範（含按需讀檔、派工格式、 '路徑' 引用、零新增套件、設計系統 6 項紅線、雙語同步、AI Studio 端驗證與文檔職責、白名單回流、保留分支與遠端限制），後續每輪任務提示詞**不再重複提及**；Agent 執行任何任務時仍須自動全數遵守，僅於使用者明確指定例外覆寫時才可調整。
 
 ---
 
@@ -63,8 +63,8 @@
 ## 5. AI Studio 派工中繼與職責切分
 - **技術棧與零新增套件紅線**：維持既有 TypeScript（`strict: true`，禁無故 `any`）、React 19、Three.js、Tailwind CSS v4、`lucide-react`、`@spglib/moyo-wasm`、Vite 6、`vite-plugin-pwa`、Vitest 3；**未經使用者明確核准，嚴禁新增任何 npm 依賴**。
 - **預設派工格式**：
-  - 程式碼實作任務預設透過 `/aistudio-plan-relay`（開啟 `<Plan Mode>`、模型 `<4 Neon>`）派發至 AI Studio。
-  - 派工提示詞中所有指定檔案引用**前後必須加上空白**（例如 ` @docs/M10_7_SPEC.md `），避免路徑解析粘連錯誤。
+  - 程式碼實作任務預設透過 `aistudio-plan-relay` skill（開啟 `<Plan Mode>`、模型 `<4 Neon>`）派發至 AI Studio。
+  - 派工提示詞中所有指定檔案引用**前後必須加上半形單引號**（例如 ` 'docs/M10_8_SPEC.md' `），避免路徑解析粘連錯誤。
   - Plan Mode 產出方案後，須透過 `grill-me`（`ask_question`）等待使用者明確核准，才可交由 AI Studio 實作。
   - 每次向使用者回報 AI Studio 狀態（Plan 回覆、問答或實作完成摘要）時，**必附該次任務執行時間（`Ran for ...`）**。
 - **AI Studio 端職責**：
