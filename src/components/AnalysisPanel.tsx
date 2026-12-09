@@ -27,6 +27,7 @@ import {
   type WorkspaceTabAnalysisSource,
 } from '../hooks/useStructureAnalysis';
 import { useI18n } from '../i18n';
+import { copyTextToClipboard, downloadTextFile } from '../platform';
 import { getElementColor } from '../viewer';
 import { MathFormulaList } from './MathFormulaView';
 import { Button, CollapsibleSection, SegmentedControl } from './ui';
@@ -120,15 +121,11 @@ function sanitizeFilenameBase(raw: string): string {
 }
 
 function triggerCsvDownload(csvText: string, filenameBase: string): void {
-  const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = `${sanitizeFilenameBase(filenameBase)}_analysis.csv`;
-  document.body.appendChild(anchor);
-  anchor.click();
-  document.body.removeChild(anchor);
-  URL.revokeObjectURL(url);
+  downloadTextFile(
+    csvText,
+    `${sanitizeFilenameBase(filenameBase)}_analysis.csv`,
+    'text/csv;charset=utf-8',
+  );
 }
 
 interface DisclosureButtonProps {
@@ -429,8 +426,8 @@ export function AnalysisPanel({
   const handleCopyMarkdown = async () => {
     setCopyError(null);
     const md = formatSingleReportMarkdown(report, locale);
-    try {
-      await navigator.clipboard.writeText(md);
+    const ok = await copyTextToClipboard(md);
+    if (ok) {
       setCopiedMarkdown(true);
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
@@ -439,7 +436,7 @@ export function AnalysisPanel({
         setCopiedMarkdown(false);
         copyTimerRef.current = null;
       }, 1800);
-    } catch {
+    } else {
       setCopyError(t('analysis.copyFailed'));
     }
   };

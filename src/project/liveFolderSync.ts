@@ -16,6 +16,16 @@
  * Architecture invariant: zero React, Three.js, DOM globals, Node.js, or WASM dependencies.
  */
 import {
+  getDefaultDocumentTarget,
+  getDefaultObserverHost,
+  getDefaultWindowTarget,
+  type FileSystemChangeRecordLike,
+  type FileSystemObserverHostLike,
+  type FileSystemObserverInstanceLike,
+  type FocusEventTargetLike,
+  type VisibilityEventTargetLike,
+} from '../platform/webTypes';
+import {
   HandleStorageError,
   queryHandlePermission,
   type FileSystemDirectoryHandleLike,
@@ -40,6 +50,17 @@ import type {
   ZipIndexResult,
 } from './types';
 import { normalizeArchivePath, readZipIndex } from './zipReader';
+
+export type {
+  FileSystemChangeRecordLike,
+  FileSystemChangeType,
+  FileSystemObserverCallbackLike,
+  FileSystemObserverConstructorLike,
+  FileSystemObserverHostLike,
+  FileSystemObserverInstanceLike,
+  FocusEventTargetLike,
+  VisibilityEventTargetLike,
+} from '../platform/webTypes';
 
 export const DEFAULT_OBSERVER_DEBOUNCE_MS = 400;
 export const DEFAULT_FOREGROUND_THROTTLE_MS = 3000;
@@ -87,50 +108,6 @@ export interface ActiveResourceWatchContext {
   readonly structureLabel?: string | null;
   readonly electronicSourcePaths?: readonly string[];
   readonly electronicLabel?: string | null;
-}
-
-export type FileSystemChangeType =
-  | 'appeared'
-  | 'disappeared'
-  | 'errored'
-  | 'modified'
-  | 'moved'
-  | 'unknown';
-
-export interface FileSystemChangeRecordLike {
-  readonly type: FileSystemChangeType | string;
-  readonly relativePathComponents?: readonly string[];
-  readonly relativePathMovedFrom?: readonly string[] | null;
-}
-
-export interface FileSystemObserverInstanceLike {
-  observe(
-    handle: FileSystemDirectoryHandleLike,
-    options?: { readonly recursive?: boolean },
-  ): Promise<void>;
-  disconnect(): void;
-}
-
-export type FileSystemObserverCallbackLike = (
-  records: readonly FileSystemChangeRecordLike[],
-  observer: FileSystemObserverInstanceLike,
-) => void;
-
-export type FileSystemObserverConstructorLike = new (
-  callback: FileSystemObserverCallbackLike,
-) => FileSystemObserverInstanceLike;
-
-export interface FileSystemObserverHostLike {
-  readonly FileSystemObserver?: FileSystemObserverConstructorLike;
-}
-
-export interface FocusEventTargetLike {
-  addEventListener(type: string, listener: () => void): void;
-  removeEventListener(type: string, listener: () => void): void;
-}
-
-export interface VisibilityEventTargetLike extends FocusEventTargetLike {
-  readonly visibilityState?: string;
 }
 
 export interface WatcherClockLike {
@@ -212,42 +189,6 @@ const EMPTY_DIFF: ProjectSnapshotDiff = {
   modifiedPaths: [],
   hasTreeStructuralChange: false,
 };
-
-function getDefaultObserverHost(): FileSystemObserverHostLike | null {
-  try {
-    if (typeof self !== 'undefined') {
-      return self as unknown as FileSystemObserverHostLike;
-    }
-    if (typeof globalThis !== 'undefined') {
-      return globalThis as unknown as FileSystemObserverHostLike;
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function getDefaultWindowTarget(): FocusEventTargetLike | null {
-  try {
-    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-      return window as unknown as FocusEventTargetLike;
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-function getDefaultDocumentTarget(): VisibilityEventTargetLike | null {
-  try {
-    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
-      return document as unknown as VisibilityEventTargetLike;
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
 
 function stripZipExtension(name: string): string {
   const cleaned = name.trim().replace(/\.zip$/i, '').trim();
