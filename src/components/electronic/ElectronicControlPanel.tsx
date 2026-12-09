@@ -79,7 +79,6 @@ export interface ElectronicControlPanelProps {
   readonly projectIndex?: ProjectIndex | null;
   readonly electronicGroups?: readonly ElectronicGroup[];
   readonly groupOverrides?: Readonly<Record<string, ElectronicGroupOverride>>;
-  readonly onSelectElectronicGroup?: (group: ElectronicGroup) => void;
   readonly onSetGroupOverride?: (
     groupId: string,
     override: ElectronicGroupOverride,
@@ -270,7 +269,6 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
   projectIndex = null,
   electronicGroups = [],
   groupOverrides = {},
-  onSelectElectronicGroup,
   onSetGroupOverride,
   onResetGroupOverride,
   inspectorMode,
@@ -797,15 +795,6 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
     return null;
   }, [electronicGroups, workspace.activeGroup, workspace.groupId]);
 
-  const switchableGroups = useMemo<readonly ElectronicGroup[]>(() => {
-    if (electronicGroups.length === 0) return [];
-    const primary = electronicGroups.filter((g) => g.tier === 'primary');
-    if (activeGroup && activeGroup.tier === 'auxiliary') {
-      return [...primary, activeGroup];
-    }
-    return primary.length > 0 ? primary : electronicGroups;
-  }, [electronicGroups, activeGroup]);
-
   const baseAutoGroup = useMemo<ElectronicGroup | null>(() => {
     if (!projectIndex || !activeGroup) return null;
     const autoList = buildElectronicGroups(projectIndex);
@@ -953,44 +942,6 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
         onChange={handleFileChange}
         className="sr-only"
       />
-
-      {/* Compact single-row project electronic group quick-switcher */}
-      {switchableGroups.length > 0 && (
-        <div className="shrink-0 border-b border-[var(--color-border)] px-3 py-2 md:px-3.5">
-          <div className="flex items-center gap-2">
-            <label
-              htmlFor="electronic-group-switcher"
-              className="shrink-0 text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]"
-            >
-              {t('electronic.switchGroupLabel')}
-            </label>
-            <select
-              id="electronic-group-switcher"
-              value={activeGroup?.id ?? ''}
-              aria-label={t('electronic.switchGroupAria')}
-              onChange={(e) => {
-                const nextGroup = switchableGroups.find((g) => g.id === e.target.value);
-                if (!nextGroup) return;
-                if (onSelectElectronicGroup) {
-                  onSelectElectronicGroup(nextGroup);
-                } else {
-                  void workspace.loadElectronicFromGroup(nextGroup);
-                }
-              }}
-              className="h-8 min-w-0 flex-1 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
-            >
-              {!activeGroup && (
-                <option value="">{t('electronic.switchGroupLabel')}...</option>
-              )}
-              {switchableGroups.map((group) => (
-                <option key={group.id} value={group.id}>
-                  {group.displayName}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-      )}
 
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-1 md:px-3.5 md:py-1.5">
         {/* Section 1: Layout & Axes (default open when data is loaded) */}
@@ -1574,7 +1525,7 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
           onToggle={() => setSourceOpen((prev) => !prev)}
         >
           <div className="space-y-3">
-            {workspace.groupName && switchableGroups.length === 0 && (
+            {workspace.groupName && (
               <div className="flex items-baseline justify-between gap-2 text-[length:var(--text-sm)] leading-[1.4]">
                 <span className="shrink-0 text-[var(--color-text-muted)]">
                   {t('electronic.activeGroupLabel')}

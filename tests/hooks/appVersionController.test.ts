@@ -3,6 +3,7 @@ import {
   FALLBACK_APP_VERSION,
   createAppVersionController,
   getAppVersion,
+  resolveAppVersion,
   type RegisterSwOptions,
   type ServiceWorkerLike,
   type ServiceWorkerRegistrationLike,
@@ -66,9 +67,12 @@ function createMockRegistration(
 }
 
 describe('appVersionController (M10.8.3 PWA update detection)', () => {
-  it('returns fallback app version 0.13.2 in non-Vite Node environments', () => {
-    expect(FALLBACK_APP_VERSION).toBe('0.13.2');
-    expect(getAppVersion()).toBe('0.13.2');
+  it('uses fallback app version 0.13.3 when build-time version is absent and trims injected versions', () => {
+    expect(FALLBACK_APP_VERSION).toBe('0.13.3');
+    expect(resolveAppVersion(undefined)).toBe('0.13.3');
+    expect(resolveAppVersion('   ')).toBe('0.13.3');
+    expect(resolveAppVersion(' 0.13.3 ')).toBe('0.13.3');
+    expect(getAppVersion()).toMatch(/^\d+\.\d+\.\d+$/);
   });
 
   it('reports unsupported when service workers are unavailable', async () => {

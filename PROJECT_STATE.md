@@ -1,9 +1,9 @@
 # PROJECT_STATE.md — CellStudio
 
 - **專案名稱**：CellStudio（Repo：`cell-studio`）
-- **目前版本**：`v0.13.2`（M10.8.3 多面體樣式自動啟用與條件式收回、PWA Prompt 模式版本更新檢測、全域基礎色盤與元素色跨分頁選擇性同步修復，以及系統提示與 `CONTCAR` 載入提示穩定自動淡出已於 AI Studio 完成並通過全部檢查）
-- **當前階段**：M10.8.3（發布版號 `v0.13.2`）已正式結案
-- **最後更新**：2026-12-08
+- **目前版本**：`v0.13.3`（M10.8.4 修復切換 `CONTCAR` 3D 分頁／複製分頁／雙視圖切回重複彈出例行載入提示、移除電子控制面板頂部冗餘群組下拉選單與未使用 i18n 鍵，並同步版本回退常數與 4 份基準文檔至 `v0.13.3`）
+- **當前階段**：M10.8.4（發布版號 `v0.13.3`）已正式結案
+- **最後更新**：2026-12-09
 
 ---
 
@@ -166,6 +166,12 @@
 - [x] **單元測試、雙語同步與 4 份基準文檔更新**：補齊 `useViewportSettings.test.ts`、`workspaceTabs.test.ts`、`appVersionController.test.ts` 與 `warningBannerLogic.test.ts` 並同步 `en.ts` / `zh-TW.ts` 及 4 份基準文檔至 `v0.13.2`
 - [x] `npm run check`（`tsc --noEmit && vitest run && vite build`）100% 通過（**57 個測試檔、503 項測試**全數通過，設計系統 6 項靜態掃描 0 命中）
 
+### M10.8.4：修復切換 CONTCAR 分頁與雙視圖重複彈出例行載入提示、移除電子面板冗餘群組下拉與基準文檔同步（CONTCAR Notice Lifecycle Fix, Electronic Panel Switcher Removal & Docs Sync）`[已完成 · v0.13.3]`
+- [x] **分離結構切換與首次載入資訊提示生命週期**（`src/components/warningBannerLogic.ts`、`src/components/WarningBanner.tsx`、`src/hooks/useEditorSession.ts`、`src/hooks/useWorkspaceTabs.ts`、`src/App.tsx`）：於 `warningBannerLogic.ts` 新增無頭純狀態機 `reduceInfoWarningsGate` 與 `shouldTriggerInfoWarningsBanner`，由 `useEditorSession` 維護獨立 `loadNoticeKey` 與 `infoWarningsEligible`（僅於 `commitNewStructure`、`commitProjectArchive` 及 `isFreshLoad: true` 之新開分頁／專案首開／磁碟明確重載時啟用）；切換既有 3D 分頁、複製分頁、關閉分頁回落及從「能帶與 DOS」切回 3D 一律抑制重彈 `VELOCITY_BLOCK_STRIPPED` / `XYZ_GENERATED_BBOX` 例行提示，持久性解析警告與錯誤橫幅維持不受影響
+- [x] **移除電子結構控制面板頂部「切換專案群組」下拉選單**（`src/components/electronic/ElectronicControlPanel.tsx`、`src/App.tsx`、`src/i18n/{en,zh-TW}.ts`）：移除與左側專案樹重疊之 `electronic-group-switcher` 區塊、`switchableGroups` 與冗餘 `onSelectElectronicGroup` 屬性（保留「資料來源」區段內目前群組名稱、手動能帶／DOS 配對覆寫與側欄／畫布既有切換流程），並同步清除雙語字典中未使用之 `electronic.switchGroupLabel` 與 `electronic.switchGroupAria`
+- [x] **版本回退常數對齊、單元測試與 4 份基準文檔同步（`v0.13.3`）**（`src/hooks/appVersionController.ts`、`tests/hooks/appVersionController.test.ts`、`tests/components/warningBannerLogic.test.ts`）：將 `FALLBACK_APP_VERSION` 更新為 `'0.13.3'` 並抽出 `resolveAppVersion` 驗證回退行為（嚴格維持 `vite.config.ts`、`index.html` 與圖標資產零異動，留待回流後本機處理），補齊 `CONTCAR` 載入提示閘門 4 項單元測試並同步更新 `ARCHITECTURE.md`、`COMPONENTS.md`、`DECISIONS.md` 與 `PROJECT_STATE.md`
+- [x] `npm run check`（`tsc --noEmit && vitest run && vite build`）100% 通過（**57 個測試檔、507 項測試**全數通過，設計系統 6 項靜態掃描 0 命中）
+
 ---
 
 ## 3. 目前檔案結構
@@ -204,7 +210,7 @@ cell-studio/
 │   ├── analysis/   (M9 定量結構分析 structure/ + M10/M10.8.1 無頭 VASP 電子結構解析（含 PROCAR 55ms 節流讓步）與 SVG 繪圖幾何 electronic/)
 │   ├── core/       (M1 無頭核心引擎，唯讀穩定)
 │   ├── editor/     (M3/M6 純 TS 編輯狀態、Undo/Redo、批次選取、輔助與 Slab Builder)
-│   ├── hooks/      (M7–M10.8.3 自 App.tsx 拆解之雙軸裝置決策 deviceProfile/useDeviceProfile、PWA 版本更新控制 appVersionController/useAppVersionCheck、電子結構雙軌工作區與全模式快取／繪圖偏好持久化（含預設 dosMax 120 與跨群組保留）、12 分頁固定開啟與選擇性全域基礎色盤同步狀態機、專案工作區與動態同步、多面體樣式聯動與鍵結規則協調、三層配色、視口、對稱性、結構分析與雙視圖隔離快捷鍵 Hooks；全數已完成 i18n Phase 3)
+│   ├── hooks/      (M7–M10.8.4 自 App.tsx 拆解之雙軸裝置決策 deviceProfile/useDeviceProfile、PWA 版本更新控制 appVersionController/useAppVersionCheck、電子結構雙軌工作區與全模式快取／繪圖偏好持久化（含預設 dosMax 120 與跨群組保留）、12 分頁固定開啟與選擇性全域基礎色盤同步狀態機、編輯工作階段首次載入資訊提示閘門、專案工作區與動態同步、多面體樣式聯動與鍵結規則協調、三層配色、視口、對稱性、結構分析與雙視圖隔離快捷鍵 Hooks；全數已完成 i18n Phase 3)
 │   ├── i18n/       (零依賴 en / zh-TW 雙語字典與 I18nProvider，含 runtime.*、history.* 與 appUpdate.*)
 │   ├── io/         (M5/M6/M9.5/M9.9 純 TS 多格式 CIF/XYZ/.cellstudio.json 互通與專案存檔)
 │   ├── motion/     (M8.5/M10.7/M10.8 無頭物理彈簧引擎、雙軸捲動讓步 useTactilePress、液態切換、圓形主題擴散、IME 定錨、底部磁吸抽屜與左右雙向覆蓋抽屜滑動關閉 useSwipeDismissDrawer)
@@ -212,10 +218,10 @@ cell-studio/
 │   ├── symmetry/   (M4 @spglib/moyo-wasm 隔離適配與對稱操作)
 │   ├── viewer/     (M2–M9.9 純 TS 三層混合鍵結引擎、Boundary Mode 2 補齊、三套色盤、多面體優先篩選、3D 凸包、配位多面體、(hkl) 晶面與向量場)
 │   ├── renderer/   (M2–M10.8 Three.js 協調器、實線／分段虛線單批次鍵結、四種著色風格、方案 A 純輪廓、圖層、觸控拾取、過期多指自癒、動態 DPR 同步、Snapshot 與 AxisGizmo)
-│   └── components/ (M2–M10.8.3 跨平台響應式 React UI、位置鎖定與末層名稱 AppHeader、ErrorBoundary、含版本更新檢查之 ShortcutsModal、穩定自動淡出 WarningBanner/warningBannerLogic、electronic/ 能帶與 DOS 互動畫布（含 48px HUD 淨空、固定頂列原地替換進度條與內聯恢復連線）／控制面板（含單鈕能量視窗、DOS 120 預設與固定 10..200 滑桿、固定側欄滑動）／出版匯出、BondRulesSection、ProjectTreeSidebar、ElementColorSection、AnalysisPanel、BatchAnalysisModal 與 ui/ 原語)
+│   └── components/ (M2–M10.8.4 跨平台響應式 React UI、位置鎖定與末層名稱 AppHeader、ErrorBoundary、含版本更新檢查之 ShortcutsModal、首次載入閘門與穩定自動淡出 WarningBanner/warningBannerLogic、electronic/ 能帶與 DOS 互動畫布（含 48px HUD 淨空、固定頂列原地替換進度條與內聯恢復連線）／控制面板（移除冗餘頂部群組下拉、含單鈕能量視窗、DOS 120 預設與固定 10..200 滑桿、固定側欄滑動）／出版匯出、BondRulesSection、ProjectTreeSidebar、ElementColorSection、AnalysisPanel、BatchAnalysisModal 與 ui/ 原語)
 └── tests/
     ├── analysis/   (9 test files, 54 tests: structure 3 files/14 tests + electronic 6 files/40 tests)
-    ├── components/ (3 test files, 22 tests: appHeaderLayout, electronicPlotInteraction, warningBannerLogic)
+    ├── components/ (3 test files, 26 tests: appHeaderLayout, electronicPlotInteraction, warningBannerLogic)
     ├── core/       (4 test files, 75 tests, 11 fixtures)
     ├── editor/     (4 test files, 28 tests)
     ├── hooks/      (7 test files, 67 tests: workspaceTabs, useStructureAnalysis, useViewportSettings, deviceProfile, useElectronicWorkspacePrefs, electronicColors, appVersionController)
@@ -231,5 +237,5 @@ cell-studio/
 ---
 
 ## 4. 下一步行動（Next Actions）
-1. 完成本地白名單回流（`src/`、`tests/`、`vite.config.ts` 與已同步之 4 份基準文檔），核對唯讀邊界（`src/core/`、`src/editor/`、`src/io/`、`src/symmetry/`、`src/analysis/`、`src/project/`、`src/renderer/`、`package.json`）無異動後於 `origin` 標記 M10.8.3（`v0.13.2`）發行版本。
-2. 於桌機與行動裝置實機抽查：切換「多面體優先」樣式自動開啟多面體與切回條件式收回、`ShortcutsModal` 版本號 `v0.13.2` 與「檢查更新」五態回饋及頂部更新橫幅、開啟「全域預設」跨分頁切換基礎色盤保留手動覆寫分頁，以及連續載入 `CONTCAR` 與一般系統提示於 3.5 秒平滑自動淡出。
+1. 完成本地白名單回流（`src/`、`tests/` 與已同步之 4 份基準文檔），並於本機補齊 `v0.13.3` App 圖標資產替換、`index.html` 與 `vite.config.ts`（`__APP_VERSION__ = '0.13.3'`）更新後，核對唯讀邊界於 `origin` 標記 M10.8.4（`v0.13.3`）發行版本。
+2. 於桌機與行動裝置實機抽查：載入多個 `CONTCAR` 結構分頁並來回切換分頁、複製分頁、以及在 `3D` 與 `Band & DOS` 間來回切換時不再重複跳出載入提示（僅於實際重載或重新匯入時顯示一次）；確認電子控制面板頂部已移除群組下拉且「資料來源」區段內群組顯示與手動配對覆寫維持正常。

@@ -1,4 +1,4 @@
-export const FALLBACK_APP_VERSION = '0.13.2';
+export const FALLBACK_APP_VERSION = '0.13.3';
 
 export type AppUpdateStatus =
   | 'idle'
@@ -68,15 +68,20 @@ export interface AppVersionController {
   dispose: () => void;
 }
 
-export function getAppVersion(): string {
-  try {
-    if (typeof __APP_VERSION__ === 'string' && __APP_VERSION__.trim().length > 0) {
-      return __APP_VERSION__.trim();
-    }
-  } catch {
-    // Fallback when running under Node / Vitest without Vite define injection
+export function resolveAppVersion(injectedVersion?: string | null): string {
+  if (typeof injectedVersion === 'string' && injectedVersion.trim().length > 0) {
+    return injectedVersion.trim();
   }
   return FALLBACK_APP_VERSION;
+}
+
+export function getAppVersion(): string {
+  try {
+    return resolveAppVersion(typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : undefined);
+  } catch {
+    // Fallback when running under Node / Vitest without Vite define injection
+    return FALLBACK_APP_VERSION;
+  }
 }
 
 function createDefaultEnvironment(): AppVersionEnvironment {

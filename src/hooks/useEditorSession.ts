@@ -52,6 +52,11 @@ import {
 import { DEFAULT_SAMPLE_ID, getSampleById, loadSampleStructure } from '../viewer';
 import { isZipSignature } from '../project';
 import { useI18n } from '../i18n';
+import {
+  INITIAL_INFO_WARNINGS_GATE_STATE,
+  reduceInfoWarningsGate,
+  type InfoWarningsGateState,
+} from '../components/warningBannerLogic';
 import type { ParseErrorState } from '../components';
 import type { FileSystemEntryLike } from './useProjectWorkspace';
 
@@ -126,6 +131,7 @@ export interface HydrateEditorSessionInput {
   readonly activeSampleId: string | null;
   readonly ioWarnings: readonly IoWarning[];
   readonly cameraState: CameraSnapshotState | null;
+  readonly isFreshLoad?: boolean;
 }
 
 export function parseImportContent(
@@ -188,6 +194,9 @@ export interface UseEditorSessionReturn {
   readonly structure: StructureState;
   readonly formula: string;
   readonly structureKey: number;
+  readonly loadNoticeKey: number;
+  readonly infoWarningsEligible: boolean;
+  readonly dismissInfoWarnings: () => void;
   readonly cameraResetKey: number;
   readonly bumpCameraResetKey: () => void;
   readonly activeSampleId: string | null;
@@ -275,6 +284,9 @@ export function useEditorSession({
     () => initialEditor ?? createEditorState(loadSampleStructure(DEFAULT_SAMPLE_ID)),
   );
   const [structureKey, setStructureKey] = useState<number>(1);
+  const [infoWarningsGate, setInfoWarningsGate] = useState<InfoWarningsGateState>(
+    INITIAL_INFO_WARNINGS_GATE_STATE,
+  );
   const [cameraResetKey, setCameraResetKey] = useState<number>(1);
   const [activeSampleId, setActiveSampleId] = useState<string | null>(DEFAULT_SAMPLE_ID);
   const [sourceLabel, setSourceLabel] = useState<string>(
@@ -334,6 +346,10 @@ export function useEditorSession({
     setCameraResetKey((k) => k + 1);
   }, []);
 
+  const dismissInfoWarnings = useCallback(() => {
+    setInfoWarningsGate((prev) => reduceInfoWarningsGate(prev, { type: 'dismiss' }));
+  }, []);
+
   const hydrateEditorSession = useCallback(
     (snapshot: HydrateEditorSessionInput) => {
       pendingCameraStateRef.current = snapshot.cameraState;
@@ -343,6 +359,12 @@ export function useEditorSession({
       setActiveSampleId(snapshot.activeSampleId);
       setIoWarnings(snapshot.ioWarnings);
       setStructureKey((k) => k + 1);
+      setInfoWarningsGate((prev) =>
+        reduceInfoWarningsGate(prev, {
+          type: 'hydrate',
+          isFreshLoad: snapshot.isFreshLoad,
+        }),
+      );
       onParseError(null);
       onOperationError(null);
     },
@@ -361,6 +383,7 @@ export function useEditorSession({
       editorRef.current = nextEditor;
       setEditor(nextEditor);
       setStructureKey((k) => k + 1);
+      setInfoWarningsGate((prev) => reduceInfoWarningsGate(prev, { type: 'fresh-load' }));
       setSourceLabel(label);
       setActiveSampleId(sampleId);
       setIoWarnings(nextIoWarnings);
@@ -407,6 +430,7 @@ export function useEditorSession({
       editorRef.current = restoredEditor;
       setEditor(restoredEditor);
       setStructureKey((k) => k + 1);
+      setInfoWarningsGate((prev) => reduceInfoWarningsGate(prev, { type: 'fresh-load' }));
       setSourceLabel(archive.sourceLabel || fallbackLabel);
       setActiveSampleId(null);
       setIoWarnings(nextIoWarnings);
@@ -856,6 +880,9 @@ export function useEditorSession({
     structure,
     formula,
     structureKey,
+    loadNoticeKey: infoWarningsGate.loadNoticeKey,
+    infoWarningsEligible: infoWarningsGate.eligible,
+    dismissInfoWarnings,
     cameraResetKey,
     bumpCameraResetKey,
     activeSampleId,
