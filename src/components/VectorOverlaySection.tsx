@@ -1,4 +1,4 @@
-import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { AlertTriangle, Check, Copy, Trash2, Upload } from 'lucide-react';
 import { parsePoscar, type StructureState, type Vec3 } from '../core';
 import { useI18n } from '../i18n';
@@ -90,6 +90,16 @@ export function VectorOverlaySection({
   const [copiedMagmom, setCopiedMagmom] = useState(false);
 
   const diffFileInputRef = useRef<HTMLInputElement | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const updateOverlay = (patch: Partial<VectorOverlaySettings>) => {
     onUpdateSettings({
@@ -163,7 +173,13 @@ export function VectorOverlaySection({
     }
     if (ok) {
       setCopiedMagmom(true);
-      window.setTimeout(() => setCopiedMagmom(false), 1800);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedMagmom(false);
+        copyTimerRef.current = null;
+      }, 1800);
     }
   };
 

@@ -29,20 +29,11 @@ import {
   type MeasurementOverlayItem,
   type PickScreenPoint,
   type SnapshotOptions,
+  type ViewportCanvasHandle,
 } from '../renderer';
 import type { MobileSheetSnap } from './InspectorPanel';
 
-export interface ViewportCanvasHandle {
-  alignToAxis: (preset: AxisPreset) => void;
-  resetView: () => void;
-  getCameraState: () => CameraSnapshotState | null;
-  setCameraState: (state: CameraSnapshotState) => void;
-  syncThemeImmediate: (theme: ThemeMode) => void;
-  setViewportBottomInset: (insetPx: number) => void;
-  captureSnapshot: (options: SnapshotOptions) => Promise<Blob>;
-  getViewportSize: () => { readonly width: number; readonly height: number };
-  getMaxSnapshotSize: () => number;
-}
+export type { ViewportCanvasHandle };
 
 export interface ViewportCanvasProps {
   readonly sceneData: RenderSceneData;
@@ -66,6 +57,7 @@ export interface ViewportCanvasProps {
   readonly measurementAtoms: readonly RenderAtomInstance[];
   readonly interactionMode: InteractionMode;
   readonly mobileSheetSnap?: MobileSheetSnap;
+  readonly isBottomSheetMode?: boolean;
   readonly isCompactLandscape?: boolean;
   readonly hasMobileBottomBar?: boolean;
   readonly onPick: (candidates: readonly HitCandidate[], point: PickScreenPoint) => void;
@@ -97,6 +89,7 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
       measurementAtoms,
       interactionMode,
       mobileSheetSnap = 'collapsed',
+      isBottomSheetMode = false,
       isCompactLandscape = false,
       hasMobileBottomBar = false,
       onPick,
@@ -111,6 +104,7 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
     const gizmoRef = useRef<AxisGizmo | null>(null);
     const lastCameraResetTokenRef = useRef<string>('');
     const latticeRef = useRef<Mat3>(lattice);
+    const projectionRef = useRef<ProjectionMode>(projection);
     const onPickRef = useRef(onPick);
     const consumePendingCameraStateRef = useRef(consumePendingCameraState);
     const getInitialBottomInsetRef = useRef(getInitialBottomInset);
@@ -120,6 +114,7 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
     const [contextLost, setContextLost] = useState(false);
 
     latticeRef.current = lattice;
+    projectionRef.current = projection;
     onPickRef.current = onPick;
     consumePendingCameraStateRef.current = consumePendingCameraState;
     getInitialBottomInsetRef.current = getInitialBottomInset;
@@ -216,6 +211,8 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
           viewport.setCameraState(pendingCamera);
           return;
         }
+        // Ensure active projection matches React state before initial/reset camera framing
+        viewport.setProjection(projectionRef.current);
       }
 
       viewport.setSceneData(sceneData, shouldResetCamera);
@@ -367,8 +364,10 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
                       ? 'bottom-15 left-3'
                       : 'bottom-3 left-3'
                 }`
-              : 'bottom-3 left-3 [transform:translate3d(0,calc(-1*var(--mobile-sheet-inset,0px)-var(--mobile-gizmo-toolbar-gap,48px)),0)] md:[transform:none]'
-          } md:bottom-4 md:left-4`}
+              : isBottomSheetMode
+                ? 'bottom-3 left-3 [transform:translate3d(0,calc(-1*var(--mobile-sheet-inset,0px)-var(--mobile-gizmo-toolbar-gap,48px)),0)]'
+                : 'bottom-4 left-4'
+          }`}
         />
 
         {/* WebGL context-lost fallback */}

@@ -15,7 +15,7 @@ import {
   type EditorState,
   type InteractionMode,
 } from '../editor';
-import type { PickScreenPoint } from '../renderer';
+import type { PickScreenPoint, ViewportCanvasHandle } from '../renderer';
 import {
   DEFAULT_VECTOR_OVERLAY_SETTINGS,
   DEFAULT_VIEWER_SETTINGS,
@@ -42,7 +42,6 @@ import {
   type VectorOverlaySettings,
   type ViewerSettings,
 } from '../viewer';
-import type { ViewportCanvasHandle } from '../components';
 import { normalizeElementSymbol, type StructureState, type Vec3 } from '../core';
 import { useI18n } from '../i18n';
 

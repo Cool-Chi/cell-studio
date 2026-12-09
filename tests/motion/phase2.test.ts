@@ -8,6 +8,7 @@ import {
   clampRadialDuration,
   computeImeExtraPx,
   computeSafeImeAnchorOffset,
+  detectTouchMobileDevice,
   getMouseEventOrigin,
   getRememberedImeHeightPx,
   isWithinEdgeSwipeGuard,
@@ -210,5 +211,60 @@ describe('motion/useImeAnchor pure helpers', () => {
     expect(isWithinEdgeSwipeGuard(28, 390, IME_EDGE_SWIPE_GUARD_PX)).toBe(false);
     expect(isWithinEdgeSwipeGuard(362, 390, IME_EDGE_SWIPE_GUARD_PX)).toBe(false);
     expect(isWithinEdgeSwipeGuard(195, 390, IME_EDGE_SWIPE_GUARD_PX)).toBe(false);
+  });
+
+  it('aligns detectTouchMobileDevice with document dataset deviceClass and inputProfile before matchMedia fallback', () => {
+    const prevDoc = globalThis.document;
+    const prevWin = globalThis.window;
+
+    const dataset: Record<string, string | undefined> = {};
+    let coarseMatches = true;
+
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        innerWidth: 900,
+        matchMedia: () => ({ matches: coarseMatches }),
+      },
+    });
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      value: {
+        documentElement: { dataset },
+      },
+    });
+
+    try {
+      // Desktop / hybrid laptop with mouse + touchscreen -> false even if pointer: coarse matched
+      dataset.deviceClass = 'desktop';
+      dataset.inputProfile = 'hybrid';
+      expect(detectTouchMobileDevice()).toBe(false);
+
+      // Tablet with attached keyboard/mouse (fine) -> false
+      dataset.deviceClass = 'tablet';
+      dataset.inputProfile = 'fine';
+      expect(detectTouchMobileDevice()).toBe(false);
+
+      // Phone -> true
+      dataset.deviceClass = 'phone';
+      dataset.inputProfile = 'touch';
+      expect(detectTouchMobileDevice()).toBe(true);
+
+      // Tablet in pure touch mode -> true
+      dataset.deviceClass = 'tablet';
+      dataset.inputProfile = 'touch';
+      expect(detectTouchMobileDevice()).toBe(true);
+
+      // Unset dataset -> falls back to matchMedia('(pointer: coarse)')
+      delete dataset.deviceClass;
+      delete dataset.inputProfile;
+      coarseMatches = true;
+      expect(detectTouchMobileDevice()).toBe(true);
+      coarseMatches = false;
+      expect(detectTouchMobileDevice()).toBe(false);
+    } finally {
+      Object.defineProperty(globalThis, 'document', { configurable: true, value: prevDoc });
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWin });
+    }
   });
 });

@@ -254,25 +254,31 @@ export function ImportModal({
     }
   };
 
-  const handleOpenProjectFolderButton = () => {
+  const handleOpenProjectFolderButton = async () => {
     if (supportsDirectoryHandle && onPickProjectDirectoryHandle) {
       setLocalErrorKey(null);
       setMode('project');
-      void onPickProjectDirectoryHandle().then((ok) => {
+      try {
+        const ok = await onPickProjectDirectoryHandle();
         if (ok) onClose();
-      });
+      } catch {
+        setLocalErrorKey('importModal.errReadFile');
+      }
       return;
     }
     projectFolderInputRef.current?.click();
   };
 
-  const handleOpenProjectZipButton = () => {
+  const handleOpenProjectZipButton = async () => {
     if (supportsFileHandle && onPickProjectZipHandle) {
       setLocalErrorKey(null);
       setMode('project');
-      void onPickProjectZipHandle().then((ok) => {
+      try {
+        const ok = await onPickProjectZipHandle();
         if (ok) onClose();
-      });
+      } catch {
+        setLocalErrorKey('importModal.errReadFile');
+      }
       return;
     }
     projectZipInputRef.current?.click();
