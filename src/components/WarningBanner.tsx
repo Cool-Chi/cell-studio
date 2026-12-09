@@ -11,6 +11,7 @@ import {
   buildNoticeSignature,
   createNoticeAutoDismissController,
   partitionStructureNotices,
+  shouldTriggerInfoWarningsBanner,
   type NoticeAutoDismissController,
 } from './warningBannerLogic';
 
@@ -25,6 +26,9 @@ export interface ParseErrorState {
 export interface WarningBannerProps {
   readonly warnings: readonly StructureNotice[];
   readonly warningsKey?: number;
+  readonly infoWarningsKey?: number;
+  readonly suppressInfoWarnings?: boolean;
+  readonly onDismissInfoWarnings?: () => void;
   readonly parseError: ParseErrorState | null;
   readonly onDismissError: () => void;
   readonly operationError?: string | null;
@@ -66,6 +70,9 @@ function formatInfoWarningsSummary(
 export function WarningBanner({
   warnings,
   warningsKey = 0,
+  infoWarningsKey,
+  suppressInfoWarnings = false,
+  onDismissInfoWarnings,
   parseError,
   onDismissError,
   operationError = null,
@@ -139,6 +146,10 @@ export function WarningBanner({
   }, [infoVisible, infoNoticeKey]);
 
   // --- Channel 2: Info-only parser notices (CONTCAR velocity stripped, XYZ bbox; 3.5s auto-dismiss + 150ms fade-out) ---
+  const resolvedInfoWarningsKey = infoWarningsKey ?? warningsKey;
+  const onDismissInfoWarningsRef = useRef(onDismissInfoWarnings);
+  onDismissInfoWarningsRef.current = onDismissInfoWarnings;
+
   const [infoWarningsDismissed, setInfoWarningsDismissed] = useState<boolean>(false);
   const [infoWarningsExpanded, setInfoWarningsExpanded] = useState<boolean>(false);
   const lastInfoWarningsRef = useRef<readonly StructureNotice[]>(infoOnlyWarnings);
@@ -148,7 +159,8 @@ export function WarningBanner({
   const displayedInfoWarnings =
     infoOnlyWarnings.length > 0 ? infoOnlyWarnings : lastInfoWarningsRef.current;
 
-  const infoWarningsVisible = infoOnlyWarnings.length > 0 && !infoWarningsDismissed;
+  const infoWarningsVisible =
+    !suppressInfoWarnings && infoOnlyWarnings.length > 0 && !infoWarningsDismissed;
   const infoWarningsPresent = useExitPresence(
     infoWarningsVisible,
     INFO_NOTICE_EXIT_DURATION_MS,
@@ -164,9 +176,13 @@ export function WarningBanner({
     const controller = infoWarningsControllerRef.current;
     if (!controller) return;
 
-    if (!infoWarningsSignature) {
+    if (
+      !shouldTriggerInfoWarningsBanner({
+        signature: infoWarningsSignature,
+        suppressed: suppressInfoWarnings,
+      })
+    ) {
       controller.clear();
-      setInfoWarningsDismissed(false);
       setInfoWarningsExpanded(false);
       return;
     }
@@ -177,6 +193,7 @@ export function WarningBanner({
     if (infoAutoDismissMs > 0) {
       controller.resetAndStart(infoAutoDismissMs, () => {
         setInfoWarningsDismissed(true);
+        onDismissInfoWarningsRef.current?.();
       });
     } else {
       controller.clear();
@@ -185,7 +202,7 @@ export function WarningBanner({
     return () => {
       controller.clear();
     };
-  }, [warningsKey, infoWarningsSignature, infoAutoDismissMs]);
+  }, [resolvedInfoWarningsKey, infoWarningsSignature, suppressInfoWarnings, infoAutoDismissMs]);
 
   useEffect(() => {
     if (!infoWarningsVisible) {
@@ -198,7 +215,7 @@ export function WarningBanner({
     return () => {
       window.cancelAnimationFrame(rafId);
     };
-  }, [infoWarningsVisible, warningsKey, infoWarningsSignature]);
+  }, [infoWarningsVisible, resolvedInfoWarningsKey, infoWarningsSignature]);
 
   // --- Channel 3: Persistent parser warnings (never auto-dismiss) ---
   const [persistentDismissed, setPersistentDismissed] = useState<boolean>(false);
@@ -398,6 +415,7 @@ export function WarningBanner({
               onClick={() => {
                 infoWarningsControllerRef.current?.clear();
                 setInfoWarningsDismissed(true);
+                onDismissInfoWarningsRef.current?.();
               }}
               aria-label={t('warning.dismissParserNoticesAria')}
               className="-mr-1 h-7 w-7 text-[var(--color-text)]"

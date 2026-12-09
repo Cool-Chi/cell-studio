@@ -282,7 +282,13 @@ export function useWorkspaceTabs({
   }, [viewportRef]);
 
   const hydrateFromTab = useCallback(
-    (tab: WorkspaceTab, options?: { readonly infoNotice?: string | null }) => {
+    (
+      tab: WorkspaceTab,
+      options?: {
+        readonly infoNotice?: string | null;
+        readonly isFreshLoad?: boolean;
+      },
+    ) => {
       const globalTheme = liveRef.current.settings.theme;
       const globalPalette = liveRef.current.globalColorPalette;
       const tabHasCustomPalette = tab.hasCustomColorPalette ?? false;
@@ -301,6 +307,7 @@ export function useWorkspaceTabs({
         activeSampleId: tab.activeSampleId,
         ioWarnings: tab.ioWarnings,
         cameraState: tab.cameraState,
+        isFreshLoad: options?.isFreshLoad,
       });
       hydrateViewportSession({
         structure: tab.editor.current,
@@ -419,7 +426,7 @@ export function useWorkspaceTabs({
 
       tabsStateRef.current = result.state;
       setTabsState(result.state);
-      hydrateFromTab(result.tab, { infoNotice: notice });
+      hydrateFromTab(result.tab, { infoNotice: notice, isFreshLoad: true });
       return true;
     },
     [captureLiveSnapshot, hydrateFromTab, onInfoNotice],
@@ -632,7 +639,7 @@ export function useWorkspaceTabs({
             count: payload.structure.atoms.length,
           })
         : null;
-      hydrateFromTab(result.tab, { infoNotice: notice });
+      hydrateFromTab(result.tab, { infoNotice: notice, isFreshLoad: true });
       return true;
     },
     [captureLiveSnapshot, hydrateFromTab, onInfoNotice],

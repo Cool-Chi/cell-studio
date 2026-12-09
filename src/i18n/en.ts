@@ -1193,8 +1193,6 @@ export const en = {
   'electronic.groupSearchAria': 'Filter project electronic groups',
   'electronic.groupCountSummary': '{shown} / {total}',
   'electronic.noGroupMatches': 'No electronic groups match your search.',
-  'electronic.switchGroupLabel': 'Switch project group',
-  'electronic.switchGroupAria': 'Switch active project electronic group',
   'electronic.overrideToggle': 'Override pairing',
   'electronic.overrideBandLabel': 'Band source',
   'electronic.overrideDosLabel': 'DOS source',

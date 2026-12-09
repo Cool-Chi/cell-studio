@@ -375,6 +375,9 @@ export function App() {
     structure,
     formula,
     structureKey,
+    loadNoticeKey,
+    infoWarningsEligible,
+    dismissInfoWarnings,
     cameraResetKey,
     bumpCameraResetKey,
     activeSampleId,
@@ -874,20 +877,22 @@ export function App() {
 
   const handlePlotElectronicNode = useCallback(
     (node: ProjectTreeNode) => {
+      dismissInfoWarnings();
       setMainView('electronic');
       projectWorkspace.clearStaleActiveResourceForTarget('electronic');
       void electronicWorkspace.loadElectronicFromProjectNode(node.id);
     },
-    [electronicWorkspace, projectWorkspace],
+    [dismissInfoWarnings, electronicWorkspace, projectWorkspace],
   );
 
   const handleSelectElectronicGroup = useCallback(
     (group: ElectronicGroup) => {
+      dismissInfoWarnings();
       setMainView('electronic');
       projectWorkspace.clearStaleActiveResourceForTarget('electronic');
       void electronicWorkspace.loadElectronicFromGroup(group);
     },
-    [electronicWorkspace, projectWorkspace],
+    [dismissInfoWarnings, electronicWorkspace, projectWorkspace],
   );
 
   const handleSetGroupOverride = useCallback(
@@ -1484,6 +1489,7 @@ export function App() {
       const index = projectWorkspace.projectIndex;
 
       if (nextView === 'electronic') {
+        dismissInfoWarnings();
         setMainView('electronic');
         if (!index) return;
         const matchedGroup = findElectronicGroupForStructureNode(
@@ -1532,6 +1538,7 @@ export function App() {
     },
     [
       mainView,
+      dismissInfoWarnings,
       projectWorkspace,
       activeTreeNodeId,
       electronicWorkspace,
@@ -1856,6 +1863,9 @@ export function App() {
             <WarningBanner
               warnings={mainView === '3d' ? combinedWarnings : EMPTY_STRUCTURE_NOTICES}
               warningsKey={structureKey}
+              infoWarningsKey={loadNoticeKey}
+              suppressInfoWarnings={!infoWarningsEligible || mainView !== '3d'}
+              onDismissInfoWarnings={dismissInfoWarnings}
               parseError={parseError}
               onDismissError={handleDismissParseError}
               operationError={operationError}
@@ -2119,7 +2129,6 @@ export function App() {
                 projectIndex={projectWorkspace.projectIndex}
                 electronicGroups={projectWorkspace.electronicGroups}
                 groupOverrides={projectWorkspace.groupOverrides}
-                onSelectElectronicGroup={handleSelectElectronicGroup}
                 onSetGroupOverride={handleSetGroupOverride}
                 onResetGroupOverride={handleResetGroupOverride}
                 inspectorMode={inspectorMode}

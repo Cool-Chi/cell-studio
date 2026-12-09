@@ -1177,8 +1177,6 @@ export const zhTW = {
   'electronic.groupSearchAria': '篩選專案電子結構群組',
   'electronic.groupCountSummary': '{shown} / {total}',
   'electronic.noGroupMatches': '沒有符合搜尋條件的電子結構群組。',
-  'electronic.switchGroupLabel': '切換專案群組',
-  'electronic.switchGroupAria': '切換目前專案電子結構群組',
   'electronic.overrideToggle': '調整配對目錄',
   'electronic.overrideBandLabel': 'Band 來源',
   'electronic.overrideDosLabel': 'DOS 來源',

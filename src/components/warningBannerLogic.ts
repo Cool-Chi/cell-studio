@@ -43,6 +43,61 @@ export function buildNoticeSignature(notices: readonly NoticeCodeLike[]): string
   return notices.map((notice) => `${notice.code}:${notice.message}`).join('\n');
 }
 
+export interface InfoWarningsGateState {
+  readonly loadNoticeKey: number;
+  readonly eligible: boolean;
+}
+
+export const INITIAL_INFO_WARNINGS_GATE_STATE: InfoWarningsGateState = {
+  loadNoticeKey: 0,
+  eligible: false,
+};
+
+export type InfoWarningsGateAction =
+  | { readonly type: 'fresh-load' }
+  | { readonly type: 'hydrate'; readonly isFreshLoad?: boolean }
+  | { readonly type: 'dismiss' }
+  | { readonly type: 'leave-3d-view' };
+
+export function reduceInfoWarningsGate(
+  state: InfoWarningsGateState,
+  action: InfoWarningsGateAction,
+): InfoWarningsGateState {
+  switch (action.type) {
+    case 'fresh-load':
+      return {
+        loadNoticeKey: state.loadNoticeKey + 1,
+        eligible: true,
+      };
+    case 'hydrate':
+      if (action.isFreshLoad) {
+        return {
+          loadNoticeKey: state.loadNoticeKey + 1,
+          eligible: true,
+        };
+      }
+      if (!state.eligible) return state;
+      return {
+        ...state,
+        eligible: false,
+      };
+    case 'dismiss':
+    case 'leave-3d-view':
+      if (!state.eligible) return state;
+      return {
+        ...state,
+        eligible: false,
+      };
+  }
+}
+
+export function shouldTriggerInfoWarningsBanner(params: {
+  readonly signature: string;
+  readonly suppressed: boolean;
+}): boolean {
+  return !params.suppressed && params.signature.length > 0;
+}
+
 export interface NoticeTimerDeps {
   readonly setTimeout: (callback: () => void, ms: number) => ReturnType<typeof globalThis.setTimeout>;
   readonly clearTimeout: (id: ReturnType<typeof globalThis.setTimeout>) => void;

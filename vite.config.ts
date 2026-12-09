@@ -9,14 +9,19 @@ const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
 export default defineConfig({
   base,
   define: {
-    __APP_VERSION__: JSON.stringify('0.13.2'),
+    __APP_VERSION__: JSON.stringify('0.13.3'),
   },
   plugins: [
     react(),
     tailwindcss(),
     VitePWA({
       registerType: 'prompt',
-      includeAssets: ['icons/icon.svg'],
+      includeAssets: [
+        'icons/pwa-192x192.png',
+        'icons/pwa-512x512.png',
+        'icons/pwa-maskable-512x512.png',
+        'icons/icon.svg',
+      ],
       manifest: {
         name: 'CellStudio',
         short_name: 'CellStudio',
