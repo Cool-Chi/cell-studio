@@ -46,9 +46,18 @@ import {
   WarningBanner,
   WorkspaceTabBar,
   type BatchAnalysisSourceMode,
+  type InspectorAnalysisSlice,
+  type InspectorDisplaySlice,
+  type InspectorInspectSlice,
+  type InspectorLayoutSlice,
+  type InspectorSymmetrySlice,
   type MainCanvasView,
   type MobileSheetSnap,
   type ParseErrorState,
+  type ProjectTreeDataSlice,
+  type ProjectTreeElectronicSlice,
+  type ProjectTreeLayoutSlice,
+  type ProjectTreeLiveSyncSlice,
   type StructureNotice,
   type ViewportCanvasHandle,
 } from './components';
@@ -1650,6 +1659,386 @@ export function App() {
             ? 'top-16'
             : 'top-14';
 
+  const handleCloseProjectTreeOverlay = useCallback(() => {
+    setOverlayProjectTreeOpen(false);
+  }, []);
+
+  const handleSelectNodesByFolderNameFromTree = useCallback(
+    (name: string) => {
+      projectWorkspace.selectNodesByFolderName(name);
+    },
+    [projectWorkspace.selectNodesByFolderName],
+  );
+
+  const handleOpenProjectNodePinnedFromTree = useCallback(
+    (node: ProjectTreeNode) => {
+      void handleOpenProjectNode(node);
+    },
+    [handleOpenProjectNode],
+  );
+
+  const handleOpenProjectNodeFileFromTree = useCallback(
+    (node: ProjectTreeNode, filePath: string) => {
+      void handleOpenProjectNode(node, filePath);
+    },
+    [handleOpenProjectNode],
+  );
+
+  const handleImportProjectZipFromTree = useCallback(
+    (file: File) => {
+      void handleImportProjectZip(file);
+    },
+    [handleImportProjectZip],
+  );
+
+  const handleImportProjectFolderFromTree = useCallback(
+    (files: FileList) => {
+      void handleImportProjectFolder(files);
+    },
+    [handleImportProjectFolder],
+  );
+
+  const handleSyncNowFromTree = useCallback(() => {
+    void handleSyncNow();
+  }, [handleSyncNow]);
+
+  const handleReconnectHandleFromTree = useCallback(() => {
+    void handleReconnectHandle();
+  }, [handleReconnectHandle]);
+
+  const handlePickProjectDirectoryHandleFromTree = useCallback(() => {
+    void handlePickProjectDirectoryHandle();
+  }, [handlePickProjectDirectoryHandle]);
+
+  const handlePickProjectZipHandleFromTree = useCallback(() => {
+    void handlePickProjectZipHandle();
+  }, [handlePickProjectZipHandle]);
+
+  const projectTreeLayoutSlice = useMemo<ProjectTreeLayoutSlice>(
+    () => ({
+      mode: projectTreeMode,
+      open: projectTreeOpen,
+      onCloseOverlay: handleCloseProjectTreeOverlay,
+      supportsHoverReveal,
+      useTouchTargetSizing,
+      mainView,
+    }),
+    [
+      projectTreeMode,
+      projectTreeOpen,
+      handleCloseProjectTreeOverlay,
+      supportsHoverReveal,
+      useTouchTargetSizing,
+      mainView,
+    ],
+  );
+
+  const projectTreeDataSlice = useMemo<ProjectTreeDataSlice>(
+    () => ({
+      projectIndex: projectWorkspace.projectIndex,
+      filteredRootNodes: projectWorkspace.filteredRootNodes,
+      importProgress: projectWorkspace.importProgress,
+      storageWarnings: projectWorkspace.storageWarnings,
+      searchQuery: projectWorkspace.searchQuery,
+      filterMode: projectWorkspace.filterMode,
+      expandedNodeIds: projectWorkspace.expandedNodeIds,
+      activeNodeId: activeTreeNodeId,
+      activeFilePath: activeTreeFilePath,
+      selectedNodeIds: projectWorkspace.selectedNodeIds,
+      projectReferenceNodeId: projectWorkspace.projectReferenceNodeId,
+      onChangeSearchQuery: projectWorkspace.setSearchQuery,
+      onChangeFilterMode: projectWorkspace.setFilterMode,
+      onToggleNodeExpanded: projectWorkspace.toggleNodeExpanded,
+      onSetNodeExpanded: projectWorkspace.setNodeExpanded,
+      onToggleNodeSelected: projectWorkspace.toggleNodeSelected,
+      onSelectNodesByFolderName: handleSelectNodesByFolderNameFromTree,
+      onClearNodeSelection: projectWorkspace.clearNodeSelection,
+      onSetReferenceNodeId: projectWorkspace.setProjectReferenceNodeId,
+      onOpenNodePinned: handleOpenProjectNodePinnedFromTree,
+      onOpenNodeStructureFile: handleOpenProjectNodeFileFromTree,
+      onImportZipFile: handleImportProjectZipFromTree,
+      onImportFolderFiles: handleImportProjectFolderFromTree,
+      onClearProject: handleClearProject,
+      onOpenBatchAnalysis: handleOpenBatchAnalysisFromSidebar,
+    }),
+    [
+      projectWorkspace.projectIndex,
+      projectWorkspace.filteredRootNodes,
+      projectWorkspace.importProgress,
+      projectWorkspace.storageWarnings,
+      projectWorkspace.searchQuery,
+      projectWorkspace.filterMode,
+      projectWorkspace.expandedNodeIds,
+      activeTreeNodeId,
+      activeTreeFilePath,
+      projectWorkspace.selectedNodeIds,
+      projectWorkspace.projectReferenceNodeId,
+      projectWorkspace.setSearchQuery,
+      projectWorkspace.setFilterMode,
+      projectWorkspace.toggleNodeExpanded,
+      projectWorkspace.setNodeExpanded,
+      projectWorkspace.toggleNodeSelected,
+      handleSelectNodesByFolderNameFromTree,
+      projectWorkspace.clearNodeSelection,
+      projectWorkspace.setProjectReferenceNodeId,
+      handleOpenProjectNodePinnedFromTree,
+      handleOpenProjectNodeFileFromTree,
+      handleImportProjectZipFromTree,
+      handleImportProjectFolderFromTree,
+      handleClearProject,
+      handleOpenBatchAnalysisFromSidebar,
+    ],
+  );
+
+  const projectTreeElectronicSlice = useMemo<ProjectTreeElectronicSlice>(
+    () => ({
+      electronicGroups: projectWorkspace.electronicGroups,
+      activeElectronicGroupId: electronicWorkspace.groupId,
+      activeElectronicNodeIds,
+      onPlotElectronicNode: handlePlotElectronicNode,
+      onSelectElectronicGroup: handleSelectElectronicGroup,
+    }),
+    [
+      projectWorkspace.electronicGroups,
+      electronicWorkspace.groupId,
+      activeElectronicNodeIds,
+      handlePlotElectronicNode,
+      handleSelectElectronicGroup,
+    ],
+  );
+
+  const projectTreeLiveSyncSlice = useMemo<ProjectTreeLiveSyncSlice>(
+    () => ({
+      supportsDirectoryHandle: projectWorkspace.supportsDirectoryHandle,
+      supportsFileHandle: projectWorkspace.supportsFileHandle,
+      mountedHandleKind: projectWorkspace.mountedHandleKind,
+      handlePermission: projectWorkspace.handlePermission,
+      syncEngineMode: projectWorkspace.syncEngineMode,
+      isSyncing: projectWorkspace.isSyncing,
+      syncProgress: projectWorkspace.syncProgress,
+      onSyncNow: handleSyncNowFromTree,
+      onReconnectHandle: handleReconnectHandleFromTree,
+      onPickDirectoryHandle: handlePickProjectDirectoryHandleFromTree,
+      onPickZipHandle: handlePickProjectZipHandleFromTree,
+    }),
+    [
+      projectWorkspace.supportsDirectoryHandle,
+      projectWorkspace.supportsFileHandle,
+      projectWorkspace.mountedHandleKind,
+      projectWorkspace.handlePermission,
+      projectWorkspace.syncEngineMode,
+      projectWorkspace.isSyncing,
+      projectWorkspace.syncProgress,
+      handleSyncNowFromTree,
+      handleReconnectHandleFromTree,
+      handlePickProjectDirectoryHandleFromTree,
+      handlePickProjectZipHandleFromTree,
+    ],
+  );
+
+  const handleCloseInspectorOverlay = useCallback(() => {
+    setOverlayInspectorOpen(false);
+  }, []);
+
+  const handleClearMeasurement = useCallback(() => {
+    setMeasurementKeys([]);
+  }, [setMeasurementKeys]);
+
+  const handleClearInspectorSelection = useCallback(() => {
+    setEditor((prev) => clearSelection(prev));
+    setLastPickedAtom(null);
+  }, [setEditor, setLastPickedAtom]);
+
+  const handleStandardizeCellFromInspector = useCallback(
+    (mode: 'conventional' | 'primitive') => {
+      void handleStandardizeCell(mode);
+    },
+    [handleStandardizeCell],
+  );
+
+  const inspectorLayoutSlice = useMemo<InspectorLayoutSlice>(
+    () => ({
+      inspectorMode,
+      open: inspectorOpen,
+      onCloseOverlay: handleCloseInspectorOverlay,
+      mobileSheetSnap,
+      onChangeMobileSheetSnap: setMobileSheetSnap,
+      onMobileSheetVisualHeightChange: handleMobileSheetVisualHeightChange,
+      sheetAnimateToRef: mobileSheetAnimateToRef,
+    }),
+    [
+      inspectorMode,
+      inspectorOpen,
+      handleCloseInspectorOverlay,
+      mobileSheetSnap,
+      handleMobileSheetVisualHeightChange,
+    ],
+  );
+
+  const inspectorInspectSlice = useMemo<InspectorInspectSlice>(
+    () => ({
+      structure,
+      formula,
+      sourceLabel,
+      sceneData,
+      interactionMode,
+      selectedAtomIds: editor.selectedAtomIds,
+      lastPickedAtom,
+      measurementAtoms,
+      resolveElementColor: resolveEffectiveElementColor,
+      onClearMeasurement: handleClearMeasurement,
+      onSubstitute: handleSubstitute,
+      onSetPosition: handleSetPosition,
+      onBatchShift: handleBatchShift,
+      onSetSelectiveDynamics: handleSetSelectiveDynamics,
+      onClearSelection: handleClearInspectorSelection,
+    }),
+    [
+      structure,
+      formula,
+      sourceLabel,
+      sceneData,
+      interactionMode,
+      editor.selectedAtomIds,
+      lastPickedAtom,
+      measurementAtoms,
+      resolveEffectiveElementColor,
+      handleClearMeasurement,
+      handleSubstitute,
+      handleSetPosition,
+      handleBatchShift,
+      handleSetSelectiveDynamics,
+      handleClearInspectorSelection,
+    ],
+  );
+
+  const inspectorDisplaySlice = useMemo<InspectorDisplaySlice>(
+    () => ({
+      settings,
+      vectorField,
+      renderedVectorCount: vectorFieldRenderData.vectors.length,
+      maxVectorMagnitude: vectorFieldRenderData.maxMagnitude,
+      xyzVacuumPadding,
+      globalElementColors,
+      applyElementColorGlobally,
+      onUpdateSettings: handleUpdateSettingsWithThemeSync,
+      onUpdateBondSpec: handleUpdateBondSpec,
+      onAddBondSpec: handleAddBondSpec,
+      onRemoveBondSpec: handleRemoveBondSpec,
+      onResetBondSpecsAuto: resetBondSpecsAuto,
+      onChangeVectorField: setVectorField,
+      onSetApplyElementColorGlobally: handleSetApplyElementColorGlobally,
+      onSetElementColor: handleSetElementColor,
+      onResetElementColor: handleResetElementColor,
+      onResetAllElementColors: handleResetAllElementColors,
+    }),
+    [
+      settings,
+      vectorField,
+      vectorFieldRenderData.vectors.length,
+      vectorFieldRenderData.maxMagnitude,
+      xyzVacuumPadding,
+      globalElementColors,
+      applyElementColorGlobally,
+      handleUpdateSettingsWithThemeSync,
+      handleUpdateBondSpec,
+      handleAddBondSpec,
+      handleRemoveBondSpec,
+      resetBondSpecsAuto,
+      setVectorField,
+      handleSetApplyElementColorGlobally,
+      handleSetElementColor,
+      handleResetElementColor,
+      handleResetAllElementColors,
+    ],
+  );
+
+  const inspectorSymmetrySlice = useMemo<InspectorSymmetrySlice>(
+    () => ({
+      symprec,
+      symmetryAnalysis,
+      isSymmetryAnalyzing,
+      isSymmetryOutdated: !isSymmetryCacheFresh,
+      isStandardizing,
+      symmetryError,
+      onChangeSymprec: setSymprec,
+      onAnalyzeSymmetry: handleAnalyzeSymmetryManual,
+      onSelectWyckoffOrbit: handleSelectWyckoffOrbit,
+      onStandardizeCell: handleStandardizeCellFromInspector,
+      onSymmetryTabActiveChange: setSymmetryTabActive,
+    }),
+    [
+      symprec,
+      symmetryAnalysis,
+      isSymmetryAnalyzing,
+      isSymmetryCacheFresh,
+      isStandardizing,
+      symmetryError,
+      setSymprec,
+      handleAnalyzeSymmetryManual,
+      handleSelectWyckoffOrbit,
+      handleStandardizeCellFromInspector,
+      setSymmetryTabActive,
+    ],
+  );
+
+  const inspectorAnalysisSlice = useMemo<InspectorAnalysisSlice>(
+    () => ({
+      analysisReport,
+      analysisTabs,
+      referenceSelectValue,
+      isSelfReference,
+      selfReferenceKind,
+      projectReferenceOption,
+      siblingPoscarOption,
+      isLoadingReference,
+      referenceLoadError,
+      sharedAnalysisSettings,
+      activeTabAnalysisSettings,
+      onSelectReferenceValue: setReferenceSelectValue,
+      onSetFormulaUnitsZ: setFormulaUnitsZ,
+      onSetCutoffMode: setCutoffMode,
+      onSetPairCutoffOverride: setPairCutoffOverride,
+      onClearPairCutoffOverrides: clearPairCutoffOverrides,
+      onSetCovalentScale: setCovalentScale,
+      onSetSiteAssignment: setSiteAssignment,
+      onClearSiteAssignments: clearSiteAssignments,
+      onSetShannonPresetOverride: setShannonPresetOverride,
+      onSetShannonRadiusOverride: setShannonRadiusOverride,
+      onClearShannonOverrides: clearShannonOverrides,
+      onSelectAnalysisAtoms: handleSelectAnalysisAtoms,
+      onAnalysisTabActiveChange: setIsAnalysisTabActive,
+      onOpenBatchAnalysis: handleOpenBatchAnalysisFromAnalysis,
+    }),
+    [
+      analysisReport,
+      analysisTabs,
+      referenceSelectValue,
+      isSelfReference,
+      selfReferenceKind,
+      projectReferenceOption,
+      siblingPoscarOption,
+      isLoadingReference,
+      referenceLoadError,
+      sharedAnalysisSettings,
+      activeTabAnalysisSettings,
+      setReferenceSelectValue,
+      setFormulaUnitsZ,
+      setCutoffMode,
+      setPairCutoffOverride,
+      clearPairCutoffOverrides,
+      setCovalentScale,
+      setSiteAssignment,
+      clearSiteAssignments,
+      setShannonPresetOverride,
+      setShannonRadiusOverride,
+      clearShannonOverrides,
+      handleSelectAnalysisAtoms,
+      setIsAnalysisTabActive,
+      handleOpenBatchAnalysisFromAnalysis,
+    ],
+  );
+
   const rightPanelBoundaryClassName = isInspectorDocked
     ? inspectorOpen
       ? 'w-[344px] shrink-0 border-l border-[var(--color-border)]'
@@ -1733,71 +2122,10 @@ export function App() {
             }
           >
             <ProjectTreeSidebar
-              projectIndex={projectWorkspace.projectIndex}
-              filteredRootNodes={projectWorkspace.filteredRootNodes}
-              electronicGroups={projectWorkspace.electronicGroups}
-              importProgress={projectWorkspace.importProgress}
-              storageWarnings={projectWorkspace.storageWarnings}
-              searchQuery={projectWorkspace.searchQuery}
-              filterMode={projectWorkspace.filterMode}
-              expandedNodeIds={projectWorkspace.expandedNodeIds}
-              activeNodeId={activeTreeNodeId}
-              activeFilePath={activeTreeFilePath}
-              selectedNodeIds={projectWorkspace.selectedNodeIds}
-              projectReferenceNodeId={projectWorkspace.projectReferenceNodeId}
-              mode={projectTreeMode}
-              open={projectTreeOpen}
-              supportsHoverReveal={supportsHoverReveal}
-              useTouchTargetSizing={useTouchTargetSizing}
-              onCloseOverlay={() => setOverlayProjectTreeOpen(false)}
-              onChangeSearchQuery={projectWorkspace.setSearchQuery}
-              onChangeFilterMode={projectWorkspace.setFilterMode}
-              onToggleNodeExpanded={projectWorkspace.toggleNodeExpanded}
-              onSetNodeExpanded={projectWorkspace.setNodeExpanded}
-              onToggleNodeSelected={projectWorkspace.toggleNodeSelected}
-              onSelectNodesByFolderName={(name) => {
-                projectWorkspace.selectNodesByFolderName(name);
-              }}
-              onClearNodeSelection={projectWorkspace.clearNodeSelection}
-              onSetReferenceNodeId={projectWorkspace.setProjectReferenceNodeId}
-              onOpenNodePinned={(node) => {
-                void handleOpenProjectNode(node);
-              }}
-              onOpenNodeStructureFile={(node, filePath) => {
-                void handleOpenProjectNode(node, filePath);
-              }}
-              onImportZipFile={(file) => {
-                void handleImportProjectZip(file);
-              }}
-              onImportFolderFiles={(files) => {
-                void handleImportProjectFolder(files);
-              }}
-              onClearProject={handleClearProject}
-              onOpenBatchAnalysis={handleOpenBatchAnalysisFromSidebar}
-              mainView={mainView}
-              activeElectronicGroupId={electronicWorkspace.groupId}
-              activeElectronicNodeIds={activeElectronicNodeIds}
-              onPlotElectronicNode={handlePlotElectronicNode}
-              onSelectElectronicGroup={handleSelectElectronicGroup}
-              supportsDirectoryHandle={projectWorkspace.supportsDirectoryHandle}
-              supportsFileHandle={projectWorkspace.supportsFileHandle}
-              mountedHandleKind={projectWorkspace.mountedHandleKind}
-              handlePermission={projectWorkspace.handlePermission}
-              syncEngineMode={projectWorkspace.syncEngineMode}
-              isSyncing={projectWorkspace.isSyncing}
-              syncProgress={projectWorkspace.syncProgress}
-              onSyncNow={() => {
-                void handleSyncNow();
-              }}
-              onReconnectHandle={() => {
-                void handleReconnectHandle();
-              }}
-              onPickDirectoryHandle={() => {
-                void handlePickProjectDirectoryHandle();
-              }}
-              onPickZipHandle={() => {
-                void handlePickProjectZipHandle();
-              }}
+              layout={projectTreeLayoutSlice}
+              tree={projectTreeDataSlice}
+              electronic={projectTreeElectronicSlice}
+              liveSync={projectTreeLiveSyncSlice}
             />
           </ErrorBoundary>
         )}
@@ -2126,84 +2454,11 @@ export function App() {
           >
             {mainView === '3d' ? (
               <InspectorPanel
-                structure={structure}
-                formula={formula}
-                sourceLabel={sourceLabel}
-                sceneData={sceneData}
-                settings={settings}
-                interactionMode={interactionMode}
-                selectedAtomIds={editor.selectedAtomIds}
-                lastPickedAtom={lastPickedAtom}
-                measurementAtoms={measurementAtoms}
-                inspectorMode={inspectorMode}
-                open={inspectorOpen}
-                onCloseOverlay={() => setOverlayInspectorOpen(false)}
-                mobileSheetSnap={mobileSheetSnap}
-                onChangeMobileSheetSnap={setMobileSheetSnap}
-                onMobileSheetVisualHeightChange={handleMobileSheetVisualHeightChange}
-                sheetAnimateToRef={mobileSheetAnimateToRef}
-                symprec={symprec}
-                symmetryAnalysis={symmetryAnalysis}
-                isSymmetryAnalyzing={isSymmetryAnalyzing}
-                isSymmetryOutdated={!isSymmetryCacheFresh}
-                isStandardizing={isStandardizing}
-                symmetryError={symmetryError}
-                vectorField={vectorField}
-                renderedVectorCount={vectorFieldRenderData.vectors.length}
-                maxVectorMagnitude={vectorFieldRenderData.maxMagnitude}
-                xyzVacuumPadding={xyzVacuumPadding}
-                globalElementColors={globalElementColors}
-                applyElementColorGlobally={applyElementColorGlobally}
-                resolveElementColor={resolveEffectiveElementColor}
-                onUpdateSettings={handleUpdateSettingsWithThemeSync}
-                onUpdateBondSpec={handleUpdateBondSpec}
-                onAddBondSpec={handleAddBondSpec}
-                onRemoveBondSpec={handleRemoveBondSpec}
-                onResetBondSpecsAuto={resetBondSpecsAuto}
-                onChangeVectorField={setVectorField}
-                onSetApplyElementColorGlobally={handleSetApplyElementColorGlobally}
-                onSetElementColor={handleSetElementColor}
-                onResetElementColor={handleResetElementColor}
-                onResetAllElementColors={handleResetAllElementColors}
-                onClearMeasurement={() => setMeasurementKeys([])}
-                onSubstitute={handleSubstitute}
-                onSetPosition={handleSetPosition}
-                onBatchShift={handleBatchShift}
-                onSetSelectiveDynamics={handleSetSelectiveDynamics}
-                onClearSelection={() => {
-                  setEditor((prev) => clearSelection(prev));
-                  setLastPickedAtom(null);
-                }}
-                onChangeSymprec={setSymprec}
-                onAnalyzeSymmetry={handleAnalyzeSymmetryManual}
-                onSelectWyckoffOrbit={handleSelectWyckoffOrbit}
-                onStandardizeCell={(mode) => void handleStandardizeCell(mode)}
-                onSymmetryTabActiveChange={setSymmetryTabActive}
-                analysisReport={analysisReport}
-                analysisTabs={analysisTabs}
-                referenceSelectValue={referenceSelectValue}
-                isSelfReference={isSelfReference}
-                selfReferenceKind={selfReferenceKind}
-                projectReferenceOption={projectReferenceOption}
-                siblingPoscarOption={siblingPoscarOption}
-                isLoadingReference={isLoadingReference}
-                referenceLoadError={referenceLoadError}
-                sharedAnalysisSettings={sharedAnalysisSettings}
-                activeTabAnalysisSettings={activeTabAnalysisSettings}
-                onSelectReferenceValue={setReferenceSelectValue}
-                onSetFormulaUnitsZ={setFormulaUnitsZ}
-                onSetCutoffMode={setCutoffMode}
-                onSetPairCutoffOverride={setPairCutoffOverride}
-                onClearPairCutoffOverrides={clearPairCutoffOverrides}
-                onSetCovalentScale={setCovalentScale}
-                onSetSiteAssignment={setSiteAssignment}
-                onClearSiteAssignments={clearSiteAssignments}
-                onSetShannonPresetOverride={setShannonPresetOverride}
-                onSetShannonRadiusOverride={setShannonRadiusOverride}
-                onClearShannonOverrides={clearShannonOverrides}
-                onSelectAnalysisAtoms={handleSelectAnalysisAtoms}
-                onAnalysisTabActiveChange={setIsAnalysisTabActive}
-                onOpenBatchAnalysis={handleOpenBatchAnalysisFromAnalysis}
+                layout={inspectorLayoutSlice}
+                inspect={inspectorInspectSlice}
+                display={inspectorDisplaySlice}
+                symmetry={inspectorSymmetrySlice}
+                analysis={inspectorAnalysisSlice}
               />
             ) : (
               <ElectronicControlPanel
