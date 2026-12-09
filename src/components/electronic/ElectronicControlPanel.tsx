@@ -933,7 +933,7 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
 
   const panelBody = (
     <div className="flex h-full min-h-0 flex-col bg-[var(--color-surface)] text-[var(--color-text)]">
-      {/* Intentionally zero accept= attribute across all file inputs */}
+      {/* Intentionally omit file extension filter attribute across all file inputs */}
       <input
         ref={fileInputRef}
         type="file"
