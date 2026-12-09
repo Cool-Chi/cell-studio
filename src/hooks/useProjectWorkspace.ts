@@ -201,10 +201,24 @@ export interface UseProjectWorkspaceOptions {
   readonly watcherOptions?: ProjectWatcherInjectionOptions;
 }
 
+export interface ElectronicCacheGuard {
+  readonly captureReadEpoch: () => number;
+  readonly hasDirtyInvalidatedPath: (paths: readonly string[]) => boolean;
+  readonly hasPathMutatedSince: (
+    paths: readonly string[],
+    startEpoch: number,
+  ) => boolean;
+  readonly markPathsRevalidated: (
+    paths: readonly string[],
+    startEpoch: number,
+  ) => void;
+}
+
 export interface UseProjectWorkspaceReturn {
   readonly projectIndex: ProjectIndex | null;
   readonly filteredRootNodes: readonly ProjectTreeNode[];
   readonly electronicGroups: readonly ElectronicGroup[];
+  readonly electronicCacheGuard: ElectronicCacheGuard;
   readonly groupOverrides: Readonly<Record<string, ElectronicGroupOverride>>;
   readonly setGroupOverride: (
     groupId: string,
@@ -313,6 +327,11 @@ function stripZipExtension(fileName: string): string {
   const trimmed = fileName.trim();
   const stripped = trimmed.replace(/\.zip$/i, '').trim();
   return stripped || 'Project';
+}
+
+function normalizeGuardPath(rawPath: string): string {
+  const normalized = rawPath.trim().replace(/\\/g, '/').replace(/^\.\//, '');
+  return normalized.replace(/^\/+/, '');
 }
 
 function isFileSystemEntryArray(
@@ -713,6 +732,46 @@ export function useProjectWorkspace(
   );
   const watcherRef = useRef<ProjectFolderWatcher | null>(null);
   const importSeqRef = useRef<number>(0);
+  const cacheMutationEpochRef = useRef<number>(0);
+  const pathMutationEpochMapRef = useRef<Map<string, number>>(new Map());
+  const dirtyInvalidatedPathsRef = useRef<Set<string>>(new Set());
+
+  const resetElectronicCacheGuard = useCallback(() => {
+    cacheMutationEpochRef.current += 1;
+    pathMutationEpochMapRef.current.clear();
+    dirtyInvalidatedPathsRef.current.clear();
+  }, []);
+
+  const electronicCacheGuard = useMemo<ElectronicCacheGuard>(
+    () => ({
+      captureReadEpoch: () => cacheMutationEpochRef.current,
+      hasDirtyInvalidatedPath: (paths: readonly string[]) =>
+        paths.some((rawPath) => {
+          const normalized = normalizeGuardPath(rawPath);
+          return (
+            normalized.length > 0 && dirtyInvalidatedPathsRef.current.has(normalized)
+          );
+        }),
+      hasPathMutatedSince: (paths: readonly string[], startEpoch: number) =>
+        paths.some((rawPath) => {
+          const normalized = normalizeGuardPath(rawPath);
+          if (!normalized) return false;
+          const recordedEpoch = pathMutationEpochMapRef.current.get(normalized);
+          return recordedEpoch !== undefined && recordedEpoch > startEpoch;
+        }),
+      markPathsRevalidated: (paths: readonly string[], startEpoch: number) => {
+        for (const rawPath of paths) {
+          const normalized = normalizeGuardPath(rawPath);
+          if (!normalized) continue;
+          const recordedEpoch = pathMutationEpochMapRef.current.get(normalized);
+          if (recordedEpoch === undefined || recordedEpoch <= startEpoch) {
+            dirtyInvalidatedPathsRef.current.delete(normalized);
+          }
+        }
+      },
+    }),
+    [],
+  );
 
   const stopActiveWatcher = useCallback(() => {
     if (watcherRef.current) {
@@ -770,10 +829,18 @@ export function useProjectWorkspace(
       changedPathsForCache.push(path);
     }
     if (changedPathsForCache.length > 0) {
+      cacheMutationEpochRef.current += 1;
+      const mutationEpoch = cacheMutationEpochRef.current;
+      for (const rawPath of changedPathsForCache) {
+        const normalized = normalizeGuardPath(rawPath);
+        if (!normalized) continue;
+        pathMutationEpochMapRef.current.set(normalized, mutationEpoch);
+        dirtyInvalidatedPathsRef.current.add(normalized);
+      }
       void invalidateElectronicCacheByPaths(
         changedPathsForCache,
         storageOptionsRef.current,
-      );
+      ).catch(() => {});
     }
 
     // Full syncs refresh the project tree index; active-only probes preserve the sidebar tree
@@ -783,7 +850,7 @@ export function useProjectWorkspace(
       void updatePersistedProjectUiState(
         { index: event.nextIndex },
         storageOptionsRef.current,
-      );
+      ).catch(() => {});
     }
 
     // Non-disruptive stale-resource notification prioritized by active view
@@ -827,14 +894,20 @@ export function useProjectWorkspace(
           }
           return paths;
         },
-        onSync: handleWatcherSyncEvent,
+        onSync: (event) => {
+          if (watcherRef.current !== watcher) return;
+          handleWatcherSyncEvent(event);
+        },
         onEngineModeChange: (mode) => {
+          if (watcherRef.current !== watcher) return;
           setSyncEngineMode(mode);
         },
         onScanProgress: (progress) => {
+          if (watcherRef.current !== watcher) return;
           setSyncProgress(progress);
         },
         onPermissionLost: () => {
+          if (watcherRef.current !== watcher) return;
           handlePermissionDowngradeToPrompt();
         },
       });
@@ -842,6 +915,8 @@ export function useProjectWorkspace(
       const mode = await watcher.start();
       if (watcherRef.current === watcher) {
         setSyncEngineMode(mode);
+      } else {
+        watcher.stop();
       }
       return watcher;
     },
@@ -863,125 +938,141 @@ export function useProjectWorkspace(
   // Hydrate persisted project tree, groupOverrides, and native handle permission on mount
   useEffect(() => {
     let cancelled = false;
+    const hydrateSeq = importSeqRef.current;
+    const isStale = () => cancelled || importSeqRef.current !== hydrateSeq;
 
     const hydrate = async () => {
-      const [loaded, restoredHandle] = await Promise.all([
-        loadPersistedProject(storageOptionsRef.current),
-        restorePersistedProjectHandle(storageOptionsRef.current),
-      ]);
-      if (cancelled) return;
+      try {
+        const [loaded, restoredHandle] = await Promise.all([
+          loadPersistedProject(storageOptionsRef.current),
+          restorePersistedProjectHandle(storageOptionsRef.current),
+        ]);
+        if (isStale()) return;
 
-      setStorageMode(loaded.storageMode);
-      const initialWarnings = mergeWarnings(
-        loaded.warning ? [loaded.warning] : [],
-        restoredHandle.warning,
-      );
-      setStorageWarnings(initialWarnings);
+        setStorageMode(loaded.storageMode);
+        const initialWarnings = mergeWarnings(
+          loaded.warning ? [loaded.warning] : [],
+          restoredHandle.warning,
+        );
+        setStorageWarnings(initialWarnings);
 
-      let hydratedIndex: ProjectIndex | null = null;
-      if (loaded.state) {
-        hydratedIndex = loaded.state.index;
-        setProjectIndex(loaded.state.index);
-        setProjectReferenceNodeIdState(loaded.state.referenceNodeId);
-        setExpandedNodeIds(new Set(loaded.state.expandedNodeIds));
-        setActiveNodeIdState(loaded.state.activeNodeId);
-        setGroupOverridesState(loaded.state.groupOverrides ?? {});
-        setImportProgress({
-          status: 'ready',
-          processedFiles: 0,
-          totalFiles: 0,
-          errorMessage: null,
-          warnings: initialWarnings,
-        });
-      }
+        let hydratedIndex: ProjectIndex | null = null;
+        if (loaded.state) {
+          hydratedIndex = loaded.state.index;
+          setProjectIndex(loaded.state.index);
+          setProjectReferenceNodeIdState(loaded.state.referenceNodeId);
+          setExpandedNodeIds(new Set(loaded.state.expandedNodeIds));
+          setActiveNodeIdState(loaded.state.activeNodeId);
+          setGroupOverridesState(loaded.state.groupOverrides ?? {});
+          setImportProgress({
+            status: 'ready',
+            processedFiles: 0,
+            totalFiles: 0,
+            errorMessage: null,
+            warnings: initialWarnings,
+          });
+        }
 
-      if (restoredHandle.record) {
-        persistedHandleRecordRef.current = restoredHandle.record;
-        setMountedHandleKind(restoredHandle.record.kind);
-        setHandlePermission(restoredHandle.permission);
+        if (restoredHandle.record) {
+          persistedHandleRecordRef.current = restoredHandle.record;
+          setMountedHandleKind(restoredHandle.record.kind);
+          setHandlePermission(restoredHandle.permission);
 
-        if (restoredHandle.permission === 'granted') {
-          if (restoredHandle.record.kind === 'directory') {
-            const dirHandle = restoredHandle.record
-              .handle as FileSystemDirectoryHandleLike;
-            activeHandleSourceRef.current = {
-              kind: 'directory',
-              handle: dirHandle,
-            };
-            const watcher = await startLiveWatcher(
-              { kind: 'directory', handle: dirHandle },
-              hydratedIndex?.name ?? restoredHandle.record.name,
-              hydratedIndex,
-            );
-            // Skip forced full directory rescan when a valid ProjectIndex was already restored;
-            // desktop FileSystemObserver or manual Sync handles tree updates without blocking startup.
-            if (!cancelled && !hydratedIndex && watcherRef.current === watcher) {
-              setIsSyncing(true);
-              setSyncProgress(null);
-              try {
-                const synced = await watcher.syncNow({ trigger: 'manual' });
-                if (!cancelled && synced) {
-                  const defaultExpanded = collectDefaultExpandedIds(
-                    synced.nextIndex.rootNodes,
-                  );
-                  setExpandedNodeIds(new Set(defaultExpanded));
-                  setImportProgress({
-                    status: 'ready',
-                    processedFiles: 0,
-                    totalFiles: 0,
-                    errorMessage: null,
-                    warnings: initialWarnings,
-                  });
-                }
-              } finally {
-                if (!cancelled) {
-                  setIsSyncing(false);
-                  setSyncProgress(null);
-                }
-              }
-            }
-          } else {
-            const fileHandle = restoredHandle.record
-              .handle as FileSystemFileHandleLike;
-            try {
-              const zipFile = await fileHandle.getFile();
-              if (cancelled) return;
-              const zipIndex = await readZipIndex(zipFile);
-              if (cancelled) return;
-              const zipEntriesByPath = new Map<string, ZipEntryRecord>();
-              for (const entry of zipIndex.entries) {
-                zipEntriesByPath.set(entry.path, entry);
-              }
+          if (restoredHandle.permission === 'granted') {
+            if (restoredHandle.record.kind === 'directory') {
+              const dirHandle = restoredHandle.record
+                .handle as FileSystemDirectoryHandleLike;
               activeHandleSourceRef.current = {
-                kind: 'zip-file',
-                handle: fileHandle,
-                cachedFile: zipFile,
-                zipEntriesByPath,
+                kind: 'directory',
+                handle: dirHandle,
               };
-              const zipSig: ZipFileSignature = {
-                size: zipFile.size,
-                lastModified: zipFile.lastModified,
-              };
-              await startLiveWatcher(
-                { kind: 'zip-file', handle: fileHandle },
-                hydratedIndex?.name ?? stripZipExtension(restoredHandle.record.name),
+              const watcher = await startLiveWatcher(
+                { kind: 'directory', handle: dirHandle },
+                hydratedIndex?.name ?? restoredHandle.record.name,
                 hydratedIndex,
-                hydratedIndex ? zipSig : null,
               );
-              if (!cancelled && !hydratedIndex && watcherRef.current) {
-                await watcherRef.current.syncNow({ force: true, trigger: 'manual' });
+              if (isStale()) {
+                if (watcherRef.current !== watcher) {
+                  watcher.stop();
+                }
+                return;
               }
-            } catch (err) {
-              if (!cancelled && isHandlePermissionError(err)) {
-                handlePermissionDowngradeToPrompt();
+              // Skip forced full directory rescan when a valid ProjectIndex was already restored;
+              // desktop FileSystemObserver or manual Sync handles tree updates without blocking startup.
+              if (!hydratedIndex && watcherRef.current === watcher) {
+                setIsSyncing(true);
+                setSyncProgress(null);
+                try {
+                  const synced = await watcher.syncNow({ trigger: 'manual' });
+                  if (!isStale() && synced) {
+                    const defaultExpanded = collectDefaultExpandedIds(
+                      synced.nextIndex.rootNodes,
+                    );
+                    setExpandedNodeIds(new Set(defaultExpanded));
+                    setImportProgress({
+                      status: 'ready',
+                      processedFiles: 0,
+                      totalFiles: 0,
+                      errorMessage: null,
+                      warnings: initialWarnings,
+                    });
+                  }
+                } finally {
+                  if (!isStale()) {
+                    setIsSyncing(false);
+                    setSyncProgress(null);
+                  }
+                }
+              }
+            } else {
+              const fileHandle = restoredHandle.record
+                .handle as FileSystemFileHandleLike;
+              try {
+                const zipFile = await fileHandle.getFile();
+                if (isStale()) return;
+                const zipIndex = await readZipIndex(zipFile);
+                if (isStale()) return;
+                const zipEntriesByPath = new Map<string, ZipEntryRecord>();
+                for (const entry of zipIndex.entries) {
+                  zipEntriesByPath.set(entry.path, entry);
+                }
+                activeHandleSourceRef.current = {
+                  kind: 'zip-file',
+                  handle: fileHandle,
+                  cachedFile: zipFile,
+                  zipEntriesByPath,
+                };
+                const zipSig: ZipFileSignature = {
+                  size: zipFile.size,
+                  lastModified: zipFile.lastModified,
+                };
+                const watcher = await startLiveWatcher(
+                  { kind: 'zip-file', handle: fileHandle },
+                  hydratedIndex?.name ?? stripZipExtension(restoredHandle.record.name),
+                  hydratedIndex,
+                  hydratedIndex ? zipSig : null,
+                );
+                if (isStale()) {
+                  if (watcherRef.current !== watcher) {
+                    watcher.stop();
+                  }
+                  return;
+                }
+                if (!hydratedIndex && watcherRef.current === watcher) {
+                  await watcher.syncNow({ force: true, trigger: 'manual' });
+                }
+              } catch (err) {
+                if (!isStale() && isHandlePermissionError(err)) {
+                  handlePermissionDowngradeToPrompt();
+                }
               }
             }
           }
         }
-      }
-
-      if (!cancelled) {
-        setIsHydrating(false);
+      } finally {
+        if (!cancelled) {
+          setIsHydrating(false);
+        }
       }
     };
 
@@ -1001,7 +1092,7 @@ export function useProjectWorkspace(
       readonly groupOverrides?: Readonly<Record<string, ElectronicGroupOverride>>;
     }) => {
       if (!projectIndexRef.current) return;
-      void updatePersistedProjectUiState(patch, storageOptionsRef.current);
+      void updatePersistedProjectUiState(patch, storageOptionsRef.current).catch(() => {});
     },
     [],
   );
@@ -1156,7 +1247,12 @@ export function useProjectWorkspace(
     const record = persistedHandleRecordRef.current;
     if (!record) return false;
 
+    const startSeq = importSeqRef.current;
+    const isStale = () =>
+      importSeqRef.current !== startSeq || persistedHandleRecordRef.current !== record;
+
     const nextPermission = await requestHandlePermission(record.handle);
+    if (isStale()) return false;
     setHandlePermission(nextPermission);
     if (nextPermission !== 'granted') {
       return false;
@@ -1174,24 +1270,34 @@ export function useProjectWorkspace(
         currentIndex?.name ?? record.name,
         currentIndex,
       );
+      if (isStale()) {
+        if (watcherRef.current !== watcher) {
+          watcher.stop();
+        }
+        return false;
+      }
       // Instant reconnect when ProjectIndex is already restored; only scan if index is missing.
-      if (!currentIndex) {
+      if (!currentIndex && watcherRef.current === watcher) {
         setIsSyncing(true);
         setSyncProgress(null);
         try {
           await watcher.syncNow({ trigger: 'manual' });
         } finally {
-          setIsSyncing(false);
-          setSyncProgress(null);
+          if (!isStale()) {
+            setIsSyncing(false);
+            setSyncProgress(null);
+          }
         }
       }
-      return true;
+      return !isStale();
     }
 
     const fileHandle = record.handle as FileSystemFileHandleLike;
     try {
       const zipFile = await fileHandle.getFile();
+      if (isStale()) return false;
       const zipIndex = await readZipIndex(zipFile);
+      if (isStale()) return false;
       const zipEntriesByPath = new Map<string, ZipEntryRecord>();
       for (const entry of zipIndex.entries) {
         zipEntriesByPath.set(entry.path, entry);
@@ -1212,19 +1318,27 @@ export function useProjectWorkspace(
         currentIndex,
         currentIndex ? zipSig : null,
       );
-      if (!currentIndex) {
+      if (isStale()) {
+        if (watcherRef.current !== watcher) {
+          watcher.stop();
+        }
+        return false;
+      }
+      if (!currentIndex && watcherRef.current === watcher) {
         setIsSyncing(true);
         setSyncProgress(null);
         try {
           await watcher.syncNow({ force: true, trigger: 'manual' });
         } finally {
-          setIsSyncing(false);
-          setSyncProgress(null);
+          if (!isStale()) {
+            setIsSyncing(false);
+            setSyncProgress(null);
+          }
         }
       }
-      return true;
+      return !isStale();
     } catch (err) {
-      if (isHandlePermissionError(err)) {
+      if (!isStale() && isHandlePermissionError(err)) {
         handlePermissionDowngradeToPrompt();
       }
       return false;
@@ -1264,6 +1378,7 @@ export function useProjectWorkspace(
 
       const finalWarnings = mergeWarnings(saved.warnings, saveExtraOptions?.extraWarning);
 
+      resetElectronicCacheGuard();
       memoryTextCacheRef.current = new Map(extractedTexts);
       setProjectIndex(saved.state.index);
       setGroupOverridesState({});
@@ -1286,7 +1401,7 @@ export function useProjectWorkspace(
 
       return saved.state.index;
     },
-    [],
+    [resetElectronicCacheGuard],
   );
 
   const importProjectFromDirectoryHandle = useCallback(
@@ -1352,11 +1467,17 @@ export function useProjectWorkspace(
         );
         if (!finalized || importSeq !== importSeqRef.current) return null;
 
-        await startLiveWatcher(
+        const watcher = await startLiveWatcher(
           { kind: 'directory', handle: dirHandle },
           finalized.name,
           finalized,
         );
+        if (importSeq !== importSeqRef.current) {
+          if (watcherRef.current !== watcher) {
+            watcher.stop();
+          }
+          return null;
+        }
         setLastSyncedAt(Date.now());
         return finalized;
       } catch (err) {
@@ -1448,12 +1569,18 @@ export function useProjectWorkspace(
         );
         if (!finalized || importSeq !== importSeqRef.current) return null;
 
-        await startLiveWatcher(
+        const watcher = await startLiveWatcher(
           { kind: 'zip-file', handle: fileHandle },
           finalized.name,
           finalized,
           { size: file.size, lastModified: file.lastModified },
         );
+        if (importSeq !== importSeqRef.current) {
+          if (watcherRef.current !== watcher) {
+            watcher.stop();
+          }
+          return null;
+        }
         setLastSyncedAt(Date.now());
         return finalized;
       } catch (err) {
@@ -1758,6 +1885,7 @@ export function useProjectWorkspace(
   const clearProject = useCallback(async () => {
     importSeqRef.current += 1;
     stopActiveWatcher();
+    resetElectronicCacheGuard();
     memoryTextCacheRef.current = new Map();
     folderFilesBySourcePathRef.current = new Map();
     activeZipSessionRef.current = null;
@@ -1779,7 +1907,7 @@ export function useProjectWorkspace(
     setStorageWarnings([]);
     setImportProgress(IDLE_PROGRESS);
     await clearPersistedProject(storageOptionsRef.current);
-  }, [stopActiveWatcher]);
+  }, [resetElectronicCacheGuard, stopActiveWatcher]);
 
   const readNodeFileText = useCallback(
     async (
@@ -1855,7 +1983,7 @@ export function useProjectWorkspace(
               fileEntry.relativePath,
               text,
               storageOptionsRef.current,
-            );
+            ).catch(() => {});
           }
           const resolvedEntry: ProjectFileEntry =
             fileEntry.sizeKnown === false || fileEntry.size !== size
@@ -2344,7 +2472,7 @@ export function useProjectWorkspace(
                 void updatePersistedProjectUiState(
                   { index: patchedIndex },
                   storageOptionsRef.current,
-                );
+                ).catch(() => {});
                 const patchedNode = findProjectNodeById(
                   patchedIndex.rootNodes,
                   nodeId,
@@ -2412,6 +2540,7 @@ export function useProjectWorkspace(
     projectIndex,
     filteredRootNodes,
     electronicGroups,
+    electronicCacheGuard,
     groupOverrides,
     setGroupOverride,
     resetGroupOverride,

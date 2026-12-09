@@ -1018,8 +1018,6 @@ export const en = {
   'electronic.reciprocalNo': 'Fractional k-distance (add POSCAR/CONTCAR to calibrate)',
   'electronic.procarLoaded': 'PROCAR orbital projection ready',
   'electronic.pdosLoaded': 'Partial DOS (PDOS) ready',
-  'electronic.phase3Notice':
-    'Interactive publication SVG plotting and crosshair HUD will connect here in Phase 3.',
   'electronic.channelsSection': 'Projection channels (M9.5 palette)',
   'electronic.presetByElement': 'By element',
   'electronic.presetByShell': 'By s/p/d shell',
@@ -1304,5 +1302,10 @@ export const en = {
   'appUpdate.statusUpToDate': 'You are using the latest version.',
   'appUpdate.statusUpdateAvailable': 'New version ready. Click Update now to reload.',
   'appUpdate.statusOffline': 'Offline. Connect to the internet to check for updates.',
+  'appUpdate.statusError': 'Unable to check for updates right now. Please try again later.',
   'appUpdate.statusUnsupported': 'Update checks are unavailable in this browser environment.',
+  'appUpdate.unsavedConfirmTitle': 'Unsaved changes before updating',
+  'appUpdate.unsavedConfirmBody':
+    'You have unexported structure edits in open tabs. Reloading to apply the update will discard those unsaved changes.',
+  'appUpdate.discardAndUpdate': 'Discard and update',
 } as const;

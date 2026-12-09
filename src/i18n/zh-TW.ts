@@ -1009,7 +1009,6 @@ export const zhTW = {
   'electronic.reciprocalNo': '分數 k 距離（補入 POSCAR/CONTCAR 即可校正倒空間長度）',
   'electronic.procarLoaded': '已載入 PROCAR 軌域投影權重',
   'electronic.pdosLoaded': '已載入分波態密度 (PDOS)',
-  'electronic.phase3Notice': '完整互動式期刊 SVG 能帶與 DOS 圖表將於 Phase 3 接入此畫布。',
   'electronic.channelsSection': '投影通道（連動 M9.5 色盤）',
   'electronic.presetByElement': '按元素',
   'electronic.presetByShell': '按 s/p/d 軌域',
@@ -1288,5 +1287,10 @@ export const zhTW = {
   'appUpdate.statusUpToDate': '已是最新版本。',
   'appUpdate.statusUpdateAvailable': '偵測到新版本，點擊「立即更新」即可重新載入。',
   'appUpdate.statusOffline': '目前處於離線狀態，請連線後再檢查更新。',
+  'appUpdate.statusError': '目前無法檢查更新，請稍後再試。',
   'appUpdate.statusUnsupported': '目前瀏覽環境不支援自動檢查更新。',
+  'appUpdate.unsavedConfirmTitle': '更新前尚有未匯出變更',
+  'appUpdate.unsavedConfirmBody':
+    '目前開啟的分頁仍有未匯出的晶體結構編輯。立即重新載入以套用更新將會遺失這些未儲存的修改。',
+  'appUpdate.discardAndUpdate': '捨棄變更並更新',
 } satisfies Record<TranslationKey, string>;

@@ -883,11 +883,12 @@ export class ProjectFolderWatcher {
 
     this.lastForegroundCheckAt = this.clock.now();
 
+    const ObserverCtor = this.observerHost?.FileSystemObserver;
     if (
       this.source.kind === 'directory' &&
-      supportsFileSystemObserver(this.observerHost)
+      supportsFileSystemObserver(this.observerHost) &&
+      ObserverCtor
     ) {
-      const ObserverCtor = this.observerHost!.FileSystemObserver!;
       try {
         const instance = new ObserverCtor((records) => {
           this.handleObserverRecords(records);
@@ -970,14 +971,14 @@ export class ProjectFolderWatcher {
     const run = async (): Promise<LiveFolderSyncEvent | null> => {
       try {
         this.inFlightScope = scope;
-        const event = await this.performSingleSync(trigger, scope, force);
-        if (this.pendingRequest !== null && !this.stopped) {
+        let latestEvent = await this.performSingleSync(trigger, scope, force);
+        while (this.pendingRequest !== null && !this.stopped) {
           const next = this.pendingRequest;
           this.pendingRequest = null;
           this.inFlightScope = next.scope;
-          return await this.performSingleSync(next.trigger, next.scope, next.force);
+          latestEvent = await this.performSingleSync(next.trigger, next.scope, next.force);
         }
-        return event;
+        return latestEvent;
       } finally {
         this.inFlightSync = null;
         this.inFlightScope = null;
@@ -1040,7 +1041,8 @@ export class ProjectFolderWatcher {
     await Promise.all(
       Array.from({ length: workerCount }, async () => {
         while (cursor < activePaths.length && !permissionLost && !this.stopped) {
-          const relativePath = activePaths[cursor++]!;
+          const relativePath = activePaths[cursor++];
+          if (!relativePath) continue;
           const sourcePath = relToSource.get(relativePath) ?? relativePath;
           try {
             const probed = await probeDirectoryFileStat(dirHandle, sourcePath);
@@ -1142,12 +1144,15 @@ export class ProjectFolderWatcher {
     scope: LiveSyncScope,
     force: boolean,
   ): Promise<LiveFolderSyncEvent | null> {
+    if (this.stopped) {
+      return null;
+    }
     if (this.source.kind === 'directory' && scope === 'active-only') {
       return this.performActiveOnlyDirectoryProbe(this.source.handle, trigger);
     }
 
     const permission = await queryHandlePermission(this.source.handle);
-    if (this.stopped && trigger !== 'manual') {
+    if (this.stopped) {
       return null;
     }
     if (permission !== 'granted') {
@@ -1174,7 +1179,7 @@ export class ProjectFolderWatcher {
           ...(probePaths.size > 0 ? { probePaths } : {}),
           ...(this.onScanProgress ? { onProgress: this.onScanProgress } : {}),
         });
-        if (this.stopped && trigger !== 'manual') return null;
+        if (this.stopped) return null;
 
         const prevFingerprints = collectProjectFileFingerprints(this.currentIndex).map(
           (fp) => {
@@ -1227,6 +1232,7 @@ export class ProjectFolderWatcher {
         this.onSync(event);
         return event;
       } catch (err) {
+        if (this.stopped) return null;
         if (isHandlePermissionError(err)) {
           this.pauseForPermissionLoss('not-allowed');
           return null;
@@ -1239,15 +1245,16 @@ export class ProjectFolderWatcher {
     // Mounted local `.zip` file handle sync
     try {
       const file = await this.source.handle.getFile();
-      if (this.stopped && trigger !== 'manual') return null;
+      if (this.stopped) return null;
 
       const nextSig: ZipFileSignature = {
         size: file.size,
         lastModified: file.lastModified,
       };
+      const cachedIndex = this.currentIndex;
       const signatureUnchanged =
         !force &&
-        this.currentIndex !== null &&
+        cachedIndex !== null &&
         this.lastZipSignature !== null &&
         this.lastZipSignature.size === nextSig.size &&
         this.lastZipSignature.lastModified === nextSig.lastModified;
@@ -1256,7 +1263,7 @@ export class ProjectFolderWatcher {
         const unchangedEvent: LiveFolderSyncEvent = {
           trigger,
           scope: 'full',
-          nextIndex: this.currentIndex!,
+          nextIndex: cachedIndex,
           diff: EMPTY_DIFF,
           hasChanges: false,
           syncedAt,
@@ -1268,7 +1275,7 @@ export class ProjectFolderWatcher {
       }
 
       const zipIndex = await this.readZipFn(file);
-      if (this.stopped && trigger !== 'manual') return null;
+      if (this.stopped) return null;
 
       const entryBySourcePath = new Map<string, ZipEntryRecord>();
       const rawInputs: RawProjectFileInput[] = [];
@@ -1307,6 +1314,7 @@ export class ProjectFolderWatcher {
       this.onSync(event);
       return event;
     } catch (err) {
+      if (this.stopped) return null;
       if (isHandlePermissionError(err)) {
         this.pauseForPermissionLoss('not-allowed');
         return null;

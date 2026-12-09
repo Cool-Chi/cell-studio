@@ -225,4 +225,105 @@ describe('appVersionController (M10.8.3 PWA update detection)', () => {
     expect(controller.getSnapshot().lastCheckedAt).toBe(4000);
     controller.dispose();
   });
+
+  it('reports error (not offline) when online registration.update() rejects', async () => {
+    const reg = createMockRegistration({
+      update: vi.fn(async () => {
+        throw new Error('500 Server Error');
+      }),
+    });
+    const controller = createAppVersionController({
+      version: '0.13.3',
+      isServiceWorkerSupported: () => true,
+      hasActiveController: () => true,
+      isOnline: () => true,
+      getRegistration: async () => reg,
+      now: () => 5000,
+    });
+
+    const status = await controller.checkForUpdates();
+    expect(status).toBe('error');
+    expect(controller.getSnapshot().status).toBe('error');
+    expect(controller.getSnapshot().lastCheckedAt).toBe(5000);
+    controller.dispose();
+  });
+
+  it('awaits waitForControllerChange before reloadPage on fallback SKIP_WAITING path', async () => {
+    const waitingWorker = createMockWorker('installed');
+    const reg = createMockRegistration({ waiting: waitingWorker });
+    const callOrder: string[] = [];
+    let resolveControllerChange!: () => void;
+
+    const controller = createAppVersionController({
+      version: '0.13.3',
+      isServiceWorkerSupported: () => true,
+      hasActiveController: () => true,
+      isOnline: () => true,
+      getRegistration: async () => reg,
+      waitForControllerChange: () => {
+        callOrder.push('waitForControllerChange:registered');
+        return new Promise<void>((resolve) => {
+          resolveControllerChange = () => {
+            callOrder.push('waitForControllerChange:resolved');
+            resolve();
+          };
+        });
+      },
+      reloadPage: () => {
+        callOrder.push('reloadPage');
+      },
+    });
+
+    // No init() updateSW registered -> exercises fallback registration.waiting path
+    const origPostMessage = waitingWorker.postMessage?.bind(waitingWorker);
+    waitingWorker.postMessage = (message: unknown) => {
+      callOrder.push('postMessage');
+      origPostMessage?.(message);
+    };
+
+    const applyPromise = controller.applyUpdate();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(waitingWorker.postedMessages).toEqual([{ type: 'SKIP_WAITING' }]);
+    expect(callOrder).toEqual(['waitForControllerChange:registered', 'postMessage']);
+
+    resolveControllerChange();
+    await applyPromise;
+
+    expect(callOrder).toEqual([
+      'waitForControllerChange:registered',
+      'postMessage',
+      'waitForControllerChange:resolved',
+      'reloadPage',
+    ]);
+    controller.dispose();
+  });
+
+  it('auto-resets isApplyingUpdate after applyUpdateResetTimeoutMs if reload does not unload page', async () => {
+    vi.useFakeTimers();
+    try {
+      const updateSwSpy = vi.fn(async () => {});
+      const controller = createAppVersionController({
+        version: '0.13.3',
+        isServiceWorkerSupported: () => true,
+        hasActiveController: () => true,
+        isOnline: () => true,
+        applyUpdateResetTimeoutMs: 5000,
+      });
+
+      controller.init(() => updateSwSpy);
+      await controller.applyUpdate();
+      expect(controller.getSnapshot().isApplyingUpdate).toBe(true);
+
+      vi.advanceTimersByTime(4999);
+      expect(controller.getSnapshot().isApplyingUpdate).toBe(true);
+
+      vi.advanceTimersByTime(1);
+      expect(controller.getSnapshot().isApplyingUpdate).toBe(false);
+      controller.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

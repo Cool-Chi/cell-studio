@@ -546,6 +546,7 @@ export function App() {
     tabItems,
     analysisTabs,
     canAddTab,
+    anyTabDirty,
     pendingCloseTab,
     handleSwitchTab,
     handleDuplicateActiveTab,
@@ -558,6 +559,7 @@ export function App() {
     handleSyncTheme,
     handleSyncColorPalette,
     handleOpenProjectPinnedTab,
+    allowNextUnloadOnce,
   } = useWorkspaceTabs({
     initialTab,
     viewportRef,
@@ -844,6 +846,7 @@ export function App() {
     resolveEffectiveElementColor,
     electronicGroups: projectWorkspace.electronicGroups,
     groupOverrides: projectWorkspace.groupOverrides,
+    electronicCacheGuard: projectWorkspace.electronicCacheGuard,
     isHandleMounted: projectWorkspace.isHandleMounted,
     mountedHandleKind: projectWorkspace.mountedHandleKind,
     handlePermission: projectWorkspace.handlePermission,
@@ -906,7 +909,11 @@ export function App() {
       ) {
         const baseGroup = buildElectronicGroups(index).find((g) => g.id === groupId);
         if (baseGroup) {
-          const updatedGroup = applyManualGroupOverride(baseGroup, override, index);
+          const mergedOverride: ElectronicGroupOverride = {
+            ...(projectWorkspace.groupOverrides[groupId] ?? {}),
+            ...override,
+          };
+          const updatedGroup = applyManualGroupOverride(baseGroup, mergedOverride, index);
           void electronicWorkspace.loadElectronicFromGroup(updatedGroup, {
             bypassCache: true,
           });
@@ -991,10 +998,14 @@ export function App() {
     setOverlayProjectTreeOpen(false);
   }, [projectWorkspace, electronicWorkspace]);
 
+  const openNodeSeqRef = useRef<number>(0);
+
   const handleOpenProjectNode = useCallback(
     async (node: ProjectTreeNode, overrideFilePath?: string) => {
+      const seq = ++openNodeSeqRef.current;
       setOperationError(null);
       const loaded = await projectWorkspace.loadNodeStructure(node.id, overrideFilePath);
+      if (seq !== openNodeSeqRef.current) return;
       if (!loaded.ok) {
         setOperationError(
           t('projectTree.loadErrorNotice', { name: node.name, reason: loaded.message }),
@@ -1558,18 +1569,43 @@ export function App() {
     setExportOpen(true);
   }, [mainView, hasElectronicData, handleOpenElectronicExportModal]);
 
+  const [pendingUpdateConfirm, setPendingUpdateConfirm] = useState<boolean>(false);
+
+  const handleRequestApplyUpdate = useCallback(() => {
+    if (anyTabDirty) {
+      setPendingUpdateConfirm(true);
+      return;
+    }
+    void appVersion.applyUpdate();
+  }, [anyTabDirty, appVersion]);
+
+  const handleConfirmDiscardAndUpdate = useCallback(() => {
+    setPendingUpdateConfirm(false);
+    allowNextUnloadOnce();
+    void appVersion.applyUpdate();
+  }, [allowNextUnloadOnce, appVersion]);
+
   const handleDismissParseError = useCallback(() => setParseError(null), []);
   const handleDismissOperationError = useCallback(() => setOperationError(null), []);
   const handleDismissInfoNotice = useCallback(() => setInfoNotice(null), [setInfoNotice]);
 
+  const useSpaciousOverlayOffset = !isCompactAxisBar && headerTier !== 'compact';
   const warningOverlayTopClass =
     staleBannerOpen && pwaBannerOpen
-      ? 'top-28 md:top-[7.5rem]'
+      ? useSpaciousOverlayOffset
+        ? 'top-[7.5rem]'
+        : 'top-28'
       : staleBannerOpen || pwaBannerOpen
-        ? 'top-16 md:top-[4.5rem]'
+        ? useSpaciousOverlayOffset
+          ? 'top-[4.5rem]'
+          : 'top-16'
         : zenMode
-          ? 'top-2.5 md:top-3'
-          : 'top-14 md:top-16';
+          ? useSpaciousOverlayOffset
+            ? 'top-3'
+            : 'top-2.5'
+          : useSpaciousOverlayOffset
+            ? 'top-16'
+            : 'top-14';
 
   const rightPanelBoundaryClassName = isInspectorDocked
     ? inspectorOpen
@@ -1727,7 +1763,11 @@ export function App() {
         <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
           {/* Non-disruptive Out-of-Flow Top Floating Banners (PWA Update + Stale Disk Resource) */}
           {(pwaBannerPresent || (staleBannerPresent && displayedStaleResource)) && (
-            <div className="pointer-events-none absolute inset-x-0 top-2.5 z-30 flex flex-col items-center gap-2 px-3 md:top-3">
+            <div
+              className={`pointer-events-none absolute inset-x-0 z-30 flex flex-col items-center gap-2 px-3 ${
+                useSpaciousOverlayOffset ? 'top-3' : 'top-2.5'
+              }`}
+            >
               {pwaBannerPresent && (
                 <div
                   role="status"
@@ -1767,9 +1807,7 @@ export function App() {
                         variant="primary"
                         size="sm"
                         disabled={appVersion.isApplyingUpdate}
-                        onClick={() => {
-                          void appVersion.applyUpdate();
-                        }}
+                        onClick={handleRequestApplyUpdate}
                       >
                         {appVersion.isApplyingUpdate
                           ? t('appUpdate.updating')
@@ -1932,6 +1970,7 @@ export function App() {
                   measurementAtoms={measurementAtoms}
                   interactionMode={interactionMode}
                   mobileSheetSnap={mobileSheetSnap}
+                  isBottomSheetMode={isBottomSheetMode}
                   isCompactLandscape={isCompactLandscapeMode}
                   hasMobileBottomBar={hasMobileSelectionBar}
                   onPick={handleViewportPick}
@@ -2300,8 +2339,8 @@ export function App() {
           loadProjectNodeStructure={projectWorkspace.loadNodeStructure}
           onSetReferenceTabId={setReferenceTabId}
           onSelectTab={handleSwitchTab}
-          onOpenProjectNodePreview={(node) => {
-            void handleOpenProjectNode(node, 'preview');
+          onOpenProjectNode={(node) => {
+            void handleOpenProjectNode(node);
           }}
           onClose={() => setBatchAnalysisOpen(false)}
         />
@@ -2318,9 +2357,7 @@ export function App() {
           onCheckForUpdates={() => {
             void appVersion.checkForUpdates();
           }}
-          onApplyUpdate={() => {
-            void appVersion.applyUpdate();
-          }}
+          onApplyUpdate={handleRequestApplyUpdate}
         />
       )}
 
@@ -2402,6 +2439,38 @@ export function App() {
             </p>
           </div>
         )}
+      </ModalShell>
+
+      {/* Unsaved Modifications Before PWA Update Confirmation Modal */}
+      <ModalShell
+        open={pendingUpdateConfirm}
+        onClose={() => setPendingUpdateConfirm(false)}
+        title={t('appUpdate.unsavedConfirmTitle')}
+        size="sm"
+        secondaryActions={
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setPendingUpdateConfirm(false)}
+          >
+            {t('common.cancel')}
+          </Button>
+        }
+        primaryAction={
+          <Button variant="danger" size="sm" onClick={handleConfirmDiscardAndUpdate}>
+            {t('appUpdate.discardAndUpdate')}
+          </Button>
+        }
+      >
+        <div className="flex items-start gap-3">
+          <AlertTriangle
+            className="mt-0.5 h-5 w-5 shrink-0 text-[var(--color-warning)]"
+            aria-hidden="true"
+          />
+          <p className="text-[length:var(--text-body)] leading-[1.5] text-[var(--color-text-muted)]">
+            {t('appUpdate.unsavedConfirmBody')}
+          </p>
+        </div>
       </ModalShell>
 
       {/* Full-Window Drag & Drop Overlay */}
