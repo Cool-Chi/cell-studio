@@ -80,6 +80,18 @@ git mv docs/M<X>_SPEC.md docs/archive/
 
 ## 4. 流程 C：合併至 `main`、打標與推送 `origin`（僅於使用者明確指示發版時執行）
 
+### Step 0 — 發版前版號對齊與雙路徑驗證（升版發布 `vX.Y.Z` 必做）
+1. 同步對齊三處版號常數為 `X.Y.Z`（並更新版本測試斷言與 `PROJECT_STATE.md` 版本狀態）：
+   - `package.json` 頂層 `"version"`
+   - `vite.config.ts` 之 `__APP_VERSION__`
+   - `src/hooks/appVersionController.ts` 之 `FALLBACK_APP_VERSION`（同步核對 `tests/hooks/appVersionController.test.ts`）
+2. 依序執行子路徑與預設路徑雙重 `npm.cmd run check`（最後執行預設 `/` 以恢復預設建置狀態）：
+```powershell
+$env:VITE_BASE_PATH = '/cell-studio/'; npm.cmd run check
+Remove-Item Env:VITE_BASE_PATH -ErrorAction SilentlyContinue; npm.cmd run check
+```
+3. 雙路徑皆通過後，於來源功能／修復分支完成 `chore(release): align version to X.Y.Z ...` 原子提交。
+
 ### Step 1 — 合併至 `main`（保留來源分支）
 ```powershell
 git checkout main
