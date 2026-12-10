@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { normalizeElementSymbol, type StructureState } from '../core';
 import type { BondSpecPatch } from '../hooks/useViewportSettings';
 import { useI18n } from '../i18n';
@@ -63,7 +63,7 @@ const DEFAULT_EXPANDED_SECTIONS: Record<DisplaySectionKey, boolean> = {
 const CHOICE_BTN_BASE =
   'flex min-h-9 items-center justify-center rounded-md border px-2.5 py-1.5 text-center text-[length:var(--text-sm)] leading-[1.35] transition-[background-color,border-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]';
 
-export function ControlPanel({
+export const ControlPanel = memo(function ControlPanel({
   structure,
   settings,
   selectedAtomIds,
@@ -463,4 +463,4 @@ export function ControlPanel({
       </CollapsibleSection>
     </div>
   );
-}
+});

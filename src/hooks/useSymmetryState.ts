@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type Dispatch,
@@ -11,13 +12,13 @@ import type { StructureState } from '../core';
 import { setSelectedAtomIds, type EditorState } from '../editor';
 import {
   DEFAULT_SYMPREC,
+  SYMMETRY_AUTO_ATOM_LIMIT,
   buildStandardizedStructure,
   moyoSymmetryEngine,
   selectEquivalentSites,
   type SymmetryAnalysisResult,
   type WyckoffOrbit,
 } from '../symmetry';
-import { SYMMETRY_AUTO_ATOM_LIMIT } from '../components';
 import { useI18n } from '../i18n';
 
 export interface UseSymmetryStateParams {
@@ -82,6 +83,10 @@ export function useSymmetryState({
 
   const symprecRef = useRef<number>(symprec);
   symprecRef.current = symprec;
+  const isSelectingEquivalentRef = useRef<boolean>(isSelectingEquivalent);
+  isSelectingEquivalentRef.current = isSelectingEquivalent;
+  const isStandardizingRef = useRef<boolean>(isStandardizing);
+  isStandardizingRef.current = isStandardizing;
   const generationRef = useRef<number>(0);
   const symmetryCacheRef = useRef<{
     readonly structure: StructureState;
@@ -92,6 +97,8 @@ export function useSymmetryState({
   const resetSymmetryState = useCallback((nextSymprec?: number) => {
     generationRef.current += 1;
     symmetryCacheRef.current = null;
+    isSelectingEquivalentRef.current = false;
+    isStandardizingRef.current = false;
     setSymmetryAnalysis(null);
     setSymmetryResultKey(null);
     setSymmetryError(null);
@@ -112,6 +119,8 @@ export function useSymmetryState({
     ) => {
       generationRef.current += 1;
       symprecRef.current = nextSymprec;
+      isSelectingEquivalentRef.current = false;
+      isStandardizingRef.current = false;
       setSymprec(nextSymprec);
       setSymmetryAnalysis(nextAnalysis);
       setSymmetryError(null);
@@ -233,13 +242,14 @@ export function useSymmetryState({
   );
 
   const handleSelectEquivalent = useCallback(async () => {
-    if (isSelectingEquivalent) return;
+    if (isSelectingEquivalentRef.current) return;
     const reqGen = generationRef.current;
     const reqStructure = editorRef.current.current;
     const reqSymprec = symprecRef.current;
     const seedIds = new Set(editorRef.current.selectedAtomIds);
     if (seedIds.size === 0) return;
 
+    isSelectingEquivalentRef.current = true;
     setIsSelectingEquivalent(true);
     onOperationError(null);
     try {
@@ -268,18 +278,20 @@ export function useSymmetryState({
       }
     } finally {
       if (generationRef.current === reqGen) {
+        isSelectingEquivalentRef.current = false;
         setIsSelectingEquivalent(false);
       }
     }
-  }, [isSelectingEquivalent, editorRef, onOperationError, ensureSymmetryAnalysis, setEditor]);
+  }, [editorRef, onOperationError, ensureSymmetryAnalysis, setEditor]);
 
   const handleStandardizeCell = useCallback(
     async (mode: 'conventional' | 'primitive') => {
-      if (isStandardizing) return;
+      if (isStandardizingRef.current) return;
       const reqGen = generationRef.current;
       const reqStructure = editorRef.current.current;
       const reqSymprec = symprecRef.current;
 
+      isStandardizingRef.current = true;
       setIsStandardizing(true);
       setSymmetryError(null);
       onOperationError(null);
@@ -314,28 +326,46 @@ export function useSymmetryState({
         }
       } finally {
         if (generationRef.current === reqGen) {
+          isStandardizingRef.current = false;
           setIsStandardizing(false);
         }
       }
     },
-    [isStandardizing, editorRef, onOperationError, runEdit, onStandardizeCameraReset],
+    [editorRef, onOperationError, runEdit, onStandardizeCameraReset],
   );
 
-  return {
-    symprec,
-    setSymprec,
-    setSymmetryTabActive,
-    symmetryAnalysis,
-    isSymmetryAnalyzing,
-    isSymmetryCacheFresh,
-    isSelectingEquivalent,
-    isStandardizing,
-    symmetryError,
-    resetSymmetryState,
-    hydrateSymmetryState,
-    handleAnalyzeSymmetryManual,
-    handleSelectWyckoffOrbit,
-    handleSelectEquivalent,
-    handleStandardizeCell,
-  };
+  return useMemo(
+    () => ({
+      symprec,
+      setSymprec,
+      setSymmetryTabActive,
+      symmetryAnalysis,
+      isSymmetryAnalyzing,
+      isSymmetryCacheFresh,
+      isSelectingEquivalent,
+      isStandardizing,
+      symmetryError,
+      resetSymmetryState,
+      hydrateSymmetryState,
+      handleAnalyzeSymmetryManual,
+      handleSelectWyckoffOrbit,
+      handleSelectEquivalent,
+      handleStandardizeCell,
+    }),
+    [
+      symprec,
+      symmetryAnalysis,
+      isSymmetryAnalyzing,
+      isSymmetryCacheFresh,
+      isSelectingEquivalent,
+      isStandardizing,
+      symmetryError,
+      resetSymmetryState,
+      hydrateSymmetryState,
+      handleAnalyzeSymmetryManual,
+      handleSelectWyckoffOrbit,
+      handleSelectEquivalent,
+      handleStandardizeCell,
+    ],
+  );
 }

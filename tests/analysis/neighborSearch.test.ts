@@ -3,6 +3,7 @@ import { parsePoscar } from '../../src/core/poscarParser';
 import { norm3, vecMat3 } from '../../src/core/math';
 import type { Mat3, StructureState, Vec3 } from '../../src/core/types';
 import {
+  MAX_ANALYSIS_SHELL_HALF_WIDTH,
   computeShellBounds,
   computeShellLatticeInfo,
   findAllPeriodicNeighbors,
@@ -179,5 +180,27 @@ describe('analysis/structure/neighborSearch', () => {
     expect(findPeriodicNeighbors(singular, 0, 4.0)).toEqual([]);
     expect(findPeriodicNeighbors(makeCubicCsPbBr3(), -1, 4.0)).toEqual([]);
     expect(findPeriodicNeighbors(makeCubicCsPbBr3(), 0, 0)).toEqual([]);
+  });
+
+  it('clamps shell bounds to MAX_ANALYSIS_SHELL_HALF_WIDTH on nearly-planar degenerate cells', () => {
+    // Extremely flat non-singular cell (h_i ~ 1e-3 A) that would otherwise produce huge shell bounds
+    const flatCell = makeState(
+      [
+        [10, 0, 0],
+        [10, 0.002, 0],
+        [0, 0, 0.002],
+      ],
+      [['Pb', [0, 0, 0]]],
+    );
+    const info = computeShellLatticeInfo(flatCell.lattice);
+    expect(info.valid).toBe(true);
+    expect(computeShellBounds(info, 6.0)).toEqual([
+      MAX_ANALYSIS_SHELL_HALF_WIDTH,
+      MAX_ANALYSIS_SHELL_HALF_WIDTH,
+      MAX_ANALYSIS_SHELL_HALF_WIDTH,
+    ]);
+    // Must complete swiftly without exponential blowup
+    const neighbors = findPeriodicNeighbors(flatCell, 0, 0.01, info);
+    expect(neighbors.length).toBeGreaterThan(0);
   });
 });

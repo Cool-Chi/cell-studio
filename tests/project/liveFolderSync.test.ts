@@ -1345,4 +1345,112 @@ describe('liveFolderSync', () => {
     ]);
     watcher.stop();
   });
+
+  it('suppresses onSync and resolves null when stop() is called during an in-flight manual syncNow', async () => {
+    const initialIndex = buildSnapshotIndex([
+      { path: 'Sn/relax/CONTCAR', size: 1200, lastModified: 100 },
+    ]);
+    const nextIndex = buildSnapshotIndex([
+      { path: 'Sn/relax/CONTCAR', size: 1400, lastModified: 200 },
+    ]);
+    let resolveScan!: () => void;
+    const syncEvents: LiveFolderSyncEvent[] = [];
+
+    const watcher = new ProjectFolderWatcher({
+      source: { kind: 'directory', handle: makeFakeDirHandle('VASP_CsPbBr3') },
+      projectName: 'VASP_CsPbBr3',
+      initialIndex,
+      observerHost: {},
+      windowTarget: null,
+      documentTarget: null,
+      scanDirectory: async () => {
+        await new Promise<void>((resolve) => {
+          resolveScan = resolve;
+        });
+        return {
+          index: nextIndex,
+          rawFiles: [],
+          skippedErrorCount: 0,
+          ignoredLargeFileCount: 0,
+        };
+      },
+      onSync: (ev) => syncEvents.push(ev),
+    });
+
+    await watcher.start();
+    const manualPromise = watcher.syncNow();
+    await flushMicrotasks(2);
+
+    // Stop watcher before scan resolves (simulating clearProject / unmount)
+    watcher.stop();
+    resolveScan();
+
+    const result = await manualPromise;
+    expect(result).toBeNull();
+    expect(syncEvents).toHaveLength(0);
+  });
+
+  it('drains queued sync requests via iterative while loop without dropping follow-up changes', async () => {
+    const initialIndex = buildSnapshotIndex([
+      { path: 'Sn/relax/CONTCAR', size: 1000, lastModified: 100 },
+    ]);
+    const secondIndex = buildSnapshotIndex([
+      { path: 'Sn/relax/CONTCAR', size: 1100, lastModified: 200 },
+    ]);
+    const thirdIndex = buildSnapshotIndex([
+      { path: 'Sn/relax/CONTCAR', size: 1200, lastModified: 300 },
+    ]);
+
+    const resolvers: Array<() => void> = [];
+    const resultsQueue = [secondIndex, thirdIndex];
+    let scanCalls = 0;
+    const syncEvents: LiveFolderSyncEvent[] = [];
+
+    const watcher = new ProjectFolderWatcher({
+      source: { kind: 'directory', handle: makeFakeDirHandle('VASP_CsPbBr3') },
+      projectName: 'VASP_CsPbBr3',
+      initialIndex,
+      observerHost: {},
+      windowTarget: null,
+      documentTarget: null,
+      scanDirectory: async () => {
+        const callIndex = scanCalls++;
+        await new Promise<void>((resolve) => {
+          resolvers.push(resolve);
+        });
+        return {
+          index: resultsQueue[callIndex] ?? thirdIndex,
+          rawFiles: [],
+          skippedErrorCount: 0,
+          ignoredLargeFileCount: 0,
+        };
+      },
+      onSync: (ev) => syncEvents.push(ev),
+    });
+
+    await watcher.start();
+    const firstPromise = watcher.syncNow();
+    await flushMicrotasks(2);
+    expect(scanCalls).toBe(1);
+
+    // Queue follow-up manual syncs while first is in flight
+    const secondPromise = watcher.syncNow();
+    const thirdPromise = watcher.syncNow();
+    await flushMicrotasks(2);
+    expect(scanCalls).toBe(1);
+
+    // Finish first scan -> drain loop starts second scan immediately
+    resolvers.shift()?.();
+    await flushMicrotasks(6);
+    expect(scanCalls).toBe(2);
+
+    // Finish second scan -> queue is drained cleanly
+    resolvers.shift()?.();
+    await Promise.all([firstPromise, secondPromise, thirdPromise]);
+    expect(scanCalls).toBe(2);
+    expect(syncEvents).toHaveLength(2);
+    expect(syncEvents[1]!.nextIndex).toBe(thirdIndex);
+
+    watcher.stop();
+  });
 });

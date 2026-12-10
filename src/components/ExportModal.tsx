@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -18,6 +18,7 @@ import {
 } from '../io';
 import type { VectorFieldData, ViewerSettings } from '../viewer';
 import { useI18n } from '../i18n';
+import { copyTextToClipboard, downloadTextFile } from '../platform';
 import {
   Button,
   ModalShell,
@@ -135,6 +136,16 @@ export function ExportModal({
 
   const [expandedPreview, setExpandedPreview] = useState(false);
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     setExpandedPreview(false);
@@ -309,51 +320,23 @@ export function ExportModal({
 
   const handleCopy = async () => {
     if (!activeSerialization.ok) return;
-    const content = activeSerialization.content;
-    let ok = false;
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-      try {
-        await navigator.clipboard.writeText(content);
-        ok = true;
-      } catch {
-        // Fall through to execCommand fallback (e.g. iframe Permissions-Policy)
-      }
-    }
-    if (!ok) {
-      try {
-        const ta = document.createElement('textarea');
-        ta.value = content;
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        document.body.appendChild(ta);
-        ta.focus();
-        ta.select();
-        ok = document.execCommand('copy');
-        document.body.removeChild(ta);
-      } catch {
-        ok = false;
-      }
-    }
+    const ok = await copyTextToClipboard(activeSerialization.content);
     if (ok) {
       setCopied(true);
       onExportSuccess();
-      window.setTimeout(() => setCopied(false), 1800);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        copyTimerRef.current = null;
+      }, 1800);
     }
   };
 
   const handleDownload = () => {
     if (!activeSerialization.ok) return;
-    const blob = new Blob([activeSerialization.content], {
-      type: 'application/octet-stream',
-    });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = activeSerialization.filename;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    downloadTextFile(activeSerialization.content, activeSerialization.filename);
     onExportSuccess();
   };
 

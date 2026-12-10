@@ -1,0 +1,103 @@
+/**
+ * Public entry point for CellStudio's platform I/O abstraction layer.
+ *
+ * Architecture invariant:
+ * - Zero React, Three.js, `src/components/`, `src/hooks/`, Node.js, or WASM imports.
+ */
+import type { PlatformBridge, PlatformDownloadOptions } from './types';
+import {
+  createWebPlatformBridge,
+  DEFAULT_DOWNLOAD_REVOKE_DELAY_MS,
+  DEFAULT_TEXT_DOWNLOAD_MIME,
+} from './webPlatform';
+
+export type {
+  PlatformBridge,
+  PlatformCapabilities,
+  PlatformClipboard,
+  PlatformDownloadOptions,
+  PlatformExporter,
+  PlatformFilePicker,
+  PlatformRuntimeKind,
+} from './types';
+
+export type {
+  FileSystemChangeRecordLike,
+  FileSystemChangeType,
+  FileSystemObserverCallbackLike,
+  FileSystemObserverConstructorLike,
+  FileSystemObserverHostLike,
+  FileSystemObserverInstanceLike,
+  FileSystemPickerHost,
+  FocusEventTargetLike,
+  VisibilityEventTargetLike,
+} from './webTypes';
+
+export {
+  getDefaultDocumentTarget,
+  getDefaultObserverHost,
+  getDefaultPickerHost,
+  getDefaultWindowTarget,
+  supportsWebkitDirectoryInput,
+} from './webTypes';
+
+export {
+  createWebPlatformBridge,
+  DEFAULT_DOWNLOAD_REVOKE_DELAY_MS,
+  DEFAULT_TEXT_DOWNLOAD_MIME,
+};
+
+let defaultBridge: PlatformBridge | null = null;
+let testingBridgeOverride: PlatformBridge | null = null;
+
+/**
+ * Return the active `PlatformBridge` singleton (or the active test override).
+ */
+export function getPlatformBridge(): PlatformBridge {
+  if (testingBridgeOverride !== null) {
+    return testingBridgeOverride;
+  }
+  if (defaultBridge === null) {
+    defaultBridge = createWebPlatformBridge();
+  }
+  return defaultBridge;
+}
+
+/**
+ * Replace the active `PlatformBridge` for deterministic unit tests.
+ * Pass `null` to restore the default Web bridge.
+ */
+export function setPlatformBridgeForTesting(override: PlatformBridge | null): void {
+  testingBridgeOverride = override;
+}
+
+/**
+ * Download a binary `Blob` through the active `PlatformBridge`.
+ */
+export function downloadBlobFile(
+  blob: Blob,
+  filename: string,
+  options?: PlatformDownloadOptions,
+): void {
+  getPlatformBridge().exporter.downloadBlob(blob, filename, options);
+}
+
+/**
+ * Download plain text or structure file content through the active `PlatformBridge`
+ * (defaults to `'application/octet-stream'` per ADR-05).
+ */
+export function downloadTextFile(
+  content: string,
+  filename: string,
+  mimeType?: string,
+  options?: PlatformDownloadOptions,
+): void {
+  getPlatformBridge().exporter.downloadText(content, filename, mimeType, options);
+}
+
+/**
+ * Copy plain text to the system clipboard through the active `PlatformBridge`.
+ */
+export function copyTextToClipboard(text: string): Promise<boolean> {
+  return getPlatformBridge().clipboard.writeText(text);
+}

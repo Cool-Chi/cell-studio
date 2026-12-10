@@ -17,6 +17,7 @@ export * from './InspectorPanel';
 export * from './LatticePlaneSection';
 export * from './PolyhedraSection';
 export * from './ProjectTreeSidebar';
+export { RightPanelShell, type RightPanelShellProps } from './RightPanelShell';
 export * from './ShortcutsModal';
 export * from './SlabBuilderModal';
 export * from './SnapshotModal';

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, Camera, Download, Eye, Loader2 } from 'lucide-react';
 import { useI18n } from '../i18n';
+import { downloadBlobFile } from '../platform';
 import type { SnapshotBackground, SnapshotOptions } from '../renderer';
 import {
   Button,
@@ -117,9 +118,12 @@ export function SnapshotModal({
   const [errorState, setErrorState] = useState<SnapshotErrorState | null>(null);
 
   const previewUrlRef = useRef<string | null>(null);
+  const unmountedRef = useRef<boolean>(false);
 
   useEffect(() => {
+    unmountedRef.current = false;
     return () => {
+      unmountedRef.current = true;
       if (previewUrlRef.current) {
         URL.revokeObjectURL(previewUrlRef.current);
         previewUrlRef.current = null;
@@ -127,7 +131,13 @@ export function SnapshotModal({
     };
   }, []);
 
-  const activePreset = presets.find((p) => p.id === presetId) ?? presets[0]!;
+  const fallbackPreset: ResolutionPreset = {
+    id: '2k',
+    label: '2K (16:9)',
+    width: 2560,
+    height: 1440,
+  };
+  const activePreset = presets.find((p) => p.id === presetId) ?? presets[0] ?? fallbackPreset;
   const targetDims = clampDimensions(activePreset.width, activePreset.height, maxRenderSize);
 
   const currentParamKey = `${targetDims.width}x${targetDims.height}|${background}|${includeGizmo}|${includeSelection}|${includeMeasurements}`;
@@ -150,6 +160,7 @@ export function SnapshotModal({
         includeSelection,
         includeMeasurements,
       });
+      if (unmountedRef.current) return;
       const nextUrl = URL.createObjectURL(blob);
       if (previewUrlRef.current) {
         URL.revokeObjectURL(previewUrlRef.current);
@@ -160,12 +171,15 @@ export function SnapshotModal({
       setPreviewDims({ width: previewTarget.width, height: previewTarget.height });
       setPreviewWasTransparent(background === 'transparent');
     } catch (err) {
+      if (unmountedRef.current) return;
       setErrorState({
         message: err instanceof Error ? err.message : null,
         fallbackKey: 'snapshotModal.errPreview',
       });
     } finally {
-      setIsGeneratingPreview(false);
+      if (!unmountedRef.current) {
+        setIsGeneratingPreview(false);
+      }
     }
   };
 
@@ -181,21 +195,18 @@ export function SnapshotModal({
         includeSelection,
         includeMeasurements,
       });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `${sanitizeFileStem(sourceLabel)}_snapshot.png`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      if (unmountedRef.current) return;
+      downloadBlobFile(blob, `${sanitizeFileStem(sourceLabel)}_snapshot.png`);
     } catch (err) {
+      if (unmountedRef.current) return;
       setErrorState({
         message: err instanceof Error ? err.message : null,
         fallbackKey: 'snapshotModal.errExport',
       });
     } finally {
-      setIsExporting(false);
+      if (!unmountedRef.current) {
+        setIsExporting(false);
+      }
     }
   };
 

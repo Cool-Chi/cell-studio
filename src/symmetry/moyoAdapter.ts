@@ -8,15 +8,7 @@
  * - Strictly groups Wyckoff orbits by `dataset.orbits[i]` (never merges distinct orbits
  *   that happen to share the same Wyckoff letter).
  */
-import initWasm, {
-  analyze_cell,
-  hall_symbol_entry,
-  initSync,
-  space_group_type,
-  type MoyoCell,
-  type MoyoDataset,
-} from '@spglib/moyo-wasm';
-import wasmUrl from '@spglib/moyo-wasm/moyo_wasm_bg.wasm?url';
+import type { MoyoCell, MoyoDataset } from '@spglib/moyo-wasm';
 import {
   getElement,
   getElementByZ,
@@ -52,8 +44,37 @@ interface EncodedCellContext {
   readonly numberToSpecies: ReadonlyMap<number, { readonly element: string; readonly rawLabel: string }>;
 }
 
+type MoyoWasmModule = typeof import('@spglib/moyo-wasm');
+
+let cachedMoyoModule: MoyoWasmModule | null = null;
+let pendingModulePromise: Promise<MoyoWasmModule> | null = null;
 let wasmInitialized = false;
 let pendingInitPromise: Promise<void> | null = null;
+
+async function loadMoyoModule(): Promise<MoyoWasmModule> {
+  if (cachedMoyoModule) {
+    return cachedMoyoModule;
+  }
+  if (!pendingModulePromise) {
+    pendingModulePromise = import('@spglib/moyo-wasm')
+      .then((mod) => {
+        cachedMoyoModule = mod;
+        return mod;
+      })
+      .catch((err) => {
+        pendingModulePromise = null;
+        throw err;
+      });
+  }
+  return pendingModulePromise;
+}
+
+function getLoadedMoyoModule(): MoyoWasmModule {
+  if (!cachedMoyoModule || !wasmInitialized) {
+    throw new Error('moyo-wasm symmetry module is not initialized.');
+  }
+  return cachedMoyoModule;
+}
 
 function normalizeCrystalSystem(raw: string): CrystalSystem {
   const key = raw.trim().toLowerCase();
@@ -201,11 +222,11 @@ function decodeMoyoCellAtoms(
  */
 export class MoyoSymmetryEngine implements SymmetryEngine {
   isReady(): boolean {
-    return wasmInitialized;
+    return wasmInitialized && cachedMoyoModule !== null;
   }
 
   async init(wasmBytes?: BufferSource): Promise<void> {
-    if (wasmInitialized) return;
+    if (wasmInitialized && cachedMoyoModule !== null) return;
 
     if (typeof WebAssembly === 'undefined') {
       throw new Error(
@@ -215,7 +236,8 @@ export class MoyoSymmetryEngine implements SymmetryEngine {
 
     if (wasmBytes !== undefined) {
       try {
-        initSync({ module: wasmBytes });
+        const mod = await loadMoyoModule();
+        mod.initSync({ module: wasmBytes });
         wasmInitialized = true;
         return;
       } catch (err) {
@@ -227,7 +249,11 @@ export class MoyoSymmetryEngine implements SymmetryEngine {
     if (!pendingInitPromise) {
       pendingInitPromise = (async () => {
         try {
-          await initWasm({ module_or_path: wasmUrl });
+          const [mod, wasmUrlMod] = await Promise.all([
+            loadMoyoModule(),
+            import('@spglib/moyo-wasm/moyo_wasm_bg.wasm?url'),
+          ]);
+          await mod.default({ module_or_path: wasmUrlMod.default });
           wasmInitialized = true;
         } catch (err) {
           pendingInitPromise = null;
@@ -243,14 +269,19 @@ export class MoyoSymmetryEngine implements SymmetryEngine {
   private async runDataset(
     state: StructureState,
     symprec: number,
-  ): Promise<{ readonly dataset: MoyoDataset; readonly context: EncodedCellContext }> {
+  ): Promise<{
+    readonly dataset: MoyoDataset;
+    readonly context: EncodedCellContext;
+    readonly mod: MoyoWasmModule;
+  }> {
     const tol = validateSymprec(symprec);
     await this.init();
+    const mod = getLoadedMoyoModule();
 
     const context = encodeStructureToMoyoCell(state);
     try {
-      const dataset = analyze_cell(JSON.stringify(context.cell), tol, 'Standard');
-      return { dataset, context };
+      const dataset = mod.analyze_cell(JSON.stringify(context.cell), tol, 'Standard');
+      return { dataset, context, mod };
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
       throw new Error(`Symmetry analysis failed (symprec=${tol}): ${reason}`);
@@ -262,10 +293,10 @@ export class MoyoSymmetryEngine implements SymmetryEngine {
     symprec: number = DEFAULT_SYMPREC,
   ): Promise<SymmetryAnalysisResult> {
     const tol = validateSymprec(symprec);
-    const { dataset } = await this.runDataset(state, tol);
+    const { dataset, mod } = await this.runDataset(state, tol);
 
-    const sgType = space_group_type(dataset.number);
-    const hallEntry = hall_symbol_entry(dataset.hall_number);
+    const sgType = mod.space_group_type(dataset.number);
+    const hallEntry = mod.hall_symbol_entry(dataset.hall_number);
     const orbits = buildWyckoffOrbits(state, dataset);
 
     return {
@@ -288,10 +319,10 @@ export class MoyoSymmetryEngine implements SymmetryEngine {
     symprec: number = DEFAULT_SYMPREC,
   ): Promise<StandardizedCellData> {
     const tol = validateSymprec(symprec);
-    const { dataset, context } = await this.runDataset(state, tol);
+    const { dataset, context, mod } = await this.runDataset(state, tol);
 
     const targetCell = mode === 'conventional' ? dataset.std_cell : dataset.prim_std_cell;
-    const sgType = space_group_type(dataset.number);
+    const sgType = mod.space_group_type(dataset.number);
 
     return {
       mode,

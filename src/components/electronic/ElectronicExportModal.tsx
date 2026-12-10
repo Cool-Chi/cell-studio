@@ -10,6 +10,7 @@ import {
 } from '../../analysis/electronic';
 import type { UseElectronicWorkspaceReturn } from '../../hooks';
 import { useI18n } from '../../i18n';
+import { downloadBlobFile, downloadTextFile } from '../../platform';
 import {
   Button,
   ModalShell,
@@ -42,20 +43,6 @@ function sanitizeFileStem(label: string): string {
   return stem || 'cellstudio';
 }
 
-function triggerBlobDownload(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.rel = 'noopener';
-  document.body.appendChild(anchor);
-  anchor.click();
-  document.body.removeChild(anchor);
-  window.setTimeout(() => {
-    URL.revokeObjectURL(url);
-  }, 1500);
-}
-
 async function rasterizeSvgToPngBlob(
   svgString: string,
   targetWidth: number,
@@ -77,28 +64,34 @@ async function rasterizeSvgToPngBlob(
     const canvas = document.createElement('canvas');
     canvas.width = targetWidth;
     canvas.height = targetHeight;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      throw new Error('2D canvas context is unavailable.');
+
+    try {
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        throw new Error('2D canvas context is unavailable.');
+      }
+
+      if (opaqueBackground !== null) {
+        ctx.fillStyle = opaqueBackground;
+        ctx.fillRect(0, 0, targetWidth, targetHeight);
+      }
+      ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+
+      const pngBlob = await new Promise<Blob>((resolve, reject) => {
+        canvas.toBlob((blob) => {
+          if (blob) {
+            resolve(blob);
+          } else {
+            reject(new Error('Failed to encode PNG blob.'));
+          }
+        }, 'image/png');
+      });
+
+      return pngBlob;
+    } finally {
+      canvas.width = 0;
+      canvas.height = 0;
     }
-
-    if (opaqueBackground !== null) {
-      ctx.fillStyle = opaqueBackground;
-      ctx.fillRect(0, 0, targetWidth, targetHeight);
-    }
-    ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
-
-    const pngBlob = await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob((blob) => {
-        if (blob) {
-          resolve(blob);
-        } else {
-          reject(new Error('Failed to encode PNG blob.'));
-        }
-      }, 'image/png');
-    });
-
-    return pngBlob;
   } finally {
     URL.revokeObjectURL(svgUrl);
   }
@@ -294,8 +287,7 @@ export function ElectronicExportModal({
     setIsExporting(true);
     try {
       if (format === 'svg') {
-        const blob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
-        triggerBlobDownload(blob, outputFilename);
+        downloadTextFile(svgString, outputFilename, 'image/svg+xml;charset=utf-8');
       } else {
         const pngBlob = await rasterizeSvgToPngBlob(
           svgString,
@@ -303,7 +295,7 @@ export function ElectronicExportModal({
           pngDimensions.height,
           exportLayout.colors.background,
         );
-        triggerBlobDownload(pngBlob, outputFilename);
+        downloadBlobFile(pngBlob, outputFilename);
       }
     } catch (err) {
       setErrorMessage(
