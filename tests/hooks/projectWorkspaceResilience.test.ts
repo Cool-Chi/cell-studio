@@ -1,0 +1,502 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  ProjectFolderWatcher,
+  createMemoryProjectStorage,
+  loadCachedProjectFile,
+  savePersistedProject,
+  scanProjectFiles,
+  type FileSystemDirectoryHandleLike,
+  type FileSystemFileHandleLike,
+  type FileSystemFileLike,
+  type FileSystemHandleLike,
+  type FileSystemPermissionState,
+  type FocusEventTargetLike,
+  type LiveFolderSyncEvent,
+  type PersistedProjectState,
+  type ProjectStorageBackend,
+  type VisibilityEventTargetLike,
+  type WatcherClockLike,
+} from '../../src/project';
+import {
+  useProjectWorkspace,
+  type UseProjectWorkspaceOptions,
+  type UseProjectWorkspaceReturn,
+} from '../../src/hooks';
+import { createDeferred, flushMicrotasks, type Deferred } from '../helpers/deferred';
+import {
+  act,
+  installTestDomGlobals,
+  renderHook,
+  uninstallTestDomGlobals,
+} from '../helpers/reactHookHarness';
+
+const POSCAR_OLD = [
+  'OLD_CELL',
+  '1.0',
+  '5.0 0.0 0.0',
+  '0.0 5.0 0.0',
+  '0.0 0.0 5.0',
+  'Cu',
+  '1',
+  'Direct',
+  '0.0 0.0 0.0',
+].join('\n');
+
+const POSCAR_NEW = [
+  'NEW_CELL',
+  '1.0',
+  '5.87 0.0 0.0',
+  '0.0 5.87 0.0',
+  '0.0 0.0 5.87',
+  'Pb',
+  '1',
+  'Direct',
+  '0.5 0.5 0.5',
+].join('\n');
+
+const POSCAR_UPDATED_ON_DISK = [
+  'UPDATED_ON_DISK',
+  '1.0',
+  '6.10 0.0 0.0',
+  '0.0 6.10 0.0',
+  '0.0 0.0 6.10',
+  'Pb',
+  '1',
+  'Direct',
+  '0.25 0.25 0.25',
+].join('\n');
+
+class FakeClock implements WatcherClockLike {
+  private currentMs = 10_000;
+  private nextId = 1;
+  private readonly timers = new Map<number, { fireAt: number; cb: () => void }>();
+
+  now(): number {
+    return this.currentMs;
+  }
+
+  setTimeout(callback: () => void, ms: number): ReturnType<typeof setTimeout> {
+    const id = this.nextId++;
+    this.timers.set(id, { fireAt: this.currentMs + ms, cb: callback });
+    return id as unknown as ReturnType<typeof setTimeout>;
+  }
+
+  clearTimeout(handle: ReturnType<typeof setTimeout>): void {
+    this.timers.delete(handle as unknown as number);
+  }
+}
+
+class FakeEventTarget implements FocusEventTargetLike, VisibilityEventTargetLike {
+  visibilityState = 'visible';
+  private readonly listeners = new Map<string, Set<() => void>>();
+
+  addEventListener(type: string, listener: () => void): void {
+    let bucket = this.listeners.get(type);
+    if (!bucket) {
+      bucket = new Set();
+      this.listeners.set(type, bucket);
+    }
+    bucket.add(listener);
+  }
+
+  removeEventListener(type: string, listener: () => void): void {
+    this.listeners.get(type)?.delete(listener);
+  }
+}
+
+interface MutableVirtualFile {
+  content: string;
+  lastModified: number;
+}
+
+function makeFakeFileObject(name: string, content: string, lastModified: number): FileSystemFileLike {
+  const bytes = new TextEncoder().encode(content);
+  return {
+    name,
+    size: bytes.byteLength,
+    lastModified,
+    async text(): Promise<string> {
+      return content;
+    },
+    async arrayBuffer(): Promise<ArrayBuffer> {
+      return bytes.slice().buffer;
+    },
+    slice(start = 0, end = bytes.byteLength) {
+      const sub = bytes.slice(Math.max(0, start), Math.min(bytes.byteLength, end));
+      return {
+        async arrayBuffer(): Promise<ArrayBuffer> {
+          return sub.buffer;
+        },
+        async text(): Promise<string> {
+          return new TextDecoder('utf-8').decode(sub);
+        },
+      };
+    },
+  };
+}
+
+function createVirtualDirHandle(
+  rootName: string,
+  initialFiles: Record<string, MutableVirtualFile>,
+): {
+  readonly handle: FileSystemDirectoryHandleLike;
+  readonly files: Map<string, MutableVirtualFile>;
+  setPermission: (state: FileSystemPermissionState) => void;
+  setScanGate: (gate: Deferred<void> | null) => void;
+  getScanStartCount: () => number;
+} {
+  const files = new Map<string, MutableVirtualFile>(Object.entries(initialFiles));
+  let permission: FileSystemPermissionState = 'granted';
+  let scanGate: Deferred<void> | null = null;
+  let scanStartCount = 0;
+
+  const ensureGranted = (): void => {
+    if (permission !== 'granted') {
+      throw new DOMException('Permission revoked', 'NotAllowedError');
+    }
+  };
+
+  const buildDir = (prefix: string, name: string, isRoot: boolean): FileSystemDirectoryHandleLike => ({
+    kind: 'directory',
+    name,
+    async queryPermission() {
+      return permission;
+    },
+    async requestPermission() {
+      return permission;
+    },
+    async getDirectoryHandle(childName: string): Promise<FileSystemDirectoryHandleLike> {
+      ensureGranted();
+      const childPrefix = prefix ? `${prefix}/${childName}` : childName;
+      const hasChild = Array.from(files.keys()).some((p) => p.startsWith(`${childPrefix}/`));
+      if (!hasChild) {
+        throw new DOMException(`Missing directory ${childPrefix}`, 'NotFoundError');
+      }
+      return buildDir(childPrefix, childName, false);
+    },
+    async getFileHandle(childName: string): Promise<FileSystemFileHandleLike> {
+      ensureGranted();
+      const fullPath = prefix ? `${prefix}/${childName}` : childName;
+      if (!files.has(fullPath)) {
+        throw new DOMException(`Missing file ${fullPath}`, 'NotFoundError');
+      }
+      return {
+        kind: 'file',
+        name: childName,
+        async getFile(): Promise<FileSystemFileLike> {
+          ensureGranted();
+          const record = files.get(fullPath);
+          if (!record) {
+            throw new DOMException(`Missing file ${fullPath}`, 'NotFoundError');
+          }
+          return makeFakeFileObject(childName, record.content, record.lastModified);
+        },
+      };
+    },
+    async *entries(): AsyncIterable<[string, FileSystemHandleLike]> {
+      ensureGranted();
+      if (isRoot) {
+        scanStartCount += 1;
+        if (scanGate) {
+          await scanGate.promise;
+        }
+      }
+      const seenDirs = new Set<string>();
+      const dirPrefix = prefix ? `${prefix}/` : '';
+      for (const fullPath of Array.from(files.keys())) {
+        if (!fullPath.startsWith(dirPrefix)) continue;
+        const remainder = fullPath.slice(dirPrefix.length);
+        const slashIdx = remainder.indexOf('/');
+        if (slashIdx >= 0) {
+          const subDir = remainder.slice(0, slashIdx);
+          if (!seenDirs.has(subDir)) {
+            seenDirs.add(subDir);
+            yield [subDir, buildDir(dirPrefix + subDir, subDir, false)];
+          }
+        } else {
+          const fileName = remainder;
+          const fileHandle: FileSystemFileHandleLike = {
+            kind: 'file',
+            name: fileName,
+            async getFile(): Promise<FileSystemFileLike> {
+              ensureGranted();
+              const record = files.get(fullPath);
+              if (!record) {
+                throw new DOMException(`Missing file ${fullPath}`, 'NotFoundError');
+              }
+              return makeFakeFileObject(fileName, record.content, record.lastModified);
+            },
+          };
+          yield [fileName, fileHandle];
+        }
+      }
+    },
+  });
+
+  return {
+    handle: buildDir('', rootName, true),
+    files,
+    setPermission(state) {
+      permission = state;
+    },
+    setScanGate(gate) {
+      scanGate = gate;
+    },
+    getScanStartCount: () => scanStartCount,
+  };
+}
+
+function makeFakeBrowserFile(relativePath: string, content: string): File {
+  const file = new File([content], relativePath.split('/').pop() ?? relativePath, {
+    type: 'text/plain',
+    lastModified: 1_720_000_000_000,
+  });
+  Object.defineProperty(file, 'webkitRelativePath', {
+    value: relativePath,
+    configurable: true,
+  });
+  return file;
+}
+
+describe('hooks/useProjectWorkspace resilience (DW-04 hydrate race, DW-05 stop() abort, permission downgrade)', () => {
+  beforeEach(() => {
+    installTestDomGlobals();
+  });
+
+  afterEach(() => {
+    uninstallTestDomGlobals();
+  });
+
+  it('prevents stale cold-start hydrate() from overwriting a project imported immediately by the user (DW-04)', async () => {
+    const memoryBackend = createMemoryProjectStorage();
+    const oldIndex = scanProjectFiles(
+      [{ path: 'old/POSCAR', size: POSCAR_OLD.length, lastModified: 1_700_000_000_000 }],
+      { projectName: 'OLD_PROJECT', sourceType: 'folder' },
+    );
+    await savePersistedProject(
+      {
+        index: oldIndex,
+        referenceNodeId: null,
+        expandedNodeIds: [],
+        activeNodeId: null,
+      },
+      new Map([['old/POSCAR', POSCAR_OLD]]),
+      { backend: memoryBackend },
+    );
+
+    // Block only the first cold-start loadMeta() with a controlled Deferred
+    const hydrateGate = createDeferred<PersistedProjectState | null>();
+    let loadMetaCalls = 0;
+    const deferredBackend: ProjectStorageBackend = {
+      ...memoryBackend,
+      async loadMeta(): Promise<PersistedProjectState | null> {
+        loadMetaCalls += 1;
+        if (loadMetaCalls === 1) {
+          return hydrateGate.promise;
+        }
+        return memoryBackend.loadMeta();
+      },
+    };
+
+    const mounted = await renderHook<UseProjectWorkspaceReturn, UseProjectWorkspaceOptions>(
+      (props) => useProjectWorkspace(props),
+      {
+        initialProps: {
+          storageOptions: { backend: deferredBackend },
+        },
+      },
+    );
+
+    // Cold-start hydrate() is in flight
+    expect(loadMetaCalls).toBe(1);
+    expect(mounted.result.current.isHydrating).toBe(true);
+    expect(mounted.result.current.projectIndex).toBeNull();
+
+    // User immediately imports NEW_PROJECT while cold-start hydrate() is still pending
+    const newFiles = [makeFakeBrowserFile('NEW_PROJECT/relax/CONTCAR', POSCAR_NEW)];
+    await act(async () => {
+      const imported = await mounted.result.current.importProjectFromFolder(newFiles);
+      expect(imported).not.toBeNull();
+      expect(imported?.name).toBe('NEW_PROJECT');
+      await flushMicrotasks(8);
+    });
+
+    expect(mounted.result.current.projectIndex?.name).toBe('NEW_PROJECT');
+
+    // Now resolve the stale cold-start loadMeta() with OLD_PROJECT
+    const stalePersisted = await memoryBackend.loadMeta();
+    expect(stalePersisted?.index.name).toBe('NEW_PROJECT');
+    await act(async () => {
+      hydrateGate.resolve({
+        index: oldIndex,
+        referenceNodeId: null,
+        expandedNodeIds: [],
+        activeNodeId: null,
+      });
+      await flushMicrotasks(12);
+    });
+
+    // DW-04: NEW_PROJECT must remain active and never be clobbered by OLD_PROJECT
+    expect(mounted.result.current.projectIndex?.name).toBe('NEW_PROJECT');
+    expect(mounted.result.current.projectIndex?.id).not.toBe(oldIndex.id);
+    expect(mounted.result.current.isHydrating).toBe(false);
+
+    await mounted.unmount();
+  });
+
+  it('strictly aborts in-flight manual sync and prevents writeback after ProjectFolderWatcher.stop() (DW-05)', async () => {
+    const backend = createMemoryProjectStorage();
+    const clock = new FakeClock();
+    const winTarget = new FakeEventTarget();
+    const docTarget = new FakeEventTarget();
+
+    const virtualDir = createVirtualDirHandle('LiveProj', {
+      'relax/POSCAR': { content: POSCAR_OLD, lastModified: 1_710_000_000_000 },
+    });
+
+    const initialIndex = scanProjectFiles(
+      [{ path: 'relax/POSCAR', size: POSCAR_OLD.length, lastModified: 1_710_000_000_000 }],
+      { projectName: 'LiveProj', sourceType: 'folder' },
+    );
+
+    await savePersistedProject(
+      {
+        index: initialIndex,
+        referenceNodeId: null,
+        expandedNodeIds: [],
+        activeNodeId: null,
+      },
+      new Map([['relax/POSCAR', POSCAR_OLD]]),
+      { backend },
+    );
+
+    const syncEvents: LiveFolderSyncEvent[] = [];
+    const watcher = new ProjectFolderWatcher({
+      source: { kind: 'directory', handle: virtualDir.handle },
+      projectName: 'LiveProj',
+      projectId: initialIndex.id,
+      initialIndex,
+      clock,
+      windowTarget: winTarget,
+      documentTarget: docTarget,
+      observerHost: null,
+      onSync: (ev) => {
+        syncEvents.push(ev);
+      },
+    });
+    watcher.start();
+
+    // Mutate file on disk and gate directory scan so manual syncNow() pauses in-flight
+    virtualDir.files.set('relax/POSCAR', {
+      content: POSCAR_UPDATED_ON_DISK,
+      lastModified: 1_720_000_000_000,
+    });
+    const scanGate = createDeferred<void>();
+    virtualDir.setScanGate(scanGate);
+
+    const manualSyncPromise = watcher.syncNow({ trigger: 'manual', force: true });
+    // Queue a second manual sync while the first is in-flight
+    const queuedSyncPromise = watcher.syncNow({ trigger: 'manual', force: true });
+    await flushMicrotasks(8);
+    expect(virtualDir.getScanStartCount()).toBe(1);
+
+    // Stop watcher while manual sync is mid-scan
+    watcher.stop();
+
+    // Release scan gate -> both in-flight and queued manual syncs MUST abort without writeback
+    scanGate.resolve();
+    const [res1, res2] = await Promise.all([manualSyncPromise, queuedSyncPromise]);
+    expect(res1).toBeNull();
+    expect(res2).toBeNull();
+    expect(syncEvents).toHaveLength(0);
+    expect(virtualDir.getScanStartCount()).toBe(1);
+
+    // Persisted cache must still contain POSCAR_OLD (no stale writeback after stop())
+    const cachedText = await loadCachedProjectFile('relax/POSCAR', { backend });
+    expect(cachedText).toBe(POSCAR_OLD);
+  });
+
+  it('preserves existing file tree and falls back to cached reads when handle permission downgrades from granted to prompt', async () => {
+    const backend = createMemoryProjectStorage();
+    const clock = new FakeClock();
+    const winTarget = new FakeEventTarget();
+    const docTarget = new FakeEventTarget();
+
+    const virtualDir = createVirtualDirHandle('PerovskiteProj', {
+      'scf/POSCAR': { content: POSCAR_NEW, lastModified: 1_715_000_000_000 },
+    });
+
+    const mounted = await renderHook<UseProjectWorkspaceReturn, UseProjectWorkspaceOptions>(
+      (props) => useProjectWorkspace(props),
+      {
+        initialProps: {
+          storageOptions: { backend },
+          watcherOptions: {
+            clock,
+            windowTarget: winTarget,
+            documentTarget: docTarget,
+            observerHost: null,
+          },
+        },
+      },
+    );
+
+    // Wait for initial empty hydration to finish
+    await act(async () => {
+      await flushMicrotasks(8);
+    });
+
+    // Mount directory handle with granted permission
+    await act(async () => {
+      const imported = await mounted.result.current.importProjectFromDirectoryHandle(virtualDir.handle);
+      expect(imported).not.toBeNull();
+      expect(imported?.name).toBe('PerovskiteProj');
+      await flushMicrotasks(12);
+    });
+
+    const initialProjectId = mounted.result.current.projectIndex?.id;
+    const scfNode = mounted.result.current.projectIndex?.rootNodes[0];
+    expect(initialProjectId).toBeDefined();
+    expect(scfNode).toBeDefined();
+    expect(mounted.result.current.handlePermission).toBe('granted');
+    expect(mounted.result.current.isHandleMounted).toBe(true);
+
+    // Read scf/POSCAR once while granted -> read-through caches it into backend
+    await act(async () => {
+      const firstRead = await mounted.result.current.readNodeFileText(scfNode!.id, 'scf/POSCAR');
+      expect(firstRead.ok).toBe(true);
+      if (firstRead.ok) {
+        expect(firstRead.text).toBe(POSCAR_NEW);
+      }
+      await flushMicrotasks(8);
+    });
+    expect(await loadCachedProjectFile('scf/POSCAR', { backend })).toBe(POSCAR_NEW);
+
+    // Revoke permission mid-session: 'granted' -> 'prompt'
+    virtualDir.setPermission('prompt');
+
+    await act(async () => {
+      await mounted.result.current.syncNow();
+      await flushMicrotasks(12);
+    });
+
+    // Permission downgraded, watcher detached, but existing file tree MUST remain intact
+    expect(mounted.result.current.handlePermission).toBe('prompt');
+    expect(mounted.result.current.isHandleMounted).toBe(false);
+    expect(mounted.result.current.projectIndex?.id).toBe(initialProjectId);
+    expect(mounted.result.current.projectIndex?.rootNodes).toHaveLength(1);
+
+    // Subsequent read falls back cleanly to persisted cache despite revoked handle permission
+    let fallbackRead!: Awaited<ReturnType<UseProjectWorkspaceReturn['readNodeFileText']>>;
+    await act(async () => {
+      fallbackRead = await mounted.result.current.readNodeFileText(scfNode!.id, 'scf/POSCAR');
+      await flushMicrotasks(8);
+    });
+    expect(fallbackRead.ok).toBe(true);
+    if (fallbackRead.ok) {
+      expect(fallbackRead.text).toBe(POSCAR_NEW);
+    }
+
+    await mounted.unmount();
+  });
+});

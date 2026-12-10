@@ -1,0 +1,719 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { getBandValueIndex } from '../../src/analysis/electronic';
+import {
+  buildElectronicGroups,
+  createMemoryProjectStorage,
+  findProjectNodeById,
+  scanProjectFiles,
+  type ElectronicCacheRecord,
+  type ProjectFileEntry,
+  type ProjectIndex,
+  type ProjectStorageBackend,
+  type ProjectTreeNode,
+} from '../../src/project';
+import {
+  useElectronicWorkspace,
+  type ElectronicCacheGuard,
+  type OpenProjectFileStreamResult,
+  type ReadNodeFileTextResult,
+  type UseElectronicWorkspaceOptions,
+  type UseElectronicWorkspaceReturn,
+} from '../../src/hooks';
+import {
+  createControlledByteStream,
+  flushMicrotasks,
+  type ControlledByteStream,
+} from '../helpers/deferred';
+import {
+  act,
+  installTestDomGlobals,
+  renderHook,
+  uninstallTestDomGlobals,
+} from '../helpers/reactHookHarness';
+
+const SAMPLE_POSCAR = [
+  'CsPbBr3',
+  '1.0',
+  '5.87 0.00 0.00',
+  '0.00 5.87 0.00',
+  '0.00 0.00 5.87',
+  'Pb Br',
+  '1 2',
+  'Direct',
+  '0.0 0.0 0.0',
+  '0.5 0.0 0.0',
+  '0.0 0.5 0.0',
+].join('\n');
+
+const SAMPLE_KPOINTS = [
+  'Cubic path',
+  '2',
+  'Line-mode',
+  'Reciprocal',
+  '0.0 0.0 0.0 ! G',
+  '0.5 0.5 0.5 ! R',
+].join('\n');
+
+function makeEigenvalText(cbmEnergyEv: number): string {
+  const cbm = cbmEnergyEv.toFixed(6);
+  return [
+    '    3    3    1    1',
+    '  0.2000000E+02  0.5870000E-09  0.5870000E-09  0.5870000E-09  0.5000000E-15',
+    '  1.0000000E-04',
+    '  CAR',
+    '  TestMaterial',
+    '   16    2    2',
+    '',
+    '  0.0000000E+00  0.0000000E+00  0.0000000E+00  0.5000000E+00',
+    '    1       -0.500000   1.000000',
+    `    2        ${cbm}   0.000000`,
+    '',
+    '  0.5000000E+00  0.5000000E+00  0.5000000E+00  0.5000000E+00',
+    '    1       -0.200000   1.000000',
+    `    2        ${(cbmEnergyEv - 0.1).toFixed(6)}   0.000000`,
+  ].join('\n');
+}
+
+function makeProcarText(cbmEnergyEv: number): string {
+  const e1 = cbmEnergyEv.toFixed(8);
+  const e2 = (cbmEnergyEv - 0.1).toFixed(8);
+  return [
+    'PROCAR lm decomposed',
+    '# of k-points:    2         # of bands:   2         # of ions:   3',
+    '',
+    ' k-point    1 :    0.00000000 0.00000000 0.00000000     weight = 0.50000000',
+    '',
+    'band   1 # energy   -0.50000000 # occ.  2.00000000',
+    '',
+    'ion      s     py     pz     px    dxy    dyz    dz2    dxz  x2-y2    tot',
+    '  1  0.200  0.000  0.000  0.000  0.000  0.000  0.000  0.000  0.000  0.200',
+    '  2  0.000  0.250  0.100  0.050  0.000  0.000  0.000  0.000  0.000  0.400',
+    '  3  0.000  0.250  0.100  0.050  0.000  0.000  0.000  0.000  0.000  0.400',
+    'tot  0.200  0.500  0.200  0.100  0.000  0.000  0.000  0.000  0.000  1.000',
+    '',
+    `band   2 # energy    ${e1} # occ.  0.00000000`,
+    '',
+    'ion      s     py     pz     px    dxy    dyz    dz2    dxz  x2-y2    tot',
+    '  1  0.100  0.300  0.200  0.200  0.000  0.000  0.000  0.000  0.000  0.800',
+    '  2  0.000  0.050  0.050  0.000  0.000  0.000  0.000  0.000  0.000  0.100',
+    '  3  0.000  0.050  0.050  0.000  0.000  0.000  0.000  0.000  0.000  0.100',
+    'tot  0.100  0.400  0.300  0.200  0.000  0.000  0.000  0.000  0.000  1.000',
+    '',
+    ' k-point    2 :    0.50000000 0.50000000 0.50000000     weight = 0.50000000',
+    '',
+    'band   1 # energy   -0.20000000 # occ.  2.00000000',
+    '',
+    'ion      s     py     pz     px    dxy    dyz    dz2    dxz  x2-y2    tot',
+    '  1  0.300  0.000  0.000  0.000  0.000  0.000  0.000  0.000  0.000  0.300',
+    '  2  0.000  0.350  0.000  0.000  0.000  0.000  0.000  0.000  0.000  0.350',
+    '  3  0.000  0.350  0.000  0.000  0.000  0.000  0.000  0.000  0.000  0.350',
+    'tot  0.300  0.700  0.000  0.000  0.000  0.000  0.000  0.000  0.000  1.000',
+    '',
+    `band   2 # energy    ${e2} # occ.  0.00000000`,
+    '',
+    'ion      s     py     pz     px    dxy    dyz    dz2    dxz  x2-y2    tot',
+    '  1  0.050  0.350  0.200  0.200  0.000  0.000  0.000  0.000  0.000  0.800',
+    '  2  0.000  0.050  0.050  0.000  0.000  0.000  0.000  0.000  0.000  0.100',
+    '  3  0.000  0.050  0.050  0.000  0.000  0.000  0.000  0.000  0.000  0.100',
+    'tot  0.050  0.450  0.300  0.200  0.000  0.000  0.000  0.000  0.000  1.000',
+  ].join('\n');
+}
+
+function makeDoscarText(eFermi: number): string {
+  return [
+    '    3    3    0    0',
+    '  0.2000000E+02  0.5870000E-09  0.5870000E-09  0.5870000E-09  0.5000000E-15',
+    '  1.0000000E-04',
+    '  CAR',
+    '  TestMaterial',
+    `    4.00000000   -4.00000000     3   ${eFermi.toFixed(8)}  1.00000000`,
+    '   -1.000  2.5000E+00  2.5000E+00',
+    '    0.000  0.0000E+00  2.5000E+00',
+    '    2.000  1.8000E+00  4.3000E+00',
+  ].join('\n');
+}
+
+function makeStatefulElectronicCacheGuard(): {
+  readonly guard: ElectronicCacheGuard;
+  readonly markMutated: (paths: readonly string[]) => number;
+  readonly getDirtyPaths: () => readonly string[];
+} {
+  let epoch = 0;
+  const pathEpochs = new Map<string, number>();
+  const dirtyPaths = new Set<string>();
+
+  const guard: ElectronicCacheGuard = {
+    captureReadEpoch: () => epoch,
+    hasDirtyInvalidatedPath: (paths) => paths.some((p) => dirtyPaths.has(p)),
+    hasPathMutatedSince: (paths, startEpoch) =>
+      paths.some((p) => (pathEpochs.get(p) ?? 0) > startEpoch),
+    markPathsRevalidated: (paths, startEpoch) => {
+      for (const p of paths) {
+        if ((pathEpochs.get(p) ?? 0) <= startEpoch) {
+          dirtyPaths.delete(p);
+        }
+      }
+    },
+  };
+
+  return {
+    guard,
+    markMutated(paths: readonly string[]): number {
+      epoch += 1;
+      for (const p of paths) {
+        pathEpochs.set(p, epoch);
+        dirtyPaths.add(p);
+      }
+      return epoch;
+    },
+    getDirtyPaths: () => Array.from(dirtyPaths),
+  };
+}
+
+function createSpyElectronicBackend(): {
+  readonly backend: ProjectStorageBackend;
+  readonly savedRecords: ElectronicCacheRecord[];
+} {
+  const base = createMemoryProjectStorage();
+  const savedRecords: ElectronicCacheRecord[] = [];
+  const backend: ProjectStorageBackend = {
+    ...base,
+    async putElectronicCache(record: ElectronicCacheRecord): Promise<void> {
+      savedRecords.push(record);
+      await base.putElectronicCache?.(record);
+    },
+  };
+  return { backend, savedRecords };
+}
+
+function buildMultiGroupFixture() {
+  const filesByPath = new Map<string, string>([
+    ['matA/band/POSCAR', SAMPLE_POSCAR],
+    ['matA/band/KPOINTS', SAMPLE_KPOINTS],
+    ['matA/band/EIGENVAL', makeEigenvalText(1.5)],
+    ['matA/band/PROCAR', makeProcarText(1.5)],
+    ['matA/dos/DOSCAR', makeDoscarText(0.0)],
+    ['matB/band/POSCAR', SAMPLE_POSCAR],
+    ['matB/band/KPOINTS', SAMPLE_KPOINTS],
+    ['matB/band/EIGENVAL', makeEigenvalText(2.2)],
+    ['matB/band/PROCAR', makeProcarText(2.2)],
+    ['matB/dos/DOSCAR', makeDoscarText(0.0)],
+    ['matC/band/POSCAR', SAMPLE_POSCAR],
+    ['matC/band/KPOINTS', SAMPLE_KPOINTS],
+    ['matC/band/EIGENVAL', makeEigenvalText(3.1)],
+    ['matC/band/PROCAR', makeProcarText(3.1)],
+    ['matC/dos/DOSCAR', makeDoscarText(0.0)],
+  ]);
+
+  const encoder = new TextEncoder();
+  const projectIndex = scanProjectFiles(
+    Array.from(filesByPath.entries()).map(([path, text]) => ({
+      path,
+      size: encoder.encode(text).byteLength,
+      lastModified: 1_720_000_000_000,
+    })),
+    {
+      projectName: 'MultiGroupProject',
+      sourceType: 'folder',
+    },
+  );
+
+  const groups = buildElectronicGroups(projectIndex);
+  const groupA = groups.find((g) => g.displayName === 'matA')!;
+  const groupB = groups.find((g) => g.displayName === 'matB')!;
+  const groupC = groups.find((g) => g.displayName === 'matC')!;
+
+  return { projectIndex, groups, groupA, groupB, groupC, filesByPath };
+}
+
+function findEntryOnNode(
+  projectIndex: ProjectIndex,
+  nodeId: string,
+  filePath: string,
+): { readonly node: ProjectTreeNode; readonly fileEntry: ProjectFileEntry } | null {
+  const node = findProjectNodeById(projectIndex.rootNodes, nodeId);
+  if (!node) return null;
+  const existing = node.calculation?.files.find(
+    (f) => f.relativePath === filePath || f.sourcePath === filePath,
+  );
+  if (existing) {
+    return { node, fileEntry: existing };
+  }
+  const name = filePath.split('/').pop() ?? filePath;
+  return {
+    node,
+    fileEntry: {
+      id: filePath,
+      name,
+      relativePath: filePath,
+      sourcePath: filePath,
+      size: 0,
+      role: 'electronic',
+      cached: false,
+    },
+  };
+}
+
+const DEFAULT_COLOR_RESOLVER = (): string => '#3b82f6';
+
+describe('hooks/useElectronicWorkspace concurrency, DW-02 cancellation, and DW-03 cache write-through', () => {
+  let originalAbortController: typeof AbortController;
+  let createdSignals: AbortSignal[];
+
+  beforeEach(() => {
+    installTestDomGlobals();
+    createdSignals = [];
+    originalAbortController = globalThis.AbortController;
+    class TrackingAbortController extends originalAbortController {
+      constructor() {
+        super();
+        createdSignals.push(this.signal);
+      }
+    }
+    globalThis.AbortController = TrackingAbortController;
+  });
+
+  afterEach(() => {
+    globalThis.AbortController = originalAbortController;
+    uninstallTestDomGlobals();
+  });
+
+  it('aborts superseded AbortSignals on rapid A -> B -> C group switches and commits only group C', async () => {
+    const { projectIndex, groups, groupA, groupB, groupC, filesByPath } = buildMultiGroupFixture();
+    const { backend, savedRecords } = createSpyElectronicBackend();
+    const streamsByPath = new Map<string, ControlledByteStream>();
+
+    const readNodeFileText = async (
+      nodeId: string,
+      overrideFilePath?: string,
+    ): Promise<ReadNodeFileTextResult> => {
+      const targetPath = overrideFilePath ?? '';
+      const resolved = findEntryOnNode(projectIndex, nodeId, targetPath);
+      const text = filesByPath.get(targetPath);
+      if (!resolved || text === undefined) {
+        return { ok: false, code: 'file-not-found', message: `Missing ${targetPath}` };
+      }
+      return {
+        ok: true,
+        text,
+        node: resolved.node,
+        fileEntry: resolved.fileEntry,
+      };
+    };
+
+    const openProjectFileStream = async (
+      nodeId: string,
+      fileRelativePath: string,
+    ): Promise<OpenProjectFileStreamResult> => {
+      const resolved = findEntryOnNode(projectIndex, nodeId, fileRelativePath);
+      const text = filesByPath.get(fileRelativePath);
+      if (!resolved || text === undefined) {
+        return { ok: false, code: 'file-not-found', message: `Missing ${fileRelativePath}` };
+      }
+      const controlled = createControlledByteStream();
+      streamsByPath.set(fileRelativePath, controlled);
+      return {
+        ok: true,
+        stream: controlled.iterable,
+        totalBytes: new TextEncoder().encode(text).byteLength,
+        node: resolved.node,
+        fileEntry: resolved.fileEntry,
+      };
+    };
+
+    const options: UseElectronicWorkspaceOptions = {
+      projectIndex,
+      electronicGroups: groups,
+      readNodeFileText,
+      readProjectFileTailText: async () => ({
+        ok: false,
+        code: 'file-not-found',
+        message: 'OUTCAR tail not used in PROCAR-only fixture',
+      }),
+      openProjectFileStream,
+      resolveEffectiveElementColor: DEFAULT_COLOR_RESOLVER,
+      electronicCacheOptions: { backend },
+      plotPrefsStorage: null,
+    };
+
+    const mounted = await renderHook<UseElectronicWorkspaceReturn, UseElectronicWorkspaceOptions>(
+      (props) => useElectronicWorkspace(props),
+      { initialProps: options },
+    );
+
+    const procarA = filesByPath.get('matA/band/PROCAR')!;
+    const procarB = filesByPath.get('matB/band/PROCAR')!;
+    const procarC = filesByPath.get('matC/band/PROCAR')!;
+
+    // 1. Start group A and pause after first PROCAR chunk
+    let loadAPromise!: Promise<boolean>;
+    await act(async () => {
+      loadAPromise = mounted.result.current.loadElectronicFromGroup(groupA);
+      await flushMicrotasks(12);
+    });
+    const streamA = streamsByPath.get('matA/band/PROCAR');
+    expect(streamA).toBeDefined();
+    await streamA!.waitForPull(1);
+    const signalA = createdSignals[0]!;
+    expect(signalA.aborted).toBe(false);
+
+    await act(async () => {
+      streamA!.push(procarA.slice(0, 140));
+      await streamA!.waitForPull(2);
+    });
+
+    // 2. Immediately switch to group B -> signalA must abort
+    let loadBPromise!: Promise<boolean>;
+    await act(async () => {
+      loadBPromise = mounted.result.current.loadElectronicFromGroup(groupB);
+      await flushMicrotasks(12);
+    });
+    expect(signalA.aborted).toBe(true);
+    const streamB = streamsByPath.get('matB/band/PROCAR');
+    expect(streamB).toBeDefined();
+    await streamB!.waitForPull(1);
+    const signalB = createdSignals[1]!;
+    expect(signalB.aborted).toBe(false);
+
+    await act(async () => {
+      streamB!.push(procarB.slice(0, 140));
+      await streamB!.waitForPull(2);
+    });
+
+    // 3. Immediately switch to group C -> signalB must abort
+    let loadCPromise!: Promise<boolean>;
+    await act(async () => {
+      loadCPromise = mounted.result.current.loadElectronicFromGroup(groupC);
+      await flushMicrotasks(12);
+    });
+    expect(signalB.aborted).toBe(true);
+    const streamC = streamsByPath.get('matC/band/PROCAR');
+    expect(streamC).toBeDefined();
+    await streamC!.waitForPull(1);
+    const signalC = createdSignals[2]!;
+    expect(signalC.aborted).toBe(false);
+
+    // Push remaining stale chunks for A and B to prove aborted streams never pollute state or cache
+    await act(async () => {
+      streamA!.push(procarA.slice(140));
+      streamA!.close();
+      streamB!.push(procarB.slice(140));
+      streamB!.close();
+      await flushMicrotasks(12);
+    });
+
+    expect(await loadAPromise).toBe(false);
+    expect(await loadBPromise).toBe(false);
+    expect(streamA!.isReturned()).toBe(true);
+    expect(streamB!.isReturned()).toBe(true);
+
+    // Complete group C stream
+    await act(async () => {
+      streamC!.push(procarC.slice(0, 200));
+      streamC!.push(procarC.slice(200));
+      streamC!.close();
+      await loadCPromise;
+      await flushMicrotasks(12);
+    });
+
+    expect(await loadCPromise).toBe(true);
+    expect(mounted.result.current.status).toBe('ready');
+    expect(mounted.result.current.groupId).toBe(groupC.id);
+    expect(mounted.result.current.groupName).toBe('matC');
+    expect(mounted.result.current.activeSourcePaths).toContain('matC/band/PROCAR');
+    expect(mounted.result.current.activeSourcePaths).not.toContain('matA/band/PROCAR');
+    expect(mounted.result.current.bandData).not.toBeNull();
+    // Verify committed eigenvalues belong to group C (CBM = 3.1 eV at k=0, band=1)
+    const cbmAtGamma =
+      mounted.result.current.bandData!.energiesUp[
+        getBandValueIndex(0, 1, mounted.result.current.bandData!.nBands)
+      ];
+    expect(cbmAtGamma).toBeCloseTo(3.1, 4);
+
+    // Only group C should have been persisted to electronic_cache
+    expect(savedRecords).toHaveLength(1);
+    expect(savedRecords[0]!.sourcePaths).toContain('matC/band/PROCAR');
+
+    await mounted.unmount();
+  });
+
+  it('restores group A title, activeGroup, and activeSourcePaths on mid-stream cancelElectronicLoad() and clears stale curves on error (DW-02)', async () => {
+    const { projectIndex, groups, groupA, groupB, groupC, filesByPath } = buildMultiGroupFixture();
+    const { backend } = createSpyElectronicBackend();
+    const streamsByPath = new Map<string, ControlledByteStream>();
+    let failGroupCReads = false;
+
+    const readNodeFileText = async (
+      nodeId: string,
+      overrideFilePath?: string,
+    ): Promise<ReadNodeFileTextResult> => {
+      const targetPath = overrideFilePath ?? '';
+      if (failGroupCReads && targetPath.startsWith('matC/')) {
+        return { ok: false, code: 'read-failed', message: 'Simulated disk read failure' };
+      }
+      const resolved = findEntryOnNode(projectIndex, nodeId, targetPath);
+      const text = filesByPath.get(targetPath);
+      if (!resolved || text === undefined) {
+        return { ok: false, code: 'file-not-found', message: `Missing ${targetPath}` };
+      }
+      return {
+        ok: true,
+        text,
+        node: resolved.node,
+        fileEntry: resolved.fileEntry,
+      };
+    };
+
+    const openProjectFileStream = async (
+      nodeId: string,
+      fileRelativePath: string,
+    ): Promise<OpenProjectFileStreamResult> => {
+      if (failGroupCReads && fileRelativePath.startsWith('matC/')) {
+        return { ok: false, code: 'read-failed', message: 'Simulated stream failure' };
+      }
+      const resolved = findEntryOnNode(projectIndex, nodeId, fileRelativePath);
+      const text = filesByPath.get(fileRelativePath);
+      if (!resolved || text === undefined) {
+        return { ok: false, code: 'file-not-found', message: `Missing ${fileRelativePath}` };
+      }
+      const controlled = createControlledByteStream();
+      streamsByPath.set(fileRelativePath, controlled);
+      return {
+        ok: true,
+        stream: controlled.iterable,
+        totalBytes: new TextEncoder().encode(text).byteLength,
+        node: resolved.node,
+        fileEntry: resolved.fileEntry,
+      };
+    };
+
+    const mounted = await renderHook<UseElectronicWorkspaceReturn, UseElectronicWorkspaceOptions>(
+      (props) => useElectronicWorkspace(props),
+      {
+        initialProps: {
+          projectIndex,
+          electronicGroups: groups,
+          readNodeFileText,
+          readProjectFileTailText: async () => ({
+            ok: false,
+            code: 'file-not-found',
+            message: 'OUTCAR tail not used in PROCAR-only fixture',
+          }),
+          openProjectFileStream,
+          resolveEffectiveElementColor: DEFAULT_COLOR_RESOLVER,
+          electronicCacheOptions: { backend },
+          plotPrefsStorage: null,
+        },
+      },
+    );
+
+    const procarA = filesByPath.get('matA/band/PROCAR')!;
+    const procarB = filesByPath.get('matB/band/PROCAR')!;
+
+    // 1. Fully load and commit group A
+    await act(async () => {
+      const p = mounted.result.current.loadElectronicFromGroup(groupA);
+      await flushMicrotasks(12);
+      const streamA = streamsByPath.get('matA/band/PROCAR')!;
+      streamA.push(procarA);
+      streamA.close();
+      expect(await p).toBe(true);
+      await flushMicrotasks(8);
+    });
+
+    const committedPathsA = [...mounted.result.current.activeSourcePaths];
+    expect(mounted.result.current.status).toBe('ready');
+    expect(mounted.result.current.groupId).toBe(groupA.id);
+    expect(mounted.result.current.groupName).toBe('matA');
+    expect(committedPathsA).toContain('matA/band/PROCAR');
+    expect(mounted.result.current.bandData).not.toBeNull();
+
+    // 2. Start loading group B and pause mid-stream
+    let loadBPromise!: Promise<boolean>;
+    await act(async () => {
+      loadBPromise = mounted.result.current.loadElectronicFromGroup(groupB);
+      await flushMicrotasks(12);
+    });
+    const streamB = streamsByPath.get('matB/band/PROCAR')!;
+    await streamB.waitForPull(1);
+    const signalB = createdSignals[createdSignals.length - 1]!;
+    expect(mounted.result.current.status).toBe('loading');
+    expect(mounted.result.current.groupName).toBe('matB');
+
+    await act(async () => {
+      streamB.push(procarB.slice(0, 120));
+      await streamB.waitForPull(2);
+    });
+
+    // 3. Cancel mid-stream: DW-02 must fully restore group A metadata & activeSourcePaths
+    await act(async () => {
+      mounted.result.current.cancelElectronicLoad();
+      streamB.push(procarB.slice(120));
+      streamB.close();
+      await loadBPromise;
+      await flushMicrotasks(8);
+    });
+
+    expect(signalB.aborted).toBe(true);
+    expect(mounted.result.current.status).toBe('ready');
+    expect(mounted.result.current.groupId).toBe(groupA.id);
+    expect(mounted.result.current.groupName).toBe('matA');
+    expect(mounted.result.current.activeGroup?.id).toBe(groupA.id);
+    expect(mounted.result.current.activeSourcePaths).toEqual(committedPathsA);
+    const restoredCbm =
+      mounted.result.current.bandData!.energiesUp[
+        getBandValueIndex(0, 1, mounted.result.current.bandData!.nBands)
+      ];
+    expect(restoredCbm).toBeCloseTo(1.5, 4);
+
+    // 4. DW-02 error path: switching to a broken group must clear stale band/DOS curves
+    failGroupCReads = true;
+    await act(async () => {
+      const ok = await mounted.result.current.loadElectronicFromGroup(groupC);
+      expect(ok).toBe(false);
+      await flushMicrotasks(8);
+    });
+    expect(mounted.result.current.status).toBe('error');
+    expect(mounted.result.current.bandData).toBeNull();
+    expect(mounted.result.current.dosData).toBeNull();
+
+    await mounted.unmount();
+  });
+
+  it('blocks stale Write-Through electronic_cache overwrite when a source file mutates mid-stream (DW-03)', async () => {
+    const { projectIndex, groups, groupA, filesByPath } = buildMultiGroupFixture();
+    const { backend, savedRecords } = createSpyElectronicBackend();
+    const cacheGuardHarness = makeStatefulElectronicCacheGuard();
+    const streamsByPath = new Map<string, ControlledByteStream>();
+
+    const readNodeFileText = async (
+      nodeId: string,
+      overrideFilePath?: string,
+    ): Promise<ReadNodeFileTextResult> => {
+      const targetPath = overrideFilePath ?? '';
+      const resolved = findEntryOnNode(projectIndex, nodeId, targetPath);
+      const text = filesByPath.get(targetPath);
+      if (!resolved || text === undefined) {
+        return { ok: false, code: 'file-not-found', message: `Missing ${targetPath}` };
+      }
+      return {
+        ok: true,
+        text,
+        node: resolved.node,
+        fileEntry: resolved.fileEntry,
+      };
+    };
+
+    const openProjectFileStream = async (
+      nodeId: string,
+      fileRelativePath: string,
+    ): Promise<OpenProjectFileStreamResult> => {
+      const resolved = findEntryOnNode(projectIndex, nodeId, fileRelativePath);
+      const text = filesByPath.get(fileRelativePath);
+      if (!resolved || text === undefined) {
+        return { ok: false, code: 'file-not-found', message: `Missing ${fileRelativePath}` };
+      }
+      const controlled = createControlledByteStream();
+      streamsByPath.set(fileRelativePath, controlled);
+      return {
+        ok: true,
+        stream: controlled.iterable,
+        totalBytes: new TextEncoder().encode(text).byteLength,
+        node: resolved.node,
+        fileEntry: resolved.fileEntry,
+      };
+    };
+
+    const mounted = await renderHook<UseElectronicWorkspaceReturn, UseElectronicWorkspaceOptions>(
+      (props) => useElectronicWorkspace(props),
+      {
+        initialProps: {
+          projectIndex,
+          electronicGroups: groups,
+          readNodeFileText,
+          readProjectFileTailText: async () => ({
+            ok: false,
+            code: 'file-not-found',
+            message: 'OUTCAR tail not used in PROCAR-only fixture',
+          }),
+          openProjectFileStream,
+          resolveEffectiveElementColor: DEFAULT_COLOR_RESOLVER,
+          electronicCacheOptions: { backend },
+          electronicCacheGuard: cacheGuardHarness.guard,
+          plotPrefsStorage: null,
+        },
+      },
+    );
+
+    const procarA = filesByPath.get('matA/band/PROCAR')!;
+
+    // 1. Start loading group A at epoch 0 and pause mid-stream
+    let load1Promise!: Promise<boolean>;
+    await act(async () => {
+      load1Promise = mounted.result.current.loadElectronicFromGroup(groupA);
+      await flushMicrotasks(12);
+    });
+    const stream1 = streamsByPath.get('matA/band/PROCAR')!;
+    await stream1.waitForPull(1);
+
+    await act(async () => {
+      stream1.push(procarA.slice(0, 150));
+      await stream1.waitForPull(2);
+    });
+
+    // 2. Simulate disk mutation of matA/band/PROCAR while stream1 is still in flight
+    cacheGuardHarness.markMutated(['matA/band/PROCAR']);
+
+    // 3. Finish stream1 -> UI renders parsed data, but stale Write-Through MUST be blocked
+    await act(async () => {
+      stream1.push(procarA.slice(150));
+      stream1.close();
+      expect(await load1Promise).toBe(true);
+      await flushMicrotasks(12);
+    });
+
+    expect(mounted.result.current.status).toBe('ready');
+    expect(savedRecords).toHaveLength(0);
+    expect(cacheGuardHarness.getDirtyPaths()).toContain('matA/band/PROCAR');
+
+    // 4. Control run: reload cleanly with no concurrent mutation -> Write-Through succeeds and revalidates dirty path
+    await act(async () => {
+      const p = mounted.result.current.loadElectronicFromGroup(groupA);
+      await flushMicrotasks(12);
+      const stream2 = streamsByPath.get('matA/band/PROCAR')!;
+      stream2.push(procarA);
+      stream2.close();
+      expect(await p).toBe(true);
+      await flushMicrotasks(12);
+    });
+
+    expect(savedRecords).toHaveLength(1);
+    expect(cacheGuardHarness.getDirtyPaths()).toEqual([]);
+
+    // 5. Subsequent clean load hits binary cache without opening a new PROCAR stream
+    streamsByPath.clear();
+    await act(async () => {
+      const ok = await mounted.result.current.loadElectronicFromGroup(groupA);
+      expect(ok).toBe(true);
+      await flushMicrotasks(8);
+    });
+    expect(mounted.result.current.loadedFromBinaryCache).toBe(true);
+    expect(streamsByPath.size).toBe(0);
+
+    // 6. Marking the path dirty again blocks stale cache-first hit even though cache record exists
+    cacheGuardHarness.markMutated(['matA/band/PROCAR']);
+    await act(async () => {
+      const p = mounted.result.current.loadElectronicFromGroup(groupA);
+      await flushMicrotasks(12);
+      const stream3 = streamsByPath.get('matA/band/PROCAR');
+      expect(stream3).toBeDefined();
+      stream3!.push(procarA);
+      stream3!.close();
+      expect(await p).toBe(true);
+      await flushMicrotasks(12);
+    });
+    expect(mounted.result.current.loadedFromBinaryCache).toBe(false);
+
+    await mounted.unmount();
+  });
+});
