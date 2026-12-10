@@ -1,8 +1,8 @@
 # PROJECT_STATE.md: CellStudio
 
 - **專案名稱**：CellStudio（Repo：`cell-studio`）
-- **目前版本**：`v1.0.0`（v1.0.0 系統強化 Phase 1 / Phase 2 / Phase 3A / Phase 3B 已全數完成，三處版號常數與 4 份基準文檔已對齊 `1.0.0`）
-- **當前階段**：`v1.0.0` 正式封版發布
+- **目前版本**：`v1.0.1`（`v1.0.1` 收尾微調、回歸測試、基準文檔與三處版號常數已全數對齊 `1.0.1`）
+- **當前階段**：`v1.0.1` 正式封版發布
 - **最後更新**：2026-12-10
 
 ---
@@ -180,6 +180,15 @@
 - [x] **Sub-phase 3B（本地最終封版與雙路徑總檢）**：同步 `package.json`、`vite.config.ts`（`__APP_VERSION__`）與 `src/hooks/appVersionController.ts`（`FALLBACK_APP_VERSION`）版號至 `1.0.0`（含版本斷言測試），歸檔 `V1_0_HARDENING_SPEC.md` 與 `V1_AUDIT_LEDGER.md` 至 `docs/archive/`，完成預設 `/` 與 `VITE_BASE_PATH=/cell-studio/` 雙路徑 `npm run check`、PWA 預快取稽核與 6+2 靜態紅線掃描
 - [x] `npm run check`（`tsc --noEmit && vitest run && vite build`）雙路徑 100% 通過（**63 個測試檔、542 項測試**全數通過，設計系統 6 項靜態掃描與架構分層隔離掃描皆 0 違規）
 
+### v1.0.1 收尾微調：輔助 Hook 參照穩定化、真實元件重繪探針與 DW-04／DW-06 回歸補強（v1.0.1 Polish）`[已完成]`
+- [x] **輔助 Hook 參照穩定化與事件回呼解構依賴（`A3-03` 補完）**：`src/hooks/useAppVersionCheck.ts`、`src/hooks/useWorkspaceModalControls.ts` 與 `src/hooks/useProjectElectronicBridge.ts` 最終回傳物件全面以 `useMemo` 穩定化；`src/App.tsx` 之 `handleRequestApplyUpdate` / `handleConfirmDiscardAndUpdate` 解構依賴穩定 `applyUpdate`，`src/components/WorkspaceModalsHost.tsx` 之 `handleCheckForUpdates` 解構依賴穩定 `checkForUpdates`，確保 `WorkspaceBannerStack` 與 `WorkspaceModalsHost` 之 `React.memo` 實質生效
+- [x] **同幀覆寫重載防呆與 Hook 級回歸測試補齊（維持 63 測試檔，+3 項測試）**：
+  - `tests/hooks/workspaceMemoAndTabs.test.ts`（搭配 `tests/helpers/reactHookHarness.ts` 補齊 `dataset` / `createElementNS`）：以 `React.Profiler` 掛載真實 `WorkspaceBannerStack` 與 `WorkspaceModalsHost` 進行正反對照（無關更新 0 次冗餘重繪、目標屬性變更精準 +1 次重繪），同步驗證 3 組輔助 Hook 與解構回呼嚴格參照穩定
+  - `tests/hooks/projectWorkspaceResilience.test.ts`：補齊 DW-04 `reconnectHandle()` 於等待權限授權期間遭並發新專案匯入或 `clearProject()` 取代之競態回歸測試
+  - `tests/hooks/electronicWorkspaceConcurrency.test.ts`（並於 `useElectronicWorkspace.ts` / `useProjectElectronicBridge.ts` 補上 `ignoreStoredOverride: true` 防止同幀過期 `groupOverridesRef` 回套）：補齊 DW-06 `handleSetGroupOverride` 合併既有另端覆寫與 `handleResetGroupOverride` 還原之完整 Hook 級回歸測試
+- [x] **基準文檔與版號同步**：更新 `docs/DECISIONS.md`（ADR-60 補註回退版號已隨 `v1.0.x` 發行版號對齊；ADR-64 補註三組輔助 Hook 與解構回呼穩定化；ADR-65 補註 `reconnectHandle()` 競態與 `ignoreStoredOverride` 同幀防護）與 `PROJECT_STATE.md`，並同步 `package.json`、`vite.config.ts`（`__APP_VERSION__`）與 `src/hooks/appVersionController.ts`（`FALLBACK_APP_VERSION`）版號至 `1.0.1`
+- [x] `npm run check`（`tsc --noEmit && vitest run && vite build`）預設 `/` 與 `VITE_BASE_PATH=/cell-studio/` 雙路徑 100% 通過（**63 個測試檔、545 項測試**全數通過，設計系統 6 項靜態掃描 0 違規）
+
 ---
 
 ## 3. 目前檔案結構
@@ -235,7 +244,7 @@ cell-studio/
     ├── core/       (4 test files, 75 tests, 11 fixtures)
     ├── editor/     (4 test files, 28 tests)
     ├── helpers/    (zero-dependency test utilities: deferred.ts, reactHookHarness.ts)
-    ├── hooks/      (10 test files, 79 tests: appVersionController, deviceProfile, electronicColors, electronicWorkspaceConcurrency, projectWorkspaceResilience, useElectronicWorkspacePrefs, useStructureAnalysis, useViewportSettings, workspaceMemoAndTabs, workspaceTabs)
+    ├── hooks/      (10 test files, 82 tests: appVersionController, deviceProfile, electronicColors, electronicWorkspaceConcurrency, projectWorkspaceResilience, useElectronicWorkspacePrefs, useStructureAnalysis, useViewportSettings, workspaceMemoAndTabs, workspaceTabs)
     ├── i18n/       (1 test file, 7 tests)
     ├── io/         (4 test files, 25 tests, 8 fixtures)
     ├── motion/     (4 test files, 48 tests: spring, phase2, phase3, useSwipeDismissDrawer)
