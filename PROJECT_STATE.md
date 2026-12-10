@@ -1,8 +1,8 @@
 # PROJECT_STATE.md: CellStudio
 
 - **專案名稱**：CellStudio（Repo：`cell-studio`）
-- **目前版本**：`v1.0.0`（v1.0.0 系統強化 Phase 1 / Phase 2 / Sub-phase 3A 已完成；註：`package.json`、`vite.config.ts` 與 `src/hooks/appVersionController.ts` 之發版版號常數依計畫留待 Sub-phase 3B 統一升版至 `1.0.0`）
-- **當前階段**：v1.0.0 系統強化 Sub-phase 3A（高價值測試補齊與 4 份基準文檔同步）已完成，待進入 Sub-phase 3B 版號對齊與正式發布
+- **目前版本**：`v1.0.0`（v1.0.0 系統強化 Phase 1 / Phase 2 / Phase 3A / Phase 3B 已全數完成，三處版號常數與 4 份基準文檔已對齊 `1.0.0`）
+- **當前階段**：`v1.0.0` 正式封版發布
 - **最後更新**：2026-12-10
 
 ---
@@ -172,12 +172,13 @@
 - [x] **版本回退常數對齊、單元測試與 4 份基準文檔同步（`v0.13.3`）**（`src/hooks/appVersionController.ts`、`tests/hooks/appVersionController.test.ts`、`tests/components/warningBannerLogic.test.ts`）：將 `FALLBACK_APP_VERSION` 更新為 `'0.13.3'` 並抽出 `resolveAppVersion` 驗證回退行為（嚴格維持 `vite.config.ts`、`index.html` 與圖標資產零異動，留待回流後本機處理），補齊 `CONTCAR` 載入提示閘門 4 項單元測試並同步更新 `ARCHITECTURE.md`、`COMPONENTS.md`、`DECISIONS.md` 與 `PROJECT_STATE.md`
 - [x] `npm run check`（`tsc --noEmit && vitest run && vite build`）100% 通過（**57 個測試檔、507 項測試**全數通過，設計系統 6 項靜態掃描 0 命中）
 
-### v1.0.0 系統強化：跨平台抽象、非同步一致性、動態分包、模組拆解與高價值測試（v1.0.0 Hardening Phase 1 / Phase 2 / Sub-phase 3A）`[已完成 · v1.0.0-3A]`
-- 規格書：`docs/V1_0_HARDENING_SPEC.md`
+### v1.0.0 系統強化：跨平台抽象、非同步一致性、動態分包、模組拆解與高價值測試（v1.0.0 Hardening Phase 1 / Phase 2 / Phase 3）`[已完成 · v1.0.0]`
+- 規格書：`docs/archive/V1_0_HARDENING_SPEC.md`（稽核帳本：`docs/archive/V1_AUDIT_LEDGER.md`）
 - [x] **Phase 1（架構邊界與非同步一致性防線）**：建立 `src/platform/`（`types.ts`、`webTypes.ts`、`webPlatform.ts`）統一收斂剪貼簿、Blob 下載、檔案與目錄句柄挑選器、`localStorage` 與 Service Worker 註冊橋接並新增 `tests/platform/webPlatform.test.ts`；將 `warningBannerLogic.ts` 移入 `src/hooks/` 達成 `src/hooks/` 零匯入 `src/components/`（`A1-01`）；完整落實 `DW-01`–`DW-08` 與 `A4-01`–`A4-05`（`BatchAnalysisModal` `onOpenProjectNode`＋`openNodeSeqRef`、電子載入中止回滾與出錯清空、Write-Through 快取世代守衛、冷啟動 `hydrate()` `importSeqRef` 防護、`ProjectFolderWatcher.stop()` 中止在途手動同步、`handleSetGroupOverride` 合併與 `handleExportSuccess` 同步更新 `editorRef.current.isDirty`、`webglcontextlost` 恢復與離屏畫布歸零、`neighborSearch` `MAX_ANALYSIS_SHELL_HALF_WIDTH = 24` 病態扁平晶胞鉗制，以及 PWA 更新 `'error'`/`'offline'`＋`SKIP_WAITING`/`controllerchange`＋`5000ms` 重設＋`anyTabDirty` 確認攔截與 `allowNextUnloadOnce()`）
 - [x] **Phase 2（動態分包、T1 巨型檔案拆解與渲染防線）**：`vite.config.ts` 新增 `manualChunks` 切分 9 組 vendor／領域 chunk、`src/symmetry/moyoAdapter.ts` 改採動態 `import()` 按需載入 WASM、`App.tsx` 與 `WorkspaceModalsHost.tsx` 以 `React.lazy` 延遲載入 3D／電子畫布與 10 個對話框；拆解 `App.tsx`、`InspectorPanel`、`ProjectTreeSidebar`、`ElectronicPlotCanvas`、`ElectronicControlPanel` 與 `CrystalViewport`（新增 `RightPanelShell`、`WorkspaceBannerStack`、`WorkspaceModalsHost`、`useWorkspacePanelSlices`、`useWorkspaceChromeLayout`、`useWorkspaceModalControls`、`useProjectElectronicBridge`、`project/*`、`electronic/sections/*`、`ElectronicCanvasTopBar`、`ElectronicEmptyState`、`usePlotMobileFlip`、`usePlotPointerLoupe`、`ViewportMaterials`、`ViewportSnapshotExporter`、`ViewportPicking`），清除無用骨架檔；7 大核心 Hooks 全面以 `useMemo` 穩定回傳參照並配合 `InspectorPanel`（5 Slices）與 `ProjectTreeSidebar`（4 Slices）之 `React.memo` 達成無關更新零重繪（`A3-03`）
 - [x] **Sub-phase 3A（高價值測試補齊、圖示漂移修正與 4 份基準文檔同步）**：建立零依賴測試轉接層 `tests/helpers/deferred.ts` 與 `tests/helpers/reactHookHarness.ts`（驅動真實 React 19 `react-dom/client` + `act` 並採檔案層級 DOM shim 隔離），新增 5 組高價值測試檔（`tests/project/handleStorage.test.ts`、`tests/hooks/electronicWorkspaceConcurrency.test.ts`、`tests/hooks/projectWorkspaceResilience.test.ts`、`tests/hooks/workspaceMemoAndTabs.test.ts`、`tests/analysis/physicsBoundaries.test.ts`，共 +20 項真實交錯／物理邊界測試，消解 `A5-03`）；修正 `ADR-09` 與檔案樹圖示檔名漂移（`A4-09`，對齊 `public/icons/app-icon-*.png`）並同步 4 份基準文檔至 `v1.0.0`（零修改 `src/` 與版號設定檔）
-- [x] `npm run check`（`tsc --noEmit && vitest run && vite build`）100% 通過（**63 個測試檔、542 項測試**全數通過，設計系統 6 項靜態掃描與架構分層隔離掃描皆 0 違規）
+- [x] **Sub-phase 3B（本地最終封版與雙路徑總檢）**：同步 `package.json`、`vite.config.ts`（`__APP_VERSION__`）與 `src/hooks/appVersionController.ts`（`FALLBACK_APP_VERSION`）版號至 `1.0.0`（含版本斷言測試），歸檔 `V1_0_HARDENING_SPEC.md` 與 `V1_AUDIT_LEDGER.md` 至 `docs/archive/`，完成預設 `/` 與 `VITE_BASE_PATH=/cell-studio/` 雙路徑 `npm run check`、PWA 預快取稽核與 6+2 靜態紅線掃描
+- [x] `npm run check`（`tsc --noEmit && vitest run && vite build`）雙路徑 100% 通過（**63 個測試檔、542 項測試**全數通過，設計系統 6 項靜態掃描與架構分層隔離掃描皆 0 違規）
 
 ---
 
@@ -206,9 +207,7 @@ cell-studio/
 │   ├── DECISIONS.md
 │   ├── DESIGN_SYSTEM.md
 │   ├── PLAYBOOKS.md
-│   ├── V1_0_HARDENING_SPEC.md
-│   ├── V1_AUDIT_LEDGER.md
-│   ├── archive/    (M1_SPEC.md~M10_8_SPEC.md 歷史規格封存)
+│   ├── archive/    (M1_SPEC.md~M10_8_SPEC.md, V1_0_HARDENING_SPEC.md, V1_AUDIT_LEDGER.md 歷史規格與稽核封存)
 │   └── screenshots/ (M7 Phase 6 Desktop & Mobile visual verification)
 ├── public/
 │   └── icons/ (app-icon-192x192.png, app-icon-512x512.png, app-icon-maskable-512x512.png)
@@ -250,6 +249,6 @@ cell-studio/
 ---
 
 ## 4. 下一步行動（Next Actions）
-1. 完成 Sub-phase 3A 本地白名單回流（`tests/` 與已同步之 4 份基準文檔），核對零 `src/` 改動與全部 63 個測試檔／542 項測試清單。
-2. 進入 Sub-phase 3B（本地最終封版）：同步對齊 `package.json`、`vite.config.ts`（`__APP_VERSION__`）與 `src/hooks/appVersionController.ts`（`FALLBACK_APP_VERSION`）版號常數至 `1.0.0`，歸檔 `docs/V1_0_HARDENING_SPEC.md` 至 `docs/archive/`，完成最終 `npm run check` 與實機回歸抽查後於 `origin` 標記 `v1.0.0` 正式發行。
+1. 驗證 GitHub Pages（`/cell-studio/`）部署之 `v1.0.0` 正式版 PWA 更新流程與跨裝置實機體驗。
+2. 後續功能迭代以 `v1.0.0` 基準文檔與 `src/platform/` 邊界為起點，必要時規劃桌面原生封裝（如 Tauri）。
 
