@@ -21,10 +21,10 @@
 ---
 
 ## 2. 專案定位
-- **目標**：跨平台（Windows 桌面與行動裝置）VASP 晶體結構檢視、編輯與電子結構分析 PWA，涵蓋：
+- **目標**：跨平台（桌面、平板、混合觸控筆與行動裝置）VASP 晶體結構檢視、編輯與電子結構分析 PWA，涵蓋：
   - 結構讀寫與編輯：`POSCAR` / `CONTCAR` / `CIF` / `XYZ` / `.cellstudio.json`、擴胞、位點置換、表面切層、三層混合化學鍵引擎與 Boundary Mode 2、配位多面體、`(hkl)` 晶面、3D 向量場、對稱性分析、高解析 PNG 出圖。
   - 專案與定量分析：專案檔案樹（惰性 ZIP、原生檔案系統句柄持久化、類 VS Code 雙引擎動態同步）、定量結構分析與批次基準總表、VASP 能帶結構（Band Structure）與態密度（DOS）出版級 SVG/PNG 繪圖與雙視圖工作區。
-  - 跨平台體驗：多晶體分頁（上限 12，含預覽分頁）、行動端三段磁吸抽屜／左滑關閉手勢與零重渲染物理動效、純淨展示模式（Zen）、分層 `ErrorBoundary` 與雙語介面（`en` / `zh-TW`）。
+  - 跨平台體驗：多晶體分頁（上限 12，單擊專案節點直接開固定分頁）、雙軸裝置自適應（四態右側面板、左右抽屜與觸控筆微距放大鏡）、零重渲染物理動效、PWA 更新檢測與髒分頁保護、純淨展示模式（Zen）、分層 `ErrorBoundary` 與雙語介面（`en` / `zh-TW`）。
 - **非目標**：排除 `CHGCAR` / `LOCPOT` / `ELFCAR` 3D 等值面、粉末 XRD 模擬與自寫 230 種空間群推導。
 
 ---
@@ -33,6 +33,7 @@
 1. **無頭與渲染嚴格分離**：
    - `src/core/`、`src/editor/`、`src/io/`、`src/viewer/`、`src/analysis/`（含 `structure/` 與 `electronic/`）及 `src/project/` 核心模組**嚴禁**匯入 React、Three.js、DOM / WebGL、`node:*` 或任何 WASM。
    - `src/project/` 僅允許 `projectStorage.ts`、`handleStorage.ts`、`liveFolderSync.ts` 使用瀏覽器 `indexedDB` / File System Access API。
+   - `src/platform/` 僅允許 `webPlatform.ts` 接觸瀏覽器宿主 API（剪貼簿、下載、檔案與目錄挑選器、`localStorage`、SW 註冊），其餘層級不直接耦合宿主細節；`src/hooks/` **嚴格零匯入** `src/components/`。
    - `src/core/` 維持**唯讀穩定**，禁止改動公開簽章與既有物理演算；`src/renderer/` 與 `src/components/` 僅作為狀態投影與互動外殼。
 2. **單向資料流與不可變性**：所有結構編輯、歷史狀態機、定量分析、電子結構解析、SVG 版面幾何與專案掃描皆須為無頭純函式，嚴禁就地突變（Mutate）參數，亦禁止以 Three.js Mesh 狀態取代底層 `StructureState`。
 3. **對稱性 WASM 邊界**：所有空間群、Wyckoff 與標準化計算一律透過 `src/symmetry/` 封裝 `@spglib/moyo-wasm`（v0.22.3），禁止手寫對稱性演算法或在其他層直接匯入該套件。
