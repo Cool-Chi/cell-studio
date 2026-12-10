@@ -1,4 +1,4 @@
-import { useCallback, useSyncExternalStore } from 'react';
+import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import {
   appVersionController,
   type AppUpdateStatus,
@@ -22,10 +22,13 @@ export function useAppVersionCheck(): UseAppVersionCheckResult {
   const applyUpdate = useCallback(() => appVersionController.applyUpdate(), []);
   const dismissBanner = useCallback(() => appVersionController.dismissBanner(), []);
 
-  return {
-    ...snapshot,
-    checkForUpdates,
-    applyUpdate,
-    dismissBanner,
-  };
+  return useMemo<UseAppVersionCheckResult>(
+    () => ({
+      ...snapshot,
+      checkForUpdates,
+      applyUpdate,
+      dismissBanner,
+    }),
+    [snapshot, checkForUpdates, applyUpdate, dismissBanner],
+  );
 }

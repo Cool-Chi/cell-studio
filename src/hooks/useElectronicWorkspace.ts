@@ -407,7 +407,10 @@ export interface UseElectronicWorkspaceReturn {
   readonly loadElectronicFromProjectNode: (nodeId: string) => Promise<boolean>;
   readonly loadElectronicFromGroup: (
     groupOrId: ElectronicGroup | string,
-    options?: { readonly bypassCache?: boolean },
+    options?: {
+      readonly bypassCache?: boolean;
+      readonly ignoreStoredOverride?: boolean;
+    },
   ) => Promise<boolean>;
   readonly reloadActiveElectronic: () => Promise<boolean>;
   readonly loadStandaloneElectronicFiles: (
@@ -1982,7 +1985,10 @@ export function useElectronicWorkspace(
   const loadElectronicFromGroup = useCallback(
     async (
       groupOrId: ElectronicGroup | string,
-      loadOptions?: { readonly bypassCache?: boolean },
+      loadOptions?: {
+        readonly bypassCache?: boolean;
+        readonly ignoreStoredOverride?: boolean;
+      },
     ): Promise<boolean> => {
       const index = projectIndexRef.current;
       if (!index) {
@@ -1995,7 +2001,9 @@ export function useElectronicWorkspace(
         targetGroup =
           effectiveGroupsRef.current.find((g) => g.id === groupOrId) ?? null;
       } else {
-        const override = groupOverridesRef.current?.[groupOrId.id];
+        const override = loadOptions?.ignoreStoredOverride
+          ? undefined
+          : groupOverridesRef.current?.[groupOrId.id];
         targetGroup =
           override && !groupOrId.hasManualOverride
             ? applyManualGroupOverride(groupOrId, override, index)

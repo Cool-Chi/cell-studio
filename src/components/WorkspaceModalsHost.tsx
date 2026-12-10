@@ -197,9 +197,11 @@ export const WorkspaceModalsHost = memo(function WorkspaceModalsHost({
     [handleOpenProjectNode],
   );
 
+  const { checkForUpdates } = appVersion;
+
   const handleCheckForUpdates = useCallback(() => {
-    void appVersion.checkForUpdates();
-  }, [appVersion]);
+    void checkForUpdates();
+  }, [checkForUpdates]);
 
   const handleCancelPendingLoad = useCallback(() => {
     setPendingLoad(null);

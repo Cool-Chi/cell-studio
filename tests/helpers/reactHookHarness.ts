@@ -145,6 +145,7 @@ class FakeElement extends FakeNode {
   readonly tagName: string;
   readonly namespaceURI = 'http://www.w3.org/1999/xhtml';
   readonly style: Record<string, string> = {};
+  readonly dataset: Record<string, string> = {};
   readonly attributes = new Map<string, string>();
   lang = 'en';
   private readonly classes = new Set<string>();
@@ -216,6 +217,10 @@ class FakeDocument extends FakeNode {
   }
 
   createElement(tag: string): FakeElement {
+    return new FakeElement(tag, this);
+  }
+
+  createElementNS(_namespaceURI: string, tag: string): FakeElement {
     return new FakeElement(tag, this);
   }
 

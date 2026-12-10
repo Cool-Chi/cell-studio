@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useRef, useState } from 'react';
+import { Profiler, memo, useCallback, useMemo, useRef, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { substituteAtoms } from '../../src/core';
 import { createEditorState } from '../../src/editor';
@@ -7,6 +7,7 @@ import {
   createAppVersionController,
   createDefaultWorkspaceTab,
   resolveDeviceProfile,
+  useAppVersionCheck,
   useEditorSession,
   useElectronicWorkspace,
   useProjectWorkspace,
@@ -16,6 +17,7 @@ import {
   useWorkspaceTabs,
   type AppVersionEnvironment,
   type ParseErrorState,
+  type UseAppVersionCheckResult,
   type UseEditorSessionReturn,
   type UseElectronicWorkspaceReturn,
   type UseProjectWorkspaceReturn,
@@ -24,7 +26,14 @@ import {
   type UseViewportSettingsReturn,
   type UseWorkspaceTabsReturn,
 } from '../../src/hooks';
-import { useWorkspaceModalControls } from '../../src/hooks/useWorkspaceModalControls';
+import {
+  useProjectElectronicBridge,
+  type WorkspaceMainView,
+} from '../../src/hooks/useProjectElectronicBridge';
+import {
+  useWorkspaceModalControls,
+  type WorkspaceModalControls,
+} from '../../src/hooks/useWorkspaceModalControls';
 import { createMemoryProjectStorage } from '../../src/project';
 import { loadSampleStructure } from '../../src/viewer';
 import {
@@ -34,6 +43,14 @@ import {
 } from '../../src/components/useWorkspacePanelSlices';
 import type { InspectorDisplaySlice, InspectorSymmetrySlice } from '../../src/components/InspectorPanel';
 import type { ProjectTreeDataSlice } from '../../src/components/ProjectTreeSidebar';
+import {
+  WorkspaceBannerStack,
+  type WorkspaceBannerStackProps,
+} from '../../src/components/WorkspaceBannerStack';
+import {
+  WorkspaceModalsHost,
+  type WorkspaceModalsHostProps,
+} from '../../src/components/WorkspaceModalsHost';
 import { flushMicrotasks } from '../helpers/deferred';
 import {
   React,
@@ -372,6 +389,343 @@ describe('hooks/workspaceMemoAndTabs (A3-03 memo stability, DW-06 dirty ref sync
     expect(renderCounts.electronic).toBe(countsBefore.electronic);
     expect(renderCounts.inspectorDisplaySlice).toBe(countsBefore.inspectorDisplaySlice);
     expect(renderCounts.inspectorSymmetrySlice).toBe(countsBefore.inspectorSymmetrySlice);
+
+    await tree.unmount();
+  });
+
+  it('keeps auxiliary Hooks stable and prevents redundant WorkspaceBannerStack / WorkspaceModalsHost re-renders via React.Profiler (A3-03 v1.0.1)', async () => {
+    const projectBackend = createMemoryProjectStorage();
+    const electronicBackend = createMemoryProjectStorage();
+    const initialTab = createDefaultWorkspaceTab();
+
+    // Assert real production components are wrapped in React.memo
+    const BannerStackMemo = WorkspaceBannerStack as unknown as {
+      readonly $$typeof?: symbol;
+      readonly type: React.ComponentType<WorkspaceBannerStackProps>;
+      readonly compare:
+        | ((prev: WorkspaceBannerStackProps, next: WorkspaceBannerStackProps) => boolean)
+        | null;
+    };
+    const ModalsHostMemo = WorkspaceModalsHost as unknown as {
+      readonly $$typeof?: symbol;
+      readonly type: React.ComponentType<WorkspaceModalsHostProps>;
+      readonly compare:
+        | ((prev: WorkspaceModalsHostProps, next: WorkspaceModalsHostProps) => boolean)
+        | null;
+    };
+    expect(BannerStackMemo.$$typeof).toBe(Symbol.for('react.memo'));
+    expect(ModalsHostMemo.$$typeof).toBe(Symbol.for('react.memo'));
+
+    const profilerCommits = {
+      bannerStack: 0,
+      modalsHost: 0,
+    };
+
+    // Place React.Profiler inside each component's exact React.memo boundary so onRender
+    // fires strictly when the real component body actually executes instead of bailing out
+    const ProfiledWorkspaceBannerStack = memo(function ProfiledWorkspaceBannerStack(
+      props: WorkspaceBannerStackProps,
+    ) {
+      return React.createElement(
+        Profiler,
+        {
+          id: 'WorkspaceBannerStack',
+          onRender: () => {
+            profilerCommits.bannerStack += 1;
+          },
+        },
+        React.createElement(BannerStackMemo.type, props),
+      );
+    }, BannerStackMemo.compare ?? undefined);
+
+    const ProfiledWorkspaceModalsHost = memo(function ProfiledWorkspaceModalsHost(
+      props: WorkspaceModalsHostProps,
+    ) {
+      return React.createElement(
+        Profiler,
+        {
+          id: 'WorkspaceModalsHost',
+          onRender: () => {
+            profilerCommits.modalsHost += 1;
+          },
+        },
+        React.createElement(ModalsHostMemo.type, props),
+      );
+    }, ModalsHostMemo.compare ?? undefined);
+
+    let triggerUnrelatedUpdate!: () => void;
+    let triggerZenModeToggle!: () => void;
+    let triggerModalTargetUpdate!: () => void;
+
+    let latestRefs!: {
+      appVersion: UseAppVersionCheckResult;
+      modals: WorkspaceModalControls;
+      bridge: ReturnType<typeof useProjectElectronicBridge>;
+      handleRequestApplyUpdate: () => void;
+      handleConfirmDiscardAndUpdate: () => void;
+    };
+
+    const getTabLimitNotice = (max: number): string => `Limit ${max}`;
+    const handleCaptureSnapshot = async (): Promise<Blob> => new Blob();
+
+    function BannerAndModalsMemoHarness() {
+      const [, setUnrelatedTick] = useState(0);
+      const [mainView, setMainView] = useState<WorkspaceMainView>('3d');
+      const [zenMode, setZenMode] = useState(false);
+      const [parseError, setParseError] = useState<ParseErrorState | null>(null);
+      const [operationError, setOperationError] = useState<string | null>(null);
+      const [infoNotice, setInfoNotice] = useState<string | null>(null);
+      const viewportRef = useRef(null);
+
+      triggerUnrelatedUpdate = () => setUnrelatedTick((n) => n + 1);
+      triggerZenModeToggle = () => setZenMode((prev) => !prev);
+
+      const appVersion = useAppVersionCheck();
+      const modals = useWorkspaceModalControls();
+      triggerModalTargetUpdate = () => modals.setImportTarget('new-tab');
+
+      const editorSession = useEditorSession({
+        initialEditor: initialTab.editor,
+        disableBeforeUnload: true,
+        onClearTransientViewport: NOOP,
+        onNewStructureViewportReset: NOOP,
+        onProjectArchiveViewportRestore: NOOP,
+        onLargeEditViewportGuard: NOOP,
+        onResetSymmetryForLoad: NOOP,
+        onCloseImportModal: modals.closeImport,
+        onOpenAddAtomWithFrac: modals.openAddAtomWithFrac,
+        onParseError: setParseError,
+        onOperationError: setOperationError,
+        onInfoNotice: setInfoNotice,
+      });
+
+      const viewportState = useViewportSettings({
+        editor: editorSession.editor,
+        setEditor: editorSession.setEditor,
+        viewportRef,
+        onInfoNotice: setInfoNotice,
+      });
+
+      const symmetryState = useSymmetryState({
+        structure: editorSession.structure,
+        editorRef: editorSession.editorRef,
+        setEditor: editorSession.setEditor,
+        runEdit: editorSession.runEdit,
+        onClearLastPickedAtom: NOOP,
+        onStandardizeCameraReset: NOOP,
+        onOperationError: setOperationError,
+      });
+
+      const workspaceTabs = useWorkspaceTabs({
+        initialTab,
+        viewportRef,
+        editor: editorSession.editor,
+        formula: editorSession.formula,
+        sourceLabel: editorSession.sourceLabel,
+        activeSampleId: editorSession.activeSampleId,
+        ioWarnings: editorSession.ioWarnings,
+        settings: viewportState.settings,
+        polyhedraAutoEnabled: viewportState.polyhedraAutoEnabled,
+        globalColorPalette: viewportState.globalColorPalette,
+        hasCustomColorPalette: viewportState.hasCustomColorPalette,
+        vectorField: viewportState.vectorField,
+        interactionMode: viewportState.interactionMode,
+        measurementKeys: viewportState.measurementKeys,
+        activeAxisPreset: viewportState.activeAxisPreset,
+        symprec: symmetryState.symprec,
+        symmetryAnalysis: symmetryState.symmetryAnalysis,
+        hydrateEditorSession: editorSession.hydrateEditorSession,
+        hydrateViewportSession: viewportState.hydrateViewportSession,
+        hydrateSymmetryState: symmetryState.hydrateSymmetryState,
+        parseTextToAction: editorSession.parseTextToAction,
+        requestLoadAction: editorSession.requestLoadAction,
+        onCloseImportModal: modals.closeImport,
+        onInfoNotice: setInfoNotice,
+        getTabLimitNotice,
+      });
+
+      const analysisState = useStructureAnalysis({
+        activeTabId: workspaceTabs.activeTabId,
+        analysisTabs: workspaceTabs.analysisTabs,
+        structure: editorSession.structure,
+        sourceLabel: editorSession.sourceLabel,
+        formula: editorSession.formula,
+        isAnalysisTabActive: false,
+      });
+
+      const projectStorageOpts = useMemo(() => ({ backend: projectBackend }), []);
+      const projectWorkspace = useProjectWorkspace({
+        storageOptions: projectStorageOpts,
+      });
+
+      const electronicCacheOpts = useMemo(() => ({ backend: electronicBackend }), []);
+      const electronicWorkspace = useElectronicWorkspace({
+        projectIndex: projectWorkspace.projectIndex,
+        readNodeFileText: projectWorkspace.readNodeFileText,
+        readProjectFileTailText: projectWorkspace.readProjectFileTailText,
+        openProjectFileStream: projectWorkspace.openProjectFileStream,
+        resolveEffectiveElementColor: viewportState.resolveEffectiveElementColor,
+        electronicCacheOptions: electronicCacheOpts,
+        electronicCacheGuard: projectWorkspace.electronicCacheGuard,
+        plotPrefsStorage: null,
+      });
+
+      const activeWorkspaceTabItem =
+        workspaceTabs.tabItems.find((tab) => tab.isActive) ?? null;
+      const activeTreeNodeId =
+        activeWorkspaceTabItem?.projectNodeId ?? projectWorkspace.activeNodeId;
+      const activeTreeFilePath = activeWorkspaceTabItem?.projectFilePath ?? null;
+
+      const bridge = useProjectElectronicBridge({
+        mainView,
+        setMainView,
+        projectWorkspace,
+        electronicWorkspace,
+        activeTreeNodeId,
+        activeTreeFilePath,
+        activeWorkspaceTabItem,
+        tabItems: workspaceTabs.tabItems,
+        handleSwitchTab: workspaceTabs.handleSwitchTab,
+        handleOpenProjectPinnedTab: workspaceTabs.handleOpenProjectPinnedTab,
+        requestLoadAction: editorSession.requestLoadAction,
+        dismissInfoWarnings: editorSession.dismissInfoWarnings,
+        onCloseImportModal: modals.closeImport,
+        revealProjectTreePanel: NOOP,
+        closeProjectTreePanels: NOOP,
+        onOperationError: setOperationError,
+        onInfoNotice: setInfoNotice,
+      });
+
+      // Exact App.tsx destructured applyUpdate wiring
+      const { applyUpdate } = appVersion;
+      const { allowNextUnloadOnce } = workspaceTabs;
+
+      const handleRequestApplyUpdate = useCallback(() => {
+        if (workspaceTabs.anyTabDirty) {
+          modals.openPendingUpdateConfirm();
+          return;
+        }
+        void applyUpdate();
+      }, [workspaceTabs.anyTabDirty, modals.openPendingUpdateConfirm, applyUpdate]);
+
+      const handleConfirmDiscardAndUpdate = useCallback(() => {
+        modals.closePendingUpdateConfirm();
+        allowNextUnloadOnce();
+        void applyUpdate();
+      }, [modals.closePendingUpdateConfirm, allowNextUnloadOnce, applyUpdate]);
+
+      const handleDismissParseError = useCallback(() => setParseError(null), []);
+      const handleDismissOperationError = useCallback(() => setOperationError(null), []);
+      const handleDismissInfoNotice = useCallback(() => setInfoNotice(null), []);
+      const handleReloadStaleResourceClick = useCallback(() => {
+        void bridge.handleReloadStaleResource();
+      }, [bridge.handleReloadStaleResource]);
+
+      latestRefs = {
+        appVersion,
+        modals,
+        bridge,
+        handleRequestApplyUpdate,
+        handleConfirmDiscardAndUpdate,
+      };
+
+      return React.createElement(
+        React.Fragment,
+        null,
+        React.createElement(ProfiledWorkspaceBannerStack, {
+          mainView,
+          zenMode,
+          isCompactAxisBar: false,
+          headerTier: 'wide',
+          appUpdateStatus: appVersion.status,
+          pwaBannerVisible: appVersion.bannerVisible,
+          isApplyingUpdate: appVersion.isApplyingUpdate,
+          onRequestApplyUpdate: handleRequestApplyUpdate,
+          onDismissPwaBanner: appVersion.dismissBanner,
+          staleActiveResource: projectWorkspace.staleActiveResource,
+          onReloadStaleResource: handleReloadStaleResourceClick,
+          onDismissStaleActiveResource: projectWorkspace.dismissStaleActiveResource,
+          combinedWarnings: editorSession.combinedWarnings,
+          structureKey: editorSession.structureKey,
+          loadNoticeKey: editorSession.loadNoticeKey,
+          infoWarningsEligible: editorSession.infoWarningsEligible,
+          onDismissInfoWarnings: editorSession.dismissInfoWarnings,
+          parseError,
+          onDismissParseError: handleDismissParseError,
+          operationError,
+          onDismissOperationError: handleDismissOperationError,
+          infoNotice,
+          infoNoticeKey: 0,
+          onDismissInfoNotice: handleDismissInfoNotice,
+          onExitZenMode: NOOP,
+        }),
+        React.createElement(ProfiledWorkspaceModalsHost, {
+          modals,
+          onConfirmDiscardAndUpdate: handleConfirmDiscardAndUpdate,
+          onRequestApplyUpdate: handleRequestApplyUpdate,
+          parseError,
+          activeTreeNodeId,
+          viewportRef,
+          onCaptureSnapshot: handleCaptureSnapshot,
+          editorSession,
+          viewportState,
+          symmetryState,
+          analysisState,
+          workspaceTabs,
+          projectWorkspace,
+          electronicWorkspace,
+          appVersion,
+          projectHandlers: bridge,
+        }),
+      );
+    }
+
+    const tree = await renderReactTree(React.createElement(BannerAndModalsMemoHarness));
+
+    // Allow initial cold-start project hydration to settle cleanly
+    await act(async () => {
+      await flushMicrotasks(12);
+    });
+
+    const baselineRefs = { ...latestRefs };
+    const commitsBefore = { ...profilerCommits };
+    expect(commitsBefore.bannerStack).toBeGreaterThanOrEqual(1);
+    expect(commitsBefore.modalsHost).toBeGreaterThanOrEqual(1);
+
+    // Positive control: 3 consecutive unrelated parent renders MUST produce 0 redundant commits
+    for (let i = 0; i < 3; i += 1) {
+      await act(async () => {
+        triggerUnrelatedUpdate();
+      });
+    }
+
+    expect(Object.is(baselineRefs.appVersion, latestRefs.appVersion)).toBe(true);
+    expect(Object.is(baselineRefs.modals, latestRefs.modals)).toBe(true);
+    expect(Object.is(baselineRefs.bridge, latestRefs.bridge)).toBe(true);
+    expect(
+      Object.is(baselineRefs.handleRequestApplyUpdate, latestRefs.handleRequestApplyUpdate),
+    ).toBe(true);
+    expect(
+      Object.is(
+        baselineRefs.handleConfirmDiscardAndUpdate,
+        latestRefs.handleConfirmDiscardAndUpdate,
+      ),
+    ).toBe(true);
+    expect(profilerCommits).toEqual(commitsBefore);
+
+    // Negative control 1: targeted WorkspaceBannerStack prop update increments ONLY bannerStack (+1)
+    await act(async () => {
+      triggerZenModeToggle();
+    });
+    expect(profilerCommits.bannerStack).toBe(commitsBefore.bannerStack + 1);
+    expect(profilerCommits.modalsHost).toBe(commitsBefore.modalsHost);
+
+    // Negative control 2: targeted WorkspaceModalsHost modal control update increments ONLY modalsHost (+1)
+    await act(async () => {
+      triggerModalTargetUpdate();
+    });
+    expect(profilerCommits.bannerStack).toBe(commitsBefore.bannerStack + 1);
+    expect(profilerCommits.modalsHost).toBe(commitsBefore.modalsHost + 1);
 
     await tree.unmount();
   });
