@@ -63,6 +63,15 @@ export function resetRememberedImeHeightForTest(): void {
 
 export function detectTouchMobileDevice(): boolean {
   if (typeof window === 'undefined') return false;
+  if (typeof document !== 'undefined' && document.documentElement) {
+    const { deviceClass, inputProfile } = document.documentElement.dataset;
+    if (deviceClass === 'phone' || inputProfile === 'touch') {
+      return true;
+    }
+    if (deviceClass === 'desktop' || deviceClass === 'tablet' || inputProfile === 'fine' || inputProfile === 'hybrid') {
+      return false;
+    }
+  }
   if (typeof window.matchMedia === 'function') {
     if (window.matchMedia('(pointer: coarse)').matches) {
       return true;

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { memo, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { AlertTriangle, Check, X } from 'lucide-react';
 import {
   cartToFrac,
@@ -42,7 +42,7 @@ function formatNum(value: number, digits: number): string {
   return clean.toFixed(digits);
 }
 
-export function AtomEditSection({
+export const AtomEditSection = memo(function AtomEditSection({
   structure,
   selectedAtomIds,
   lastPickedAtom,
@@ -643,4 +643,4 @@ export function AtomEditSection({
       </div>
     </section>
   );
-}
+});

@@ -25,7 +25,7 @@ import {
   type VectorFieldData,
   type ViewerSettings,
 } from '../viewer';
-import type { ViewportCanvasHandle } from '../components';
+import type { ViewportCanvasHandle } from '../renderer';
 import { useI18n } from '../i18n';
 import {
   LARGE_STRUCTURE_ATOM_THRESHOLD,
@@ -141,6 +141,7 @@ export interface UseWorkspaceTabsReturn {
   readonly handleSyncTheme: (theme: ThemeMode) => void;
   readonly handleSyncColorPalette: (palette: ColorPaletteId) => void;
   readonly handleOpenProjectPinnedTab: (payload: OpenProjectTabPayload) => boolean;
+  readonly allowNextUnloadOnce: () => void;
 }
 
 interface LiveSessionSnapshot {
@@ -245,16 +246,42 @@ export function useWorkspaceTabs({
     [tabsState, editor.isDirty],
   );
 
+  const bypassBeforeUnloadRef = useRef<boolean>(false);
+  const bypassResetTimerRef = useRef<ReturnType<typeof globalThis.setTimeout> | null>(null);
+
+  const clearBypassBeforeUnload = useCallback(() => {
+    bypassBeforeUnloadRef.current = false;
+    if (bypassResetTimerRef.current !== null) {
+      globalThis.clearTimeout(bypassResetTimerRef.current);
+      bypassResetTimerRef.current = null;
+    }
+  }, []);
+
+  const allowNextUnloadOnce = useCallback(() => {
+    clearBypassBeforeUnload();
+    bypassBeforeUnloadRef.current = true;
+    bypassResetTimerRef.current = globalThis.setTimeout(() => {
+      bypassBeforeUnloadRef.current = false;
+      bypassResetTimerRef.current = null;
+    }, 5000);
+  }, [clearBypassBeforeUnload]);
+
+  useEffect(() => clearBypassBeforeUnload, [clearBypassBeforeUnload]);
+
   // Global beforeunload guard: warn if ANY workspace tab has unexported edits
   useEffect(() => {
     if (!anyTabDirty) return;
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (bypassBeforeUnloadRef.current) {
+        clearBypassBeforeUnload();
+        return;
+      }
       event.preventDefault();
       event.returnValue = '';
     };
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, [anyTabDirty]);
+  }, [anyTabDirty, clearBypassBeforeUnload]);
 
   const captureLiveSnapshot = useCallback((): WorkspaceTabSnapshotPatch => {
     const live = liveRef.current;
@@ -687,24 +714,52 @@ export function useWorkspaceTabs({
     [tabsState.tabs, tabsState.activeTabId, formula, sourceLabel, editor.current],
   );
 
-  return {
-    tabItems,
-    analysisTabs,
-    activeTabId: tabsState.activeTabId,
-    tabCount: tabsState.tabs.length,
-    canAddTab: tabsState.tabs.length < MAX_WORKSPACE_TABS,
-    anyTabDirty,
-    pendingCloseTab,
-    handleSwitchTab,
-    handleDuplicateActiveTab,
-    handleRequestCloseTab,
-    handleConfirmCloseTab,
-    handleCancelCloseTab,
-    handleImportLoadText,
-    handleImportSelectSample,
-    handleWindowDropFile,
-    handleSyncTheme,
-    handleSyncColorPalette,
-    handleOpenProjectPinnedTab,
-  };
+  const activeTabId = tabsState.activeTabId;
+  const tabCount = tabsState.tabs.length;
+  const canAddTab = tabCount < MAX_WORKSPACE_TABS;
+
+  return useMemo(
+    () => ({
+      tabItems,
+      analysisTabs,
+      activeTabId,
+      tabCount,
+      canAddTab,
+      anyTabDirty,
+      pendingCloseTab,
+      handleSwitchTab,
+      handleDuplicateActiveTab,
+      handleRequestCloseTab,
+      handleConfirmCloseTab,
+      handleCancelCloseTab,
+      handleImportLoadText,
+      handleImportSelectSample,
+      handleWindowDropFile,
+      handleSyncTheme,
+      handleSyncColorPalette,
+      handleOpenProjectPinnedTab,
+      allowNextUnloadOnce,
+    }),
+    [
+      tabItems,
+      analysisTabs,
+      activeTabId,
+      tabCount,
+      canAddTab,
+      anyTabDirty,
+      pendingCloseTab,
+      handleSwitchTab,
+      handleDuplicateActiveTab,
+      handleRequestCloseTab,
+      handleConfirmCloseTab,
+      handleCancelCloseTab,
+      handleImportLoadText,
+      handleImportSelectSample,
+      handleWindowDropFile,
+      handleSyncTheme,
+      handleSyncColorPalette,
+      handleOpenProjectPinnedTab,
+      allowNextUnloadOnce,
+    ],
+  );
 }

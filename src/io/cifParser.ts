@@ -690,7 +690,10 @@ export function parseCif(content: string): StructureImportResult {
     );
   }
 
-  const block = validBlocks[0]!;
+  const block = validBlocks[0];
+  if (!block) {
+    throw new IoParseError('cif', 'EMPTY_CIF', 'CIF file contains no valid structure data blocks');
+  }
   if (validBlocks.length > 1) {
     warnings.push({
       code: 'CIF_MULTIPLE_DATA_BLOCKS',
@@ -700,7 +703,15 @@ export function parseCif(content: string): StructureImportResult {
 
   // 1. Parse cell parameters and build right-handed VASP lattice matrix.
   const getCellTag = (tag: string): number => {
-    const entry = block.tags.get(tag)!;
+    const entry = block.tags.get(tag);
+    if (!entry) {
+      throw new IoParseError(
+        'cif',
+        'MISSING_CELL_PARAMETERS',
+        `CIF is missing required cell parameter ${tag}`,
+        block.line,
+      );
+    }
     return parseCifNumber(entry.value, tag, entry.line);
   };
 
@@ -737,9 +748,18 @@ export function parseCif(content: string): StructureImportResult {
   const symOpLoop = findSymOpLoop(block);
   let symOps: AffineSymOp[];
   if (symOpLoop) {
-    symOps = symOpLoop.loop.rows.map((row) =>
-      parseSymOp(row.values[symOpLoop.opIdx]!, row.line),
-    );
+    symOps = symOpLoop.loop.rows.map((row) => {
+      const opRaw = row.values[symOpLoop.opIdx];
+      if (opRaw === undefined) {
+        throw new IoParseError(
+          'cif',
+          'INVALID_SYMOP',
+          'CIF symmetry operation row is missing operation expression',
+          row.line,
+        );
+      }
+      return parseSymOp(opRaw, row.line);
+    });
   } else {
     symOps = [parseSymOp('x, y, z')];
     const normalizedHm = sgHmText?.replace(/\s+/g, '').toUpperCase();
@@ -755,7 +775,15 @@ export function parseCif(content: string): StructureImportResult {
   }
 
   // 3. Parse asymmetric-unit atom sites.
-  const atomLoopInfo = findAtomSiteLoop(block)!;
+  const atomLoopInfo = findAtomSiteLoop(block);
+  if (!atomLoopInfo) {
+    throw new IoParseError(
+      'cif',
+      'MISSING_ATOM_SITES',
+      'CIF does not contain a valid _atom_site loop with fractional or Cartesian coordinates',
+      block.line,
+    );
+  }
   if (atomLoopInfo.loop.rows.length === 0) {
     throw new IoParseError('cif', 'EMPTY_ATOM_SITES', 'CIF _atom_site loop contains no atoms', block.line);
   }
@@ -769,23 +797,36 @@ export function parseCif(content: string): StructureImportResult {
 
   const asymRows: AsymmetricRow[] = [];
   for (let r = 0; r < atomLoopInfo.loop.rows.length; r++) {
-    const row = atomLoopInfo.loop.rows[r]!;
+    const row = atomLoopInfo.loop.rows[r];
+    if (!row) continue;
     const rawType = atomLoopInfo.typeIdx !== -1 ? row.values[atomLoopInfo.typeIdx] : undefined;
     const rawLabel = atomLoopInfo.labelIdx !== -1 ? row.values[atomLoopInfo.labelIdx] : undefined;
     const element = parseCifElement(rawType, rawLabel);
 
+    const rawX = row.values[atomLoopInfo.xIdx];
+    const rawY = row.values[atomLoopInfo.yIdx];
+    const rawZ = row.values[atomLoopInfo.zIdx];
+    if (rawX === undefined || rawY === undefined || rawZ === undefined) {
+      throw new IoParseError(
+        'cif',
+        'INVALID_ATOM_COORDINATE',
+        'CIF _atom_site row is missing required coordinate columns',
+        row.line,
+      );
+    }
+
     const x = parseCifNumber(
-      row.values[atomLoopInfo.xIdx]!,
+      rawX,
       atomLoopInfo.coordMode === 'fract' ? '_atom_site_fract_x' : '_atom_site_Cartn_x',
       row.line,
     );
     const y = parseCifNumber(
-      row.values[atomLoopInfo.yIdx]!,
+      rawY,
       atomLoopInfo.coordMode === 'fract' ? '_atom_site_fract_y' : '_atom_site_Cartn_y',
       row.line,
     );
     const z = parseCifNumber(
-      row.values[atomLoopInfo.zIdx]!,
+      rawZ,
       atomLoopInfo.coordMode === 'fract' ? '_atom_site_fract_z' : '_atom_site_Cartn_z',
       row.line,
     );
@@ -795,7 +836,7 @@ export function parseCif(content: string): StructureImportResult {
 
     let occupancy = 1.0;
     if (atomLoopInfo.occIdx !== -1) {
-      const rawOcc = row.values[atomLoopInfo.occIdx]!.trim();
+      const rawOcc = (row.values[atomLoopInfo.occIdx] ?? '').trim();
       if (rawOcc !== '' && rawOcc !== '?' && rawOcc !== '.') {
         occupancy = parseCifNumber(rawOcc, '_atom_site_occupancy', row.line);
       }

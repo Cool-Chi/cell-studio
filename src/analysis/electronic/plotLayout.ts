@@ -2550,25 +2550,29 @@ export function computeElectronicPlotLayout(
       dosSpins.includes('up') &&
       dosSpins.includes('down');
 
-    const cacheMatchesDos =
-      options.dataCache !== undefined &&
-      options.dataCache !== null &&
+    const matchedCache =
+      options.dataCache &&
       options.dataCache.dosData === dosData &&
       Math.abs(options.dataCache.dosSmearing - dosSmearing) < 1e-9 &&
-      options.dataCache.totalUpSmeared !== null;
-
-    const totalUpSmeared = cacheMatchesDos
-      ? options.dataCache!.totalUpSmeared!
-      : dosSmearing > 0
-        ? applyGaussianSmearing(dosData.totalUp, dosData.energies, dosSmearing)
-        : dosData.totalUp;
-    const totalDownSmeared = cacheMatchesDos
-      ? options.dataCache!.totalDownSmeared
-      : dosData.totalDown !== null
-        ? dosSmearing > 0
-          ? applyGaussianSmearing(dosData.totalDown, dosData.energies, dosSmearing)
-          : dosData.totalDown
+      options.dataCache.totalUpSmeared !== null
+        ? options.dataCache
         : null;
+    const cachedTotalUp = matchedCache?.totalUpSmeared ?? null;
+
+    const totalUpSmeared =
+      cachedTotalUp !== null
+        ? cachedTotalUp
+        : dosSmearing > 0
+          ? applyGaussianSmearing(dosData.totalUp, dosData.energies, dosSmearing)
+          : dosData.totalUp;
+    const totalDownSmeared =
+      matchedCache !== null
+        ? matchedCache.totalDownSmeared
+        : dosData.totalDown !== null
+          ? dosSmearing > 0
+            ? applyGaussianSmearing(dosData.totalDown, dosData.energies, dosSmearing)
+            : dosData.totalDown
+          : null;
 
     // Collect indices inside visible energy window (plus 1 point buffer on each edge)
     const visibleIndices: number[] = [];
@@ -2604,8 +2608,8 @@ export function computeElectronicPlotLayout(
           matcher.channel.species,
           matcher.channel.orbital,
         );
-        const cachedEntry = cacheMatchesDos
-          ? options.dataCache!.pdosByKey.get(cacheKey)
+        const cachedEntry = matchedCache
+          ? matchedCache.pdosByKey.get(cacheKey)
           : undefined;
         if (cachedEntry) {
           preparedPdos.push({
@@ -3179,24 +3183,28 @@ export function evaluatePlotCrosshair(
     const snappedEnergyRel = (data.dosData.energies[gridIndex] ?? 0) - layout.eFermi;
 
     const smearing = Math.max(0, data.dosSmearing ?? 0);
-    const cacheMatches =
-      data.dataCache !== undefined &&
-      data.dataCache !== null &&
+    const matchedCache =
+      data.dataCache &&
       data.dataCache.dosData === data.dosData &&
       Math.abs(data.dataCache.dosSmearing - smearing) < 1e-9 &&
-      data.dataCache.totalUpSmeared !== null;
-    const totalUpArr = cacheMatches
-      ? data.dataCache!.totalUpSmeared!
-      : smearing > 0
-        ? applyGaussianSmearing(data.dosData.totalUp, data.dosData.energies, smearing)
-        : data.dosData.totalUp;
-    const totalDownArr = cacheMatches
-      ? data.dataCache!.totalDownSmeared
-      : data.dosData.totalDown !== null
-        ? smearing > 0
-          ? applyGaussianSmearing(data.dosData.totalDown, data.dosData.energies, smearing)
-          : data.dosData.totalDown
+      data.dataCache.totalUpSmeared !== null
+        ? data.dataCache
         : null;
+    const cachedTotalUp = matchedCache?.totalUpSmeared ?? null;
+    const totalUpArr =
+      cachedTotalUp !== null
+        ? cachedTotalUp
+        : smearing > 0
+          ? applyGaussianSmearing(data.dosData.totalUp, data.dosData.energies, smearing)
+          : data.dosData.totalUp;
+    const totalDownArr =
+      matchedCache !== null
+        ? matchedCache.totalDownSmeared
+        : data.dosData.totalDown !== null
+          ? smearing > 0
+            ? applyGaussianSmearing(data.dosData.totalDown, data.dosData.energies, smearing)
+            : data.dosData.totalDown
+          : null;
 
     const totalUp = Math.abs(totalUpArr[gridIndex] ?? 0);
     const totalDown = totalDownArr ? Math.abs(totalDownArr[gridIndex] ?? 0) : null;

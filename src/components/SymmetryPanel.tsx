@@ -1,7 +1,12 @@
+import { memo } from 'react';
 import { AlertCircle, Loader2, RefreshCw } from 'lucide-react';
 import type { StructureState } from '../core';
 import { useI18n, type TranslationKey } from '../i18n';
-import type { SymmetryAnalysisResult, WyckoffOrbit } from '../symmetry';
+import {
+  SYMMETRY_AUTO_ATOM_LIMIT,
+  type SymmetryAnalysisResult,
+  type WyckoffOrbit,
+} from '../symmetry';
 import { getElementColor } from '../viewer';
 import {
   Button,
@@ -44,9 +49,9 @@ const KNOWN_CRYSTAL_SYSTEMS = new Set<string>([
   'Triclinic',
 ]);
 
-export const SYMMETRY_AUTO_ATOM_LIMIT = 500;
+export { SYMMETRY_AUTO_ATOM_LIMIT };
 
-export function SymmetryPanel({
+export const SymmetryPanel = memo(function SymmetryPanel({
   structure,
   symprec,
   analysis,
@@ -318,4 +323,4 @@ export function SymmetryPanel({
       )}
     </div>
   );
-}
+});

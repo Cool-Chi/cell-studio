@@ -1,0 +1,321 @@
+import { memo, useMemo } from 'react';
+import { RotateCcw } from 'lucide-react';
+import type {
+  DosOrientation,
+  EnergySliderTrackMode,
+  EnergySliderTrackResult,
+  PlotAspectRatioPreset,
+  SpinGapInfo,
+} from '../../../analysis/electronic';
+import {
+  applyLockEnergyWindowToggle,
+  type ElectronicPlotSettings,
+} from '../../../hooks';
+import { useI18n } from '../../../i18n';
+import {
+  Button,
+  CollapsibleSection,
+  DualRangeSlider,
+  SegmentedControl,
+  SliderField,
+  Switch,
+  type SegmentedControlOption,
+} from '../../ui';
+
+export const DOS_MAX_SLIDER_MIN = 10;
+export const DOS_MAX_SLIDER_MAX = 200;
+export const DOS_MAX_SLIDER_STEP = 1;
+
+export type EnergyWindowActionMode = 'to-full' | 'to-auto' | 'auto-idle';
+
+/**
+ * Resolve the single state-toggle button mode for the Energy Window header:
+ * - `'to-full'`: default Auto window on fine (±8 eV) track with a wider dataset -> show "Full range"
+ * - `'to-auto'`: full-range track or manually adjusted energy window -> show "Auto"
+ * - `'auto-idle'`: default Auto window on a dataset already narrower than ±8 eV -> show active "Auto"
+ */
+export function resolveEnergyWindowActionMode(
+  isEnergyAuto: boolean,
+  trackMode: EnergySliderTrackMode,
+  canExpandFull: boolean,
+): EnergyWindowActionMode {
+  if (isEnergyAuto && trackMode === 'fine') {
+    return canExpandFull ? 'to-full' : 'auto-idle';
+  }
+  return 'to-auto';
+}
+
+export interface ElectronicAxesSectionProps {
+  readonly expanded: boolean;
+  readonly onToggle: () => void;
+  readonly resolvedLayout: 'linked' | 'band' | 'dos';
+  readonly hasDos: boolean;
+  readonly hasBandGap: boolean;
+  readonly activeSpinGap: SpinGapInfo | null;
+  readonly plotSettings: ElectronicPlotSettings;
+  readonly activeEnergyWindow: readonly [number, number];
+  readonly energySliderTrack: EnergySliderTrackResult;
+  readonly energyWindowActionMode: EnergyWindowActionMode;
+  readonly skipBandGapHint: string | null;
+  readonly activeDosMaxValue: number;
+  readonly isDosMaxAuto: boolean;
+  readonly autoDosMax: number;
+  readonly activeSmearing: number;
+  readonly activeLineWidth: number;
+  readonly activeDosFillOpacity: number;
+  readonly activeFontScale: number;
+  readonly onEnergyWindowAction: () => void;
+  readonly onSchedulePlotSettingsPatch: (patch: Partial<ElectronicPlotSettings>) => void;
+  readonly onUpdatePlotSettings: (patch: Partial<ElectronicPlotSettings>) => void;
+  readonly onResetAllPlotSettings: () => void;
+}
+
+export const ElectronicAxesSection = memo(function ElectronicAxesSection({
+  expanded,
+  onToggle,
+  resolvedLayout,
+  hasDos,
+  hasBandGap,
+  activeSpinGap,
+  plotSettings,
+  activeEnergyWindow,
+  energySliderTrack,
+  energyWindowActionMode,
+  skipBandGapHint,
+  activeDosMaxValue,
+  isDosMaxAuto,
+  autoDosMax,
+  activeSmearing,
+  activeLineWidth,
+  activeDosFillOpacity,
+  activeFontScale,
+  onEnergyWindowAction,
+  onSchedulePlotSettingsPatch,
+  onUpdatePlotSettings,
+  onResetAllPlotSettings,
+}: ElectronicAxesSectionProps) {
+  const { t } = useI18n();
+
+  const dosOrientationOptions = useMemo<readonly SegmentedControlOption<DosOrientation>[]>(
+    () => [
+      { value: 'horizontal', label: t('electronic.dosOrientHorizontal') },
+      { value: 'vertical', label: t('electronic.dosOrientVertical') },
+    ],
+    [t],
+  );
+
+  const aspectRatioOptions = useMemo<readonly SegmentedControlOption<PlotAspectRatioPreset>[]>(
+    () => [
+      { value: 'auto', label: t('electronic.aspectAuto') },
+      { value: '16:9', label: t('electronic.aspect16x9') },
+      { value: '4:3', label: t('electronic.aspect4x3') },
+    ],
+    [t],
+  );
+
+  return (
+    <CollapsibleSection
+      title={t('electronic.layoutAxesSection')}
+      expanded={expanded}
+      onToggle={onToggle}
+    >
+      <div className="space-y-3">
+        {resolvedLayout === 'dos' && hasDos && (
+          <div className="space-y-1.5">
+            <span className="block text-[length:var(--text-sm)] font-medium text-[var(--color-text)]">
+              {t('electronic.dosOrientationLabel')}
+            </span>
+            <SegmentedControl
+              options={dosOrientationOptions}
+              value={plotSettings.dosOrientation}
+              onChange={(next) => onUpdatePlotSettings({ dosOrientation: next })}
+              ariaLabel={t('electronic.dosOrientationAria')}
+              size="sm"
+              fullWidth
+            />
+          </div>
+        )}
+
+        {/* Energy Window: Dual-Thumb Range Slider + Auto Reset + Lock Switch */}
+        <div className="space-y-2">
+          <DualRangeSlider
+            label={t('electronic.energyWindowLabel')}
+            value={activeEnergyWindow}
+            min={energySliderTrack.trackBounds[0]}
+            max={energySliderTrack.trackBounds[1]}
+            step={0.1}
+            minGap={0.5}
+            onChange={(next) => onSchedulePlotSettingsPatch({ energyWindow: next })}
+            formatRange={(val) =>
+              t('electronic.energyRangeReadout', {
+                min: val[0].toFixed(1),
+                max: val[1].toFixed(1),
+              })
+            }
+            formatBound={(v) => `${v.toFixed(1)} eV`}
+            minThumbAriaLabel={t('electronic.energyMinThumbAria')}
+            maxThumbAriaLabel={t('electronic.energyMaxThumbAria')}
+            resetAction={
+              <Button
+                variant={energyWindowActionMode === 'auto-idle' ? 'secondary' : 'ghost'}
+                size="sm"
+                title={
+                  energyWindowActionMode === 'to-full'
+                    ? t('electronic.energyTrackToFullTitle')
+                    : t('electronic.energyWindowResetAutoTitle')
+                }
+                data-testid="electronic-energy-action-btn"
+                data-action-mode={energyWindowActionMode}
+                onClick={onEnergyWindowAction}
+                className="min-h-7! px-2!"
+              >
+                {energyWindowActionMode === 'to-full'
+                  ? t('electronic.energyTrackFullLabel')
+                  : t('electronic.presetAuto')}
+              </Button>
+            }
+          />
+
+          <div className="space-y-1">
+            <Switch
+              checked={plotSettings.lockEnergyWindow}
+              onChange={(checked) =>
+                onUpdatePlotSettings(
+                  applyLockEnergyWindowToggle(plotSettings, checked, activeEnergyWindow),
+                )
+              }
+              label={t('electronic.lockEnergyWindowLabel')}
+              size="sm"
+            />
+            {plotSettings.lockEnergyWindow && (
+              <p className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
+                {t('electronic.lockEnergyWindowHint')}
+              </p>
+            )}
+          </div>
+        </div>
+
+        {/* Skip Band Gap (Energy Axis Break) */}
+        {hasBandGap && (
+          <div className="space-y-1">
+            <Switch
+              checked={plotSettings.skipBandGap}
+              onChange={(checked) => onUpdatePlotSettings({ skipBandGap: checked })}
+              disabled={!activeSpinGap || activeSpinGap.isMetal}
+              label={t('electronic.skipBandGapLabel')}
+              size="sm"
+            />
+            {skipBandGapHint && (
+              <p className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
+                {skipBandGapHint}
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* DOS Max: Single Slider + Auto Reset */}
+        {hasDos && (
+          <SliderField
+            label={t('electronic.dosMaxLabel')}
+            value={activeDosMaxValue}
+            min={DOS_MAX_SLIDER_MIN}
+            max={DOS_MAX_SLIDER_MAX}
+            step={DOS_MAX_SLIDER_STEP}
+            formatValue={(v) =>
+              isDosMaxAuto
+                ? t('electronic.dosMaxAutoReadout', { value: autoDosMax.toFixed(1) })
+                : `${Math.round(v)}`
+            }
+            onChange={(v) => onSchedulePlotSettingsPatch({ dosMax: v })}
+            resetAction={
+              <Button
+                variant={isDosMaxAuto ? 'secondary' : 'ghost'}
+                size="sm"
+                onClick={() => onUpdatePlotSettings({ dosMax: null })}
+                className="min-h-7! px-2!"
+              >
+                {t('electronic.presetAuto')}
+              </Button>
+            }
+          />
+        )}
+
+        {/* Gaussian Smearing */}
+        {hasDos && (
+          <SliderField
+            label={t('electronic.dosSmearingLabel')}
+            value={activeSmearing}
+            min={0}
+            max={0.3}
+            step={0.01}
+            formatValue={(v) => `${v.toFixed(2)} eV`}
+            onChange={(v) => onSchedulePlotSettingsPatch({ dosSmearing: v })}
+          />
+        )}
+
+        {/* Line Width */}
+        <SliderField
+          label={t('electronic.lineWidthLabel')}
+          value={activeLineWidth}
+          min={1.0}
+          max={3.0}
+          step={0.1}
+          formatValue={(v) => `${v.toFixed(1)} px`}
+          onChange={(v) => onSchedulePlotSettingsPatch({ lineWidth: v })}
+        />
+
+        {/* DOS Fill Opacity */}
+        {hasDos && (
+          <SliderField
+            label={t('electronic.dosFillOpacityLabel')}
+            value={activeDosFillOpacity}
+            min={0}
+            max={0.6}
+            step={0.02}
+            formatValue={(v) => `${Math.round(v * 100)}%`}
+            onChange={(v) => onSchedulePlotSettingsPatch({ dosFillOpacity: v })}
+          />
+        )}
+
+        {/* Aspect Ratio Preset */}
+        <div className="space-y-1.5">
+          <span className="block text-[length:var(--text-sm)] font-medium text-[var(--color-text)]">
+            {t('electronic.aspectRatioLabel')}
+          </span>
+          <SegmentedControl
+            options={aspectRatioOptions}
+            value={plotSettings.aspectRatioPreset}
+            onChange={(next) => onUpdatePlotSettings({ aspectRatioPreset: next })}
+            ariaLabel={t('electronic.aspectRatioAria')}
+            size="sm"
+            fullWidth
+          />
+        </div>
+
+        {/* Font Scale */}
+        <SliderField
+          label={t('electronic.fontScaleLabel')}
+          value={activeFontScale}
+          min={1.0}
+          max={1.3}
+          step={0.05}
+          formatValue={(v) => `${v.toFixed(2)}x`}
+          onChange={(v) => onSchedulePlotSettingsPatch({ fontScale: v })}
+        />
+
+        <div className="flex items-center justify-between gap-2 border-t border-[var(--color-border)] pt-2">
+          <Switch
+            checked={plotSettings.showLegend}
+            onChange={(checked) => onUpdatePlotSettings({ showLegend: checked })}
+            label={t('electronic.showLegendLabel')}
+            size="sm"
+          />
+          <Button variant="ghost" size="sm" onClick={onResetAllPlotSettings}>
+            <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>{t('electronic.resetPlotSettings')}</span>
+          </Button>
+        </div>
+      </div>
+    </CollapsibleSection>
+  );
+});

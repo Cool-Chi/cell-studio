@@ -10,7 +10,6 @@
  */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { Mat3 } from '../core';
 import type { CameraSnapshotState } from '../io';
 import {
@@ -35,50 +34,65 @@ import type { AxisGizmo } from './AxisGizmo';
 import { LatticePlaneLayer } from './LatticePlaneLayer';
 import { PolyhedraLayer, type PolyhedraStyleUpdate } from './PolyhedraLayer';
 import {
-  buildHitCandidateFromAtom,
-  buildToonGradientBytes,
   computeBondOutlineScale,
   computeDepthCueingFogRange,
-  computeSnapshotResolutionScale,
   computeWorldOutlineDelta,
   DARK_VIEWPORT_BG,
   expandBondHalvesToCylinders,
   getOutlineThemeColors,
   getShadingOpticalProfile,
   getUnitCellEdgeStyle,
-  LIGHT_VIEWPORT_BG,
   OUTLINE_MAX_RATIO,
   OUTLINE_MIN_DELTA,
   OUTLINE_TARGET_PX,
   partitionHighlightAtoms,
-  resolveSnapshotFogColor,
-  TOON_GRADIENT_LEVELS,
   VESTA_KEY_LIGHT_LOCAL_DIR,
   type BondCylinderSegment,
 } from './renderingMath';
 import { VectorFieldLayer, type VectorLayerStyle } from './VectorFieldLayer';
+import {
+  bakePmremEnvironment,
+  createAtomMaterialSet,
+  createBondMaterialSet,
+  createToonGradientTexture,
+  detectSoftwareGl,
+  resolveClampedPixelRatio,
+  SHADING_STYLES,
+  type SurfaceMaterial,
+} from './ViewportMaterials';
+import {
+  collectAtomRaycastCandidates,
+  findTouchAssistCandidate,
+  MOUSE_TAP_THRESHOLD_PX,
+  reconcilePrimaryPointerDown,
+  TOUCH_TAP_THRESHOLD_PX,
+  type PickScreenPoint,
+} from './ViewportPicking';
+import {
+  exportViewportSnapshot,
+  type SnapshotBackground,
+  type SnapshotOptions,
+} from './ViewportSnapshotExporter';
 
-export type { PolyhedraStyleUpdate, VectorLayerStyle };
+export type {
+  PickScreenPoint,
+  PolyhedraStyleUpdate,
+  SnapshotBackground,
+  SnapshotOptions,
+  VectorLayerStyle,
+};
+export { reconcilePrimaryPointerDown, resolveClampedPixelRatio };
 
-export type SnapshotBackground = 'transparent' | 'white' | 'current';
-
-export interface SnapshotOptions {
-  readonly width: number;
-  readonly height: number;
-  readonly background: SnapshotBackground;
-  readonly includeGizmo: boolean;
-  readonly includeSelection: boolean;
-  readonly includeMeasurements: boolean;
-}
-
-export interface PickScreenPoint {
-  readonly clientX: number;
-  readonly clientY: number;
-  readonly localX: number;
-  readonly localY: number;
-  readonly shiftKey: boolean;
-  readonly ctrlKey: boolean;
-  readonly metaKey: boolean;
+export interface ViewportCanvasHandle {
+  alignToAxis: (preset: AxisPreset) => void;
+  resetView: () => void;
+  getCameraState: () => CameraSnapshotState | null;
+  setCameraState: (state: CameraSnapshotState) => void;
+  syncThemeImmediate: (theme: ThemeMode) => void;
+  setViewportBottomInset: (insetPx: number) => void;
+  captureSnapshot: (options: SnapshotOptions) => Promise<Blob>;
+  getViewportSize: () => { readonly width: number; readonly height: number };
+  getMaxSnapshotSize: () => number;
 }
 
 export interface MeasurementOverlayItem {
@@ -97,208 +111,10 @@ export interface CrystalViewportCallbacks {
 }
 
 const DARK_BG = DARK_VIEWPORT_BG;
-const LIGHT_BG = LIGHT_VIEWPORT_BG;
 const PERSPECTIVE_FOV = 40;
-const MOUSE_TAP_THRESHOLD_PX = 6;
-const TOUCH_TAP_THRESHOLD_PX = 12;
-const TOUCH_HIT_ASSIST_PX = 10;
-const MAX_DEVICE_PIXEL_RATIO = 2;
-
-export function resolveClampedPixelRatio(
-  devicePixelRatio: number | undefined,
-  isSoftwareGl: boolean,
-): number {
-  if (isSoftwareGl) return 1;
-  const safeDpr =
-    typeof devicePixelRatio === 'number' && Number.isFinite(devicePixelRatio) && devicePixelRatio > 0
-      ? devicePixelRatio
-      : 1;
-  return Math.min(safeDpr, MAX_DEVICE_PIXEL_RATIO);
-}
-
-export function reconcilePrimaryPointerDown(
-  activePointerIds: Set<number>,
-  pointerId: number,
-  isPrimary: boolean,
-): boolean {
-  if (isPrimary && activePointerIds.size > 0 && !activePointerIds.has(pointerId)) {
-    activePointerIds.clear();
-    return true;
-  }
-  return false;
-}
 
 const UP_Y = new THREE.Vector3(0, 1, 0);
 const X_AXIS = new THREE.Vector3(1, 0, 0);
-
-type SurfaceMaterial =
-  | THREE.MeshPhongMaterial
-  | THREE.MeshStandardMaterial
-  | THREE.MeshPhysicalMaterial
-  | THREE.MeshToonMaterial;
-
-const SHADING_STYLES: readonly ShadingStyle[] = ['standard', 'glossy', 'matte', 'toon'];
-
-function createToonGradientTexture(): THREE.DataTexture {
-  const bytes = buildToonGradientBytes(TOON_GRADIENT_LEVELS);
-  const texture = new THREE.DataTexture(
-    bytes,
-    TOON_GRADIENT_LEVELS.length,
-    1,
-    THREE.RGBAFormat,
-  );
-  texture.minFilter = THREE.NearestFilter;
-  texture.magFilter = THREE.NearestFilter;
-  texture.generateMipmaps = false;
-  texture.wrapS = THREE.ClampToEdgeWrapping;
-  texture.wrapT = THREE.ClampToEdgeWrapping;
-  texture.needsUpdate = true;
-  return texture;
-}
-
-function createAtomMaterialSet(
-  toonGradientMap: THREE.DataTexture,
-): Record<ShadingStyle, SurfaceMaterial> {
-  return {
-    standard: new THREE.MeshPhongMaterial({
-      color: 0xffffff,
-      specular: 0xd6d6d6,
-      shininess: 32,
-      envMap: null,
-      reflectivity: 0,
-    }),
-    glossy: new THREE.MeshPhysicalMaterial({
-      color: 0xffffff,
-      roughness: 0.1,
-      metalness: 0.08,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.05,
-      envMapIntensity: 1.25,
-    }),
-    matte: new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 0.94,
-      metalness: 0.0,
-      envMapIntensity: 0.25,
-    }),
-    toon: new THREE.MeshToonMaterial({
-      color: 0xffffff,
-      gradientMap: toonGradientMap,
-    }),
-  };
-}
-
-function createBondMaterialSet(
-  toonGradientMap: THREE.DataTexture,
-): Record<ShadingStyle, SurfaceMaterial> {
-  return {
-    standard: new THREE.MeshPhongMaterial({
-      color: 0xffffff,
-      specular: 0xd0d0d0,
-      shininess: 28,
-      envMap: null,
-      reflectivity: 0,
-    }),
-    glossy: new THREE.MeshPhysicalMaterial({
-      color: 0xffffff,
-      roughness: 0.12,
-      metalness: 0.06,
-      clearcoat: 0.95,
-      clearcoatRoughness: 0.07,
-      envMapIntensity: 1.18,
-    }),
-    matte: new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 0.95,
-      metalness: 0.0,
-      envMapIntensity: 0.22,
-    }),
-    toon: new THREE.MeshToonMaterial({
-      color: 0xffffff,
-      gradientMap: toonGradientMap,
-    }),
-  };
-}
-
-function detectSoftwareGl(): boolean {
-  try {
-    const probe = document.createElement('canvas');
-    const gl = probe.getContext('webgl2') ?? probe.getContext('webgl');
-    if (!gl) return true;
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-    const gpu = String(gl.getParameter(param) ?? '');
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-  } catch {
-    return true;
-  }
-}
-
-function canRenderHalfFloatFbo(
-  gl: WebGLRenderingContext | WebGL2RenderingContext,
-): boolean {
-  try {
-    if (gl.isContextLost()) return false;
-
-    const isWebGL2 =
-      typeof WebGL2RenderingContext !== 'undefined' &&
-      gl instanceof WebGL2RenderingContext;
-
-    let internalFormat: number;
-    let texType: number;
-
-    if (isWebGL2) {
-      const hasColorBufferFloat =
-        Boolean(gl.getExtension('EXT_color_buffer_float')) ||
-        Boolean(gl.getExtension('EXT_color_buffer_half_float'));
-      if (!hasColorBufferFloat) return false;
-      internalFormat = gl.RGBA16F;
-      texType = gl.HALF_FLOAT;
-    } else {
-      const halfFloatExt = gl.getExtension('OES_texture_half_float');
-      const colorBufferHalfFloat = gl.getExtension('EXT_color_buffer_half_float');
-      if (!halfFloatExt || !colorBufferHalfFloat) return false;
-      internalFormat = gl.RGBA;
-      texType = halfFloatExt.HALF_FLOAT_OES;
-    }
-
-    const prevFbo = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
-    const prevTex = gl.getParameter(gl.TEXTURE_BINDING_2D) as WebGLTexture | null;
-    const fbo = gl.createFramebuffer();
-    const tex = gl.createTexture();
-    if (!fbo || !tex) {
-      if (fbo) gl.deleteFramebuffer(fbo);
-      if (tex) gl.deleteTexture(tex);
-      return false;
-    }
-
-    try {
-      gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, 2, 2, 0, gl.RGBA, texType, null);
-
-      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
-      const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
-      return status === gl.FRAMEBUFFER_COMPLETE;
-    } finally {
-      gl.bindFramebuffer(gl.FRAMEBUFFER, prevFbo);
-      gl.bindTexture(gl.TEXTURE_2D, prevTex);
-      gl.deleteFramebuffer(fbo);
-      gl.deleteTexture(tex);
-      // Clear any probe-side GL errors so downstream baking starts clean
-      for (let i = 0; i < 8; i += 1) {
-        if (gl.getError() === gl.NO_ERROR) break;
-      }
-    }
-  } catch {
-    return false;
-  }
-}
 
 interface CameraTransition {
   readonly targetPosition: THREE.Vector3;
@@ -647,59 +463,23 @@ export class CrystalViewport {
       return false;
     }
 
-    const gl = this.renderer.getContext();
-    if (gl.isContextLost()) {
-      this.applyLightingRig(false);
-      return false;
-    }
-
     this.scene.environment = null;
     if (this.envRenderTarget) {
       this.envRenderTarget.dispose();
       this.envRenderTarget = null;
     }
 
-    if (!canRenderHalfFloatFbo(gl)) {
+    const envRT = bakePmremEnvironment(this.renderer);
+    if (!envRT) {
       this.applyLightingRig(false);
       return false;
     }
 
-    // Clear pre-existing GL errors before PMREM baking
-    for (let i = 0; i < 8; i += 1) {
-      if (gl.getError() === gl.NO_ERROR) break;
-    }
-
-    let pmrem: THREE.PMREMGenerator | null = null;
-    let roomEnv: RoomEnvironment | null = null;
-    let envRT: THREE.WebGLRenderTarget | null = null;
-
-    try {
-      pmrem = new THREE.PMREMGenerator(this.renderer);
-      pmrem.compileCubemapShader();
-      roomEnv = new RoomEnvironment();
-      envRT = pmrem.fromScene(roomEnv, 0.04);
-
-      const glError = gl.getError();
-      if (gl.isContextLost() || glError !== gl.NO_ERROR || !envRT.texture) {
-        envRT.dispose();
-        this.applyLightingRig(false);
-        return false;
-      }
-
-      this.envRenderTarget = envRT;
-      this.scene.environment = envRT.texture;
-      this.pendingEnvRebuild = false;
-      this.applyLightingRig(true);
-      return true;
-    } catch {
-      envRT?.dispose();
-      this.scene.environment = null;
-      this.applyLightingRig(false);
-      return false;
-    } finally {
-      roomEnv?.dispose();
-      pmrem?.dispose();
-    }
+    this.envRenderTarget = envRT;
+    this.scene.environment = envRT.texture;
+    this.pendingEnvRebuild = false;
+    this.applyLightingRig(true);
+    return true;
   }
 
   public setTheme(theme: ThemeMode, immediate = false): void {
@@ -1660,122 +1440,6 @@ export class CrystalViewport {
     }
   }
 
-  private drawMeasurementOverlaysToContext(
-    ctx: CanvasRenderingContext2D,
-    targetW: number,
-    targetH: number,
-    transparentBg: boolean,
-  ): void {
-    const pts = this.measurementAtoms;
-    if (pts.length === 0) return;
-
-    const scale = Math.max(0.85, Math.min(3.2, Math.min(targetW, targetH) / 720));
-    const project = (x: number, y: number, z: number) => {
-      this.scratchVecA.set(x, y, z).project(this.activeCamera);
-      return {
-        x: (this.scratchVecA.x * 0.5 + 0.5) * targetW,
-        y: (-this.scratchVecA.y * 0.5 + 0.5) * targetH,
-        visible: this.scratchVecA.z >= -1 && this.scratchVecA.z <= 1,
-      };
-    };
-
-    const drawBadgeText = (
-      text: string,
-      x: number,
-      y: number,
-      accentColor: string,
-    ): void => {
-      const fontPx = Math.round(13 * scale);
-      ctx.save();
-      ctx.font = `600 ${fontPx}px "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-
-      if (transparentBg) {
-        ctx.lineJoin = 'round';
-        ctx.miterLimit = 2;
-        ctx.strokeStyle = 'rgba(15, 23, 42, 0.9)';
-        ctx.lineWidth = Math.max(2.5, 3.6 * scale);
-        ctx.strokeText(text, x, y);
-        ctx.fillStyle = accentColor;
-        ctx.fillText(text, x, y);
-      } else {
-        const metrics = ctx.measureText(text);
-        const padX = 7 * scale;
-        const padY = 4 * scale;
-        const boxW = metrics.width + padX * 2;
-        const boxH = fontPx + padY * 2;
-        const r = 4 * scale;
-        const left = x - boxW / 2;
-        const top = y - boxH / 2;
-
-        ctx.beginPath();
-        ctx.roundRect(left, top, boxW, boxH, r);
-        ctx.fillStyle = 'rgba(2, 6, 23, 0.9)';
-        ctx.fill();
-        ctx.lineWidth = Math.max(1, 1.2 * scale);
-        ctx.strokeStyle = accentColor;
-        ctx.stroke();
-
-        ctx.fillStyle = accentColor;
-        ctx.fillText(text, x, y);
-      }
-      ctx.restore();
-    };
-
-    // Numbered point markers
-    const markerRadius = 10 * scale;
-    const markerFontPx = Math.round(11 * scale);
-    for (let i = 0; i < pts.length; i++) {
-      const a = pts[i]!;
-      const p = project(a.cart[0], a.cart[1], a.cart[2]);
-      if (!p.visible) continue;
-      const my = p.y - 16 * scale;
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(p.x, my, markerRadius, 0, Math.PI * 2);
-      ctx.fillStyle = '#f59e0b';
-      ctx.fill();
-      ctx.lineWidth = Math.max(1.2, 1.5 * scale);
-      ctx.strokeStyle = transparentBg ? 'rgba(15, 23, 42, 0.85)' : '#fcd34d';
-      ctx.stroke();
-      ctx.font = `700 ${markerFontPx}px "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = '#020617';
-      ctx.fillText(`${i + 1}`, p.x, my);
-      ctx.restore();
-    }
-
-    if (pts.length >= 2) {
-      const d12 = measureDistance(pts[0]!, pts[1]!);
-      const p = project(d12.midpoint[0], d12.midpoint[1], d12.midpoint[2]);
-      if (p.visible) {
-        drawBadgeText(`${d12.distance.toFixed(3)} Å`, p.x, p.y, '#fcd34d');
-      }
-    }
-
-    if (pts.length === 3) {
-      const d23 = measureDistance(pts[1]!, pts[2]!);
-      const p23 = project(d23.midpoint[0], d23.midpoint[1], d23.midpoint[2]);
-      if (p23.visible) {
-        drawBadgeText(`${d23.distance.toFixed(3)} Å`, p23.x, p23.y, '#fcd34d');
-      }
-
-      const ang = measureAngle(pts[0]!, pts[1]!, pts[2]!);
-      const v = pts[1]!;
-      const pAngle = project(v.cart[0], v.cart[1], v.cart[2]);
-      if (pAngle.visible) {
-        drawBadgeText(
-          ang.degenerate ? 'Degenerate' : `${ang.angleDeg.toFixed(2)}°`,
-          pAngle.x,
-          pAngle.y + 22 * scale,
-          '#7dd3fc',
-        );
-      }
-    }
-  }
-
   /**
    * Captures a high-resolution PNG snapshot without permanently enabling preserveDrawingBuffer.
    * Synchronizes both camera aspect ratios to targetW / targetH, composites AxisGizmo and
@@ -1785,183 +1449,43 @@ export class CrystalViewport {
     options: SnapshotOptions,
     gizmo?: AxisGizmo | null,
   ): Promise<Blob> {
-    if (this.disposed || this.contextLost) {
-      throw new Error('Viewport is unavailable for snapshot capture.');
-    }
-
-    const maxGpuSize = this.getMaxRenderSize();
-    const targetW = Math.max(1, Math.min(maxGpuSize, Math.round(options.width)));
-    const targetH = Math.max(1, Math.min(maxGpuSize, Math.round(options.height)));
-
-    // Save live renderer & camera state
-    const origSize = new THREE.Vector2();
-    this.renderer.getSize(origSize);
-    const origPixelRatio = this.renderer.getPixelRatio();
-    const origClearColor = new THREE.Color();
-    this.renderer.getClearColor(origClearColor);
-    const origClearAlpha = this.renderer.getClearAlpha();
-    const origBackground = this.scene.background;
-    const origFog = this.scene.fog;
-    const origFogColorHex = this.depthFog.color.getHex();
-    const origFogNear = this.depthFog.near;
-    const origFogFar = this.depthFog.far;
-    const origSilhouetteColorHex = this.silhouetteMaterial.color.getHex();
-    const origSelectedColorHex = this.selectedHighlightMaterial.color.getHex();
-    const origMeasureColorHex = this.measureHighlightMaterial.color.getHex();
-    const origUnitCellEdgeColorHex = this.unitCellEdgeMaterial.color.getHex();
-    const origUnitCellEdgeOpacity = this.unitCellEdgeMaterial.opacity;
-
-    const origPerspAspect = this.perspCamera.aspect;
-    const origOrthoLeft = this.orthoCamera.left;
-    const origOrthoRight = this.orthoCamera.right;
-    const origOrthoTop = this.orthoCamera.top;
-    const origOrthoBottom = this.orthoCamera.bottom;
-
-    const origSelectedVis = this.selectedHighlightMesh?.visible ?? true;
-    const origMeasureHighlightVis = this.highlightGroup.visible;
-    const origMeasureLineVis = this.measurementLine?.visible ?? true;
-    const liveEffectiveHeight = this.getEffectiveVisibleHeight(Math.max(1, origSize.y));
-    const snapshotResolutionScale = computeSnapshotResolutionScale(targetH, liveEffectiveHeight);
-
-    const outCanvas = document.createElement('canvas');
-    outCanvas.width = targetW;
-    outCanvas.height = targetH;
-    const ctx = outCanvas.getContext('2d');
-    if (!ctx) {
-      throw new Error('Unable to create 2D canvas context for PNG export.');
-    }
-
-    try {
-      this.renderer.setPixelRatio(1);
-      this.renderer.setSize(targetW, targetH, false);
-
-      // Sync both cameras to target output aspect ratio (full-frame without live mobile sheet offset)
-      const targetAspect = targetW / targetH;
-      this.perspCamera.clearViewOffset();
-      this.perspCamera.aspect = targetAspect;
-      this.perspCamera.updateProjectionMatrix();
-
-      this.orthoCamera.clearViewOffset();
-      this.orthoCamera.left = -this.orthoHalfHeight * targetAspect;
-      this.orthoCamera.right = this.orthoHalfHeight * targetAspect;
-      this.orthoCamera.top = this.orthoHalfHeight;
-      this.orthoCamera.bottom = -this.orthoHalfHeight;
-      this.orthoCamera.updateProjectionMatrix();
-
-      if (options.background === 'transparent') {
-        this.scene.background = null;
-        this.renderer.setClearColor(0x000000, 0);
-      } else if (options.background === 'white') {
-        this.scene.background = new THREE.Color(0xffffff);
-        this.renderer.setClearColor(0xffffff, 1);
-        const lightOutlineColors = getOutlineThemeColors('light');
-        const lightEdgeStyle = getUnitCellEdgeStyle('light');
-        this.silhouetteMaterial.color.setHex(lightOutlineColors.silhouette);
-        this.selectedHighlightMaterial.color.setHex(lightOutlineColors.selection);
-        this.measureHighlightMaterial.color.setHex(lightOutlineColors.measurement);
-        this.unitCellEdgeMaterial.color.setHex(lightEdgeStyle.color);
-        this.unitCellEdgeMaterial.opacity = lightEdgeStyle.opacity;
-      } else {
-        this.scene.background = origBackground;
-        this.renderer.setClearColor(this.theme === 'dark' ? DARK_BG : LIGHT_BG, 1);
-      }
-
-      // Isolate or synchronize depth-cueing fog for snapshot background mode
-      const snapshotFogHex = resolveSnapshotFogColor(
-        this.depthCueing,
-        options.background,
-        this.theme,
-      );
-      if (snapshotFogHex === null) {
-        this.scene.fog = null;
-      } else {
-        this.depthFog.color.setHex(snapshotFogHex);
-        this.updateDepthFogRange();
-        this.scene.fog = this.depthFog;
-      }
-
-      if (this.selectedHighlightMesh) {
-        this.selectedHighlightMesh.visible = options.includeSelection;
-      }
-      this.highlightGroup.visible = options.includeMeasurements;
-      if (this.measurementLine) {
-        this.measurementLine.visible = options.includeMeasurements;
-      }
-
-      this.syncKeyLightWithCamera();
-      this.updateOutlineMatricesForCamera(targetH, snapshotResolutionScale);
-      this.renderer.render(this.scene, this.activeCamera);
-
-      ctx.clearRect(0, 0, targetW, targetH);
-      ctx.drawImage(this.renderer.domElement, 0, 0, targetW, targetH);
-
-      const transparentBg = options.background === 'transparent';
-
-      if (options.includeGizmo && gizmo) {
-        const gizmoSize = Math.round(
-          Math.max(72, Math.min(340, Math.min(targetW, targetH) * 0.145)),
-        );
-        const margin = Math.round(gizmoSize * 0.22);
-        gizmo.renderToContext(
-          ctx,
-          { x: margin, y: targetH - gizmoSize - margin, size: gizmoSize },
-          { transparentBg },
-        );
-      }
-
-      if (options.includeMeasurements && this.measurementAtoms.length > 0) {
-        this.drawMeasurementOverlaysToContext(ctx, targetW, targetH, transparentBg);
-      }
-    } finally {
-      // Unconditionally restore live viewport state (including any active mobile sheet view offset)
-      this.renderer.setPixelRatio(origPixelRatio);
-      this.renderer.setSize(Math.max(1, origSize.x), Math.max(1, origSize.y), false);
-      this.renderer.setClearColor(origClearColor, origClearAlpha);
-      this.scene.background = origBackground;
-      this.depthFog.color.setHex(origFogColorHex);
-      this.depthFog.near = origFogNear;
-      this.depthFog.far = origFogFar;
-      this.scene.fog = origFog;
-      this.silhouetteMaterial.color.setHex(origSilhouetteColorHex);
-      this.selectedHighlightMaterial.color.setHex(origSelectedColorHex);
-      this.measureHighlightMaterial.color.setHex(origMeasureColorHex);
-      this.unitCellEdgeMaterial.color.setHex(origUnitCellEdgeColorHex);
-      this.unitCellEdgeMaterial.opacity = origUnitCellEdgeOpacity;
-
-      this.perspCamera.aspect = origPerspAspect;
-      this.orthoCamera.left = origOrthoLeft;
-      this.orthoCamera.right = origOrthoRight;
-      this.orthoCamera.top = origOrthoTop;
-      this.orthoCamera.bottom = origOrthoBottom;
-      this.applyCameraProjection(Math.max(1, origSize.x), Math.max(1, origSize.y));
-
-      if (this.selectedHighlightMesh) {
-        this.selectedHighlightMesh.visible = origSelectedVis;
-      }
-      this.highlightGroup.visible = origMeasureHighlightVis;
-      if (this.measurementLine) {
-        this.measurementLine.visible = origMeasureLineVis;
-      }
-
-      this.syncKeyLightWithCamera();
-      this.lastDynamicVisualSignature = '';
-      this.syncDynamicVisuals(true);
-      this.renderer.render(this.scene, this.activeCamera);
-      this.requestRender();
-    }
-
-    return new Promise<Blob>((resolve, reject) => {
-      outCanvas.toBlob(
-        (blob) => {
-          if (blob) {
-            resolve(blob);
-          } else {
-            reject(new Error('Failed to encode snapshot PNG image.'));
-          }
+    return exportViewportSnapshot(
+      {
+        renderer: this.renderer,
+        scene: this.scene,
+        perspCamera: this.perspCamera,
+        orthoCamera: this.orthoCamera,
+        activeCamera: this.activeCamera,
+        orthoHalfHeight: this.orthoHalfHeight,
+        theme: this.theme,
+        depthCueing: this.depthCueing,
+        depthFog: this.depthFog,
+        silhouetteMaterial: this.silhouetteMaterial,
+        selectedHighlightMaterial: this.selectedHighlightMaterial,
+        measureHighlightMaterial: this.measureHighlightMaterial,
+        unitCellEdgeMaterial: this.unitCellEdgeMaterial,
+        selectedHighlightMesh: this.selectedHighlightMesh,
+        highlightGroup: this.highlightGroup,
+        measurementLine: this.measurementLine,
+        measurementAtoms: this.measurementAtoms,
+        scratchVecA: this.scratchVecA,
+        isContextUnavailable: () => this.isContextUnavailable(),
+        getMaxRenderSize: () => this.getMaxRenderSize(),
+        getEffectiveVisibleHeight: (totalHeight) => this.getEffectiveVisibleHeight(totalHeight),
+        updateDepthFogRange: () => this.updateDepthFogRange(),
+        syncKeyLightWithCamera: () => this.syncKeyLightWithCamera(),
+        updateOutlineMatricesForCamera: (viewportHeightPx, resolutionScale) =>
+          this.updateOutlineMatricesForCamera(viewportHeightPx, resolutionScale ?? 1),
+        applyCameraProjection: (width, height) => this.applyCameraProjection(width, height),
+        syncDynamicVisualsAfterRestore: () => {
+          this.lastDynamicVisualSignature = '';
+          this.syncDynamicVisuals(true);
         },
-        'image/png',
-      );
-    });
+        requestRender: () => this.requestRender(),
+      },
+      options,
+      gizmo,
+    );
   }
 
   private readonly handleControlsStart = (): void => {
@@ -2028,74 +1552,6 @@ export class CrystalViewport {
     this.pointerDownPos = null;
   };
 
-  private findTouchAssistCandidate(
-    localX: number,
-    localY: number,
-    rectWidth: number,
-    rectHeight: number,
-  ): HitCandidate | null {
-    if (!this.sceneData || rectWidth <= 0 || rectHeight <= 0) return null;
-
-    const atoms = this.sceneData.atoms;
-    if (atoms.length === 0) return null;
-
-    const isOrtho = this.activeCamera === this.orthoCamera;
-    const effectiveHeight = this.getEffectiveVisibleHeight(rectHeight);
-    const orthoPxPerUnit = isOrtho
-      ? (effectiveHeight * this.orthoCamera.zoom) /
-        Math.max(this.orthoCamera.top - this.orthoCamera.bottom, 1e-6)
-      : 0;
-    const perspTanHalfFov = !isOrtho
-      ? Math.tan(THREE.MathUtils.degToRad(this.perspCamera.fov * 0.5))
-      : 0;
-
-    let bestAtom: RenderAtomInstance | null = null;
-    let bestEdgeDist = Infinity;
-    let bestCameraDist = Infinity;
-
-    for (let i = 0; i < atoms.length; i++) {
-      const atom = atoms[i]!;
-      this.scratchVecA.set(atom.cart[0], atom.cart[1], atom.cart[2]);
-
-      let screenRadiusPx: number;
-      if (isOrtho) {
-        screenRadiusPx = atom.radius * orthoPxPerUnit;
-      } else {
-        this.scratchVecB.copy(this.scratchVecA).applyMatrix4(this.perspCamera.matrixWorldInverse);
-        const viewDepth = -this.scratchVecB.z;
-        if (viewDepth <= this.perspCamera.near) continue;
-        const visibleWorldHeight = (2 * viewDepth * perspTanHalfFov) / this.perspCamera.zoom;
-        if (visibleWorldHeight <= 1e-6) continue;
-        screenRadiusPx = (atom.radius * effectiveHeight) / visibleWorldHeight;
-      }
-
-      const cameraDist = this.scratchVecA.distanceTo(this.activeCamera.position);
-      this.scratchVecA.project(this.activeCamera);
-      if (this.scratchVecA.z < -1 || this.scratchVecA.z > 1) continue;
-
-      const sx = (this.scratchVecA.x * 0.5 + 0.5) * rectWidth;
-      const sy = (-this.scratchVecA.y * 0.5 + 0.5) * rectHeight;
-      const centerDist = Math.hypot(sx - localX, sy - localY);
-      const edgeDist = Math.max(0, centerDist - screenRadiusPx);
-
-      if (edgeDist > TOUCH_HIT_ASSIST_PX) continue;
-
-      const isBetter =
-        edgeDist < bestEdgeDist - 0.5 ||
-        (Math.abs(edgeDist - bestEdgeDist) <= 0.5 && cameraDist < bestCameraDist);
-
-      if (isBetter) {
-        bestAtom = atom;
-        bestEdgeDist = edgeDist;
-        bestCameraDist = cameraDist;
-      }
-    }
-
-    if (!bestAtom) return null;
-
-    return buildHitCandidateFromAtom(bestAtom, bestCameraDist);
-  }
-
   private readonly handlePointerUp = (event: PointerEvent): void => {
     this.activePointerIds.delete(event.pointerId);
     const hadMultiTouch = this.gestureHadMultiTouch;
@@ -2130,35 +1586,33 @@ export class CrystalViewport {
       return;
     }
 
-    this.pointerNdc.set(
-      (localX / rect.width) * 2 - 1,
-      -(localY / rect.height) * 2 + 1,
+    const candidates = collectAtomRaycastCandidates(
+      this.raycaster,
+      this.atomMesh,
+      this.sceneData.atoms,
+      localX,
+      localY,
+      rect.width,
+      rect.height,
+      this.activeCamera,
+      this.pointerNdc,
     );
-    this.raycaster.setFromCamera(this.pointerNdc, this.activeCamera);
-    const hits = this.raycaster.intersectObject(this.atomMesh, false);
-
-    // Deduplicate by instanceId (front & back sphere intersections) preserving nearest distance
-    const bestByInstance = new Map<number, number>();
-    for (const hit of hits) {
-      if (hit.instanceId === undefined) continue;
-      const prev = bestByInstance.get(hit.instanceId);
-      if (prev === undefined || hit.distance < prev) {
-        bestByInstance.set(hit.instanceId, hit.distance);
-      }
-    }
-
-    const candidates: HitCandidate[] = [];
-    for (const [instanceId, cameraDistance] of bestByInstance.entries()) {
-      const atom = this.sceneData.atoms[instanceId];
-      if (!atom) continue;
-      candidates.push(buildHitCandidateFromAtom(atom, cameraDistance));
-    }
-
-    candidates.sort((a, b) => a.cameraDistance - b.cameraDistance);
 
     // Touch-only proximity assist when exact 3D raycast misses small/distant atoms
     if (candidates.length === 0 && event.pointerType === 'touch') {
-      const assist = this.findTouchAssistCandidate(localX, localY, rect.width, rect.height);
+      const assist = findTouchAssistCandidate({
+        atoms: this.sceneData.atoms,
+        localX,
+        localY,
+        rectWidth: rect.width,
+        rectHeight: rect.height,
+        effectiveVisibleHeight: this.getEffectiveVisibleHeight(rect.height),
+        activeCamera: this.activeCamera,
+        perspCamera: this.perspCamera,
+        orthoCamera: this.orthoCamera,
+        scratchVecA: this.scratchVecA,
+        scratchVecB: this.scratchVecB,
+      });
       if (assist) {
         candidates.push(assist);
       }
@@ -2196,9 +1650,24 @@ export class CrystalViewport {
     }
   };
 
+  private isContextUnavailable(): boolean {
+    if (this.disposed || this.contextLost) return true;
+    try {
+      return this.renderer.getContext().isContextLost();
+    } catch {
+      return true;
+    }
+  }
+
   private readonly handleContextLost = (event: Event): void => {
     event.preventDefault();
     this.contextLost = true;
+    window.cancelAnimationFrame(this.frameHandle);
+    window.clearTimeout(this.timeoutHandle);
+    this.frameHandle = 0;
+    this.timeoutHandle = 0;
+    this.renderBusy = false;
+    this.renderDirty = false;
     this.callbacks.onContextLostChange?.(true);
   };
 
@@ -2271,14 +1740,21 @@ export class CrystalViewport {
   }
 
   private afterDraw(cb: () => void): void {
+    if (this.isContextUnavailable()) {
+      this.renderBusy = false;
+      this.renderDirty = false;
+      return;
+    }
     const gl = this.renderer.getContext();
     if (typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext) {
       const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       gl.flush();
       const startedAt = performance.now();
       const poll = () => {
-        if (this.disposed) {
-          if (sync) gl.deleteSync(sync);
+        if (this.isContextUnavailable()) {
+          if (sync && !gl.isContextLost()) gl.deleteSync(sync);
+          this.renderBusy = false;
+          this.renderDirty = false;
           return;
         }
         const timedOut = performance.now() - startedAt >= 200;
@@ -2298,7 +1774,7 @@ export class CrystalViewport {
   }
 
   public requestRender(): void {
-    if (this.disposed || this.contextLost) return;
+    if (this.isContextUnavailable()) return;
     if (this.renderBusy) {
       this.renderDirty = true;
       return;
@@ -2306,7 +1782,11 @@ export class CrystalViewport {
 
     this.renderBusy = true;
     this.frameHandle = window.requestAnimationFrame((now) => {
-      if (this.disposed) return;
+      if (this.isContextUnavailable()) {
+        this.renderBusy = false;
+        this.renderDirty = false;
+        return;
+      }
       this.renderDirty = false;
 
       const transitioning = this.stepCameraTransition(now);
@@ -2320,7 +1800,10 @@ export class CrystalViewport {
 
       const finishFrame = () => {
         this.renderBusy = false;
-        if (!this.disposed && (this.renderDirty || transitioning || (this.controls.enableDamping && damped))) {
+        if (
+          !this.isContextUnavailable() &&
+          (this.renderDirty || transitioning || (this.controls.enableDamping && damped))
+        ) {
           this.requestRender();
         }
       };

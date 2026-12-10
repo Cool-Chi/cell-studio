@@ -15,6 +15,7 @@ import {
   type WorkspaceTabAnalysisSource,
 } from '../hooks/useStructureAnalysis';
 import { useI18n } from '../i18n';
+import { copyTextToClipboard, downloadTextFile } from '../platform';
 import type { ProjectIndex, ProjectTreeNode } from '../project';
 import { Button, ModalShell, SegmentedControl } from './ui';
 
@@ -40,7 +41,7 @@ export interface BatchAnalysisModalProps {
   ) => Promise<LoadNodeStructureResult>;
   readonly onSetReferenceTabId: (tabId: string | null) => void;
   readonly onSelectTab: (tabId: string) => void;
-  readonly onOpenProjectNodePreview?: (node: ProjectTreeNode) => void;
+  readonly onOpenProjectNode?: (node: ProjectTreeNode) => void;
   readonly onClose: () => void;
 }
 
@@ -102,15 +103,7 @@ function formatSkippedNodeNames(skipped: readonly SkippedProjectNode[]): string 
 }
 
 function downloadBatchCsv(csvText: string): void {
-  const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = 'cellstudio-batch-analysis.csv';
-  document.body.appendChild(anchor);
-  anchor.click();
-  document.body.removeChild(anchor);
-  URL.revokeObjectURL(url);
+  downloadTextFile(csvText, 'cellstudio-batch-analysis.csv', 'text/csv;charset=utf-8');
 }
 
 export function BatchAnalysisModal({
@@ -130,7 +123,7 @@ export function BatchAnalysisModal({
   loadProjectNodeStructure,
   onSetReferenceTabId,
   onSelectTab,
-  onOpenProjectNodePreview,
+  onOpenProjectNode,
   onClose,
 }: BatchAnalysisModalProps) {
   const { t, locale } = useI18n();
@@ -350,8 +343,8 @@ export function BatchAnalysisModal({
     if (rows.length === 0) return;
     setCopyError(null);
     const md = formatBatchBenchmarkMarkdown(rows, referenceLabel, locale);
-    try {
-      await navigator.clipboard.writeText(md);
+    const ok = await copyTextToClipboard(md);
+    if (ok) {
       setCopiedMarkdown(true);
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
@@ -360,7 +353,7 @@ export function BatchAnalysisModal({
         setCopiedMarkdown(false);
         copyTimerRef.current = null;
       }, 1800);
-    } catch {
+    } else {
       setCopyError(t('batchAnalysis.copyFailed'));
     }
   };
@@ -374,8 +367,8 @@ export function BatchAnalysisModal({
   const handleRowSelect = (rowId: string) => {
     if (isProjectMode) {
       const targetNode = projectNodesById.get(rowId);
-      if (targetNode && onOpenProjectNodePreview) {
-        onOpenProjectNodePreview(targetNode);
+      if (targetNode && onOpenProjectNode) {
+        onOpenProjectNode(targetNode);
       }
       onClose();
       return;

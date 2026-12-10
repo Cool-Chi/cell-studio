@@ -633,6 +633,8 @@ export function useStructureAnalysis({
   const [referenceLoadError, setReferenceLoadError] = useState<string | null>(null);
 
   const loadSeqRef = useRef<number>(0);
+  const activeTabIdRef = useRef<string>(activeTabId);
+  activeTabIdRef.current = activeTabId;
   const prevProjectRefIdRef = useRef<string | null>(projectReferenceNodeId);
   const prevProjectIdRef = useRef<string | null>(projectIndex?.id ?? null);
 
@@ -772,8 +774,8 @@ export function useStructureAnalysis({
     setIsLoadingReference(true);
     setReferenceLoadError(null);
 
-    void loadProjectNodeStructure(externalRequestNodeId, externalRequestFilePath).then(
-      (result) => {
+    void loadProjectNodeStructure(externalRequestNodeId, externalRequestFilePath)
+      .then((result) => {
         if (seq !== loadSeqRef.current) return;
         setIsLoadingReference(false);
         if (!result.ok) {
@@ -786,8 +788,14 @@ export function useStructureAnalysis({
           structure: result.structure,
           label: externalRequestLabel,
         });
-      },
-    );
+      })
+      .catch((err) => {
+        if (seq !== loadSeqRef.current) return;
+        setIsLoadingReference(false);
+        setReferenceLoadError(
+          err instanceof Error ? err.message : 'Failed to load reference structure',
+        );
+      });
   }, [
     isAnalysisTabActive,
     externalRequestKey,
@@ -844,20 +852,21 @@ export function useStructureAnalysis({
 
   const updateActiveTabSettings = useCallback(
     (updater: (prev: PerTabAnalysisSettings) => PerTabAnalysisSettings) => {
+      const targetTabId = activeTabIdRef.current;
       setStore((prev) => {
-        const current = prev.byTabId[activeTabId] ?? EMPTY_PER_TAB_ANALYSIS_SETTINGS;
+        const current = prev.byTabId[targetTabId] ?? EMPTY_PER_TAB_ANALYSIS_SETTINGS;
         const next = updater(current);
         if (next === current) return prev;
         return {
           ...prev,
           byTabId: {
             ...prev.byTabId,
-            [activeTabId]: next,
+            [targetTabId]: next,
           },
         };
       });
     },
-    [activeTabId],
+    [],
   );
 
   const setReferenceTabId = useCallback((tabId: string | null) => {
@@ -1053,47 +1062,77 @@ export function useStructureAnalysis({
   }, []);
 
   const resetActiveTabSettings = useCallback(() => {
+    const targetTabId = activeTabIdRef.current;
     setStore((prev) => {
-      if (!Object.prototype.hasOwnProperty.call(prev.byTabId, activeTabId)) {
+      if (!Object.prototype.hasOwnProperty.call(prev.byTabId, targetTabId)) {
         return prev;
       }
       const nextByTabId = { ...prev.byTabId };
-      delete nextByTabId[activeTabId];
+      delete nextByTabId[targetTabId];
       return {
         ...prev,
         byTabId: nextByTabId,
       };
     });
-  }, [activeTabId]);
+  }, []);
 
   const effectiveTabId =
     resolvedRef.kind === 'tab' ? resolvedRef.selectValue : null;
 
-  return {
-    report,
-    referenceTabId: effectiveTabId,
-    referenceSelectValue: resolvedRef.selectValue,
-    isSelfReference: resolvedRef.isSelfReference,
-    selfReferenceKind: resolvedRef.selfReferenceKind,
-    projectReferenceOption,
-    siblingPoscarOption,
-    isLoadingReference,
-    referenceLoadError,
-    sharedSettings: store.shared,
-    activeTabSettings,
-    perTabSettingsByTabId: store.byTabId,
-    setReferenceTabId,
-    setReferenceSelectValue,
-    setFormulaUnitsZ,
-    setCutoffMode,
-    setPairCutoffOverride,
-    clearPairCutoffOverrides,
-    setCovalentScale,
-    setSiteAssignment,
-    clearSiteAssignments,
-    setShannonPresetOverride,
-    setShannonRadiusOverride,
-    clearShannonOverrides,
-    resetActiveTabSettings,
-  };
+  return useMemo(
+    () => ({
+      report,
+      referenceTabId: effectiveTabId,
+      referenceSelectValue: resolvedRef.selectValue,
+      isSelfReference: resolvedRef.isSelfReference,
+      selfReferenceKind: resolvedRef.selfReferenceKind,
+      projectReferenceOption,
+      siblingPoscarOption,
+      isLoadingReference,
+      referenceLoadError,
+      sharedSettings: store.shared,
+      activeTabSettings,
+      perTabSettingsByTabId: store.byTabId,
+      setReferenceTabId,
+      setReferenceSelectValue,
+      setFormulaUnitsZ,
+      setCutoffMode,
+      setPairCutoffOverride,
+      clearPairCutoffOverrides,
+      setCovalentScale,
+      setSiteAssignment,
+      clearSiteAssignments,
+      setShannonPresetOverride,
+      setShannonRadiusOverride,
+      clearShannonOverrides,
+      resetActiveTabSettings,
+    }),
+    [
+      report,
+      effectiveTabId,
+      resolvedRef.selectValue,
+      resolvedRef.isSelfReference,
+      resolvedRef.selfReferenceKind,
+      projectReferenceOption,
+      siblingPoscarOption,
+      isLoadingReference,
+      referenceLoadError,
+      store.shared,
+      activeTabSettings,
+      store.byTabId,
+      setReferenceTabId,
+      setReferenceSelectValue,
+      setFormulaUnitsZ,
+      setCutoffMode,
+      setPairCutoffOverride,
+      clearPairCutoffOverrides,
+      setCovalentScale,
+      setSiteAssignment,
+      clearSiteAssignments,
+      setShannonPresetOverride,
+      setShannonRadiusOverride,
+      clearShannonOverrides,
+      resetActiveTabSettings,
+    ],
+  );
 }

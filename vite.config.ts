@@ -9,19 +9,16 @@ const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
 export default defineConfig({
   base,
   define: {
-    __APP_VERSION__: JSON.stringify('0.13.3'),
+    __APP_VERSION__: JSON.stringify('1.0.0'),
   },
   plugins: [
     react(),
     tailwindcss(),
     VitePWA({
       registerType: 'prompt',
-      includeAssets: [
-        'icons/app-icon-192x192.png',
-        'icons/app-icon-512x512.png',
-        'icons/app-icon-maskable-512x512.png',
-      ],
+      includeManifestIcons: false,
       manifest: {
+        id: base,
         name: 'CellStudio',
         short_name: 'CellStudio',
         description: 'Cross-platform VASP crystal structure viewer and editor',
@@ -35,11 +32,13 @@ export default defineConfig({
             src: 'icons/app-icon-192x192.png',
             sizes: '192x192',
             type: 'image/png',
+            purpose: 'any',
           },
           {
             src: 'icons/app-icon-512x512.png',
             sizes: '512x512',
             type: 'image/png',
+            purpose: 'any',
           },
           {
             src: 'icons/app-icon-maskable-512x512.png',
@@ -52,9 +51,81 @@ export default defineConfig({
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,wasm}'],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+        runtimeCaching: [
+          {
+            urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
+            handler: 'StaleWhileRevalidate',
+            options: {
+              cacheName: 'google-fonts-stylesheets',
+              cacheableResponse: {
+                statuses: [0, 200],
+              },
+            },
+          },
+          {
+            urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'google-fonts-webfonts',
+              cacheableResponse: {
+                statuses: [0, 200],
+              },
+              expiration: {
+                maxEntries: 20,
+                maxAgeSeconds: 60 * 60 * 24 * 365,
+              },
+            },
+          },
+        ],
       },
     }),
   ],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          const normalized = id.replace(/\\/g, '/');
+          if (
+            normalized.includes('/node_modules/react/') ||
+            normalized.includes('/node_modules/react-dom/') ||
+            normalized.includes('/node_modules/scheduler/')
+          ) {
+            return 'react-vendor';
+          }
+          if (normalized.includes('/node_modules/three/examples/')) {
+            return 'three-addons';
+          }
+          if (normalized.includes('/node_modules/three/')) {
+            return 'three-vendor';
+          }
+          if (normalized.includes('/node_modules/lucide-react/')) {
+            return 'lucide-vendor';
+          }
+          if (normalized.includes('/src/i18n/')) {
+            return 'i18n';
+          }
+          if (normalized.includes('/src/motion/')) {
+            return 'motion';
+          }
+          if (normalized.includes('/src/project/')) {
+            return 'project-engine';
+          }
+          if (
+            normalized.includes('/src/core/') ||
+            normalized.includes('/src/io/') ||
+            normalized.includes('/src/viewer/') ||
+            normalized.includes('/src/editor/')
+          ) {
+            return 'crystal-core';
+          }
+          if (normalized.includes('/src/analysis/structure/')) {
+            return 'structure-analysis';
+          }
+          return undefined;
+        },
+      },
+    },
+  },
   optimizeDeps: {
     exclude: ['@spglib/moyo-wasm'],
   },

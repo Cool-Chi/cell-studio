@@ -1,4 +1,4 @@
-export const FALLBACK_APP_VERSION = '0.13.3';
+export const FALLBACK_APP_VERSION = '1.0.0';
 
 export type AppUpdateStatus =
   | 'idle'
@@ -6,6 +6,7 @@ export type AppUpdateStatus =
   | 'up-to-date'
   | 'update-available'
   | 'offline'
+  | 'error'
   | 'unsupported';
 
 export interface AppVersionSnapshot {
@@ -54,8 +55,11 @@ export interface AppVersionEnvironment {
   readonly isOnline: () => boolean;
   readonly getRegistration: () => Promise<ServiceWorkerRegistrationLike | null>;
   readonly reloadPage: () => void;
+  readonly waitForControllerChange: (timeoutMs: number) => Promise<void>;
   readonly now: () => number;
   readonly installWaitTimeoutMs: number;
+  readonly controllerChangeTimeoutMs: number;
+  readonly applyUpdateResetTimeoutMs: number;
 }
 
 export interface AppVersionController {
@@ -110,8 +114,32 @@ function createDefaultEnvironment(): AppVersionEnvironment {
         window.location.reload();
       }
     },
+    waitForControllerChange: (timeoutMs: number) =>
+      new Promise<void>((resolve) => {
+        if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+          resolve();
+          return;
+        }
+        const swContainer = navigator.serviceWorker;
+        if (typeof swContainer.addEventListener !== 'function') {
+          resolve();
+          return;
+        }
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timerId);
+          swContainer.removeEventListener('controllerchange', finish);
+          resolve();
+        };
+        const timerId = setTimeout(finish, Math.max(0, timeoutMs));
+        swContainer.addEventListener('controllerchange', finish);
+      }),
     now: () => Date.now(),
     installWaitTimeoutMs: 4000,
+    controllerChangeTimeoutMs: 1500,
+    applyUpdateResetTimeoutMs: 5000,
   };
 }
 
@@ -137,6 +165,14 @@ export function createAppVersionController(
   let updateSwFn: ((reloadPage?: boolean) => Promise<void>) | null = null;
   let detachRegistrationListener: (() => void) | null = null;
   let detachInstallingListener: (() => void) | null = null;
+  let applyResetTimerId: ReturnType<typeof setTimeout> | null = null;
+
+  const clearApplyResetTimer = () => {
+    if (applyResetTimerId !== null) {
+      clearTimeout(applyResetTimerId);
+      applyResetTimerId = null;
+    }
+  };
 
   const emit = () => {
     for (const listener of listeners) {
@@ -160,6 +196,7 @@ export function createAppVersionController(
   };
 
   const markUpdateAvailable = () => {
+    clearApplyResetTimer();
     setSnapshot({
       status: 'update-available',
       bannerVisible: true,
@@ -343,7 +380,7 @@ export function createAppVersionController(
       });
       return 'up-to-date';
     } catch {
-      const nextStatus: AppUpdateStatus = env.isOnline() ? 'offline' : 'offline';
+      const nextStatus: AppUpdateStatus = env.isOnline() ? 'error' : 'offline';
       setSnapshot({
         status: nextStatus,
         lastCheckedAt: env.now(),
@@ -355,19 +392,30 @@ export function createAppVersionController(
   const applyUpdate = async (): Promise<void> => {
     if (snapshot.isApplyingUpdate) return;
     setSnapshot({ isApplyingUpdate: true });
+    clearApplyResetTimer();
+    applyResetTimerId = setTimeout(() => {
+      applyResetTimerId = null;
+      if (snapshot.isApplyingUpdate) {
+        setSnapshot({ isApplyingUpdate: false });
+      }
+    }, Math.max(0, env.applyUpdateResetTimeoutMs));
 
     try {
       if (updateSwFn) {
         await updateSwFn(true);
         return;
       }
-      if (registration?.waiting?.postMessage) {
-        registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+      const activeReg = registration ?? (await env.getRegistration());
+      if (activeReg?.waiting?.postMessage) {
+        const controllerChanged = env.waitForControllerChange(env.controllerChangeTimeoutMs);
+        activeReg.waiting.postMessage({ type: 'SKIP_WAITING' });
+        await controllerChanged;
         env.reloadPage();
         return;
       }
       env.reloadPage();
     } catch {
+      clearApplyResetTimer();
       setSnapshot({ isApplyingUpdate: false });
     }
   };
@@ -377,6 +425,7 @@ export function createAppVersionController(
   };
 
   const dispose = () => {
+    clearApplyResetTimer();
     detachInstallingListener?.();
     detachInstallingListener = null;
     detachRegistrationListener?.();

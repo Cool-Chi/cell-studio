@@ -10,6 +10,5 @@ export * from './useStructureAnalysis';
 export * from './useSymmetryState';
 export * from './useViewportSettings';
 export * from './useWorkspaceTabs';
+export * from './warningBannerLogic';
 export * from './workspaceTabs';
-
-

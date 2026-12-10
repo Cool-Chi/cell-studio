@@ -5,6 +5,9 @@
  */
 import type { Mat3, StructureState, Vec3 } from '../core';
 
+/** Maximum atom count for automatic symmetry analysis when opening the Symmetry tab. */
+export const SYMMETRY_AUTO_ATOM_LIMIT = 500;
+
 export type CrystalSystem =
   | 'Triclinic'
   | 'Monoclinic'

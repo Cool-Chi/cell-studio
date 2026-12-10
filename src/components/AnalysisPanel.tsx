@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -27,6 +27,7 @@ import {
   type WorkspaceTabAnalysisSource,
 } from '../hooks/useStructureAnalysis';
 import { useI18n } from '../i18n';
+import { copyTextToClipboard, downloadTextFile } from '../platform';
 import { getElementColor } from '../viewer';
 import { MathFormulaList } from './MathFormulaView';
 import { Button, CollapsibleSection, SegmentedControl } from './ui';
@@ -120,15 +121,11 @@ function sanitizeFilenameBase(raw: string): string {
 }
 
 function triggerCsvDownload(csvText: string, filenameBase: string): void {
-  const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = `${sanitizeFilenameBase(filenameBase)}_analysis.csv`;
-  document.body.appendChild(anchor);
-  anchor.click();
-  document.body.removeChild(anchor);
-  URL.revokeObjectURL(url);
+  downloadTextFile(
+    csvText,
+    `${sanitizeFilenameBase(filenameBase)}_analysis.csv`,
+    'text/csv;charset=utf-8',
+  );
 }
 
 interface DisclosureButtonProps {
@@ -319,7 +316,7 @@ function PairGroupTable({ title, rows }: PairGroupTableProps) {
   );
 }
 
-export function AnalysisPanel({
+export const AnalysisPanel = memo(function AnalysisPanel({
   report,
   sourceLabel,
   analysisTabs,
@@ -429,8 +426,8 @@ export function AnalysisPanel({
   const handleCopyMarkdown = async () => {
     setCopyError(null);
     const md = formatSingleReportMarkdown(report, locale);
-    try {
-      await navigator.clipboard.writeText(md);
+    const ok = await copyTextToClipboard(md);
+    if (ok) {
       setCopiedMarkdown(true);
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
@@ -439,7 +436,7 @@ export function AnalysisPanel({
         setCopiedMarkdown(false);
         copyTimerRef.current = null;
       }, 1800);
-    } catch {
+    } else {
       setCopyError(t('analysis.copyFailed'));
     }
   };
@@ -1269,25 +1266,25 @@ export function AnalysisPanel({
                 </div>
               )}
 
-              {hasDopantBridges && (
+              {hasDopantBridges && octahedral.tiltDopantAdjacent && octahedral.tiltRemoteHost && (
                 <div className="space-y-1.5 border-t border-[var(--color-border)] pt-2 text-[length:var(--text-sm)] leading-[1.4]">
                   <div className="text-[var(--color-text-muted)]">
                     {t('analysis.dopantVsRemoteBridges')}
                   </div>
                   <div className="flex items-baseline justify-between gap-2">
                     <span className="font-medium text-[var(--color-accent)]">
-                      {t('analysis.dopantBridgeTag')} ({octahedral.tiltDopantAdjacent!.count})
+                      {t('analysis.dopantBridgeTag')} ({octahedral.tiltDopantAdjacent.count})
                     </span>
                     <span className="text-[var(--color-text)]">
-                      φ={formatNumber(octahedral.tiltDopantAdjacent!.meanTiltDeg, 2)}°
+                      φ={formatNumber(octahedral.tiltDopantAdjacent.meanTiltDeg, 2)}°
                     </span>
                   </div>
                   <div className="flex items-baseline justify-between gap-2">
                     <span className="font-medium text-[var(--color-text)]">
-                      {t('analysis.hostBridgeTag')} ({octahedral.tiltRemoteHost!.count})
+                      {t('analysis.hostBridgeTag')} ({octahedral.tiltRemoteHost.count})
                     </span>
                     <span className="text-[var(--color-text)]">
-                      φ={formatNumber(octahedral.tiltRemoteHost!.meanTiltDeg, 2)}°
+                      φ={formatNumber(octahedral.tiltRemoteHost.meanTiltDeg, 2)}°
                     </span>
                   </div>
                 </div>
@@ -1433,4 +1430,4 @@ export function AnalysisPanel({
       </CollapsibleSection>
     </div>
   );
-}
+});

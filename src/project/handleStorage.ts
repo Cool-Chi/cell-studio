@@ -9,6 +9,10 @@
  * Architecture invariant: zero React, Three.js, Node.js, or WASM dependencies.
  */
 import {
+  getDefaultPickerHost,
+  type FileSystemPickerHost,
+} from '../platform/webTypes';
+import {
   clearPersistedProjectHandle,
   loadPersistedProjectHandle,
   savePersistedProjectHandle,
@@ -24,6 +28,8 @@ import {
   normalizeArchivePath,
   readZipIndex,
 } from './zipReader';
+
+export type { FileSystemPickerHost } from '../platform/webTypes';
 
 export type FileSystemPermissionState = 'granted' | 'denied' | 'prompt';
 
@@ -119,17 +125,6 @@ export interface HandleConcurrencyLimiter {
   run<T>(task: () => Promise<T>): Promise<T>;
 }
 
-export interface FileSystemPickerHost {
-  showDirectoryPicker?: (options?: {
-    id?: string;
-    mode?: 'read' | 'readwrite';
-  }) => Promise<FileSystemDirectoryHandleLike>;
-  showOpenFilePicker?: (options?: {
-    id?: string;
-    multiple?: boolean;
-  }) => Promise<readonly FileSystemFileHandleLike[]>;
-}
-
 export interface RestorePersistedHandleResult {
   readonly record: PersistedProjectHandleRecord | null;
   readonly permission: HandlePermissionState;
@@ -185,15 +180,6 @@ export function createHandleConcurrencyLimiter(
   };
 }
 
-function getDefaultPickerHost(): FileSystemPickerHost | null {
-  try {
-    if (typeof globalThis === 'undefined') return null;
-    return globalThis as unknown as FileSystemPickerHost;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Detect support for `window.showDirectoryPicker` (Desktop Chromium 86+ and Chrome Android 132+).
  */
@@ -228,17 +214,19 @@ function isAbortError(err: unknown): boolean {
  */
 export async function pickProjectDirectoryHandle(
   host?: FileSystemPickerHost | null,
+  options?: { readonly id?: string },
 ): Promise<FileSystemDirectoryHandleLike | null> {
   const target = host === undefined ? getDefaultPickerHost() : host;
-  if (!supportsDirectoryHandlePicker(target)) {
+  const showDirectoryPicker = target?.showDirectoryPicker;
+  if (typeof showDirectoryPicker !== 'function') {
     throw new HandleStorageError(
       'UNSUPPORTED',
       'Directory handle picker is not supported in this browser.',
     );
   }
   try {
-    return await target!.showDirectoryPicker!({
-      id: 'cellstudio-project',
+    return await showDirectoryPicker.call(target, {
+      id: options?.id ?? 'cellstudio-project',
       mode: 'read',
     });
   } catch (err) {
@@ -255,9 +243,11 @@ export async function pickProjectDirectoryHandle(
  */
 export async function pickProjectZipFileWithHandle(
   host?: FileSystemPickerHost | null,
+  options?: { readonly id?: string },
 ): Promise<PickedZipFileHandle | null> {
   const target = host === undefined ? getDefaultPickerHost() : host;
-  if (!supportsFileHandlePicker(target)) {
+  const showOpenFilePicker = target?.showOpenFilePicker;
+  if (typeof showOpenFilePicker !== 'function') {
     throw new HandleStorageError(
       'UNSUPPORTED',
       'File handle picker is not supported in this browser.',
@@ -265,8 +255,8 @@ export async function pickProjectZipFileWithHandle(
   }
   let picked: readonly FileSystemFileHandleLike[];
   try {
-    picked = await target!.showOpenFilePicker!({
-      id: 'cellstudio-project-zip',
+    picked = await showOpenFilePicker.call(target, {
+      id: options?.id ?? 'cellstudio-project-zip',
       multiple: false,
     });
   } catch (err) {

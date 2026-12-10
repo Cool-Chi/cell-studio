@@ -1170,9 +1170,12 @@ export function applyManualGroupOverride(
     return group;
   }
 
-  const nextBandNodeId = hasBandOverride ? override.bandNodeId! : group.bandNodeId;
-  const nextDosNodeId = hasDosOverride ? override.dosNodeId! : group.dosNodeId;
-  const nextFermiNodeId = hasFermiOverride ? override.fermiNodeId! : group.fermiNodeId;
+  const nextBandNodeId =
+    override.bandNodeId !== undefined ? override.bandNodeId : group.bandNodeId;
+  const nextDosNodeId =
+    override.dosNodeId !== undefined ? override.dosNodeId : group.dosNodeId;
+  const nextFermiNodeId =
+    override.fermiNodeId !== undefined ? override.fermiNodeId : group.fermiNodeId;
 
   let nextFermiSourceKind = group.fermiSourceKind;
   let nextFermiSourceStage = group.fermiSourceStage;
@@ -1389,24 +1392,27 @@ export function findElectronicGroupForStructureNode(
   // 3. Walk ancestor containers for a unique Primary group (or shared multi-variant container)
   let ancestor = targetEntry.parent ? byId.get(targetEntry.parent.id) ?? null : null;
   while (ancestor) {
-    if (ancestor.node.id !== '.') {
+    const currentAncestor = ancestor;
+    const ancestorId = currentAncestor.node.id;
+    if (ancestorId !== '.') {
       const ancestorMatches = primaryGroups.filter((g) =>
-        groupBelongsToSubtree(g, ancestor!.node.id, byId),
+        groupBelongsToSubtree(g, ancestorId, byId),
       );
-      if (ancestorMatches.length === 1) {
-        return ancestorMatches[0]!;
+      const firstAncestorMatch = ancestorMatches[0];
+      if (ancestorMatches.length === 1 && firstAncestorMatch) {
+        return firstAncestorMatch;
       }
-      if (ancestorMatches.length > 1) {
+      if (ancestorMatches.length > 1 && firstAncestorMatch) {
         const allShareAncestorContainer = ancestorMatches.every(
-          (g) => g.rule !== 'task-first' && g.containerNodeId === ancestor!.node.id,
+          (g) => g.rule !== 'task-first' && g.containerNodeId === ancestorId,
         );
         if (allShareAncestorContainer) {
-          return ancestorMatches[0]!;
+          return firstAncestorMatch;
         }
         break;
       }
     }
-    ancestor = ancestor.parent ? byId.get(ancestor.parent.id) ?? null : null;
+    ancestor = currentAncestor.parent ? byId.get(currentAncestor.parent.id) ?? null : null;
   }
 
   // 4. Fallback to Auxiliary group (e.g. `bulk/Cs` or standalone `scf` / `relax`)
@@ -1421,8 +1427,9 @@ export function findElectronicGroupForStructureNode(
     const sharedAux = auxiliaryGroups.filter(
       (g) => g.containerNodeId === parentContainerId,
     );
-    if (sharedAux.length === 1) {
-      return sharedAux[0]!;
+    const firstSharedAux = sharedAux[0];
+    if (sharedAux.length === 1 && firstSharedAux) {
+      return firstSharedAux;
     }
   }
 
