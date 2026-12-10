@@ -664,19 +664,21 @@ export function App() {
     modals.openExport();
   }, [mainView, hasElectronicData, modals.openElectronicExport, modals.openExport]);
 
+  const { applyUpdate } = appVersion;
+
   const handleRequestApplyUpdate = useCallback(() => {
     if (workspaceTabs.anyTabDirty) {
       modals.openPendingUpdateConfirm();
       return;
     }
-    void appVersion.applyUpdate();
-  }, [workspaceTabs.anyTabDirty, modals.openPendingUpdateConfirm, appVersion]);
+    void applyUpdate();
+  }, [workspaceTabs.anyTabDirty, modals.openPendingUpdateConfirm, applyUpdate]);
 
   const handleConfirmDiscardAndUpdate = useCallback(() => {
     modals.closePendingUpdateConfirm();
     allowNextUnloadOnce();
-    void appVersion.applyUpdate();
-  }, [modals.closePendingUpdateConfirm, allowNextUnloadOnce, appVersion]);
+    void applyUpdate();
+  }, [modals.closePendingUpdateConfirm, allowNextUnloadOnce, applyUpdate]);
 
   const handleDismissParseError = useCallback(() => setParseError(null), []);
   const handleDismissOperationError = useCallback(() => setOperationError(null), []);
