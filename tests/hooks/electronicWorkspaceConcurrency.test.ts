@@ -1,3 +1,4 @@
+import { useMemo, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { getBandValueIndex } from '../../src/analysis/electronic';
 import {
@@ -13,12 +14,17 @@ import {
 } from '../../src/project';
 import {
   useElectronicWorkspace,
+  useProjectWorkspace,
   type ElectronicCacheGuard,
   type OpenProjectFileStreamResult,
   type ReadNodeFileTextResult,
   type UseElectronicWorkspaceOptions,
   type UseElectronicWorkspaceReturn,
 } from '../../src/hooks';
+import {
+  useProjectElectronicBridge,
+  type WorkspaceMainView,
+} from '../../src/hooks/useProjectElectronicBridge';
 import {
   createControlledByteStream,
   flushMicrotasks,
@@ -713,6 +719,200 @@ describe('hooks/useElectronicWorkspace concurrency, DW-02 cancellation, and DW-0
       await flushMicrotasks(12);
     });
     expect(mounted.result.current.loadedFromBinaryCache).toBe(false);
+
+    await mounted.unmount();
+  });
+
+  it('merges existing band/DOS group override when handleSetGroupOverride updates the other side (DW-06)', async () => {
+    const projectBackend = createMemoryProjectStorage();
+    const electronicBackend = createMemoryProjectStorage();
+    const NOOP = (): void => {};
+
+    const makeFolderFile = (relativePath: string, content: string): File => {
+      const file = new File([content], relativePath.split('/').pop() ?? relativePath, {
+        type: 'text/plain',
+        lastModified: 1_720_000_000_000,
+      });
+      Object.defineProperty(file, 'webkitRelativePath', {
+        value: relativePath,
+        configurable: true,
+      });
+      return file;
+    };
+
+    const folderFiles: File[] = [
+      makeFolderFile('OverrideProj/matA/band/POSCAR', SAMPLE_POSCAR),
+      makeFolderFile('OverrideProj/matA/band/KPOINTS', SAMPLE_KPOINTS),
+      makeFolderFile('OverrideProj/matA/band/EIGENVAL', makeEigenvalText(1.5)),
+      makeFolderFile('OverrideProj/matA/dos/DOSCAR', makeDoscarText(0.0)),
+      makeFolderFile('OverrideProj/matB/band/POSCAR', SAMPLE_POSCAR),
+      makeFolderFile('OverrideProj/matB/band/KPOINTS', SAMPLE_KPOINTS),
+      makeFolderFile('OverrideProj/matB/band/EIGENVAL', makeEigenvalText(2.2)),
+      makeFolderFile('OverrideProj/matB/dos/DOSCAR', makeDoscarText(0.5)),
+    ];
+
+    const mounted = await renderHook(() => {
+      const [mainView, setMainView] = useState<WorkspaceMainView>('electronic');
+      const [, setOperationError] = useState<string | null>(null);
+      const [, setInfoNotice] = useState<string | null>(null);
+      const storageOpts = useMemo(() => ({ backend: projectBackend }), []);
+      const electronicCacheOpts = useMemo(() => ({ backend: electronicBackend }), []);
+
+      const projectWorkspace = useProjectWorkspace({
+        storageOptions: storageOpts,
+      });
+
+      const electronicWorkspace = useElectronicWorkspace({
+        projectIndex: projectWorkspace.projectIndex,
+        readNodeFileText: projectWorkspace.readNodeFileText,
+        readProjectFileTailText: projectWorkspace.readProjectFileTailText,
+        openProjectFileStream: projectWorkspace.openProjectFileStream,
+        resolveEffectiveElementColor: DEFAULT_COLOR_RESOLVER,
+        electronicGroups: projectWorkspace.electronicGroups,
+        groupOverrides: projectWorkspace.groupOverrides,
+        electronicCacheOptions: electronicCacheOpts,
+        electronicCacheGuard: projectWorkspace.electronicCacheGuard,
+        plotPrefsStorage: null,
+      });
+
+      const bridge = useProjectElectronicBridge({
+        mainView,
+        setMainView,
+        projectWorkspace,
+        electronicWorkspace,
+        activeTreeNodeId: null,
+        activeTreeFilePath: null,
+        activeWorkspaceTabItem: null,
+        tabItems: [],
+        handleSwitchTab: NOOP,
+        handleOpenProjectPinnedTab: () => false,
+        requestLoadAction: NOOP,
+        dismissInfoWarnings: NOOP,
+        onCloseImportModal: NOOP,
+        revealProjectTreePanel: NOOP,
+        closeProjectTreePanels: NOOP,
+        onOperationError: setOperationError,
+        onInfoNotice: setInfoNotice,
+      });
+
+      return { projectWorkspace, electronicWorkspace, bridge };
+    });
+
+    await act(async () => {
+      await flushMicrotasks(12);
+    });
+
+    // 1. Import project containing two distinct materials (matA and matB)
+    await act(async () => {
+      const imported = await mounted.result.current.projectWorkspace.importProjectFromFolder(
+        folderFiles,
+      );
+      expect(imported?.name).toBe('OverrideProj');
+      await flushMicrotasks(12);
+    });
+
+    const groupA = mounted.result.current.projectWorkspace.electronicGroups.find(
+      (g) => g.displayName === 'matA',
+    )!;
+    const groupB = mounted.result.current.projectWorkspace.electronicGroups.find(
+      (g) => g.displayName === 'matB',
+    )!;
+    expect(groupA).toBeDefined();
+    expect(groupB).toBeDefined();
+    expect(groupA.bandNodeId).toBeTruthy();
+    expect(groupA.dosNodeId).toBeTruthy();
+    expect(groupB.bandNodeId).toBeTruthy();
+    expect(groupB.dosNodeId).toBeTruthy();
+
+    // 2. Load matA electronic group initially (CBM = 1.5 eV, E_F = 0.0 eV)
+    await act(async () => {
+      mounted.result.current.bridge.handleSelectElectronicGroup(groupA);
+      await flushMicrotasks(20);
+    });
+
+    expect(mounted.result.current.electronicWorkspace.status).toBe('ready');
+    expect(mounted.result.current.electronicWorkspace.activeGroup?.bandNodeId).toBe(
+      groupA.bandNodeId,
+    );
+    expect(mounted.result.current.electronicWorkspace.activeGroup?.dosNodeId).toBe(
+      groupA.dosNodeId,
+    );
+    const initialCbm =
+      mounted.result.current.electronicWorkspace.bandData!.energiesUp[
+        getBandValueIndex(0, 1, mounted.result.current.electronicWorkspace.bandData!.nBands)
+      ];
+    expect(initialCbm).toBeCloseTo(1.5, 4);
+    expect(mounted.result.current.electronicWorkspace.resolvedFermi.eFermi).toBeCloseTo(0.0, 4);
+
+    // 3. Override Band side first -> matA uses matB's band (CBM = 2.2 eV) with matA's DOS (E_F = 0.0 eV)
+    await act(async () => {
+      mounted.result.current.bridge.handleSetGroupOverride(groupA.id, {
+        bandNodeId: groupB.bandNodeId,
+      });
+      await flushMicrotasks(20);
+    });
+
+    expect(mounted.result.current.projectWorkspace.groupOverrides[groupA.id]).toEqual({
+      bandNodeId: groupB.bandNodeId,
+    });
+    expect(mounted.result.current.electronicWorkspace.activeGroup?.bandNodeId).toBe(
+      groupB.bandNodeId,
+    );
+    expect(mounted.result.current.electronicWorkspace.activeGroup?.dosNodeId).toBe(
+      groupA.dosNodeId,
+    );
+    const bandOverriddenCbm =
+      mounted.result.current.electronicWorkspace.bandData!.energiesUp[
+        getBandValueIndex(0, 1, mounted.result.current.electronicWorkspace.bandData!.nBands)
+      ];
+    expect(bandOverriddenCbm).toBeCloseTo(2.2, 4);
+    expect(mounted.result.current.electronicWorkspace.resolvedFermi.eFermi).toBeCloseTo(0.0, 4);
+
+    // 4. DW-06: Override DOS side only -> MUST merge with existing bandNodeId override instead of dropping it
+    await act(async () => {
+      mounted.result.current.bridge.handleSetGroupOverride(groupA.id, {
+        dosNodeId: groupB.dosNodeId,
+      });
+      await flushMicrotasks(20);
+    });
+
+    expect(mounted.result.current.projectWorkspace.groupOverrides[groupA.id]).toEqual({
+      bandNodeId: groupB.bandNodeId,
+      dosNodeId: groupB.dosNodeId,
+    });
+    expect(mounted.result.current.electronicWorkspace.activeGroup?.bandNodeId).toBe(
+      groupB.bandNodeId,
+    );
+    expect(mounted.result.current.electronicWorkspace.activeGroup?.dosNodeId).toBe(
+      groupB.dosNodeId,
+    );
+    expect(mounted.result.current.electronicWorkspace.activeGroup?.hasManualOverride).toBe(true);
+    const mergedCbm =
+      mounted.result.current.electronicWorkspace.bandData!.energiesUp[
+        getBandValueIndex(0, 1, mounted.result.current.electronicWorkspace.bandData!.nBands)
+      ];
+    expect(mergedCbm).toBeCloseTo(2.2, 4);
+    expect(mounted.result.current.electronicWorkspace.resolvedFermi.eFermi).toBeCloseTo(0.5, 4);
+
+    // 5. Resetting manual override restores both Band and DOS back to original matA pairing
+    await act(async () => {
+      mounted.result.current.bridge.handleResetGroupOverride(groupA.id);
+      await flushMicrotasks(20);
+    });
+
+    expect(mounted.result.current.projectWorkspace.groupOverrides[groupA.id]).toBeUndefined();
+    expect(mounted.result.current.electronicWorkspace.activeGroup?.bandNodeId).toBe(
+      groupA.bandNodeId,
+    );
+    expect(mounted.result.current.electronicWorkspace.activeGroup?.dosNodeId).toBe(
+      groupA.dosNodeId,
+    );
+    const resetCbm =
+      mounted.result.current.electronicWorkspace.bandData!.energiesUp[
+        getBandValueIndex(0, 1, mounted.result.current.electronicWorkspace.bandData!.nBands)
+      ];
+    expect(resetCbm).toBeCloseTo(1.5, 4);
+    expect(mounted.result.current.electronicWorkspace.resolvedFermi.eFermi).toBeCloseTo(0.0, 4);
 
     await mounted.unmount();
   });

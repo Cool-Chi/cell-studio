@@ -252,6 +252,7 @@ export function useProjectElectronicBridge({
           const updatedGroup = applyManualGroupOverride(baseGroup, mergedOverride, index);
           void loadElectronicFromGroup(updatedGroup, {
             bypassCache: true,
+            ignoreStoredOverride: true,
           });
         }
       }
@@ -276,6 +277,7 @@ export function useProjectElectronicBridge({
         if (baseGroup) {
           void loadElectronicFromGroup(baseGroup, {
             bypassCache: true,
+            ignoreStoredOverride: true,
           });
         }
       }
@@ -471,25 +473,48 @@ export function useProjectElectronicBridge({
     ],
   );
 
-  return {
-    electronicGapSummary,
-    activeElectronicNodeIds,
-    handleImportProjectZip,
-    handleImportProjectFolder,
-    handleImportProjectDirectoryHandle,
-    handleImportProjectZipHandle,
-    handlePickProjectDirectoryHandle,
-    handlePickProjectZipHandle,
-    handleReconnectHandle,
-    handleSyncNow,
-    handleReconnectForElectronic,
-    handlePlotElectronicNode,
-    handleSelectElectronicGroup,
-    handleSetGroupOverride,
-    handleResetGroupOverride,
-    handleReloadStaleResource,
-    handleClearProject,
-    handleOpenProjectNode,
-    handleChangeMainView,
-  };
+  return useMemo(
+    () => ({
+      electronicGapSummary,
+      activeElectronicNodeIds,
+      handleImportProjectZip,
+      handleImportProjectFolder,
+      handleImportProjectDirectoryHandle,
+      handleImportProjectZipHandle,
+      handlePickProjectDirectoryHandle,
+      handlePickProjectZipHandle,
+      handleReconnectHandle,
+      handleSyncNow,
+      handleReconnectForElectronic,
+      handlePlotElectronicNode,
+      handleSelectElectronicGroup,
+      handleSetGroupOverride,
+      handleResetGroupOverride,
+      handleReloadStaleResource,
+      handleClearProject,
+      handleOpenProjectNode,
+      handleChangeMainView,
+    }),
+    [
+      electronicGapSummary,
+      activeElectronicNodeIds,
+      handleImportProjectZip,
+      handleImportProjectFolder,
+      handleImportProjectDirectoryHandle,
+      handleImportProjectZipHandle,
+      handlePickProjectDirectoryHandle,
+      handlePickProjectZipHandle,
+      handleReconnectHandle,
+      handleSyncNow,
+      handleReconnectForElectronic,
+      handlePlotElectronicNode,
+      handleSelectElectronicGroup,
+      handleSetGroupOverride,
+      handleResetGroupOverride,
+      handleReloadStaleResource,
+      handleClearProject,
+      handleOpenProjectNode,
+      handleChangeMainView,
+    ],
+  );
 }

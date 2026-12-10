@@ -142,11 +142,13 @@ function createVirtualDirHandle(
   readonly handle: FileSystemDirectoryHandleLike;
   readonly files: Map<string, MutableVirtualFile>;
   setPermission: (state: FileSystemPermissionState) => void;
+  setRequestPermissionGate: (gate: Deferred<FileSystemPermissionState> | null) => void;
   setScanGate: (gate: Deferred<void> | null) => void;
   getScanStartCount: () => number;
 } {
   const files = new Map<string, MutableVirtualFile>(Object.entries(initialFiles));
   let permission: FileSystemPermissionState = 'granted';
+  let requestPermissionGate: Deferred<FileSystemPermissionState> | null = null;
   let scanGate: Deferred<void> | null = null;
   let scanStartCount = 0;
 
@@ -163,6 +165,11 @@ function createVirtualDirHandle(
       return permission;
     },
     async requestPermission() {
+      if (requestPermissionGate) {
+        const next = await requestPermissionGate.promise;
+        permission = next;
+        return next;
+      }
       return permission;
     },
     async getDirectoryHandle(childName: string): Promise<FileSystemDirectoryHandleLike> {
@@ -238,6 +245,9 @@ function createVirtualDirHandle(
     files,
     setPermission(state) {
       permission = state;
+    },
+    setRequestPermissionGate(gate) {
+      requestPermissionGate = gate;
     },
     setScanGate(gate) {
       scanGate = gate;
@@ -496,6 +506,131 @@ describe('hooks/useProjectWorkspace resilience (DW-04 hydrate race, DW-05 stop()
     if (fallbackRead.ok) {
       expect(fallbackRead.text).toBe(POSCAR_NEW);
     }
+
+    await mounted.unmount();
+  });
+
+  it('aborts stale reconnectHandle() when a new project is imported or cleared mid-permission-prompt (DW-04)', async () => {
+    const backend = createMemoryProjectStorage();
+    const clock = new FakeClock();
+    const winTarget = new FakeEventTarget();
+    const docTarget = new FakeEventTarget();
+
+    const oldDir = createVirtualDirHandle('OldHandleProj', {
+      'scf/POSCAR': { content: POSCAR_OLD, lastModified: 1_710_000_000_000 },
+    });
+
+    const mounted = await renderHook<UseProjectWorkspaceReturn, UseProjectWorkspaceOptions>(
+      (props) => useProjectWorkspace(props),
+      {
+        initialProps: {
+          storageOptions: { backend },
+          watcherOptions: {
+            clock,
+            windowTarget: winTarget,
+            documentTarget: docTarget,
+            observerHost: null,
+          },
+        },
+      },
+    );
+
+    await act(async () => {
+      await flushMicrotasks(8);
+    });
+
+    // 1. Mount OldHandleProj via native directory handle, then downgrade permission to 'prompt'
+    await act(async () => {
+      const imported = await mounted.result.current.importProjectFromDirectoryHandle(oldDir.handle);
+      expect(imported?.name).toBe('OldHandleProj');
+      await flushMicrotasks(12);
+    });
+    expect(mounted.result.current.handlePermission).toBe('granted');
+    expect(mounted.result.current.isHandleMounted).toBe(true);
+
+    oldDir.setPermission('prompt');
+    await act(async () => {
+      await mounted.result.current.syncNow();
+      await flushMicrotasks(12);
+    });
+    expect(mounted.result.current.handlePermission).toBe('prompt');
+    expect(mounted.result.current.isHandleMounted).toBe(false);
+
+    // 2. Pause reconnectHandle() inside requestPermission() and import a brand-new folder project concurrently
+    const importRaceGate = createDeferred<FileSystemPermissionState>();
+    oldDir.setRequestPermissionGate(importRaceGate);
+
+    let staleReconnectPromise!: Promise<boolean>;
+    await act(async () => {
+      staleReconnectPromise = mounted.result.current.reconnectHandle();
+      await flushMicrotasks(6);
+    });
+
+    const replacementFiles = [makeFakeBrowserFile('FreshImportProj/relax/CONTCAR', POSCAR_NEW)];
+    await act(async () => {
+      const fresh = await mounted.result.current.importProjectFromFolder(replacementFiles);
+      expect(fresh?.name).toBe('FreshImportProj');
+      await flushMicrotasks(12);
+    });
+    expect(mounted.result.current.projectIndex?.name).toBe('FreshImportProj');
+    expect(mounted.result.current.handlePermission).toBe('none');
+    expect(mounted.result.current.isHandleMounted).toBe(false);
+
+    // Resolve stale permission prompt with 'granted' -> DW-04 MUST discard stale reconnect
+    await act(async () => {
+      importRaceGate.resolve('granted');
+      await flushMicrotasks(12);
+    });
+
+    expect(await staleReconnectPromise).toBe(false);
+    expect(mounted.result.current.projectIndex?.name).toBe('FreshImportProj');
+    expect(mounted.result.current.handlePermission).toBe('none');
+    expect(mounted.result.current.isHandleMounted).toBe(false);
+
+    // 3. Second race: clearProject() invoked while reconnectHandle() awaits permission prompt
+    const secondDir = createVirtualDirHandle('SecondHandleProj', {
+      'scf/POSCAR': { content: POSCAR_NEW, lastModified: 1_715_000_000_000 },
+    });
+    await act(async () => {
+      const imported = await mounted.result.current.importProjectFromDirectoryHandle(
+        secondDir.handle,
+      );
+      expect(imported?.name).toBe('SecondHandleProj');
+      await flushMicrotasks(12);
+    });
+
+    secondDir.setPermission('prompt');
+    await act(async () => {
+      await mounted.result.current.syncNow();
+      await flushMicrotasks(12);
+    });
+    expect(mounted.result.current.handlePermission).toBe('prompt');
+
+    const clearRaceGate = createDeferred<FileSystemPermissionState>();
+    secondDir.setRequestPermissionGate(clearRaceGate);
+
+    let clearRaceReconnectPromise!: Promise<boolean>;
+    await act(async () => {
+      clearRaceReconnectPromise = mounted.result.current.reconnectHandle();
+      await flushMicrotasks(6);
+    });
+
+    await act(async () => {
+      await mounted.result.current.clearProject();
+      await flushMicrotasks(12);
+    });
+    expect(mounted.result.current.projectIndex).toBeNull();
+    expect(mounted.result.current.handlePermission).toBe('none');
+
+    await act(async () => {
+      clearRaceGate.resolve('granted');
+      await flushMicrotasks(12);
+    });
+
+    expect(await clearRaceReconnectPromise).toBe(false);
+    expect(mounted.result.current.projectIndex).toBeNull();
+    expect(mounted.result.current.handlePermission).toBe('none');
+    expect(mounted.result.current.isHandleMounted).toBe(false);
 
     await mounted.unmount();
   });
