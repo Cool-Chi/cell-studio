@@ -67,11 +67,11 @@ function createMockRegistration(
 }
 
 describe('appVersionController (M10.8.3 PWA update detection)', () => {
-  it('uses fallback app version 1.0.1 when build-time version is absent and trims injected versions', () => {
-    expect(FALLBACK_APP_VERSION).toBe('1.0.1');
-    expect(resolveAppVersion(undefined)).toBe('1.0.1');
-    expect(resolveAppVersion('   ')).toBe('1.0.1');
-    expect(resolveAppVersion(' 1.0.1 ')).toBe('1.0.1');
+  it('uses fallback app version 1.0.2 when build-time version is absent and trims injected versions', () => {
+    expect(FALLBACK_APP_VERSION).toBe('1.0.2');
+    expect(resolveAppVersion(undefined)).toBe('1.0.2');
+    expect(resolveAppVersion('   ')).toBe('1.0.2');
+    expect(resolveAppVersion(' 1.0.2 ')).toBe('1.0.2');
     expect(getAppVersion()).toMatch(/^\d+\.\d+\.\d+$/);
   });
 
