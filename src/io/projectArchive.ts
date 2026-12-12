@@ -7,6 +7,7 @@ import {
   DEFAULT_MIN_BOND_LENGTH,
   DEFAULT_VECTOR_OVERLAY_SETTINGS,
   DEFAULT_VIEWER_SETTINGS,
+  VALID_COLOR_PALETTES,
   detectBondSpecs,
   makePairKey,
   normalizeElementOverrides,
@@ -55,7 +56,6 @@ const VALID_STYLES = new Set<DisplayStyle>([
   'stick',
   'polyhedral',
 ]);
-const VALID_COLOR_PALETTES = new Set<ColorPaletteId>(['cpk', 'vesta', 'muted']);
 const VALID_SHADING_STYLES = new Set<ShadingStyle>(['standard', 'glossy', 'matte', 'toon']);
 const VALID_PROJECTIONS = new Set<ProjectionMode>(['orthographic', 'perspective']);
 const VALID_THEMES = new Set<ThemeMode>(['dark', 'light']);

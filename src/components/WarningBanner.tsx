@@ -14,7 +14,7 @@ import {
   shouldTriggerInfoWarningsBanner,
   type NoticeAutoDismissController,
   type ParseErrorState,
-} from './warningBannerLogic';
+} from '../hooks/warningBannerLogic';
 
 export type StructureNotice = ParseWarning | IoWarning;
 export type { ParseErrorState };

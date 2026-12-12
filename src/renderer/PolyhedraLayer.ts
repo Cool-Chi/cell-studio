@@ -6,6 +6,7 @@
  */
 import * as THREE from 'three';
 import type { RenderPolyhedraData, ShadingStyle } from '../viewer';
+import { SHADING_STYLES } from './ViewportMaterials';
 
 export interface PolyhedraStyleUpdate {
   readonly visible: boolean;
@@ -23,8 +24,6 @@ interface PolyhedronMaterialPair {
   readonly back: PolyhedronSurfaceMaterial;
   readonly front: PolyhedronSurfaceMaterial;
 }
-
-const SHADING_STYLES: readonly ShadingStyle[] = ['standard', 'glossy', 'matte', 'toon'];
 
 function createSurfacePair(
   style: ShadingStyle,

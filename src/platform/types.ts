@@ -9,7 +9,7 @@
 import type {
   FileSystemDirectoryHandleLike,
   PickedZipFileHandle,
-} from '../project/handleStorage';
+} from './handleTypes';
 
 export type PlatformRuntimeKind = 'web' | 'tauri';
 

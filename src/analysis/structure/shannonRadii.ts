@@ -230,16 +230,8 @@ export const SHANNON_RADII_TABLE: Readonly<Record<string, ShannonElementEntry>> 
   Object.fromEntries(SHANNON_ENTRIES.map((entry) => [entry.element, entry])),
 );
 
-export function getShannonEntry(element: string): ShannonElementEntry | undefined {
-  return SHANNON_RADII_TABLE[element];
-}
-
 export function getDefaultPerovskiteSite(element: string): PerovskiteSiteRole {
   return SHANNON_RADII_TABLE[element]?.defaultSite ?? 'none';
-}
-
-export function getShannonPresets(element: string): readonly ShannonRadiusPreset[] {
-  return SHANNON_RADII_TABLE[element]?.presets ?? [];
 }
 
 /**

@@ -22,6 +22,8 @@ export type SurfaceMaterial =
   | THREE.MeshToonMaterial;
 
 export const SHADING_STYLES: readonly ShadingStyle[] = ['standard', 'glossy', 'matte', 'toon'];
+export const UP_Y = new THREE.Vector3(0, 1, 0);
+export const X_AXIS = new THREE.Vector3(1, 0, 0);
 
 export function resolveClampedPixelRatio(
   devicePixelRatio: number | undefined,

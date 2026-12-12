@@ -48,13 +48,3 @@ export interface RadiusFilterParams {
 }
 
 export type SelectionApplyMode = 'replace' | 'add' | 'remove';
-
-export interface ExportDialogOptions {
-  readonly filename: string;
-  readonly comment: string;
-  readonly coordMode: 'Direct' | 'Cartesian';
-  readonly mergeSpecies: boolean;
-  readonly precision: number;
-  readonly includeSelectiveDynamics: boolean;
-  readonly speciesLabel: 'rawLabel' | 'element';
-}

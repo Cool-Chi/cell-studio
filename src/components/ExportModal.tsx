@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -17,8 +17,9 @@ import {
   type ProjectArchiveV1,
 } from '../io';
 import type { VectorFieldData, ViewerSettings } from '../viewer';
+import { useCopyFeedback } from '../hooks/useCopyFeedback';
 import { useI18n } from '../i18n';
-import { copyTextToClipboard, downloadTextFile } from '../platform';
+import { downloadTextFile } from '../platform';
 import {
   Button,
   ModalShell,
@@ -135,22 +136,12 @@ export function ExportModal({
   const [savedAt] = useState<string>(() => new Date().toISOString());
 
   const [expandedPreview, setExpandedPreview] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const copyTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-        copyTimerRef.current = null;
-      }
-    };
-  }, []);
+  const { copied, copy: copyExportContent, reset: resetCopied } = useCopyFeedback();
 
   useEffect(() => {
     setExpandedPreview(false);
-    setCopied(false);
-  }, [activeTab]);
+    resetCopied();
+  }, [activeTab, resetCopied]);
 
   // POSCAR serialization
   const poscarOutput = useMemo(() => {
@@ -320,17 +311,9 @@ export function ExportModal({
 
   const handleCopy = async () => {
     if (!activeSerialization.ok) return;
-    const ok = await copyTextToClipboard(activeSerialization.content);
+    const ok = await copyExportContent(activeSerialization.content);
     if (ok) {
-      setCopied(true);
       onExportSuccess();
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
-      copyTimerRef.current = window.setTimeout(() => {
-        setCopied(false);
-        copyTimerRef.current = null;
-      }, 1800);
     }
   };
 

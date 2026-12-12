@@ -7,7 +7,7 @@
  */
 import {
   buildSpeciesIndexMap,
-  parseVaspFloat,
+  extractFloats,
   resolveElectronicContext,
   stripBom,
 } from './fermiAndReciprocal';
@@ -24,21 +24,6 @@ import {
   type OrbitalBasis,
   type SpinMode,
 } from './types';
-
-const FLOAT_SCAN_RE = /[+-]?(?:\d+\.\d*|\.\d+|\d+)(?:[eEdD][+-]?\d+)?/g;
-
-function extractFloats(line: string): number[] {
-  FLOAT_SCAN_RE.lastIndex = 0;
-  const out: number[] = [];
-  let match: RegExpExecArray | null;
-  while ((match = FLOAT_SCAN_RE.exec(line)) !== null) {
-    const val = parseVaspFloat(match[0]);
-    if (val !== null) {
-      out.push(val);
-    }
-  }
-  return out;
-}
 
 interface PartialColumnLayout {
   readonly orbitalLabels: readonly string[];
