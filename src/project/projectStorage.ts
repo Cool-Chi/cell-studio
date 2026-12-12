@@ -18,7 +18,7 @@ import {
   type ElectronicCacheInput,
   type SerializedElectronicCachePayload,
 } from './electronicCacheCodec';
-import type { PersistedProjectHandleRecord } from './handleStorage';
+import type { PersistedProjectHandleRecord } from '../platform/handleTypes';
 import { collectCalculationNodes } from './projectScanner';
 import type {
   ElectronicGroupOverride,
@@ -1617,25 +1617,6 @@ export async function loadElectronicCacheEntry(
   }
 }
 
-/**
- * Delete a single electronic cache entry across primary and fallback stores.
- */
-export async function deleteElectronicCacheEntry(
-  key: string,
-  options?: ProjectStorageOptions,
-): Promise<void> {
-  const primary = resolvePrimaryBackend(options);
-  const fallback = resolveFallbackBackend(options);
-
-  await fallback.deleteElectronicCache?.(key);
-  if (!primary || !primary.deleteElectronicCache) return;
-  try {
-    await primary.deleteElectronicCache(key);
-  } catch {
-    // Ignore delete failures
-  }
-}
-
 function normalizeCachePath(rawPath: string): string {
   return rawPath
     .replace(/\\/g, '/')
@@ -1698,18 +1679,3 @@ export async function invalidateElectronicCacheByPaths(
   return Array.from(invalidatedKeys);
 }
 
-/**
- * Clear all parsed electronic structure cache entries across primary and fallback stores.
- */
-export async function clearElectronicCache(options?: ProjectStorageOptions): Promise<void> {
-  const primary = resolvePrimaryBackend(options);
-  const fallback = resolveFallbackBackend(options);
-
-  await fallback.clearElectronicCache?.();
-  if (!primary || !primary.clearElectronicCache) return;
-  try {
-    await primary.clearElectronicCache();
-  } catch {
-    // Ignore clear failures
-  }
-}

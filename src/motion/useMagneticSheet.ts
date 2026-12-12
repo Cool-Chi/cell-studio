@@ -8,6 +8,7 @@ import {
   type RefObject,
 } from 'react';
 import { flushSync } from 'react-dom';
+import { releasePointerCaptureSafe, setPointerCaptureSafe } from './pointerCapture';
 import { getPrefersReducedMotion } from './reducedMotion';
 import {
   resolveMagneticSnap1D,
@@ -362,26 +363,6 @@ export function resolveSheetReleaseSnap(
     }
   }
   return nearestId;
-}
-
-function setPointerCaptureSafe(el: HTMLElement, pointerId: number): void {
-  try {
-    if (typeof el.setPointerCapture === 'function') {
-      el.setPointerCapture(pointerId);
-    }
-  } catch {
-    // Ignore synthetic/non-captured pointer events
-  }
-}
-
-function releasePointerCaptureSafe(el: HTMLElement, pointerId: number): void {
-  try {
-    if (typeof el.hasPointerCapture === 'function' && el.hasPointerCapture(pointerId)) {
-      el.releasePointerCapture(pointerId);
-    }
-  } catch {
-    // Ignore synthetic/non-captured pointer events
-  }
 }
 
 export interface UseMagneticSheetOptions {

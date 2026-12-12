@@ -1,8 +1,8 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback } from 'react';
 import { Check, Copy, Crosshair } from 'lucide-react';
 import type { BandGapResult, SpinGapInfo } from '../../../analysis/electronic';
+import { useCopyFeedback } from '../../../hooks/useCopyFeedback';
 import { useI18n } from '../../../i18n';
-import { copyTextToClipboard } from '../../../platform';
 import { Button, CollapsibleSection } from '../../ui';
 
 function formatExtremumLocation(
@@ -92,16 +92,7 @@ export const ElectronicBandGapSection = memo(function ElectronicBandGapSection({
   onCycleGapMarkerPair,
 }: ElectronicBandGapSectionProps) {
   const { t } = useI18n();
-  const [copiedGap, setCopiedGap] = useState(false);
-  const copyTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
-    };
-  }, []);
+  const { copied: copiedGap, copy: copyGapText } = useCopyFeedback();
 
   const totalGapPairs = Math.max(1, activeSpinGap.degeneratePairs.length);
   const activeGapPairIdx =
@@ -133,18 +124,8 @@ export const ElectronicBandGapSection = memo(function ElectronicBandGapSection({
       },
     );
     if (!summaryText) return;
-    const ok = await copyTextToClipboard(summaryText);
-    if (ok) {
-      setCopiedGap(true);
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
-      copyTimerRef.current = window.setTimeout(() => {
-        setCopiedGap(false);
-        copyTimerRef.current = null;
-      }, 1800);
-    }
-  }, [activeGapPairIndex, bandGap, eFermi, fermiSourceLabel, groupName, t]);
+    await copyGapText(summaryText);
+  }, [activeGapPairIndex, bandGap, copyGapText, eFermi, fermiSourceLabel, groupName, t]);
 
   return (
     <CollapsibleSection

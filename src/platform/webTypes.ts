@@ -3,25 +3,15 @@
  * File System Access and FileSystemObserver host APIs.
  *
  * Architecture invariant:
- * - Zero React, Three.js, `src/components/`, `src/hooks/`, Node.js, or WASM imports.
- * - Uses type-only imports from `../project/handleStorage` so `src/project/` modules
- *   can import host probes from this module without introducing runtime cycles.
+ * - Zero React, Three.js, `src/project/`, `src/components/`, `src/hooks/`, Node.js, or WASM imports.
+ * - Imports handle contracts strictly from `./handleTypes` to keep the platform layer acyclic.
  */
 import type {
   FileSystemDirectoryHandleLike,
-  FileSystemFileHandleLike,
-} from '../project/handleStorage';
+  FileSystemPickerHost,
+} from './handleTypes';
 
-export interface FileSystemPickerHost {
-  showDirectoryPicker?: (options?: {
-    id?: string;
-    mode?: 'read' | 'readwrite';
-  }) => Promise<FileSystemDirectoryHandleLike>;
-  showOpenFilePicker?: (options?: {
-    id?: string;
-    multiple?: boolean;
-  }) => Promise<readonly FileSystemFileHandleLike[]>;
-}
+export type { FileSystemPickerHost } from './handleTypes';
 
 export type FileSystemChangeType =
   | 'appeared'
@@ -122,6 +112,44 @@ export function getDefaultDocumentTarget(): VisibilityEventTargetLike | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Detect support for `window.showDirectoryPicker` (Desktop Chromium 86+ and Chrome Android 132+).
+ */
+export function supportsDirectoryHandlePicker(host?: FileSystemPickerHost | null): boolean {
+  const target = host === undefined ? getDefaultPickerHost() : host;
+  return Boolean(
+    target &&
+      'showDirectoryPicker' in target &&
+      typeof target.showDirectoryPicker === 'function',
+  );
+}
+
+/**
+ * Detect support for `window.showOpenFilePicker`.
+ */
+export function supportsFileHandlePicker(host?: FileSystemPickerHost | null): boolean {
+  const target = host === undefined ? getDefaultPickerHost() : host;
+  return Boolean(
+    target &&
+      'showOpenFilePicker' in target &&
+      typeof target.showOpenFilePicker === 'function',
+  );
+}
+
+/**
+ * Detect whether `FileSystemObserver` is available in the current runtime.
+ */
+export function supportsFileSystemObserver(
+  host?: FileSystemObserverHostLike | null,
+): boolean {
+  const target = host === undefined ? getDefaultObserverHost() : host;
+  return Boolean(
+    target &&
+      'FileSystemObserver' in target &&
+      typeof target.FileSystemObserver === 'function',
+  );
 }
 
 /**

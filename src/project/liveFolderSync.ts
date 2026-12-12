@@ -19,6 +19,7 @@ import {
   getDefaultDocumentTarget,
   getDefaultObserverHost,
   getDefaultWindowTarget,
+  supportsFileSystemObserver,
   type FileSystemChangeRecordLike,
   type FileSystemObserverHostLike,
   type FileSystemObserverInstanceLike,
@@ -27,6 +28,7 @@ import {
 } from '../platform/webTypes';
 import {
   HandleStorageError,
+  isHandlePermissionError,
   queryHandlePermission,
   type FileSystemDirectoryHandleLike,
   type FileSystemFileHandleLike,
@@ -39,6 +41,7 @@ import {
   isIgnoredNoiseFile,
   scanDirectoryHandle,
   scanProjectFiles,
+  stripZipExtension,
   type DirectoryScanProgress,
   type ScanDirectoryHandleOptions,
   type ScanDirectoryHandleResult,
@@ -61,6 +64,8 @@ export type {
   FocusEventTargetLike,
   VisibilityEventTargetLike,
 } from '../platform/webTypes';
+export { supportsFileSystemObserver } from '../platform/webTypes';
+export { isHandlePermissionError } from './handleStorage';
 
 export const DEFAULT_OBSERVER_DEBOUNCE_MS = 400;
 export const DEFAULT_FOREGROUND_THROTTLE_MS = 3000;
@@ -190,36 +195,6 @@ const EMPTY_DIFF: ProjectSnapshotDiff = {
   hasTreeStructuralChange: false,
 };
 
-function stripZipExtension(name: string): string {
-  const cleaned = name.trim().replace(/\.zip$/i, '').trim();
-  return cleaned || 'Project';
-}
-
-/**
- * Detect whether `FileSystemObserver` is available in the current runtime.
- */
-export function supportsFileSystemObserver(
-  host?: FileSystemObserverHostLike | null,
-): boolean {
-  const target = host === undefined ? getDefaultObserverHost() : host;
-  return Boolean(
-    target &&
-      'FileSystemObserver' in target &&
-      typeof target.FileSystemObserver === 'function',
-  );
-}
-
-/**
- * Detect permission-revocation errors thrown by File System Access API handles.
- */
-export function isHandlePermissionError(err: unknown): boolean {
-  if (err instanceof HandleStorageError) {
-    return err.code === 'PERMISSION_DENIED';
-  }
-  if (!err || typeof err !== 'object') return false;
-  const name = (err as { name?: unknown }).name;
-  return name === 'NotAllowedError' || name === 'SecurityError';
-}
 
 function isHandleNotFoundError(err: unknown): boolean {
   if (err instanceof HandleStorageError) {

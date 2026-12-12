@@ -18,6 +18,10 @@ export const COLOR_PALETTE_IDS: readonly ColorPaletteId[] = Object.freeze([
   'muted',
 ]);
 
+export const VALID_COLOR_PALETTES: ReadonlySet<ColorPaletteId> = new Set<ColorPaletteId>(
+  COLOR_PALETTE_IDS,
+);
+
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 /**

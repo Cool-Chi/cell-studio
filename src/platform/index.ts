@@ -2,14 +2,37 @@
  * Public entry point for CellStudio's platform I/O abstraction layer.
  *
  * Architecture invariant:
- * - Zero React, Three.js, `src/components/`, `src/hooks/`, Node.js, or WASM imports.
+ * - Zero React, Three.js, `src/project/`, `src/components/`, `src/hooks/`, Node.js, or WASM imports.
  */
 import type { PlatformBridge, PlatformDownloadOptions } from './types';
 import {
   createWebPlatformBridge,
   DEFAULT_DOWNLOAD_REVOKE_DELAY_MS,
   DEFAULT_TEXT_DOWNLOAD_MIME,
+  pickWebDirectoryHandle,
+  pickWebZipArchiveHandle,
 } from './webPlatform';
+
+export type {
+  FileSystemDirectoryHandleLike,
+  FileSystemFileHandleLike,
+  FileSystemFileLike,
+  FileSystemFileSliceLike,
+  FileSystemHandleLike,
+  FileSystemPermissionState,
+  FileSystemPickerHost,
+  HandlePermissionState,
+  HandleStorageErrorCode,
+  PersistedHandleKind,
+  PersistedProjectHandleRecord,
+  PickedZipFileHandle,
+} from './handleTypes';
+
+export {
+  HandleStorageError,
+  isAbortError,
+  isHandlePermissionError,
+} from './handleErrors';
 
 export type {
   PlatformBridge,
@@ -29,7 +52,6 @@ export type {
   FileSystemObserverConstructorLike,
   FileSystemObserverHostLike,
   FileSystemObserverInstanceLike,
-  FileSystemPickerHost,
   FocusEventTargetLike,
   VisibilityEventTargetLike,
 } from './webTypes';
@@ -39,6 +61,9 @@ export {
   getDefaultObserverHost,
   getDefaultPickerHost,
   getDefaultWindowTarget,
+  supportsDirectoryHandlePicker,
+  supportsFileHandlePicker,
+  supportsFileSystemObserver,
   supportsWebkitDirectoryInput,
 } from './webTypes';
 
@@ -46,6 +71,8 @@ export {
   createWebPlatformBridge,
   DEFAULT_DOWNLOAD_REVOKE_DELAY_MS,
   DEFAULT_TEXT_DOWNLOAD_MIME,
+  pickWebDirectoryHandle,
+  pickWebZipArchiveHandle,
 };
 
 let defaultBridge: PlatformBridge | null = null;

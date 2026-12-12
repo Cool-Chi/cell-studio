@@ -7,6 +7,7 @@
  */
 import * as THREE from 'three';
 import type { RenderVectorFieldData } from '../viewer';
+import { UP_Y, X_AXIS } from './ViewportMaterials';
 
 export interface VectorLayerStyle {
   readonly visible: boolean;
@@ -14,9 +15,6 @@ export interface VectorLayerStyle {
   readonly headRadius: number;
   readonly headLengthRatio: number;
 }
-
-const UP_Y = new THREE.Vector3(0, 1, 0);
-const X_AXIS = new THREE.Vector3(1, 0, 0);
 
 export class VectorFieldLayer {
   public readonly group = new THREE.Group();

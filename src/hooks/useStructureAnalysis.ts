@@ -12,6 +12,8 @@ import type { StructureState } from '../core';
 import {
   collectCalculationNodes,
   findProjectNodeById,
+  isContcarName,
+  isPoscarName,
   isPotentiallyNonEmptyFile,
   type ProjectIndex,
   type ProjectTreeNode,
@@ -167,22 +169,6 @@ export function resolveReferenceTabSource(
     referenceTab: matched,
     isSelfReference: false,
   };
-}
-
-function getFileBaseName(path: string): string {
-  const normalized = path.replace(/\\/g, '/');
-  const idx = normalized.lastIndexOf('/');
-  return idx >= 0 ? normalized.slice(idx + 1) : normalized;
-}
-
-function isContcarName(fileName: string): boolean {
-  const base = getFileBaseName(fileName).trim();
-  return /^contcar($|[._-])/i.test(base) || /\.contcar$/i.test(base);
-}
-
-function isPoscarName(fileName: string): boolean {
-  const base = getFileBaseName(fileName).trim();
-  return /^poscar($|[._-])/i.test(base) || /\.poscar$/i.test(base);
 }
 
 /**

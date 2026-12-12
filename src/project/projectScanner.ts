@@ -12,10 +12,11 @@
  *
  * Architecture invariant: zero React, Three.js, DOM, Node.js, or WASM dependencies.
  */
+import { isHandlePermissionError } from '../platform/handleErrors';
 import type {
   FileSystemDirectoryHandleLike,
   FileSystemFileHandleLike,
-} from './handleStorage';
+} from '../platform/handleTypes';
 import type {
   CalculationBundle,
   CalculationRoleFlags,
@@ -82,8 +83,14 @@ export function isIgnoredNoiseFile(fileName: string): boolean {
   return IGNORED_NOISE_FILES.has(fileName.trim().toLowerCase());
 }
 
-function isContcarName(fileName: string): boolean {
-  const lower = fileName.toLowerCase();
+function extractFileBaseName(fileName: string): string {
+  const normalized = fileName.replace(/\\/g, '/');
+  const idx = normalized.lastIndexOf('/');
+  return (idx >= 0 ? normalized.slice(idx + 1) : normalized).trim().toLowerCase();
+}
+
+export function isContcarName(fileName: string): boolean {
+  const lower = extractFileBaseName(fileName);
   return (
     lower === 'contcar' ||
     lower.startsWith('contcar_') ||
@@ -95,8 +102,8 @@ function isContcarName(fileName: string): boolean {
   );
 }
 
-function isPoscarName(fileName: string): boolean {
-  const lower = fileName.toLowerCase();
+export function isPoscarName(fileName: string): boolean {
+  const lower = extractFileBaseName(fileName);
   return (
     lower === 'poscar' ||
     lower.startsWith('poscar_') ||
@@ -151,7 +158,7 @@ function getStructurePriority(fileName: string): number {
   return 7;
 }
 
-function stripArchiveExtension(name: string): string {
+export function stripZipExtension(name: string): string {
   const cleaned = name.trim().replace(/\.zip$/i, '').trim();
   return cleaned || 'Project';
 }
@@ -301,7 +308,7 @@ export function scanProjectFiles(
   options: ScanProjectOptions,
 ): ProjectIndex {
   const importedAt = options.importedAt ?? Date.now();
-  const baseProjectName = stripArchiveExtension(options.projectName);
+  const baseProjectName = stripZipExtension(options.projectName);
   let ignoredLargeFileCount = 0;
   const surviving: NormalizedEntry[] = [];
 
@@ -655,12 +662,6 @@ function pathContainsBulk(dirPath: string): boolean {
   return dirPath.split('/').some((seg) => BULK_PATH_SEGMENT_RE.test(seg));
 }
 
-function isPermissionDeniedError(err: unknown): boolean {
-  if (!err || typeof err !== 'object') return false;
-  const name = (err as { name?: unknown }).name;
-  return name === 'NotAllowedError' || name === 'SecurityError';
-}
-
 /**
  * Inspect the first 3 lines of a VASP `KPOINTS` file header to detect Line-mode syntax.
  */
@@ -835,7 +836,7 @@ export async function scanDirectoryHandle(
             try {
               iterator = task.handle.entries()[Symbol.asyncIterator]();
             } catch (err) {
-              if (isPermissionDeniedError(err)) {
+              if (isHandlePermissionError(err)) {
                 fatalPermissionError = err;
                 return;
               }
@@ -850,7 +851,7 @@ export async function scanDirectoryHandle(
               try {
                 step = await iterator.next();
               } catch (err) {
-                if (isPermissionDeniedError(err)) {
+                if (isHandlePermissionError(err)) {
                   fatalPermissionError = err;
                   return;
                 }
@@ -1066,7 +1067,7 @@ export async function scanDirectoryHandle(
               ...(kpointsLineMode !== undefined ? { kpointsLineMode } : {}),
             };
           } catch (err) {
-            if (isPermissionDeniedError(err)) {
+            if (isHandlePermissionError(err)) {
               throw err;
             }
             skippedErrorCount += 1;

@@ -1,6 +1,7 @@
 export * from './appVersionController';
 export * from './deviceProfile';
 export * from './useAppVersionCheck';
+export * from './useCopyFeedback';
 export * from './useDeviceProfile';
 export * from './useEditorSession';
 export * from './useElectronicWorkspace';

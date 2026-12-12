@@ -58,6 +58,8 @@ import {
   detectSoftwareGl,
   resolveClampedPixelRatio,
   SHADING_STYLES,
+  UP_Y,
+  X_AXIS,
   type SurfaceMaterial,
 } from './ViewportMaterials';
 import {
@@ -112,9 +114,6 @@ export interface CrystalViewportCallbacks {
 
 const DARK_BG = DARK_VIEWPORT_BG;
 const PERSPECTIVE_FOV = 40;
-
-const UP_Y = new THREE.Vector3(0, 1, 0);
-const X_AXIS = new THREE.Vector3(1, 0, 0);
 
 interface CameraTransition {
   readonly targetPosition: THREE.Vector3;

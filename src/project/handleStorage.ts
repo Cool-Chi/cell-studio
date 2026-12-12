@@ -9,97 +9,69 @@
  * Architecture invariant: zero React, Three.js, Node.js, or WASM dependencies.
  */
 import {
-  getDefaultPickerHost,
-  type FileSystemPickerHost,
+  HandleStorageError,
+  isAbortError,
+  isHandlePermissionError,
+} from '../platform/handleErrors';
+import type {
+  FileSystemDirectoryHandleLike,
+  FileSystemFileHandleLike,
+  FileSystemFileLike,
+  FileSystemFileSliceLike,
+  FileSystemHandleLike,
+  FileSystemPermissionState,
+  FileSystemPickerHost,
+  HandlePermissionState,
+  HandleStorageErrorCode,
+  PersistedHandleKind,
+  PersistedProjectHandleRecord,
+  PickedZipFileHandle,
+} from '../platform/handleTypes';
+import {
+  pickWebDirectoryHandle,
+  pickWebZipArchiveHandle,
+} from '../platform/webPlatform';
+import {
+  supportsDirectoryHandlePicker,
+  supportsFileHandlePicker,
 } from '../platform/webTypes';
 import {
-  clearPersistedProjectHandle,
   loadPersistedProjectHandle,
   savePersistedProjectHandle,
   type ProjectCacheWarningCode,
   type ProjectStorageOptions,
 } from './projectStorage';
-import type { ZipBlobLike, ZipEntryRecord } from './types';
+import type { ZipEntryRecord } from './types';
 import {
   extractZipEntryStream,
   extractZipEntryTailText,
   extractZipEntryText,
-  isZipSignature,
   normalizeArchivePath,
   readZipIndex,
 } from './zipReader';
 
-export type { FileSystemPickerHost } from '../platform/webTypes';
+export type {
+  FileSystemDirectoryHandleLike,
+  FileSystemFileHandleLike,
+  FileSystemFileLike,
+  FileSystemFileSliceLike,
+  FileSystemHandleLike,
+  FileSystemPermissionState,
+  FileSystemPickerHost,
+  HandlePermissionState,
+  HandleStorageErrorCode,
+  PersistedHandleKind,
+  PersistedProjectHandleRecord,
+  PickedZipFileHandle,
+};
 
-export type FileSystemPermissionState = 'granted' | 'denied' | 'prompt';
-
-export type HandlePermissionState = 'none' | 'granted' | 'prompt' | 'denied';
-
-export type PersistedHandleKind = 'directory' | 'zip-file';
-
-export type HandleStorageErrorCode =
-  | 'UNSUPPORTED'
-  | 'INVALID_ZIP'
-  | 'INVALID_PATH'
-  | 'ENTRY_NOT_FOUND'
-  | 'PERMISSION_DENIED';
-
-export class HandleStorageError extends Error {
-  readonly code: HandleStorageErrorCode;
-
-  constructor(code: HandleStorageErrorCode, message: string) {
-    super(message);
-    this.name = 'HandleStorageError';
-    this.code = code;
-  }
-}
-
-export interface FileSystemFileSliceLike {
-  arrayBuffer(): Promise<ArrayBuffer>;
-  text?: () => Promise<string>;
-  stream?: () => ReadableStream<Uint8Array>;
-}
-
-export interface FileSystemFileLike extends ZipBlobLike {
-  readonly name: string;
-  readonly size: number;
-  readonly lastModified: number;
-  text(): Promise<string>;
-  arrayBuffer(): Promise<ArrayBuffer>;
-  slice(start?: number, end?: number): FileSystemFileSliceLike;
-  stream?: () => ReadableStream<Uint8Array>;
-}
-
-export interface FileSystemHandleLike {
-  readonly kind: 'file' | 'directory';
-  readonly name: string;
-  queryPermission?: (descriptor?: {
-    mode?: 'read' | 'readwrite';
-  }) => Promise<FileSystemPermissionState>;
-  requestPermission?: (descriptor?: {
-    mode?: 'read' | 'readwrite';
-  }) => Promise<FileSystemPermissionState>;
-}
-
-export interface FileSystemFileHandleLike extends FileSystemHandleLike {
-  readonly kind: 'file';
-  getFile(): Promise<FileSystemFileLike>;
-}
-
-export interface FileSystemDirectoryHandleLike extends FileSystemHandleLike {
-  readonly kind: 'directory';
-  entries(): AsyncIterable<[string, FileSystemHandleLike]>;
-  getDirectoryHandle(name: string): Promise<FileSystemDirectoryHandleLike>;
-  getFileHandle(name: string): Promise<FileSystemFileHandleLike>;
-}
-
-export interface PersistedProjectHandleRecord {
-  readonly key: 'active';
-  readonly kind: PersistedHandleKind;
-  readonly handle: FileSystemDirectoryHandleLike | FileSystemFileHandleLike;
-  readonly name: string;
-  readonly savedAt: number;
-}
+export {
+  HandleStorageError,
+  isAbortError,
+  isHandlePermissionError,
+  supportsDirectoryHandlePicker,
+  supportsFileHandlePicker,
+};
 
 export type HandleFileSource =
   | {
@@ -114,11 +86,6 @@ export type HandleFileSource =
       /** Optional pre-indexed map of normalized ZIP path -> ZipEntryRecord. */
       readonly zipEntriesByPath?: ReadonlyMap<string, ZipEntryRecord>;
     };
-
-export interface PickedZipFileHandle {
-  readonly handle: FileSystemFileHandleLike;
-  readonly file: FileSystemFileLike;
-}
 
 export interface HandleConcurrencyLimiter {
   readonly maxConcurrency: number;
@@ -181,58 +148,14 @@ export function createHandleConcurrencyLimiter(
 }
 
 /**
- * Detect support for `window.showDirectoryPicker` (Desktop Chromium 86+ and Chrome Android 132+).
- */
-export function supportsDirectoryHandlePicker(host?: FileSystemPickerHost | null): boolean {
-  const target = host === undefined ? getDefaultPickerHost() : host;
-  return Boolean(
-    target &&
-      'showDirectoryPicker' in target &&
-      typeof target.showDirectoryPicker === 'function',
-  );
-}
-
-/**
- * Detect support for `window.showOpenFilePicker`.
- */
-export function supportsFileHandlePicker(host?: FileSystemPickerHost | null): boolean {
-  const target = host === undefined ? getDefaultPickerHost() : host;
-  return Boolean(
-    target &&
-      'showOpenFilePicker' in target &&
-      typeof target.showOpenFilePicker === 'function',
-  );
-}
-
-function isAbortError(err: unknown): boolean {
-  return Boolean(err && typeof err === 'object' && (err as { name?: unknown }).name === 'AbortError');
-}
-
-/**
  * Prompt the user to mount a local VASP project directory with read-only access.
  * Returns `null` if the user cancels the picker.
  */
-export async function pickProjectDirectoryHandle(
+export function pickProjectDirectoryHandle(
   host?: FileSystemPickerHost | null,
   options?: { readonly id?: string },
 ): Promise<FileSystemDirectoryHandleLike | null> {
-  const target = host === undefined ? getDefaultPickerHost() : host;
-  const showDirectoryPicker = target?.showDirectoryPicker;
-  if (typeof showDirectoryPicker !== 'function') {
-    throw new HandleStorageError(
-      'UNSUPPORTED',
-      'Directory handle picker is not supported in this browser.',
-    );
-  }
-  try {
-    return await showDirectoryPicker.call(target, {
-      id: options?.id ?? 'cellstudio-project',
-      mode: 'read',
-    });
-  } catch (err) {
-    if (isAbortError(err)) return null;
-    throw err;
-  }
+  return pickWebDirectoryHandle(host, options);
 }
 
 /**
@@ -241,41 +164,11 @@ export async function pickProjectDirectoryHandle(
  * both the handle and the already-fetched `File` snapshot so callers avoid a second
  * `fileHandle.getFile()` IPC call. Returns `null` if the user cancels the picker.
  */
-export async function pickProjectZipFileWithHandle(
+export function pickProjectZipFileWithHandle(
   host?: FileSystemPickerHost | null,
   options?: { readonly id?: string },
 ): Promise<PickedZipFileHandle | null> {
-  const target = host === undefined ? getDefaultPickerHost() : host;
-  const showOpenFilePicker = target?.showOpenFilePicker;
-  if (typeof showOpenFilePicker !== 'function') {
-    throw new HandleStorageError(
-      'UNSUPPORTED',
-      'File handle picker is not supported in this browser.',
-    );
-  }
-  let picked: readonly FileSystemFileHandleLike[];
-  try {
-    picked = await showOpenFilePicker.call(target, {
-      id: options?.id ?? 'cellstudio-project-zip',
-      multiple: false,
-    });
-  } catch (err) {
-    if (isAbortError(err)) return null;
-    throw err;
-  }
-
-  const fileHandle = picked[0];
-  if (!fileHandle) return null;
-
-  const file = await fileHandle.getFile();
-  const validZip = await isZipSignature(file);
-  if (!validZip) {
-    throw new HandleStorageError(
-      'INVALID_ZIP',
-      `Selected file "${fileHandle.name}" is not a valid ZIP archive.`,
-    );
-  }
-  return { handle: fileHandle, file };
+  return pickWebZipArchiveHandle(host, options);
 }
 
 /**
@@ -383,15 +276,6 @@ export async function restorePersistedProjectHandle(
 }
 
 /**
- * Clear the active persisted project handle from IndexedDB.
- */
-export async function removePersistedProjectHandle(
-  options?: ProjectStorageOptions,
-): Promise<void> {
-  await clearPersistedProjectHandle(options);
-}
-
-/**
  * Resolve a nested `FileSystemFileHandle` along a safe normalized relative path.
  */
 export async function resolveFileHandleByRelativePath(
@@ -440,12 +324,6 @@ function decodeTailUtf8(bytes: Uint8Array, mayBeMidChar: boolean): string {
   const slice = startOffset > 0 ? bytes.subarray(startOffset) : bytes;
   const decoded = new TextDecoder('utf-8', { fatal: false }).decode(slice);
   return stripLeadingBom(decoded);
-}
-
-function isLikelyPermissionError(err: unknown): boolean {
-  if (!err || typeof err !== 'object') return false;
-  const name = (err as { name?: unknown }).name;
-  return name === 'NotAllowedError' || name === 'SecurityError';
 }
 
 async function resolveZipEntryFromHandle(
@@ -521,7 +399,7 @@ export async function readHandleFileTextWithMeta(
         : {}),
     };
   } catch (err) {
-    if (!source.cachedFile || isLikelyPermissionError(err)) {
+    if (!source.cachedFile || isHandlePermissionError(err)) {
       throw err;
     }
     const { file, entry } = await resolveZipEntryFromHandle(source, relativePath, true);
@@ -611,7 +489,7 @@ export async function openHandleFileStreamWithMeta(
     try {
       resolved = await resolveZipEntryFromHandle(source, relativePath, false);
     } catch (err) {
-      if (!source.cachedFile || isLikelyPermissionError(err)) {
+      if (!source.cachedFile || isHandlePermissionError(err)) {
         throw err;
       }
       resolved = await resolveZipEntryFromHandle(source, relativePath, true);
@@ -682,7 +560,7 @@ export async function readHandleFileTailTextWithMeta(
           : {}),
       };
     } catch (err) {
-      if (!source.cachedFile || isLikelyPermissionError(err)) {
+      if (!source.cachedFile || isHandlePermissionError(err)) {
         throw err;
       }
       const { file, entry } = await resolveZipEntryFromHandle(source, relativePath, true);

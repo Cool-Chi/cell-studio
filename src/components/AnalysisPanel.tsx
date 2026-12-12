@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -26,8 +26,9 @@ import {
   type SiblingPoscarCandidate,
   type WorkspaceTabAnalysisSource,
 } from '../hooks/useStructureAnalysis';
+import { useCopyFeedback } from '../hooks/useCopyFeedback';
 import { useI18n } from '../i18n';
-import { copyTextToClipboard, downloadTextFile } from '../platform';
+import { downloadTextFile } from '../platform';
 import { getElementColor } from '../viewer';
 import { MathFormulaList } from './MathFormulaView';
 import { Button, CollapsibleSection, SegmentedControl } from './ui';
@@ -346,7 +347,7 @@ export const AnalysisPanel = memo(function AnalysisPanel({
   resolveElementColor = getElementColor,
 }: AnalysisPanelProps) {
   const { t, locale } = useI18n();
-  const [copiedMarkdown, setCopiedMarkdown] = useState(false);
+  const { copied: copiedMarkdown, copy: copyMarkdown } = useCopyFeedback();
   const [copyError, setCopyError] = useState<string | null>(null);
   const [radiiOpen, setRadiiOpen] = useState(false);
   const [cutoffsOpen, setCutoffsOpen] = useState(false);
@@ -355,7 +356,6 @@ export const AnalysisPanel = memo(function AnalysisPanel({
   const [sectionOverrides, setSectionOverrides] = useState<
     Partial<Record<AnalysisSectionKey, boolean>>
   >({});
-  const copyTimerRef = useRef<number | null>(null);
 
   const displayedZ = activeTabSettings.formulaUnitsZ ?? report?.lattice.formulaUnitsZ ?? 1;
   const [zDraft, setZDraft] = useState<string>(String(displayedZ));
@@ -366,14 +366,6 @@ export const AnalysisPanel = memo(function AnalysisPanel({
       setZDraft(String(displayedZ));
     }
   }, [displayedZ, zFocused]);
-
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
-    };
-  }, []);
 
   const isPoscarSource = useMemo(() => {
     const trimmed = sourceLabel.trim();
@@ -426,17 +418,8 @@ export const AnalysisPanel = memo(function AnalysisPanel({
   const handleCopyMarkdown = async () => {
     setCopyError(null);
     const md = formatSingleReportMarkdown(report, locale);
-    const ok = await copyTextToClipboard(md);
-    if (ok) {
-      setCopiedMarkdown(true);
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
-      copyTimerRef.current = window.setTimeout(() => {
-        setCopiedMarkdown(false);
-        copyTimerRef.current = null;
-      }, 1800);
-    } else {
+    const ok = await copyMarkdown(md);
+    if (!ok) {
       setCopyError(t('analysis.copyFailed'));
     }
   };

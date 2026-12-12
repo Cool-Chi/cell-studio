@@ -14,8 +14,9 @@ import {
   type SharedAnalysisSettings,
   type WorkspaceTabAnalysisSource,
 } from '../hooks/useStructureAnalysis';
+import { useCopyFeedback } from '../hooks/useCopyFeedback';
 import { useI18n } from '../i18n';
-import { copyTextToClipboard, downloadTextFile } from '../platform';
+import { downloadTextFile } from '../platform';
 import type { ProjectIndex, ProjectTreeNode } from '../project';
 import { Button, ModalShell, SegmentedControl } from './ui';
 
@@ -157,9 +158,8 @@ export function BatchAnalysisModal({
     total: 0,
   });
 
-  const [copiedMarkdown, setCopiedMarkdown] = useState(false);
+  const { copied: copiedMarkdown, copy: copyMarkdown } = useCopyFeedback();
   const [copyError, setCopyError] = useState<string | null>(null);
-  const copyTimerRef = useRef<number | null>(null);
   const prevOpenRef = useRef<boolean>(open);
 
   // Sync initial source and local project reference if modal reopens before exit unmount
@@ -178,14 +178,6 @@ export function BatchAnalysisModal({
       setSourceMode('open-tabs');
     }
   }, [sourceMode, hasProjectSelection]);
-
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
-    };
-  }, []);
 
   const projectBatchList = useMemo(
     () =>
@@ -343,17 +335,8 @@ export function BatchAnalysisModal({
     if (rows.length === 0) return;
     setCopyError(null);
     const md = formatBatchBenchmarkMarkdown(rows, referenceLabel, locale);
-    const ok = await copyTextToClipboard(md);
-    if (ok) {
-      setCopiedMarkdown(true);
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
-      copyTimerRef.current = window.setTimeout(() => {
-        setCopiedMarkdown(false);
-        copyTimerRef.current = null;
-      }, 1800);
-    } else {
+    const ok = await copyMarkdown(md);
+    if (!ok) {
       setCopyError(t('batchAnalysis.copyFailed'));
     }
   };

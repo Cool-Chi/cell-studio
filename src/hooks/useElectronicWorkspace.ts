@@ -26,6 +26,7 @@ import {
   applyManualGroupOverride,
   buildElectronicCacheKey,
   buildElectronicGroups,
+  isAbortError,
   loadElectronicCacheEntry,
   resolveElectronicBundle,
   resolveElectronicBundleForGroup,
@@ -38,6 +39,12 @@ import {
   type ProjectIndex,
   type ResolvedElectronicBundle,
 } from '../project';
+import {
+  getStorageItem,
+  removeStorageItem,
+  setStorageItem,
+  type PlatformStorage,
+} from '../platform';
 import type {
   ElectronicCacheGuard,
   OpenProjectFileStreamResult,
@@ -175,14 +182,11 @@ export interface PersistedElectronicPlotPrefs {
 const VALID_ASPECT_RATIO_PRESETS = new Set<PlotAspectRatioPreset>(['auto', '16:9', '4:3']);
 const VALID_PROJECTION_STYLES = new Set<BandProjectionStyle>(['plain', 'colorline', 'fatband']);
 
-function getDefaultPlotPrefsStorage(): StorageLike | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
-}
+const PLATFORM_STORAGE_ADAPTER: PlatformStorage = {
+  getItem: (key) => getStorageItem(key),
+  setItem: (key, value) => setStorageItem(key, value),
+  removeItem: (key) => removeStorageItem(key),
+};
 
 function validateNumberInRange(
   raw: unknown,
@@ -252,7 +256,7 @@ export function sanitizePersistedElectronicPlotPrefs(
 }
 
 export function loadPersistedElectronicPlotPrefs(
-  storage: StorageLike | null = getDefaultPlotPrefsStorage(),
+  storage: StorageLike | null = PLATFORM_STORAGE_ADAPTER,
 ): PersistedElectronicPlotPrefs {
   const defaults = extractPersistedElectronicPlotPrefs(DEFAULT_ELECTRONIC_PLOT_SETTINGS);
   if (!storage) return defaults;
@@ -268,7 +272,7 @@ export function loadPersistedElectronicPlotPrefs(
 
 export function savePersistedElectronicPlotPrefs(
   settings: ElectronicPlotSettings,
-  storage: StorageLike | null = getDefaultPlotPrefsStorage(),
+  storage: StorageLike | null = PLATFORM_STORAGE_ADAPTER,
 ): void {
   if (!storage) return;
   try {
@@ -282,7 +286,7 @@ export function savePersistedElectronicPlotPrefs(
 }
 
 export function clearPersistedElectronicPlotPrefs(
-  storage: StorageLike | null = getDefaultPlotPrefsStorage(),
+  storage: StorageLike | null = PLATFORM_STORAGE_ADAPTER,
 ): void {
   if (!storage) return;
   try {
@@ -637,13 +641,6 @@ function stripBom(text: string): string {
   return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
 }
 
-function isAbortError(err: unknown): boolean {
-  return (
-    err instanceof Error &&
-    (err.name === 'AbortError' || err.message.toLowerCase().includes('aborted'))
-  );
-}
-
 function classifyStandaloneFileRole(fileName: string): ElectronicFileRoleKey | null {
   const lower = fileName.trim().toLowerCase();
   if (!lower) return null;
@@ -920,7 +917,7 @@ export function useElectronicWorkspace(
   const resolvePrefsStorage = (): StorageLike | null =>
     plotPrefsStorageRef.current !== undefined
       ? plotPrefsStorageRef.current
-      : getDefaultPlotPrefsStorage();
+      : PLATFORM_STORAGE_ADAPTER;
 
   const projectIndexRef = useRef<ProjectIndex | null>(projectIndex);
   projectIndexRef.current = projectIndex;
@@ -1005,7 +1002,7 @@ export function useElectronicWorkspace(
   const [plotSettings, setPlotSettings] = useState<ElectronicPlotSettings>(() => ({
     ...DEFAULT_ELECTRONIC_PLOT_SETTINGS,
     ...loadPersistedElectronicPlotPrefs(
-      plotPrefsStorage !== undefined ? plotPrefsStorage : getDefaultPlotPrefsStorage(),
+      plotPrefsStorage !== undefined ? plotPrefsStorage : PLATFORM_STORAGE_ADAPTER,
     ),
   }));
   const [previewContainerSize, setPreviewContainerSizeState] = useState<{

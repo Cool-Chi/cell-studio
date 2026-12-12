@@ -100,14 +100,6 @@ export interface ViewportEditorBarsProps extends EditorToolbarProps {
 }
 
 /**
- * Legacy export kept as null stub so imports do not break; desktop editing tools
- * now live inside the unified floating ViewportEditorBars dock.
- */
-export function EditorToolbar(_props: EditorToolbarProps) {
-  return null;
-}
-
-/**
  * Unified floating bottom instrument dock across desktop (>= md) and mobile (< md).
  * Context-switches cleanly between general editing tools and the Selection Action Bar
  * when >= 1 atom is selected in inspect mode (never stacking two floating bars).

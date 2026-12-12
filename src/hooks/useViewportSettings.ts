@@ -19,6 +19,7 @@ import type { PickScreenPoint, ViewportCanvasHandle } from '../renderer';
 import {
   DEFAULT_VECTOR_OVERLAY_SETTINGS,
   DEFAULT_VIEWER_SETTINGS,
+  VALID_COLOR_PALETTES,
   autoDetectPolyhedronRules,
   buildLatticePlanes,
   buildRenderScene,
@@ -44,13 +45,17 @@ import {
 } from '../viewer';
 import { normalizeElementSymbol, type StructureState, type Vec3 } from '../core';
 import { useI18n } from '../i18n';
+import {
+  getStorageItem,
+  removeStorageItem,
+  setStorageItem,
+  type PlatformStorage,
+} from '../platform';
 
 export const GLOBAL_ELEMENT_COLORS_STORAGE_KEY = 'cellstudio.globalElementColors.v1';
 export const APPLY_ELEMENT_COLOR_GLOBALLY_STORAGE_KEY =
   'cellstudio.applyElementColorGlobally.v1';
 export const GLOBAL_COLOR_PALETTE_STORAGE_KEY = 'cellstudio.globalColorPalette.v1';
-
-const VALID_COLOR_PALETTES = new Set<ColorPaletteId>(['cpk', 'vesta', 'muted']);
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -58,19 +63,14 @@ export interface StorageLike {
   removeItem?(key: string): void;
 }
 
-function getBrowserLocalStorage(): StorageLike | null {
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      return window.localStorage;
-    }
-  } catch {
-    return null;
-  }
-  return null;
-}
+const PLATFORM_STORAGE_ADAPTER: PlatformStorage = {
+  getItem: (key) => getStorageItem(key),
+  setItem: (key, value) => setStorageItem(key, value),
+  removeItem: (key) => removeStorageItem(key),
+};
 
 export function loadGlobalElementColors(
-  storage: StorageLike | null = getBrowserLocalStorage(),
+  storage: StorageLike | null = PLATFORM_STORAGE_ADAPTER,
 ): Record<string, string> {
   if (!storage) return {};
   try {
@@ -85,7 +85,7 @@ export function loadGlobalElementColors(
 
 export function saveGlobalElementColors(
   overrides: Readonly<Record<string, string>>,
-  storage: StorageLike | null = getBrowserLocalStorage(),
+  storage: StorageLike | null = PLATFORM_STORAGE_ADAPTER,
 ): void {
   if (!storage) return;
   try {
@@ -97,7 +97,7 @@ export function saveGlobalElementColors(
 }
 
 export function loadApplyElementColorGlobally(
-  storage: StorageLike | null = getBrowserLocalStorage(),
+  storage: StorageLike | null = PLATFORM_STORAGE_ADAPTER,
 ): boolean {
   if (!storage) return true;
   try {
@@ -111,7 +111,7 @@ export function loadApplyElementColorGlobally(
 
 export function saveApplyElementColorGlobally(
   enabled: boolean,
-  storage: StorageLike | null = getBrowserLocalStorage(),
+  storage: StorageLike | null = PLATFORM_STORAGE_ADAPTER,
 ): void {
   if (!storage) return;
   try {
@@ -122,7 +122,7 @@ export function saveApplyElementColorGlobally(
 }
 
 export function loadGlobalColorPalette(
-  storage: StorageLike | null = getBrowserLocalStorage(),
+  storage: StorageLike | null = PLATFORM_STORAGE_ADAPTER,
 ): ColorPaletteId {
   if (!storage) return 'cpk';
   try {
@@ -138,7 +138,7 @@ export function loadGlobalColorPalette(
 
 export function saveGlobalColorPalette(
   palette: ColorPaletteId,
-  storage: StorageLike | null = getBrowserLocalStorage(),
+  storage: StorageLike | null = PLATFORM_STORAGE_ADAPTER,
 ): void {
   if (!storage) return;
   try {

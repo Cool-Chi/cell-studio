@@ -22,6 +22,7 @@ import {
 } from '../core';
 import type { AtomSite, Mat3, StructureState, Vec3 } from '../core';
 import { IoParseError } from './errors';
+import { extractSpeciesBlocks } from './formatHelpers';
 import type { IoWarning, StructureImportResult } from './types';
 
 interface CifToken {
@@ -647,16 +648,6 @@ function findSymOpLoop(block: CifBlock): { readonly loop: CifLoop; readonly opId
     }
   }
   return null;
-}
-
-function extractSpeciesBlocks(atoms: readonly AtomSite[]): string[] {
-  const blocks: string[] = [];
-  for (const atom of atoms) {
-    if (blocks.length === 0 || blocks[blocks.length - 1] !== atom.rawLabel) {
-      blocks.push(atom.rawLabel);
-    }
-  }
-  return blocks;
 }
 
 /**

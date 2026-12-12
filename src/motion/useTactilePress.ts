@@ -9,6 +9,7 @@ import {
   type PointerEventHandler,
   type Ref,
 } from 'react';
+import { releasePointerCaptureSafe, setPointerCaptureSafe } from './pointerCapture';
 import { getPrefersReducedMotion } from './reducedMotion';
 import {
   computeSlideOutPressStrength,
@@ -114,26 +115,6 @@ function assignRef<T>(ref: Ref<T> | undefined, value: T | null): void {
     ref(value);
   } else {
     (ref as MutableRefObject<T | null>).current = value;
-  }
-}
-
-function releasePointerCaptureSafe(el: HTMLElement, pointerId: number): void {
-  try {
-    if (typeof el.hasPointerCapture === 'function' && el.hasPointerCapture(pointerId)) {
-      el.releasePointerCapture(pointerId);
-    }
-  } catch {
-    // Ignore pointer capture errors in synthetic environments
-  }
-}
-
-function setPointerCaptureSafe(el: HTMLElement, pointerId: number): void {
-  try {
-    if (typeof el.setPointerCapture === 'function') {
-      el.setPointerCapture(pointerId);
-    }
-  } catch {
-    // Ignore pointer capture errors in synthetic environments
   }
 }
 
