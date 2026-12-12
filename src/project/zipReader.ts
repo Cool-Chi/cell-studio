@@ -350,13 +350,28 @@ export async function readZipIndex(blob: ZipBlobLike): Promise<ZipIndexResult> {
   };
 }
 
-async function inflateRawBytes(compressed: Uint8Array): Promise<Uint8Array> {
+/**
+ * Maximum decompressed byte size allowed for single-entry full-buffer extraction
+ * (`extractZipEntryBytes` / `extractZipEntryText`, 256 MB). Large VASP files such as
+ * `PROCAR` and `OUTCAR` use `extractZipEntryStream` / `extractZipEntryTailText` instead.
+ */
+export const MAX_ZIP_INFLATE_BYTES = 256 * 1024 * 1024;
+
+async function inflateRawBytes(
+  compressed: Uint8Array,
+  maxOutputBytes: number = MAX_ZIP_INFLATE_BYTES,
+): Promise<Uint8Array> {
   if (typeof DecompressionStream !== 'function') {
     throw new ZipReaderError(
       'UNSUPPORTED_RUNTIME',
       'Native DecompressionStream is not available in this environment.',
     );
   }
+
+  const safeMaxBytes =
+    Number.isFinite(maxOutputBytes) && maxOutputBytes > 0
+      ? Math.floor(maxOutputBytes)
+      : MAX_ZIP_INFLATE_BYTES;
 
   const stream = new DecompressionStream('deflate-raw');
   const writer = stream.writable.getWriter();
@@ -376,6 +391,12 @@ async function inflateRawBytes(compressed: Uint8Array): Promise<Uint8Array> {
       } catch {
         // Ignore secondary abort failure; reader will surface the decompression error
       }
+    } finally {
+      try {
+        writer.releaseLock();
+      } catch {
+        // Ignore if writer lock was already released
+      }
     }
   })();
 
@@ -386,20 +407,47 @@ async function inflateRawBytes(compressed: Uint8Array): Promise<Uint8Array> {
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
-      if (value) {
-        chunks.push(value);
+      if (value && value.byteLength > 0) {
         totalLength += value.byteLength;
+        if (totalLength > safeMaxBytes) {
+          throw new ZipReaderError(
+            'CORRUPT_ARCHIVE',
+            `Decompressed ZIP entry exceeds maximum allowed size (${safeMaxBytes} bytes).`,
+          );
+        }
+        chunks.push(value);
       }
     }
     await writePromise;
   } catch (err) {
+    try {
+      await reader.cancel(err);
+    } catch {
+      // Ignore secondary cancel failures when stream already closed or errored
+    }
+    if (err instanceof ZipReaderError) {
+      throw err;
+    }
     throw new ZipReaderError(
       'CORRUPT_ARCHIVE',
       `Failed to decompress DEFLATE entry: ${err instanceof Error ? err.message : String(err)}`,
     );
+  } finally {
+    reader.releaseLock();
+    await writePromise.catch(() => {});
   }
 
-  const output = new Uint8Array(totalLength);
+  let output: Uint8Array;
+  try {
+    output = new Uint8Array(totalLength);
+  } catch (err) {
+    throw new ZipReaderError(
+      'CORRUPT_ARCHIVE',
+      `Failed to allocate decompressed buffer (${totalLength} bytes): ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+    );
+  }
   let offset = 0;
   for (const chunk of chunks) {
     output.set(chunk, offset);
@@ -537,8 +585,21 @@ function decodeTailUtf8Bytes(bytes: Uint8Array, mayBeMidChar: boolean): string {
 export async function extractZipEntryBytes(
   blob: ZipBlobLike,
   entry: ZipEntryRecord,
+  maxUncompressedBytes: number = MAX_ZIP_INFLATE_BYTES,
 ): Promise<Uint8Array> {
   assertEntryReadable(entry);
+
+  const safeMaxBytes =
+    Number.isFinite(maxUncompressedBytes) && maxUncompressedBytes > 0
+      ? Math.floor(maxUncompressedBytes)
+      : MAX_ZIP_INFLATE_BYTES;
+
+  if (entry.uncompressedSize > safeMaxBytes) {
+    throw new ZipReaderError(
+      'CORRUPT_ARCHIVE',
+      `ZIP entry "${entry.path}" declared size (${entry.uncompressedSize} bytes) exceeds maximum allowed size (${safeMaxBytes} bytes).`,
+    );
+  }
 
   if (entry.localHeaderOffset + LOCAL_HEADER_FIXED_SIZE > blob.size) {
     throw new ZipReaderError(
@@ -614,12 +675,18 @@ export async function extractZipEntryBytes(
   }
 
   if (entry.compressionMethod === METHOD_STORE) {
+    if (compressedBytes.byteLength > safeMaxBytes) {
+      throw new ZipReaderError(
+        'CORRUPT_ARCHIVE',
+        `ZIP entry "${entry.path}" exceeds maximum allowed size (${safeMaxBytes} bytes).`,
+      );
+    }
     // Return a right-sized buffer copy when sliced from a larger prefetch buffer
     return ownsBuffer ? compressedBytes : compressedBytes.slice();
   }
 
   if (entry.compressionMethod === METHOD_DEFLATE) {
-    return inflateRawBytes(compressedBytes);
+    return inflateRawBytes(compressedBytes, safeMaxBytes);
   }
 
   throw new ZipReaderError(
@@ -787,8 +854,9 @@ export async function extractZipEntryTailText(
 export async function extractZipEntryText(
   blob: ZipBlobLike,
   entry: ZipEntryRecord,
+  maxUncompressedBytes: number = MAX_ZIP_INFLATE_BYTES,
 ): Promise<string> {
-  const bytes = await extractZipEntryBytes(blob, entry);
+  const bytes = await extractZipEntryBytes(blob, entry, maxUncompressedBytes);
   const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
   return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
 }

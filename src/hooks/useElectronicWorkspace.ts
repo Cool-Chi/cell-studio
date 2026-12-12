@@ -1269,6 +1269,18 @@ export function useElectronicWorkspace(
       if (stash.doscarText) {
         try {
           nextDos = parseDoscar(stash.doscarText, context);
+          if (nextDos.partialTruncation) {
+            warnings.push(
+              tRef.current('runtime.electronicDoscarPartialTruncated', {
+                parsed: nextDos.partialTruncation.parsedIonCount,
+                expected: nextDos.partialTruncation.expectedIonCount,
+              }),
+            );
+          } else if (nextDos.warnings && nextDos.warnings.length > 0) {
+            for (const dosWarning of nextDos.warnings) {
+              warnings.push(`DOSCAR: ${dosWarning}`);
+            }
+          }
         } catch (err) {
           warnings.push(
             err instanceof Error
@@ -1673,6 +1685,19 @@ export function useElectronicWorkspace(
             }
           }
 
+          const cachedWarnings: string[] = [];
+          if (cached.data.dos?.partialTruncation) {
+            cachedWarnings.push(
+              tRef.current('runtime.electronicDoscarPartialTruncated', {
+                parsed: cached.data.dos.partialTruncation.parsedIonCount,
+                expected: cached.data.dos.partialTruncation.expectedIonCount,
+              }),
+            );
+          } else if (cached.data.dos?.warnings && cached.data.dos.warnings.length > 0) {
+            for (const dosWarning of cached.data.dos.warnings) {
+              cachedWarnings.push(`DOSCAR: ${dosWarning}`);
+            }
+          }
           const cachedLoadedFiles = buildLoadedFilesFromBundle(bundle);
           stashRef.current = createEmptyStash();
           setRawFermiInputs(nextRawFermi);
@@ -1682,7 +1707,7 @@ export function useElectronicWorkspace(
           setDosData(cached.data.dos);
           setLoadedFiles(cachedLoadedFiles);
           setUncachedFiles([]);
-          setWarningMessages([]);
+          setWarningMessages(cachedWarnings);
           setErrorMessage(null);
           setNeedsHandleReconnect(false);
           setLoadedFromBinaryCache(true);
@@ -1696,7 +1721,7 @@ export function useElectronicWorkspace(
             needsHandleReconnect: false,
             loadedFiles: cachedLoadedFiles,
             uncachedFiles: [],
-            warningMessages: [],
+            warningMessages: cachedWarnings,
           };
           setProgress(IDLE_PROGRESS);
           setStatus('ready');

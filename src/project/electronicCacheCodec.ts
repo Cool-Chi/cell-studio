@@ -79,6 +79,11 @@ export interface SerializedDos {
   readonly orbitalBasis: SerializedOrbitalBasis | null;
   readonly partialUp: Float32Array | null;
   readonly partialDown: Float32Array | null;
+  readonly warnings?: readonly string[];
+  readonly partialTruncation?: {
+    readonly parsedIonCount: number;
+    readonly expectedIonCount: number;
+  };
 }
 
 export interface SerializedFermiResult {
@@ -212,6 +217,17 @@ export function encodeElectronicCachePayload(
         orbitalBasis: input.dos.orbitalBasis ? cloneOrbitalBasis(input.dos.orbitalBasis) : null,
         partialUp: input.dos.partialUp ? cloneFloat32(input.dos.partialUp) : null,
         partialDown: input.dos.partialDown ? cloneFloat32(input.dos.partialDown) : null,
+        ...(input.dos.warnings && input.dos.warnings.length > 0
+          ? { warnings: [...input.dos.warnings] }
+          : {}),
+        ...(input.dos.partialTruncation
+          ? {
+              partialTruncation: {
+                parsedIonCount: input.dos.partialTruncation.parsedIonCount,
+                expectedIonCount: input.dos.partialTruncation.expectedIonCount,
+              },
+            }
+          : {}),
       }
     : null;
 
@@ -534,6 +550,19 @@ function decodeDos(raw: unknown): DosData | null {
     raw.partialDown === null ? null : toFloat32Array(raw.partialDown, partialLen);
   if (raw.partialDown !== null && !partialDown) return null;
 
+  const warnings =
+    raw.warnings !== undefined ? decodeStringArray(raw.warnings) : null;
+  const rawTrunc = raw.partialTruncation;
+  const partialTruncation =
+    isRecord(rawTrunc) &&
+    isNonNegativeInt(rawTrunc.parsedIonCount) &&
+    isNonNegativeInt(rawTrunc.expectedIonCount)
+      ? {
+          parsedIonCount: rawTrunc.parsedIonCount,
+          expectedIonCount: rawTrunc.expectedIonCount,
+        }
+      : undefined;
+
   return {
     spinMode: raw.spinMode,
     nGrid: raw.nGrid,
@@ -547,6 +576,8 @@ function decodeDos(raw: unknown): DosData | null {
     orbitalBasis,
     partialUp,
     partialDown,
+    ...(warnings && warnings.length > 0 ? { warnings } : {}),
+    ...(partialTruncation ? { partialTruncation } : {}),
   };
 }
 

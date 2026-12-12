@@ -45,6 +45,22 @@ export interface ProcarParseResult {
   readonly bandStructure: BandStructureData;
 }
 
+/**
+ * Maximum `(k-point, band)` eigenvalue entries allowed in `PROCAR` (5,000,000).
+ */
+export const MAX_PROCAR_BAND_ENTRIES = 5_000_000;
+
+/**
+ * Maximum projected weight elements (`nSpecies * nOrbitals * nKpoints * nBands`)
+ * per spin channel in `PROCAR` (64,000,000 Float32 elements, ~256 MB per spin).
+ * Accommodates large supercells (e.g., 10 species x 16 orbitals x 400 k-points x 1000 bands)
+ * while guarding against corrupted headers causing RangeError or browser OOM.
+ */
+export const MAX_PROCAR_WEIGHT_ELEMENTS = 64_000_000;
+
+/** Maximum ion count allowed in `PROCAR` header to prevent Int32Array OOM. */
+export const MAX_PROCAR_IONS = 1_000_000;
+
 const PROCAR_HEADER_RE =
   /#\s*of\s+k-points\s*:\s*(\d+).*?#\s*of\s+bands\s*:\s*(\d+).*?#\s*of\s+ions\s*:\s*(\d+)/i;
 const KPOINT_LINE_RE = /^k-point\s+(\d+)\s*:\s*(.*)$/i;
@@ -69,6 +85,24 @@ function createAbortError(): Error {
   const err = new Error('PROCAR parsing aborted');
   err.name = 'AbortError';
   return err;
+}
+
+function allocateProcarBuffer<T extends Float64Array | Float32Array | Uint8Array>(
+  ctor: new (length: number) => T,
+  length: number,
+  line: number,
+  label: string,
+): T {
+  try {
+    return new ctor(length);
+  } catch (err) {
+    throw new ElectronicParseError(
+      `Failed to allocate PROCAR ${label} buffer (${length} elements): ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+      line,
+    );
+  }
 }
 
 interface ProcarStateMachine {
@@ -100,6 +134,15 @@ function createProcarStateMachine(options?: ProcarParseOptions): ProcarStateMach
   let weightsUp: Float32Array | null = null;
   let weightsDown: Float32Array | null = null;
 
+  let seenKpointsUp: Uint8Array | null = null;
+  let seenKpointsDown: Uint8Array | null = null;
+  let seenBandsUp: Uint8Array | null = null;
+  let seenBandsDown: Uint8Array | null = null;
+  let seenKpointsUpCount = 0;
+  let seenKpointsDownCount = 0;
+  let seenBandsUpCount = 0;
+  let seenBandsDownCount = 0;
+
   let currentKIndex = -1;
   let currentBandIndex = -1;
   let hasSeenIonHeaderForBand = false;
@@ -109,12 +152,25 @@ function createProcarStateMachine(options?: ProcarParseOptions): ProcarStateMach
 
   function ensureWeightBuffers(): void {
     if (nOrbitals === 0 || nKpoints === 0 || nBands === 0) return;
-    const totalWeights = nSpecies * nOrbitals * nKpoints * nBands;
+    const kbTotal = nKpoints * nBands;
+    const speciesOrbitals = nSpecies * nOrbitals;
+    const totalWeights = speciesOrbitals * kbTotal;
+    if (
+      !Number.isSafeInteger(speciesOrbitals) ||
+      !Number.isSafeInteger(totalWeights) ||
+      totalWeights <= 0 ||
+      totalWeights > MAX_PROCAR_WEIGHT_ELEMENTS
+    ) {
+      throw new ElectronicParseError(
+        `PROCAR projection dimensions (${nSpecies} species x ${nOrbitals} orbitals x ${nKpoints} k-points x ${nBands} bands) exceed safe memory limit (${MAX_PROCAR_WEIGHT_ELEMENTS} elements)`,
+        lineNumber,
+      );
+    }
     if (!weightsUp) {
-      weightsUp = new Float32Array(totalWeights);
+      weightsUp = allocateProcarBuffer(Float32Array, totalWeights, lineNumber, 'weightsUp');
     }
     if (spinMode === 2 && !weightsDown) {
-      weightsDown = new Float32Array(totalWeights);
+      weightsDown = allocateProcarBuffer(Float32Array, totalWeights, lineNumber, 'weightsDown');
     }
   }
 
@@ -145,19 +201,50 @@ function createProcarStateMachine(options?: ProcarParseOptions): ProcarStateMach
         throw new ElectronicParseError('Invalid PROCAR dimensions header', lineNumber);
       }
 
+      if (parsedI > MAX_PROCAR_IONS) {
+        throw new ElectronicParseError(
+          `PROCAR ion count (${parsedI}) exceeds safe memory limit (${MAX_PROCAR_IONS})`,
+          lineNumber,
+        );
+      }
+
+      const kbTotal = parsedK * parsedB;
+      if (
+        parsedK > MAX_PROCAR_BAND_ENTRIES ||
+        parsedB > MAX_PROCAR_BAND_ENTRIES ||
+        !Number.isSafeInteger(kbTotal) ||
+        kbTotal > MAX_PROCAR_BAND_ENTRIES ||
+        !Number.isSafeInteger(parsedK * 3)
+      ) {
+        throw new ElectronicParseError(
+          `PROCAR dimensions (${parsedK} k-points x ${parsedB} bands) exceed safe memory limit (${MAX_PROCAR_BAND_ENTRIES} entries)`,
+          lineNumber,
+        );
+      }
+
       if (headerCount === 0) {
         nKpoints = parsedK;
         nBands = parsedB;
         nIons = parsedI;
-        const speciesMap = buildSpeciesIndexMap(nIons, resolved.speciesPerIon);
-        speciesNames = speciesMap.speciesNames;
-        ionToSpecies = speciesMap.ionToSpecies;
-        nSpecies = speciesNames.length;
+        try {
+          const speciesMap = buildSpeciesIndexMap(nIons, resolved.speciesPerIon);
+          speciesNames = speciesMap.speciesNames;
+          ionToSpecies = speciesMap.ionToSpecies;
+          nSpecies = speciesNames.length;
+        } catch (err) {
+          throw new ElectronicParseError(
+            `Failed to allocate PROCAR ion species map (${nIons} ions): ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+            lineNumber,
+          );
+        }
 
-        const kbTotal = nKpoints * nBands;
-        kPointsFrac = new Float64Array(nKpoints * 3);
-        energiesUp = new Float64Array(kbTotal);
-        occupationsUp = new Float32Array(kbTotal);
+        kPointsFrac = allocateProcarBuffer(Float64Array, nKpoints * 3, lineNumber, 'kPointsFrac');
+        energiesUp = allocateProcarBuffer(Float64Array, kbTotal, lineNumber, 'energiesUp');
+        occupationsUp = allocateProcarBuffer(Float32Array, kbTotal, lineNumber, 'occupationsUp');
+        seenKpointsUp = allocateProcarBuffer(Uint8Array, nKpoints, lineNumber, 'seenKpointsUp');
+        seenBandsUp = allocateProcarBuffer(Uint8Array, kbTotal, lineNumber, 'seenBandsUp');
         currentSpin = 0;
         headerCount = 1;
       } else if (headerCount === 1) {
@@ -170,9 +257,15 @@ function createProcarStateMachine(options?: ProcarParseOptions): ProcarStateMach
         spinMode = 2;
         currentSpin = 1;
         headerCount = 2;
-        const kbTotal = nKpoints * nBands;
-        energiesDown = new Float64Array(kbTotal);
-        occupationsDown = new Float32Array(kbTotal);
+        energiesDown = allocateProcarBuffer(Float64Array, kbTotal, lineNumber, 'energiesDown');
+        occupationsDown = allocateProcarBuffer(
+          Float32Array,
+          kbTotal,
+          lineNumber,
+          'occupationsDown',
+        );
+        seenKpointsDown = allocateProcarBuffer(Uint8Array, nKpoints, lineNumber, 'seenKpointsDown');
+        seenBandsDown = allocateProcarBuffer(Uint8Array, kbTotal, lineNumber, 'seenBandsDown');
         ensureWeightBuffers();
       } else {
         // Unexpected third header: ignore further blocks defensively
@@ -205,21 +298,30 @@ function createProcarStateMachine(options?: ProcarParseOptions): ProcarStateMach
         inFirstIonBlock = false;
         ionsReadInCurrentBand = 0;
 
-        if (currentSpin === 0 && kPointsFrac && kIdx >= 0 && kIdx < nKpoints) {
-          const rest = kMatch[2] ?? '';
-          const weightPos = rest.toLowerCase().indexOf('weight');
-          const coordSlice = weightPos >= 0 ? rest.slice(0, weightPos) : rest;
-          const coords = extractDecimalFloats(coordSlice);
-          if (coords.length < 3) {
-            throw new ElectronicParseError(
-              `Expected 3 k-point coordinates on k-point ${kIdx + 1}`,
-              lineNumber,
-            );
+        if (kIdx >= 0 && kIdx < nKpoints) {
+          if (currentSpin === 0 && kPointsFrac) {
+            const rest = kMatch[2] ?? '';
+            const weightPos = rest.toLowerCase().indexOf('weight');
+            const coordSlice = weightPos >= 0 ? rest.slice(0, weightPos) : rest;
+            const coords = extractDecimalFloats(coordSlice);
+            if (coords.length < 3) {
+              throw new ElectronicParseError(
+                `Expected 3 k-point coordinates on k-point ${kIdx + 1}`,
+                lineNumber,
+              );
+            }
+            const kBase = kIdx * 3;
+            kPointsFrac[kBase] = coords[0]!;
+            kPointsFrac[kBase + 1] = coords[1]!;
+            kPointsFrac[kBase + 2] = coords[2]!;
+            if (seenKpointsUp && seenKpointsUp[kIdx] === 0) {
+              seenKpointsUp[kIdx] = 1;
+              seenKpointsUpCount++;
+            }
+          } else if (currentSpin === 1 && seenKpointsDown && seenKpointsDown[kIdx] === 0) {
+            seenKpointsDown[kIdx] = 1;
+            seenKpointsDownCount++;
           }
-          const kBase = kIdx * 3;
-          kPointsFrac[kBase] = coords[0]!;
-          kPointsFrac[kBase + 1] = coords[1]!;
-          kPointsFrac[kBase + 2] = coords[2]!;
         }
         return;
       }
@@ -253,10 +355,18 @@ function createProcarStateMachine(options?: ProcarParseOptions): ProcarStateMach
               if (nums.length >= 2) {
                 occupationsUp![idx] = nums[1]!;
               }
+              if (seenBandsUp && seenBandsUp[idx] === 0) {
+                seenBandsUp[idx] = 1;
+                seenBandsUpCount++;
+              }
             } else {
               energiesDown![idx] = nums[0]!;
               if (nums.length >= 2) {
                 occupationsDown![idx] = nums[1]!;
+              }
+              if (seenBandsDown && seenBandsDown[idx] === 0) {
+                seenBandsDown[idx] = 1;
+                seenBandsDownCount++;
               }
             }
           }
@@ -354,6 +464,26 @@ function createProcarStateMachine(options?: ProcarParseOptions): ProcarStateMach
     }
     if (nOrbitals === 0 || !weightsUp) {
       throw new ElectronicParseError('No valid PROCAR orbital projection block found');
+    }
+
+    const expectedBands = nKpoints * nBands;
+    if (seenKpointsUpCount < nKpoints || seenBandsUpCount < expectedBands) {
+      throw new ElectronicParseError(
+        `Truncated PROCAR (spin-up): parsed ${seenKpointsUpCount}/${nKpoints} k-points and ${seenBandsUpCount}/${expectedBands} band entries`,
+        lineNumber,
+      );
+    }
+    if (spinMode === 2 && (seenKpointsDownCount < nKpoints || seenBandsDownCount < expectedBands)) {
+      throw new ElectronicParseError(
+        `Truncated PROCAR (spin-down): parsed ${seenKpointsDownCount}/${nKpoints} k-points and ${seenBandsDownCount}/${expectedBands} band entries`,
+        lineNumber,
+      );
+    }
+    if (inFirstIonBlock && ionsReadInCurrentBand < nIons) {
+      throw new ElectronicParseError(
+        `Truncated PROCAR ion projection block at k-point ${currentKIndex + 1}, band ${currentBandIndex + 1}: parsed ${ionsReadInCurrentBand}/${nIons} ions`,
+        lineNumber,
+      );
     }
 
     const kpointsMatchesCount =

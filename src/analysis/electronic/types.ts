@@ -89,6 +89,11 @@ export interface ProjectedBandData {
   readonly weightsDown: Float32Array | null;
 }
 
+export interface DosPartialTruncationWarning {
+  readonly parsedIonCount: number;
+  readonly expectedIonCount: number;
+}
+
 export interface DosData {
   readonly spinMode: SpinMode;
   readonly nGrid: number;
@@ -105,6 +110,10 @@ export interface DosData {
   readonly partialUp: Float32Array | null;
   /** Flat Float32Array indexed as [species][orbital][grid] when spinMode === 2. */
   readonly partialDown: Float32Array | null;
+  /** Non-empty parser warnings (e.g. truncated partial DOS blocks). */
+  readonly warnings?: readonly string[];
+  /** Present when partial DOS blocks were declared or started but truncated before reading all ions. */
+  readonly partialTruncation?: DosPartialTruncationWarning;
 }
 
 export interface BandExtremum {

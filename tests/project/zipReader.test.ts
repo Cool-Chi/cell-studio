@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
+  MAX_ZIP_INFLATE_BYTES,
   ZipReaderError,
+  extractZipEntryBytes,
   extractZipEntryStream,
   extractZipEntryTailText,
   extractZipEntryText,
@@ -509,5 +511,111 @@ describe('zipReader (zero-dependency lazy ZIP reader)', () => {
     trackingBlob.slices.length = 0;
     expect(await extractZipEntryText(trackingBlob, deflateEntry)).toBe(deflateTextExpected);
     expect(trackingBlob.slices.length).toBe(2);
+  });
+
+  it('enforces maxUncompressedBytes limit on both declared size and spoofed DEFLATE expansion without OOM', async () => {
+    expect(MAX_ZIP_INFLATE_BYTES).toBe(256 * 1024 * 1024);
+
+    // Highly compressible 64 KB payload compressed with DEFLATE
+    const bigPayload = 'A'.repeat(64 * 1024);
+    const { bytes } = await buildTestZip([
+      { name: 'proj/dos/DOSCAR_STORE', content: bigPayload, method: 0 },
+      { name: 'proj/dos/DOSCAR_DEFLATE', content: bigPayload, method: 8 },
+    ]);
+
+    const blob = new Blob([bytes.buffer as ArrayBuffer]);
+    const index = await readZipIndex(blob);
+    const storeEntry = index.entries.find((e) => e.path === 'proj/dos/DOSCAR_STORE')!;
+    const deflateEntry = index.entries.find((e) => e.path === 'proj/dos/DOSCAR_DEFLATE')!;
+
+    // 1. Declared size exceeding cap fails immediately with structured ZipReaderError
+    await expect(extractZipEntryBytes(blob, storeEntry, 1024)).rejects.toSatisfy(
+      (err: unknown) => err instanceof ZipReaderError && err.code === 'CORRUPT_ARCHIVE',
+    );
+    await expect(extractZipEntryBytes(blob, deflateEntry, 1024)).rejects.toSatisfy(
+      (err: unknown) => err instanceof ZipReaderError && err.code === 'CORRUPT_ARCHIVE',
+    );
+
+    // 2. Spoofed tiny uncompressedSize in entry metadata still trips streaming inflate cap
+    const spoofedEntry = {
+      ...deflateEntry,
+      uncompressedSize: 128,
+    };
+    await expect(extractZipEntryBytes(blob, spoofedEntry, 4096)).rejects.toSatisfy(
+      (err: unknown) => err instanceof ZipReaderError && err.code === 'CORRUPT_ARCHIVE',
+    );
+  });
+
+  it('always releases reader and writer locks when DEFLATE stream throws or exceeds maxUncompressedBytes', async () => {
+    const { bytes } = await buildTestZip([
+      { name: 'proj/band/EIGENVAL', content: 'EIGENVAL_PAYLOAD_'.repeat(64), method: 8 },
+    ]);
+    const blob = new Blob([bytes.buffer as ArrayBuffer]);
+    const index = await readZipIndex(blob);
+    const entry = index.entries[0]!;
+
+    const origDecompressionStream = globalThis.DecompressionStream;
+    let mode: 'oversize' | 'error' = 'oversize';
+    const readerReleaseSpy = vi.fn();
+    const readerCancelSpy = vi.fn(async () => {});
+    const writerReleaseSpy = vi.fn();
+
+    class SpyDecompressionStream {
+      readonly writable = {
+        getWriter() {
+          return {
+            write: vi.fn(async () => {}),
+            close: vi.fn(async () => {}),
+            releaseLock: writerReleaseSpy,
+          };
+        },
+      };
+      readonly readable = {
+        getReader() {
+          let step = 0;
+          return {
+            read: vi.fn(async () => {
+              if (mode === 'error') {
+                throw new Error('Corrupted raw deflate block');
+              }
+              step += 1;
+              if (step === 1) {
+                return { value: new Uint8Array(2048), done: false };
+              }
+              return { value: undefined, done: true };
+            }),
+            cancel: readerCancelSpy,
+            releaseLock: readerReleaseSpy,
+          };
+        },
+      };
+    }
+
+    vi.stubGlobal('DecompressionStream', SpyDecompressionStream);
+    try {
+      // Case A: stream exceeds cap mid-inflate
+      mode = 'oversize';
+      await expect(
+        extractZipEntryBytes(blob, { ...entry, uncompressedSize: 64 }, 512),
+      ).rejects.toSatisfy(
+        (err: unknown) => err instanceof ZipReaderError && err.code === 'CORRUPT_ARCHIVE',
+      );
+      expect(readerCancelSpy).toHaveBeenCalledTimes(1);
+      expect(readerReleaseSpy).toHaveBeenCalledTimes(1);
+      expect(writerReleaseSpy).toHaveBeenCalledTimes(1);
+
+      // Case B: stream read throws error mid-inflate
+      mode = 'error';
+      readerCancelSpy.mockClear();
+      readerReleaseSpy.mockClear();
+      writerReleaseSpy.mockClear();
+      await expect(extractZipEntryBytes(blob, entry)).rejects.toSatisfy(
+        (err: unknown) => err instanceof ZipReaderError && err.code === 'CORRUPT_ARCHIVE',
+      );
+      expect(readerReleaseSpy).toHaveBeenCalledTimes(1);
+      expect(writerReleaseSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.stubGlobal('DecompressionStream', origDecompressionStream);
+    }
   });
 });

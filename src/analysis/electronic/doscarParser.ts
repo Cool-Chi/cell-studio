@@ -20,6 +20,7 @@ import {
   createOrbitalBasis,
   getPartialDosIndex,
   type DosData,
+  type DosPartialTruncationWarning,
   type ElectronicStructureContext,
   type OrbitalBasis,
   type SpinMode,
@@ -158,6 +159,8 @@ export function parseDoscar(
     }
   }
 
+  const headerDeclaresPartial = line1Nums.length >= 3 && Math.round(line1Nums[2]!) === 1;
+
   // Check if partial DOS blocks follow Total DOS
   const firstIonHeaderLine = 6 + nGrid;
   const blockSpan = nGrid + 1;
@@ -167,79 +170,101 @@ export function parseDoscar(
   let orbitalBasis: OrbitalBasis | null = null;
   let partialUp: Float32Array | null = null;
   let partialDown: Float32Array | null = null;
+  const warnings: string[] = [];
+  let partialTruncation: DosPartialTruncationWarning | undefined;
 
-  const hasFirstIonBlock =
-    firstIonHeaderLine + blockSpan <= lines.length &&
-    (lines[firstIonHeaderLine] ?? '').trim() !== '' &&
-    (lines[firstIonHeaderLine + 1] ?? '').trim() !== '';
+  let hasTrailingPartialContent = false;
+  for (let i = firstIonHeaderLine; i < lines.length; i++) {
+    if ((lines[i] ?? '').trim() !== '') {
+      hasTrailingPartialContent = true;
+      break;
+    }
+  }
 
-  if (hasFirstIonBlock) {
-    const firstPartialRow = extractFloats(lines[firstIonHeaderLine + 1] ?? '');
-    const dataCols = firstPartialRow.length - 1;
-    const sampleLines = lines.slice(
-      firstIonHeaderLine + 1,
-      firstIonHeaderLine + 1 + Math.min(nGrid, 64),
-    );
-    const layout = detectPartialColumnLayout(dataCols, spinMode, sampleLines);
+  if (hasTrailingPartialContent || headerDeclaresPartial) {
+    let parsedIonCount = 0;
+    const hasFirstIonBlock =
+      firstIonHeaderLine + blockSpan <= lines.length &&
+      (lines[firstIonHeaderLine] ?? '').trim() !== '' &&
+      (lines[firstIonHeaderLine + 1] ?? '').trim() !== '';
 
-    if (layout) {
-      const resolved = resolveElectronicContext(context);
-      const { speciesNames: mappedSpecies, ionToSpecies } = buildSpeciesIndexMap(
-        nIons,
-        resolved.speciesPerIon,
+    if (hasFirstIonBlock) {
+      const firstPartialRow = extractFloats(lines[firstIonHeaderLine + 1] ?? '');
+      const dataCols = firstPartialRow.length - 1;
+      const sampleLines = lines.slice(
+        firstIonHeaderLine + 1,
+        firstIonHeaderLine + 1 + Math.min(nGrid, 64),
       );
-      const nSpecies = mappedSpecies.length;
-      const nOrbitals = layout.orbitalLabels.length;
-      const totalPartialLen = nSpecies * nOrbitals * nGrid;
+      const layout = detectPartialColumnLayout(dataCols, spinMode, sampleLines);
 
-      const pUp = new Float32Array(totalPartialLen);
-      const pDown: Float32Array | null =
-        spinMode === 2 ? new Float32Array(totalPartialLen) : null;
+      if (layout) {
+        const resolved = resolveElectronicContext(context);
+        const { speciesNames: mappedSpecies, ionToSpecies } = buildSpeciesIndexMap(
+          nIons,
+          resolved.speciesPerIon,
+        );
+        const nSpecies = mappedSpecies.length;
+        const nOrbitals = layout.orbitalLabels.length;
+        const totalPartialLen = nSpecies * nOrbitals * nGrid;
 
-      let parsedIonCount = 0;
-      for (let ion = 0; ion < nIons; ion++) {
-        const ionHeaderIdx = firstIonHeaderLine + ion * blockSpan;
-        if (ionHeaderIdx + blockSpan > lines.length) {
-          break;
-        }
-        const speciesIdx = ionToSpecies[ion] ?? 0;
+        const pUp = new Float32Array(totalPartialLen);
+        const pDown: Float32Array | null =
+          spinMode === 2 ? new Float32Array(totalPartialLen) : null;
 
-        for (let g = 0; g < nGrid; g++) {
-          const rowIdx = ionHeaderIdx + 1 + g;
-          const cols = extractFloats(lines[rowIdx] ?? '');
-          if (cols.length < 1 + dataCols) {
-            throw new ElectronicParseError(
-              `Truncated Partial DOS row for ion ${ion + 1}, grid ${g}`,
-              rowIdx + 1,
-            );
+        for (let ion = 0; ion < nIons; ion++) {
+          const ionHeaderIdx = firstIonHeaderLine + ion * blockSpan;
+          if (ionHeaderIdx + blockSpan > lines.length) {
+            break;
           }
+          const speciesIdx = ionToSpecies[ion] ?? 0;
 
-          if (spinMode === 2) {
-            for (let o = 0; o < nOrbitals; o++) {
-              const dst = getPartialDosIndex(speciesIdx, o, g, nOrbitals, nGrid);
-              const colBase = 1 + o * 2;
-              pUp[dst] = (pUp[dst] ?? 0) + (cols[colBase] ?? 0);
-              pDown![dst] = (pDown![dst] ?? 0) + (cols[colBase + 1] ?? 0);
+          for (let g = 0; g < nGrid; g++) {
+            const rowIdx = ionHeaderIdx + 1 + g;
+            const cols = extractFloats(lines[rowIdx] ?? '');
+            if (cols.length < 1 + dataCols) {
+              throw new ElectronicParseError(
+                `Truncated Partial DOS row for ion ${ion + 1}, grid ${g}`,
+                rowIdx + 1,
+              );
             }
-          } else {
-            for (let o = 0; o < nOrbitals; o++) {
-              const dst = getPartialDosIndex(speciesIdx, o, g, nOrbitals, nGrid);
-              const colBase = 1 + o * layout.stride;
-              pUp[dst] = (pUp[dst] ?? 0) + (cols[colBase] ?? 0);
+
+            if (spinMode === 2) {
+              for (let o = 0; o < nOrbitals; o++) {
+                const dst = getPartialDosIndex(speciesIdx, o, g, nOrbitals, nGrid);
+                const colBase = 1 + o * 2;
+                pUp[dst] = (pUp[dst] ?? 0) + (cols[colBase] ?? 0);
+                pDown![dst] = (pDown![dst] ?? 0) + (cols[colBase + 1] ?? 0);
+              }
+            } else {
+              for (let o = 0; o < nOrbitals; o++) {
+                const dst = getPartialDosIndex(speciesIdx, o, g, nOrbitals, nGrid);
+                const colBase = 1 + o * layout.stride;
+                pUp[dst] = (pUp[dst] ?? 0) + (cols[colBase] ?? 0);
+              }
             }
           }
+          parsedIonCount++;
         }
-        parsedIonCount++;
-      }
 
-      if (parsedIonCount > 0) {
-        hasPartial = true;
-        speciesNames = mappedSpecies;
-        orbitalLabels = layout.orbitalLabels;
-        orbitalBasis = createOrbitalBasis(layout.orbitalLabels);
-        partialUp = pUp;
-        partialDown = pDown;
+        if (parsedIonCount === nIons) {
+          hasPartial = true;
+          speciesNames = mappedSpecies;
+          orbitalLabels = layout.orbitalLabels;
+          orbitalBasis = createOrbitalBasis(layout.orbitalLabels);
+          partialUp = pUp;
+          partialDown = pDown;
+        }
       }
+    }
+
+    if (!hasPartial) {
+      partialTruncation = {
+        parsedIonCount,
+        expectedIonCount: nIons,
+      };
+      warnings.push(
+        `Partial DOS truncated: parsed ${parsedIonCount}/${nIons} complete ion blocks; incomplete PDOS discarded while Total DOS remains available.`,
+      );
     }
   }
 
@@ -256,6 +281,8 @@ export function parseDoscar(
     orbitalBasis,
     partialUp,
     partialDown,
+    ...(warnings.length > 0 ? { warnings } : {}),
+    ...(partialTruncation ? { partialTruncation } : {}),
   };
 }
 

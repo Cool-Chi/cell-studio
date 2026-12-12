@@ -792,4 +792,185 @@ describe('hooks/useProjectWorkspace resilience (DW-04 hydrate race, DW-05 stop()
       stopSpy.mockRestore();
     }
   });
+
+  it('downgrades handlePermission to denied with error feedback and keeps cached tree when persisted ZIP handle is missing or corrupt', async () => {
+    const setupPersistedZipProject = async (
+      backend: ProjectStorageBackend,
+      zipHandle: FileSystemFileHandleLike,
+      projectName: string,
+    ): Promise<void> => {
+      const index = scanProjectFiles(
+        [{ path: `${projectName}/relax/CONTCAR`, size: POSCAR_OLD.length, lastModified: 1_710_000_000_000 }],
+        { projectName, sourceType: 'zip' },
+      );
+      await savePersistedProject(
+        {
+          index,
+          referenceNodeId: null,
+          expandedNodeIds: [],
+          activeNodeId: 'relax',
+        },
+        new Map([['relax/CONTCAR', POSCAR_OLD]]),
+        { backend, preserveHandle: true },
+      );
+      await backend.saveHandle?.({
+        key: 'active',
+        kind: 'zip-file',
+        name: `${projectName}.zip`,
+        handle: zipHandle,
+        savedAt: 1_710_000_000_000,
+      });
+    };
+
+    // Case 1: Hydrate encounters NotFoundError on persisted ZIP handle
+    const missingBackend = createMemoryProjectStorage();
+    const missingZipHandle: FileSystemFileHandleLike = {
+      kind: 'file',
+      name: 'MissingProj.zip',
+      async queryPermission() {
+        return 'granted';
+      },
+      async requestPermission() {
+        return 'granted';
+      },
+      async getFile() {
+        throw new DOMException('File was moved or deleted', 'NotFoundError');
+      },
+    };
+    await setupPersistedZipProject(missingBackend, missingZipHandle, 'MissingProj');
+
+    const mountedMissing = await renderHook<UseProjectWorkspaceReturn, UseProjectWorkspaceOptions>(
+      (props) => useProjectWorkspace(props),
+      { initialProps: { storageOptions: { backend: missingBackend } } },
+    );
+    await act(async () => {
+      await flushMicrotasks(16);
+    });
+
+    expect(mountedMissing.result.current.handlePermission).toBe('denied');
+    expect(mountedMissing.result.current.isHandleMounted).toBe(false);
+    expect(mountedMissing.result.current.importProgress.status).toBe('error');
+    expect(mountedMissing.result.current.importProgress.errorMessage).toBeTruthy();
+    expect(mountedMissing.result.current.projectIndex?.name).toBe('MissingProj');
+    // Cached structure remains readable
+    const cachedNodeId = mountedMissing.result.current.projectIndex!.rootNodes[0]!.id;
+    let cachedRead!: Awaited<ReturnType<UseProjectWorkspaceReturn['readNodeFileText']>>;
+    await act(async () => {
+      cachedRead = await mountedMissing.result.current.readNodeFileText(cachedNodeId, 'relax/CONTCAR');
+    });
+    expect(cachedRead.ok).toBe(true);
+    if (cachedRead.ok) {
+      expect(cachedRead.text).toBe(POSCAR_OLD);
+    }
+    await mountedMissing.unmount();
+
+    // Case 2: Hydrate encounters ZipReaderError (corrupt non-ZIP content)
+    const corruptBackend = createMemoryProjectStorage();
+    const corruptZipHandle: FileSystemFileHandleLike = {
+      kind: 'file',
+      name: 'CorruptProj.zip',
+      async queryPermission() {
+        return 'granted';
+      },
+      async requestPermission() {
+        return 'granted';
+      },
+      async getFile() {
+        return makeFakeFileObject(
+          'CorruptProj.zip',
+          'NOT_A_VALID_ZIP_FILE_AT_ALL_0123456789',
+          1_710_000_000_000,
+        );
+      },
+    };
+    await setupPersistedZipProject(corruptBackend, corruptZipHandle, 'CorruptProj');
+
+    const mountedCorrupt = await renderHook<UseProjectWorkspaceReturn, UseProjectWorkspaceOptions>(
+      (props) => useProjectWorkspace(props),
+      { initialProps: { storageOptions: { backend: corruptBackend } } },
+    );
+    await act(async () => {
+      await flushMicrotasks(16);
+    });
+
+    expect(mountedCorrupt.result.current.handlePermission).toBe('denied');
+    expect(mountedCorrupt.result.current.isHandleMounted).toBe(false);
+    expect(mountedCorrupt.result.current.importProgress.status).toBe('error');
+    expect(mountedCorrupt.result.current.importProgress.errorMessage).toBeTruthy();
+    expect(mountedCorrupt.result.current.projectIndex?.name).toBe('CorruptProj');
+    await mountedCorrupt.unmount();
+
+    // Case 3: reconnectHandle() fails with NotFoundError after prompt -> granted
+    const reconnectBackend = createMemoryProjectStorage();
+    let permState: FileSystemPermissionState = 'prompt';
+    const reconnectMissingHandle: FileSystemFileHandleLike = {
+      kind: 'file',
+      name: 'ReconnectProj.zip',
+      async queryPermission() {
+        return permState;
+      },
+      async requestPermission() {
+        permState = 'granted';
+        return permState;
+      },
+      async getFile() {
+        throw new DOMException('Archive removed from disk', 'NotFoundError');
+      },
+    };
+    await setupPersistedZipProject(reconnectBackend, reconnectMissingHandle, 'ReconnectProj');
+
+    const mountedReconnect = await renderHook<UseProjectWorkspaceReturn, UseProjectWorkspaceOptions>(
+      (props) => useProjectWorkspace(props),
+      { initialProps: { storageOptions: { backend: reconnectBackend } } },
+    );
+    await act(async () => {
+      await flushMicrotasks(16);
+    });
+    expect(mountedReconnect.result.current.handlePermission).toBe('prompt');
+
+    let reconnectResult = true;
+    await act(async () => {
+      reconnectResult = await mountedReconnect.result.current.reconnectHandle();
+      await flushMicrotasks(16);
+    });
+
+    expect(reconnectResult).toBe(false);
+    expect(mountedReconnect.result.current.handlePermission).toBe('denied');
+    expect(mountedReconnect.result.current.isHandleMounted).toBe(false);
+    expect(mountedReconnect.result.current.importProgress.status).toBe('error');
+    expect(mountedReconnect.result.current.importProgress.errorMessage).toBeTruthy();
+    expect(mountedReconnect.result.current.projectIndex?.name).toBe('ReconnectProj');
+    await mountedReconnect.unmount();
+
+    // Case 4: Permission error (NotAllowedError) still downgrades to 'prompt' without error banner
+    const revokedBackend = createMemoryProjectStorage();
+    const revokedZipHandle: FileSystemFileHandleLike = {
+      kind: 'file',
+      name: 'RevokedProj.zip',
+      async queryPermission() {
+        return 'granted';
+      },
+      async requestPermission() {
+        return 'prompt';
+      },
+      async getFile() {
+        throw new DOMException('Permission revoked', 'NotAllowedError');
+      },
+    };
+    await setupPersistedZipProject(revokedBackend, revokedZipHandle, 'RevokedProj');
+
+    const mountedRevoked = await renderHook<UseProjectWorkspaceReturn, UseProjectWorkspaceOptions>(
+      (props) => useProjectWorkspace(props),
+      { initialProps: { storageOptions: { backend: revokedBackend } } },
+    );
+    await act(async () => {
+      await flushMicrotasks(16);
+    });
+
+    expect(mountedRevoked.result.current.handlePermission).toBe('prompt');
+    expect(mountedRevoked.result.current.isHandleMounted).toBe(false);
+    expect(mountedRevoked.result.current.importProgress.status).not.toBe('error');
+    expect(mountedRevoked.result.current.projectIndex?.name).toBe('RevokedProj');
+    await mountedRevoked.unmount();
+  });
 });

@@ -1875,4 +1875,219 @@ describe('M10.5 Phase 2: IndexedDB v2 upgrade, handles, LRU electronic cache, an
     expect(kEntry.data?.dos?.eFermi).toBe(1.9);
     expect(kEntry.data?.structureFormula).toBe('CsKBr3');
   });
+
+  it('auto-reconnects and invalidates cached file sizes when IDBDatabase fires onversionchange or onclose', async () => {
+    const stores = new Map<string, Map<string, unknown>>();
+    const keyPaths = new Map<string, string | null>();
+    let version = 0;
+    let openCount = 0;
+    let filesGetAllCount = 0;
+
+    interface ClosableFakeDb {
+      readonly db: IDBDatabase;
+      readonly closeSpy: ReturnType<typeof vi.fn>;
+      triggerVersionChange: () => void;
+      triggerClose: () => void;
+    }
+
+    const instances: ClosableFakeDb[] = [];
+
+    const makeRequest = <T>(compute: () => T): IDBRequest<T> => {
+      const req: {
+        result?: T;
+        error: DOMException | null;
+        onsuccess: ((ev: Event) => void) | null;
+        onerror: ((ev: Event) => void) | null;
+      } = {
+        error: null,
+        onsuccess: null,
+        onerror: null,
+      };
+      queueMicrotask(() => {
+        try {
+          req.result = compute();
+          req.onsuccess?.({} as Event);
+        } catch (err) {
+          req.error = err as DOMException;
+          req.onerror?.({} as Event);
+        }
+      });
+      return req as unknown as IDBRequest<T>;
+    };
+
+    const createDbInstance = (): ClosableFakeDb => {
+      let closed = false;
+      const closeSpy = vi.fn(() => {
+        closed = true;
+      });
+      const dbObj: {
+        onversionchange: ((ev: IDBVersionChangeEvent) => void) | null;
+        onclose: ((ev: Event) => void) | null;
+        close: () => void;
+        readonly objectStoreNames: DOMStringList;
+        createObjectStore: (name: string, options?: IDBObjectStoreParameters) => IDBObjectStore;
+        transaction: (storeNames: string | string[]) => IDBTransaction;
+      } = {
+        onversionchange: null,
+        onclose: null,
+        close: closeSpy,
+        get objectStoreNames() {
+          const names = Array.from(stores.keys());
+          return {
+            contains: (name: string) => stores.has(name),
+            length: names.length,
+            item: (idx: number) => names[idx] ?? null,
+          } as unknown as DOMStringList;
+        },
+        createObjectStore(name: string, options?: IDBObjectStoreParameters) {
+          if (!stores.has(name)) {
+            stores.set(name, new Map());
+            keyPaths.set(name, typeof options?.keyPath === 'string' ? options.keyPath : null);
+          }
+          return {} as IDBObjectStore;
+        },
+        transaction(_storeNames: string | string[]) {
+          if (closed) {
+            throw new DOMException('The database connection is closing.', 'InvalidStateError');
+          }
+          const tx: {
+            oncomplete: ((ev: Event) => void) | null;
+            onerror: ((ev: Event) => void) | null;
+            onabort: ((ev: Event) => void) | null;
+            error: DOMException | null;
+            objectStore: (name: string) => IDBObjectStore;
+          } = {
+            oncomplete: null,
+            onerror: null,
+            onabort: null,
+            error: null,
+            objectStore(name: string) {
+              const map = stores.get(name);
+              if (!map) {
+                throw new Error(`Object store "${name}" does not exist.`);
+              }
+              const kp = keyPaths.get(name) ?? null;
+              return {
+                get: (key: string) => makeRequest(() => map.get(key)),
+                getAll: () =>
+                  makeRequest(() => {
+                    if (name === PROJECT_CACHE_FILES_STORE) {
+                      filesGetAllCount += 1;
+                    }
+                    return Array.from(map.values());
+                  }),
+                put: (value: unknown, explicitKey?: string) => {
+                  const key =
+                    kp && value && typeof value === 'object'
+                      ? String((value as Record<string, unknown>)[kp])
+                      : String(explicitKey ?? '');
+                  map.set(key, value);
+                  return makeRequest(() => key);
+                },
+                delete: (key: string) => {
+                  map.delete(key);
+                  return makeRequest(() => undefined);
+                },
+                clear: () => {
+                  map.clear();
+                  return makeRequest(() => undefined);
+                },
+              } as unknown as IDBObjectStore;
+            },
+          };
+          queueMicrotask(() => {
+            queueMicrotask(() => {
+              tx.oncomplete?.({} as Event);
+            });
+          });
+          return tx as unknown as IDBTransaction;
+        },
+      };
+
+      const entry: ClosableFakeDb = {
+        db: dbObj as unknown as IDBDatabase,
+        closeSpy,
+        triggerVersionChange() {
+          dbObj.onversionchange?.({} as IDBVersionChangeEvent);
+        },
+        triggerClose() {
+          closed = true;
+          dbObj.onclose?.({} as Event);
+        },
+      };
+      instances.push(entry);
+      return entry;
+    };
+
+    const factory = {
+      open(_name: string, requestedVersion?: number) {
+        openCount += 1;
+        const instance = createDbInstance();
+        const req: {
+          result: IDBDatabase;
+          error: DOMException | null;
+          onupgradeneeded: ((ev: IDBVersionChangeEvent) => void) | null;
+          onsuccess: ((ev: Event) => void) | null;
+          onerror: ((ev: Event) => void) | null;
+          onblocked: ((ev: Event) => void) | null;
+        } = {
+          result: instance.db,
+          error: null,
+          onupgradeneeded: null,
+          onsuccess: null,
+          onerror: null,
+          onblocked: null,
+        };
+        queueMicrotask(() => {
+          const targetVersion = requestedVersion ?? 1;
+          if (targetVersion > version) {
+            version = targetVersion;
+            req.onupgradeneeded?.({} as IDBVersionChangeEvent);
+          }
+          req.onsuccess?.({} as Event);
+        });
+        return req as unknown as IDBOpenDBRequest;
+      },
+    } as unknown as IDBFactory;
+
+    const backend = createIndexedDbProjectStorage(factory)!;
+    const index = scanProjectFiles([{ path: 'Proj/relax/CONTCAR', size: 20 }], {
+      projectName: 'Proj',
+      sourceType: 'zip',
+    });
+    const state: PersistedProjectState = {
+      index,
+      referenceNodeId: null,
+      expandedNodeIds: [],
+      activeNodeId: 'relax',
+    };
+
+    await backend.saveProject(state, [{ path: 'relax/CONTCAR', text: 'CONTCAR_V1', size: 10 }]);
+    expect(openCount).toBe(1);
+    expect(await backend.listFileRecordsMeta?.()).toEqual([{ path: 'relax/CONTCAR', size: 10 }]);
+    // saveProject seeded cachedFileSizesByPath so listFileRecordsMeta needed 0 getAll scans
+    expect(filesGetAllCount).toBe(0);
+
+    // Simulate cross-tab versionchange: must proactively close db1 and clear cachedFileSizesByPath
+    const db1 = instances[0]!;
+    db1.triggerVersionChange();
+    expect(db1.closeSpy).toHaveBeenCalledTimes(1);
+
+    // Subsequent transaction must automatically open db2 and re-read files store without InvalidStateError
+    expect(await backend.listFileRecordsMeta?.()).toEqual([{ path: 'relax/CONTCAR', size: 10 }]);
+    expect(openCount).toBe(2);
+    expect(filesGetAllCount).toBe(1);
+    expect((await backend.loadMeta())?.index.name).toBe('Proj');
+    expect(openCount).toBe(2);
+
+    // Simulate browser-initiated unexpected close: must clear dbPromise and cachedFileSizesByPath
+    const db2 = instances[1]!;
+    db2.triggerClose();
+
+    expect(await backend.listFileRecordsMeta?.()).toEqual([{ path: 'relax/CONTCAR', size: 10 }]);
+    expect(openCount).toBe(3);
+    expect(filesGetAllCount).toBe(2);
+    expect(await backend.getFileText('relax/CONTCAR')).toBe('CONTCAR_V1');
+    expect(openCount).toBe(3);
+  });
 });

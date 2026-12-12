@@ -604,10 +604,35 @@ export function createIndexedDbProjectStorage(factory?: IDBFactory): ProjectStor
   let cachedFileSizesByPath: Map<string, number> | null = null;
   const getDb = (): Promise<IDBDatabase> => {
     if (!dbPromise) {
-      dbPromise = openProjectCacheDb(idb).catch((err) => {
-        dbPromise = null;
-        throw err;
-      });
+      const pending = openProjectCacheDb(idb)
+        .then((db) => {
+          const invalidateConnection = () => {
+            if (dbPromise === pending) {
+              dbPromise = null;
+              cachedFileSizesByPath = null;
+            }
+          };
+          db.onversionchange = () => {
+            invalidateConnection();
+            try {
+              db.close();
+            } catch {
+              // Ignore secondary close errors if the connection is already closing
+            }
+          };
+          db.onclose = () => {
+            invalidateConnection();
+          };
+          return db;
+        })
+        .catch((err) => {
+          if (dbPromise === pending) {
+            dbPromise = null;
+            cachedFileSizesByPath = null;
+          }
+          throw err;
+        });
+      dbPromise = pending;
     }
     return dbPromise;
   };

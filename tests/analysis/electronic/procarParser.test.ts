@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ElectronicParseError,
+  MAX_PROCAR_BAND_ENTRIES,
+  MAX_PROCAR_IONS,
+  MAX_PROCAR_WEIGHT_ELEMENTS,
   computeBandGap,
   getBandValueIndex,
   getProjectedWeightIndex,
@@ -213,6 +217,129 @@ describe('procarParser', () => {
     );
     expect(Array.from(streamRes.bandStructure.energiesUp)).toEqual(
       Array.from(syncRes.bandStructure.energiesUp),
+    );
+  });
+
+  it('rejects oversized PROCAR header dimensions with ElectronicParseError instead of RangeError', () => {
+    expect(MAX_PROCAR_BAND_ENTRIES).toBe(5_000_000);
+    expect(MAX_PROCAR_WEIGHT_ELEMENTS).toBe(64_000_000);
+    expect(MAX_PROCAR_IONS).toBe(1_000_000);
+
+    // 1. Extreme k-points * bands exceeds MAX_PROCAR_BAND_ENTRIES
+    const hugeBandsHeader = [
+      'PROCAR lm decomposed',
+      '# of k-points: 1000000 # of bands: 1000000 # of ions: 2',
+    ].join('\n');
+    let caughtHugeBands: unknown = null;
+    try {
+      parseProcarText(hugeBandsHeader);
+    } catch (err) {
+      caughtHugeBands = err;
+    }
+    expect(caughtHugeBands).toBeInstanceOf(ElectronicParseError);
+    expect(caughtHugeBands).not.toBeInstanceOf(RangeError);
+
+    // 2. Huge ion count exceeds MAX_PROCAR_IONS
+    const hugeIonsHeader = [
+      'PROCAR lm decomposed',
+      '# of k-points: 10 # of bands: 10 # of ions: 2000000',
+    ].join('\n');
+    expect(() => parseProcarText(hugeIonsHeader)).toThrow(ElectronicParseError);
+
+    // 3. Band count within 5M cap, but species * orbitals * k * b exceeds 64M weight cap
+    // 5 species * 16 orbitals * 1000 kpoints * 1000 bands = 80,000,000 > 64,000,000
+    const hugeWeightProcar = [
+      'PROCAR lm decomposed',
+      '# of k-points: 1000 # of bands: 1000 # of ions: 5',
+      ' k-point    1 :    0.00000000 0.00000000 0.00000000     weight = 1.00000000',
+      'band   1 # energy   -1.00000000 # occ.  2.00000000',
+      'ion s py pz px dxy dyz dz2 dxz x2-y2 f-3 f-2 f-1 f0 f1 f2 f3 tot',
+    ].join('\n');
+    let caughtHugeWeights: unknown = null;
+    try {
+      parseProcarText(hugeWeightProcar, {
+        speciesPerIon: ['La', 'Ce', 'Pr', 'Nd', 'O'],
+      });
+    } catch (err) {
+      caughtHugeWeights = err;
+    }
+    expect(caughtHugeWeights).toBeInstanceOf(ElectronicParseError);
+    expect(caughtHugeWeights).not.toBeInstanceOf(RangeError);
+  });
+
+  it('throws structured ElectronicParseError on truncated PROCAR files instead of silently outputting 0.0 eV flat bands', async () => {
+    // Case 1: Missing second k-point (declares 2 k-points, only 1 present)
+    const missingKpoint = [
+      'PROCAR lm decomposed',
+      '# of k-points:    2         # of bands:   2         # of ions:   2',
+      ' k-point    1 :    0.00000000 0.00000000 0.00000000     weight = 0.50000000',
+      'band   1 # energy   -1.00000000 # occ.  2.00000000',
+      'ion      s      p      d    tot',
+      '  1  0.200  0.100  0.000  0.300',
+      '  2  0.100  0.200  0.000  0.300',
+      'tot  0.300  0.300  0.000  0.600',
+      'band   2 # energy    1.20000000 # occ.  0.00000000',
+      'ion      s      p      d    tot',
+      '  1  0.050  0.250  0.000  0.300',
+      '  2  0.050  0.150  0.000  0.200',
+      'tot  0.100  0.400  0.000  0.500',
+    ].join('\n');
+
+    expect(() => parseProcarText(missingKpoint, { speciesPerIon: ['Pb', 'Br'] })).toThrow(
+      ElectronicParseError,
+    );
+    await expect(
+      parseProcarStream(chunkStringToStream(missingKpoint, 32), { speciesPerIon: ['Pb', 'Br'] }),
+    ).rejects.toBeInstanceOf(ElectronicParseError);
+
+    // Case 2: Missing second band in k-point 2
+    const missingBand = [
+      missingKpoint,
+      ' k-point    2 :    0.50000000 0.00000000 0.00000000     weight = 0.50000000',
+      'band   1 # energy   -0.50000000 # occ.  2.00000000',
+      'ion      s      p      d    tot',
+      '  1  0.200  0.100  0.000  0.300',
+      '  2  0.100  0.200  0.000  0.300',
+      'tot  0.300  0.300  0.000  0.600',
+    ].join('\n');
+    expect(() => parseProcarText(missingBand, { speciesPerIon: ['Pb', 'Br'] })).toThrow(
+      ElectronicParseError,
+    );
+
+    // Case 3: Truncated mid-ion-block on the final band (declares 2 ions, stops after ion 1)
+    const truncatedMidIon = [
+      missingBand,
+      'band   2 # energy    1.50000000 # occ.  0.00000000',
+      'ion      s      p      d    tot',
+      '  1  0.050  0.250  0.000  0.300',
+    ].join('\n');
+    expect(() => parseProcarText(truncatedMidIon, { speciesPerIon: ['Pb', 'Br'] })).toThrow(
+      ElectronicParseError,
+    );
+
+    // Case 4: ISPIN=2 spin-down block truncated after 1 of 2 bands
+    const truncatedSpinDown = [
+      'PROCAR lm decomposed',
+      '# of k-points:    1         # of bands:   2         # of ions:   1',
+      ' k-point    1 :    0.00000000 0.00000000 0.00000000     weight = 1.00000000',
+      'band   1 # energy   -0.50000000 # occ.  1.00000000',
+      'ion      s      p      d    tot',
+      '  1  0.100  0.200  0.300  0.600',
+      'tot  0.100  0.200  0.300  0.600',
+      'band   2 # energy    1.00000000 # occ.  0.00000000',
+      'ion      s      p      d    tot',
+      '  1  0.100  0.200  0.300  0.600',
+      'tot  0.100  0.200  0.300  0.600',
+      '',
+      '# of k-points:    1         # of bands:   2         # of ions:   1',
+      ' k-point    1 :    0.00000000 0.00000000 0.00000000     weight = 1.00000000',
+      'band   1 # energy   -0.80000000 # occ.  1.00000000',
+      'ion      s      p      d    tot',
+      '  1  0.050  0.150  0.250  0.450',
+      'tot  0.050  0.150  0.250  0.450',
+    ].join('\n');
+    expect(() => parseProcarText(truncatedSpinDown, { speciesPerIon: ['Mn'] })).toThrow(
+      ElectronicParseError,
     );
   });
 });

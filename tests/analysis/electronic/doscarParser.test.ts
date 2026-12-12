@@ -175,4 +175,115 @@ describe('doscarParser', () => {
     const smearedArea = trapezoidalIntegral(smeared, energies);
     expect(smearedArea).toBeCloseTo(rawArea, 4);
   });
+
+  it('does NOT emit truncation warnings for normal pure Total DOS files (LORBIT off, 0 partial blocks)', () => {
+    const pureTotalDosLines = [
+      '    3    3    0    0',
+      '  0.2000000E+02  0.5870000E-09  0.5870000E-09  0.5870000E-09  0.5000000E-15',
+      '  1.0000000E-04',
+      '  CAR',
+      '  CsPbBr3 Total DOS only',
+      '   2.00000000  -2.00000000    3    0.50000000   1.00000000',
+      '  -2.000   1.0000E+00   0.0000E+00',
+      '   0.000   2.5000E+00   2.0000E+00',
+      '   2.000   0.5000E+00   4.0000E+00',
+    ].join('\n');
+
+    const dos = parseDoscar(pureTotalDosLines, { speciesPerIon: ['Cs', 'Pb', 'Br'] });
+    expect(dos.hasPartial).toBe(false);
+    expect(dos.partialUp).toBeNull();
+    expect(dos.partialDown).toBeNull();
+    expect(dos.partialTruncation).toBeUndefined();
+    expect(dos.warnings).toBeUndefined();
+    expect(dos.nGrid).toBe(3);
+    expect(dos.totalUp[1]).toBeCloseTo(2.5, 5);
+
+    // Trailing blank lines after Total DOS must also remain warning-free
+    const withBlankTail = `${pureTotalDosLines}\n\n   \n`;
+    const dosWithBlankTail = parseDoscar(withBlankTail, { speciesPerIon: ['Cs', 'Pb', 'Br'] });
+    expect(dosWithBlankTail.hasPartial).toBe(false);
+    expect(dosWithBlankTail.partialTruncation).toBeUndefined();
+    expect(dosWithBlankTail.warnings).toBeUndefined();
+  });
+
+  it('discards all PDOS (hasPartial=false) and emits truncation warning when partial DOS blocks are incomplete', () => {
+    // Case 1: Header declares PDOS (col 3 = 1) for 3 ions, but file stops after only 1 complete ion block
+    const truncatedAfterIon1 = [
+      '    3    3    1    0',
+      '  0.2000000E+02  0.5870000E-09  0.5870000E-09  0.5870000E-09  0.5000000E-15',
+      '  1.0000000E-04',
+      '  CAR',
+      '  CsPbBr3 truncated PDOS',
+      '   2.00000000  -2.00000000    3    0.50000000   1.00000000',
+      '  -2.000   1.0000E+00   0.0000E+00',
+      '   0.000   2.5000E+00   2.0000E+00',
+      '   2.000   0.5000E+00   4.0000E+00',
+      // Ion 1 complete
+      '   2.00000000  -2.00000000    3    0.50000000   1.00000000',
+      '  -2.000   0.200   0.100   0.000',
+      '   0.000   0.500   0.300   0.100',
+      '   2.000   0.100   0.400   0.000',
+      // Ion 2 truncated mid-block
+      '   2.00000000  -2.00000000    3    0.50000000   1.00000000',
+      '  -2.000   0.100   0.300   0.000',
+    ].join('\n');
+
+    const dos1 = parseDoscar(truncatedAfterIon1, { speciesPerIon: ['Pb', 'Br', 'Br'] });
+    expect(dos1.hasPartial).toBe(false);
+    expect(dos1.partialUp).toBeNull();
+    expect(dos1.partialDown).toBeNull();
+    expect(dos1.speciesNames).toEqual([]);
+    expect(dos1.orbitalLabels).toEqual([]);
+    expect(dos1.orbitalBasis).toBeNull();
+    expect(dos1.partialTruncation).toEqual({ parsedIonCount: 1, expectedIonCount: 3 });
+    expect(dos1.warnings).toBeDefined();
+    expect(dos1.warnings!.length).toBe(1);
+    // Total DOS stays intact
+    expect(dos1.nGrid).toBe(3);
+    expect(dos1.eFermi).toBeCloseTo(0.5, 6);
+    expect(dos1.totalUp[1]).toBeCloseTo(2.5, 5);
+
+    // Case 2: Header declares PDOS (col 3 = 1) for 3 ions, but file ends right after Total DOS (0 ion blocks)
+    const declaredButMissingPdos = [
+      '    3    3    1    0',
+      '  0.2000000E+02  0.5870000E-09  0.5870000E-09  0.5870000E-09  0.5000000E-15',
+      '  1.0000000E-04',
+      '  CAR',
+      '  CsPbBr3 missing all PDOS',
+      '   2.00000000  -2.00000000    3    0.50000000   1.00000000',
+      '  -2.000   1.0000E+00   0.0000E+00',
+      '   0.000   2.5000E+00   2.0000E+00',
+      '   2.000   0.5000E+00   4.0000E+00',
+    ].join('\n');
+
+    const dos2 = parseDoscar(declaredButMissingPdos, { speciesPerIon: ['Pb', 'Br', 'Br'] });
+    expect(dos2.hasPartial).toBe(false);
+    expect(dos2.partialUp).toBeNull();
+    expect(dos2.partialTruncation).toEqual({ parsedIonCount: 0, expectedIonCount: 3 });
+    expect(dos2.warnings?.length).toBe(1);
+
+    // Case 3: Header col 3 = 0, yet trailing partial content exists and is truncated before nIons
+    const undeclaredTrailingTruncated = [
+      '    3    3    0    0',
+      '  0.2000000E+02  0.5870000E-09  0.5870000E-09  0.5870000E-09  0.5000000E-15',
+      '  1.0000000E-04',
+      '  CAR',
+      '  CsPbBr3 undeclared trailing truncated PDOS',
+      '   2.00000000  -2.00000000    3    0.50000000   1.00000000',
+      '  -2.000   1.0000E+00   0.0000E+00',
+      '   0.000   2.5000E+00   2.0000E+00',
+      '   2.000   0.5000E+00   4.0000E+00',
+      // Only 1 ion block present out of 3
+      '   2.00000000  -2.00000000    3    0.50000000   1.00000000',
+      '  -2.000   0.200   0.100   0.000',
+      '   0.000   0.500   0.300   0.100',
+      '   2.000   0.100   0.400   0.000',
+    ].join('\n');
+
+    const dos3 = parseDoscar(undeclaredTrailingTruncated, { speciesPerIon: ['Pb', 'Br', 'Br'] });
+    expect(dos3.hasPartial).toBe(false);
+    expect(dos3.partialUp).toBeNull();
+    expect(dos3.partialTruncation).toEqual({ parsedIonCount: 1, expectedIonCount: 3 });
+    expect(dos3.warnings?.length).toBe(1);
+  });
 });

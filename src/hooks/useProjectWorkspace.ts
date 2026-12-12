@@ -8,6 +8,7 @@ import {
 } from '../io';
 import {
   DEFAULT_HANDLE_READ_CONCURRENCY,
+  HandleStorageError,
   ProjectFolderWatcher,
   ZipReaderError,
   applyManualGroupOverride,
@@ -805,6 +806,42 @@ export function useProjectWorkspace(
     }
   }, [stopActiveWatcher]);
 
+  const handleZipRestoreFailure = useCallback(
+    (err: unknown, handleName: string) => {
+      if (isHandlePermissionError(err)) {
+        handlePermissionDowngradeToPrompt();
+        return;
+      }
+      stopActiveWatcher();
+      activeHandleSourceRef.current = null;
+      setHandlePermission('denied');
+
+      const isNotFound =
+        err instanceof HandleStorageError
+          ? err.code === 'ENTRY_NOT_FOUND'
+          : Boolean(
+              err &&
+                typeof err === 'object' &&
+                (err as { name?: unknown }).name === 'NotFoundError',
+            );
+
+      const errorMessage = isNotFound
+        ? tRef.current('runtime.projectZipHandleMissing', { name: handleName })
+        : err instanceof ZipReaderError
+          ? tRef.current('runtime.projectZipHandleCorrupt', { name: handleName })
+          : err instanceof Error && err.message.trim().length > 0
+            ? err.message
+            : tRef.current('runtime.projectZipHandleRestoreFailed', { name: handleName });
+
+      setImportProgress((prev) => ({
+        ...prev,
+        status: 'error',
+        errorMessage,
+      }));
+    },
+    [handlePermissionDowngradeToPrompt, stopActiveWatcher],
+  );
+
   const handleWatcherSyncEvent = useCallback((event: LiveFolderSyncEvent) => {
     // Only update lastSyncedAt for full syncs or when an active-only probe detects real changes
     if (event.scope !== 'active-only' || event.hasChanges) {
@@ -1081,8 +1118,8 @@ export function useProjectWorkspace(
                   await watcher.syncNow({ force: true, trigger: 'manual' });
                 }
               } catch (err) {
-                if (!isStale() && isHandlePermissionError(err)) {
-                  handlePermissionDowngradeToPrompt();
+                if (!isStale()) {
+                  handleZipRestoreFailure(err, restoredHandle.record.name);
                 }
               }
             }
@@ -1100,7 +1137,7 @@ export function useProjectWorkspace(
     return () => {
       cancelled = true;
     };
-  }, [handlePermissionDowngradeToPrompt, startLiveWatcher, stopStaleWatcher]);
+  }, [handleZipRestoreFailure, startLiveWatcher, stopStaleWatcher]);
 
   const persistUiPatch = useCallback(
     (patch: {
@@ -1354,14 +1391,21 @@ export function useProjectWorkspace(
           }
         }
       }
+      if (!isStale()) {
+        setImportProgress((prev) =>
+          prev.status === 'error'
+            ? { ...prev, status: 'ready', errorMessage: null }
+            : prev,
+        );
+      }
       return !isStale();
     } catch (err) {
-      if (!isStale() && isHandlePermissionError(err)) {
-        handlePermissionDowngradeToPrompt();
+      if (!isStale()) {
+        handleZipRestoreFailure(err, record.name);
       }
       return false;
     }
-  }, [handlePermissionDowngradeToPrompt, startLiveWatcher, stopStaleWatcher]);
+  }, [handleZipRestoreFailure, startLiveWatcher, stopStaleWatcher]);
 
   const finalizeImportedProject = useCallback(
     async (

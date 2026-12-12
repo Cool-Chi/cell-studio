@@ -300,6 +300,14 @@ export async function resolveFileHandleByRelativePath(
     return await currentDir.getFileHandle(segments[segments.length - 1]!);
   } catch (err) {
     if (err instanceof HandleStorageError) throw err;
+    if (isHandlePermissionError(err)) {
+      throw new HandleStorageError(
+        'PERMISSION_DENIED',
+        `Permission denied while resolving "${normalized}" inside directory "${dirHandle.name}": ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
     throw new HandleStorageError(
       'ENTRY_NOT_FOUND',
       `Unable to resolve "${normalized}" inside directory "${dirHandle.name}": ${

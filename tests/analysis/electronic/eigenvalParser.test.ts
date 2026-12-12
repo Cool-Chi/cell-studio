@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { Mat3 } from '../../../src/core/types';
-import { getBandValueIndex, parseEigenval } from '../../../src/analysis/electronic';
+import {
+  ElectronicParseError,
+  MAX_EIGENVAL_ENTRIES,
+  getBandValueIndex,
+  parseEigenval,
+} from '../../../src/analysis/electronic';
 
 describe('eigenvalParser', () => {
   it('parses ISPIN=1 EIGENVAL with occupations, Fortran D exponents, KPOINTS breaks, and lattice', () => {
@@ -127,5 +132,36 @@ describe('eigenvalParser', () => {
     expect(d3.occupationsUp).toBeNull();
     expect(d3.occupationsDown).toBeNull();
     expect(d3.energiesDown![1]).toBeCloseTo(1.3, 6);
+  });
+
+  it('rejects oversized EIGENVAL header dimensions and truncated line counts with ElectronicParseError instead of RangeError', () => {
+    expect(MAX_EIGENVAL_ENTRIES).toBe(5_000_000);
+
+    const makeHeader = (nKpoints: number, nBands: number, bodyLines: string[] = []): string =>
+      [
+        ' 2 2 1 1',
+        ' 1 1 1 1 1',
+        ' 1e-4',
+        ' CAR',
+        ' Oversized header',
+        ` 16 ${nKpoints} ${nBands}`,
+        ...bodyLines,
+      ].join('\n');
+
+    // Extreme multiplication overflow / huge array allocation must throw ElectronicParseError, never RangeError
+    expect(() => parseEigenval(makeHeader(100_000_000, 100_000_000))).toThrow(ElectronicParseError);
+    expect(() => parseEigenval(makeHeader(100_000, 100))).toThrow(ElectronicParseError);
+    expect(() => parseEigenval(makeHeader(50_000, 200))).toThrow(ElectronicParseError);
+
+    // Within MAX_EIGENVAL_ENTRIES but far exceeding actual file line count must also fail before allocation
+    const truncated = makeHeader(500, 500, [' 0.0 0.0 0.0 1.0', ' 1 -1.0']);
+    let caught: unknown = null;
+    try {
+      parseEigenval(truncated);
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(ElectronicParseError);
+    expect(caught).not.toBeInstanceOf(RangeError);
   });
 });

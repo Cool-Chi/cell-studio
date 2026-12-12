@@ -547,4 +547,93 @@ describe('project/handleStorage concurrency, stream metadata, ZIP magic, and per
     expect(caughtError).not.toBeNull();
     expect(isHandlePermissionError(caughtError)).toBe(true);
   });
+
+  it('classifies NotAllowedError and SecurityError during directory path resolution as PERMISSION_DENIED instead of ENTRY_NOT_FOUND', async () => {
+    const dirWithDeniedSubdir: FileSystemDirectoryHandleLike = {
+      kind: 'directory',
+      name: 'root',
+      async getDirectoryHandle() {
+        throw new DOMException('Directory access denied', 'NotAllowedError');
+      },
+      async getFileHandle() {
+        throw new DOMException('Not found', 'NotFoundError');
+      },
+      async *entries() {
+        // empty
+      },
+    };
+
+    const dirWithSecurityFileErr: FileSystemDirectoryHandleLike = {
+      kind: 'directory',
+      name: 'root',
+      async getDirectoryHandle(name) {
+        return {
+          kind: 'directory',
+          name,
+          async getDirectoryHandle() {
+            throw new DOMException('Not found', 'NotFoundError');
+          },
+          async getFileHandle() {
+            throw new DOMException('Blocked by browser security policy', 'SecurityError');
+          },
+          async *entries() {
+            // empty
+          },
+        };
+      },
+      async getFileHandle() {
+        throw new DOMException('Not found', 'NotFoundError');
+      },
+      async *entries() {
+        // empty
+      },
+    };
+
+    const dirWithMissingFile: FileSystemDirectoryHandleLike = {
+      kind: 'directory',
+      name: 'root',
+      async getDirectoryHandle() {
+        throw new DOMException('Missing directory', 'NotFoundError');
+      },
+      async getFileHandle() {
+        throw new DOMException('Missing file', 'NotFoundError');
+      },
+      async *entries() {
+        // empty
+      },
+    };
+
+    await expect(
+      readHandleFileText({ kind: 'directory', handle: dirWithDeniedSubdir }, 'band/POSCAR'),
+    ).rejects.toSatisfy((err: unknown) => {
+      return (
+        err instanceof HandleStorageError &&
+        err.code === 'PERMISSION_DENIED' &&
+        isHandlePermissionError(err)
+      );
+    });
+
+    await expect(
+      openHandleFileStreamWithMeta(
+        { kind: 'directory', handle: dirWithSecurityFileErr },
+        'band/PROCAR',
+      ),
+    ).rejects.toSatisfy((err: unknown) => {
+      return (
+        err instanceof HandleStorageError &&
+        err.code === 'PERMISSION_DENIED' &&
+        isHandlePermissionError(err)
+      );
+    });
+
+    await expect(
+      readHandleFileText({ kind: 'directory', handle: dirWithMissingFile }, 'band/POSCAR'),
+    ).rejects.toSatisfy((err: unknown) => {
+      return (
+        err instanceof HandleStorageError &&
+        err.code === 'ENTRY_NOT_FOUND' &&
+        !isHandlePermissionError(err)
+      );
+    });
+  });
 });

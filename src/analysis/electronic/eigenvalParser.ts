@@ -20,6 +20,39 @@ import {
   type SpinMode,
 } from './types';
 
+/**
+ * Maximum number of `(k-point, band)` eigenvalue entries allowed in `parseEigenval`
+ * (5,000,000 entries, ~40 MB per spin channel in Float64Array) to guard against
+ * corrupted or malicious headers causing RangeError / browser OOM.
+ */
+export const MAX_EIGENVAL_ENTRIES = 5_000_000;
+
+function allocateFloat64Checked(length: number, line: number, label: string): Float64Array {
+  try {
+    return new Float64Array(length);
+  } catch (err) {
+    throw new ElectronicParseError(
+      `Failed to allocate EIGENVAL ${label} buffer (${length} elements): ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+      line,
+    );
+  }
+}
+
+function allocateFloat32Checked(length: number, line: number, label: string): Float32Array {
+  try {
+    return new Float32Array(length);
+  } catch (err) {
+    throw new ElectronicParseError(
+      `Failed to allocate EIGENVAL ${label} buffer (${length} elements): ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+      line,
+    );
+  }
+}
+
 function nextNonEmptyLineIndex(lines: readonly string[], startIndex: number): number {
   let idx = startIndex;
   while (idx < lines.length) {
@@ -71,11 +104,33 @@ export function parseEigenval(
     throw new ElectronicParseError(`Invalid band count "${line6Tokens[2] ?? ''}"`, 6);
   }
 
-  const nElectrons = Number.isFinite(nElectronsParsed) ? nElectronsParsed : null;
   const totalEntries = nKpoints * nBands;
-  const kPointsFrac = new Float64Array(nKpoints * 3);
-  const energiesUp = new Float64Array(totalEntries);
-  let energiesDown: Float64Array | null = spinMode === 2 ? new Float64Array(totalEntries) : null;
+  if (
+    nKpoints > MAX_EIGENVAL_ENTRIES ||
+    nBands > MAX_EIGENVAL_ENTRIES ||
+    !Number.isSafeInteger(totalEntries) ||
+    totalEntries > MAX_EIGENVAL_ENTRIES ||
+    !Number.isSafeInteger(nKpoints * 3)
+  ) {
+    throw new ElectronicParseError(
+      `EIGENVAL dimensions (${nKpoints} k-points x ${nBands} bands) exceed safe limit (${MAX_EIGENVAL_ENTRIES} entries)`,
+      6,
+    );
+  }
+
+  const minRequiredLines = 6 + nKpoints * (1 + nBands);
+  if (lines.length < minRequiredLines) {
+    throw new ElectronicParseError(
+      `EIGENVAL truncated: header declares ${nKpoints} k-points x ${nBands} bands (requires at least ${minRequiredLines} lines, found ${lines.length})`,
+      lines.length,
+    );
+  }
+
+  const nElectrons = Number.isFinite(nElectronsParsed) ? nElectronsParsed : null;
+  const kPointsFrac = allocateFloat64Checked(nKpoints * 3, 6, 'k-points');
+  const energiesUp = allocateFloat64Checked(totalEntries, 6, 'energiesUp');
+  let energiesDown: Float64Array | null =
+    spinMode === 2 ? allocateFloat64Checked(totalEntries, 6, 'energiesDown') : null;
   let occupationsUp: Float32Array | null = null;
   let occupationsDown: Float32Array | null = null;
 
@@ -121,7 +176,7 @@ export function parseEigenval(
       // If header declared ISPIN=1 but band rows clearly have 5 columns (idx, eUp, eDown, occUp, occDown), promote
       if (k === 0 && b === 0 && spinMode === 1 && cols.length >= 5) {
         spinMode = 2;
-        energiesDown = new Float64Array(totalEntries);
+        energiesDown = allocateFloat64Checked(totalEntries, bLineIdx + 1, 'energiesDown');
       }
 
       const idx = getBandValueIndex(k, b, nBands);
@@ -130,7 +185,7 @@ export function parseEigenval(
         energiesUp[idx] = cols[1]!;
         if (cols.length >= 3) {
           if (!occupationsUp) {
-            occupationsUp = new Float32Array(totalEntries);
+            occupationsUp = allocateFloat32Checked(totalEntries, bLineIdx + 1, 'occupationsUp');
           }
           occupationsUp[idx] = cols[2]!;
         }
@@ -146,16 +201,16 @@ export function parseEigenval(
 
         if (cols.length >= 5) {
           if (!occupationsUp) {
-            occupationsUp = new Float32Array(totalEntries);
+            occupationsUp = allocateFloat32Checked(totalEntries, bLineIdx + 1, 'occupationsUp');
           }
           if (!occupationsDown) {
-            occupationsDown = new Float32Array(totalEntries);
+            occupationsDown = allocateFloat32Checked(totalEntries, bLineIdx + 1, 'occupationsDown');
           }
           occupationsUp[idx] = cols[3]!;
           occupationsDown[idx] = cols[4]!;
         } else if (cols.length === 4) {
           if (!occupationsUp) {
-            occupationsUp = new Float32Array(totalEntries);
+            occupationsUp = allocateFloat32Checked(totalEntries, bLineIdx + 1, 'occupationsUp');
           }
           occupationsUp[idx] = cols[3]!;
         }
