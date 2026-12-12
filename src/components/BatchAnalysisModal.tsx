@@ -18,6 +18,10 @@ import { useCopyFeedback } from '../hooks/useCopyFeedback';
 import { useI18n } from '../i18n';
 import { downloadTextFile } from '../platform';
 import type { ProjectIndex, ProjectTreeNode } from '../project';
+import {
+  formatSignedPct,
+  formatTabOptionLabel,
+} from './analysis/analysisFormatters';
 import { Button, ModalShell, SegmentedControl } from './ui';
 
 export type BatchAnalysisSourceMode = 'open-tabs' | 'project-nodes';
@@ -81,20 +85,6 @@ function formatDistortionD(value: number | null): string {
   if (value === 0) return '0.00000';
   if (Math.abs(value) < 1e-4) return value.toExponential(3);
   return value.toFixed(5);
-}
-
-function formatSignedPct(value: number | null): string {
-  if (value === null || !Number.isFinite(value)) return '-';
-  const sign = value >= 0 ? '+' : '';
-  return `${sign}${value.toFixed(2)}%`;
-}
-
-function formatTabOptionLabel(tab: WorkspaceTabAnalysisSource): string {
-  const label = tab.sourceLabel.trim();
-  if (!label || label === tab.formula) {
-    return tab.formula;
-  }
-  return `${tab.formula} · ${label}`;
 }
 
 function formatSkippedNodeNames(skipped: readonly SkippedProjectNode[]): string {

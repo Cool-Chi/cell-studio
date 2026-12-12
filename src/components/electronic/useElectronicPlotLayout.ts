@@ -1,0 +1,334 @@
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type DragEvent,
+} from 'react';
+import {
+  computeElectronicPlotLayout,
+  evaluatePlotCrosshair,
+  prepareElectronicPlotDataCache,
+  type PlotCrosshairHit,
+  type PlotLayoutResult,
+  type PlotProjectionChannel,
+} from '../../analysis/electronic';
+import type { UseElectronicWorkspaceReturn } from '../../hooks';
+import { useI18n } from '../../i18n';
+
+export interface UseElectronicPlotLayoutOptions {
+  readonly workspace: UseElectronicWorkspaceReturn;
+  readonly theme: 'light' | 'dark';
+}
+
+/**
+ * Local 2-stage memoized plot data cache, SVG layout engine, spin-gap selector,
+ * and crosshair evaluator for ElectronicPlotCanvas.
+ */
+export function useElectronicPlotLayout({
+  workspace,
+  theme,
+}: UseElectronicPlotLayoutOptions) {
+  const { t } = useI18n();
+
+  const plotChannels = useMemo<readonly PlotProjectionChannel[]>(() => {
+    return workspace.projectionChannels.map((ch) => ({
+      id: ch.id,
+      species: ch.species,
+      orbital: ch.orbital,
+      label: ch.label,
+      color: ch.resolvedColor,
+      enabled: ch.enabled,
+    }));
+  }, [workspace.projectionChannels]);
+
+  // Stage A key ignores color hexes so dragging `<input type="color">` never re-runs Gaussian smearing
+  const channelTopologyKey = useMemo(
+    () =>
+      workspace.projectionChannels
+        .filter((ch) => ch.enabled)
+        .map((ch) => `${ch.species}:${ch.orbital}`)
+        .join('|'),
+    [workspace.projectionChannels],
+  );
+
+  const topologyChannels = useMemo(
+    () =>
+      channelTopologyKey
+        ? channelTopologyKey.split('|').map((entry) => {
+            const sep = entry.indexOf(':');
+            return {
+              species: sep > 0 ? entry.slice(0, sep) : entry,
+              orbital: sep > 0 ? entry.slice(sep + 1) : 'tot',
+              enabled: true,
+            };
+          })
+        : [],
+    [channelTopologyKey],
+  );
+
+  const hasBand = workspace.bandData !== null;
+  const hasDos = workspace.dosData !== null;
+  const hasData = hasBand || hasDos;
+
+  // Stage A (Heavy Data Cache): dataset energy bounds + Gaussian-smeared Total & PDOS arrays
+  const dataCache = useMemo(
+    () =>
+      hasData
+        ? prepareElectronicPlotDataCache({
+            bandData: workspace.bandData,
+            dosData: workspace.dosData,
+            eFermi: workspace.resolvedFermi.eFermi,
+            dosSmearing: workspace.plotSettings.dosSmearing,
+            channels: topologyChannels,
+          })
+        : null,
+    [
+      hasData,
+      workspace.bandData,
+      workspace.dosData,
+      workspace.resolvedFermi.eFermi,
+      workspace.plotSettings.dosSmearing,
+      topologyChannels,
+    ],
+  );
+
+  const effectiveContainerSize =
+    workspace.plotSettings.aspectRatioPreset === 'auto'
+      ? workspace.previewContainerSize
+      : null;
+
+  // Stage B (Lightweight Style & Geometry Layout): reuses Stage A smeared arrays on color drags
+  const layout = useMemo<PlotLayoutResult | null>(() => {
+    if (!hasData) return null;
+    const { plotSettings } = workspace;
+    return computeElectronicPlotLayout(
+      {
+        bandData: workspace.bandData,
+        projectedBand: workspace.projectedBand,
+        dosData: workspace.dosData,
+        bandGap: workspace.bandGap,
+        eFermi: workspace.resolvedFermi.eFermi,
+      },
+      {
+        layoutMode: plotSettings.layoutMode,
+        dosOrientation: plotSettings.dosOrientation,
+        energyWindow: plotSettings.energyWindow ?? undefined,
+        dosMax: plotSettings.dosMax,
+        dosSmearing: plotSettings.dosSmearing,
+        dosFillOpacity: plotSettings.dosFillOpacity,
+        projectionStyle: plotSettings.projectionStyle,
+        fatbandScale: plotSettings.fatbandScale,
+        lineWidth: plotSettings.lineWidth,
+        spinDisplay: plotSettings.spinDisplay,
+        spinDownDashed: plotSettings.spinDownDashed,
+        aspectRatioPreset: plotSettings.aspectRatioPreset,
+        containerSize: effectiveContainerSize,
+        showGapMarkers: plotSettings.showGapMarkers,
+        activeGapPairIndex: plotSettings.activeGapPairIndex,
+        skipBandGap: plotSettings.skipBandGap,
+        showLegend: plotSettings.showLegend,
+        fontScale: plotSettings.fontScale,
+        theme,
+        channels: plotChannels,
+        dataCache,
+        labels: {
+          energyAxisTitle: t('electronic.energyAxisTitle'),
+          dosAxisTitle: t('electronic.dosAxisTitle'),
+          totalDosLabel: t('electronic.totalDosLabel'),
+          spinUpLabel: t('electronic.gapSpinUp'),
+          spinDownLabel: t('electronic.gapSpinDown'),
+          directLabel: t('electronic.gapDirect'),
+          indirectLabel: t('electronic.gapIndirect'),
+        },
+      },
+    );
+  }, [
+    dataCache,
+    effectiveContainerSize,
+    hasData,
+    plotChannels,
+    t,
+    theme,
+    workspace.bandData,
+    workspace.bandGap,
+    workspace.dosData,
+    workspace.plotSettings,
+    workspace.projectedBand,
+    workspace.resolvedFermi.eFermi,
+  ]);
+
+  const evaluateCrosshairAt = useCallback(
+    (svgX: number, svgY: number): PlotCrosshairHit | null => {
+      if (!layout) return null;
+      return evaluatePlotCrosshair(svgX, svgY, layout, {
+        bandData: workspace.bandData,
+        projectedBand: workspace.projectedBand,
+        dosData: workspace.dosData,
+        channels: plotChannels,
+        spinDisplay: workspace.plotSettings.spinDisplay,
+        dosSmearing: workspace.plotSettings.dosSmearing,
+        dataCache,
+      });
+    },
+    [
+      dataCache,
+      layout,
+      plotChannels,
+      workspace.bandData,
+      workspace.dosData,
+      workspace.plotSettings.dosSmearing,
+      workspace.plotSettings.spinDisplay,
+      workspace.projectedBand,
+    ],
+  );
+
+  const isSpinPolarized =
+    workspace.bandData?.spinMode === 2 || workspace.dosData?.spinMode === 2;
+  const activeSpinGap =
+    isSpinPolarized &&
+    workspace.plotSettings.spinDisplay === 'up' &&
+    workspace.bandGap?.spinUp
+      ? workspace.bandGap.spinUp
+      : isSpinPolarized &&
+          workspace.plotSettings.spinDisplay === 'down' &&
+          workspace.bandGap?.spinDown
+        ? workspace.bandGap.spinDown
+        : workspace.bandGap?.overall ?? null;
+  const totalGapPairs = Math.max(1, activeSpinGap?.degeneratePairs.length ?? 1);
+  const activeGapPairIdx =
+    ((workspace.plotSettings.activeGapPairIndex % totalGapPairs) + totalGapPairs) %
+    totalGapPairs;
+
+  return {
+    hasBand,
+    hasDos,
+    hasData,
+    layout,
+    isSpinPolarized,
+    activeSpinGap,
+    totalGapPairs,
+    activeGapPairIdx,
+    evaluateCrosshairAt,
+  };
+}
+
+export interface UseCanvasFileDropOptions {
+  readonly status: UseElectronicWorkspaceReturn['status'];
+  readonly loadedFiles: UseElectronicWorkspaceReturn['loadedFiles'];
+  readonly onResetWindowDrag?: () => void;
+  readonly onLoadFiles: (files: FileList) => Promise<unknown> | void;
+}
+
+/**
+ * Local drag-and-drop and hidden file input controller with capture-phase global
+ * safety listeners so the drop ring never gets stuck across cancelled drags.
+ */
+export function useCanvasFileDrop({
+  status,
+  loadedFiles,
+  onResetWindowDrag,
+  onLoadFiles,
+}: UseCanvasFileDropOptions) {
+  const [dragActive, setDragActive] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const dragCounterRef = useRef<number>(0);
+
+  const resetLocalDragState = useCallback(() => {
+    dragCounterRef.current = 0;
+    setDragActive(false);
+  }, []);
+
+  useEffect(() => {
+    resetLocalDragState();
+  }, [status, loadedFiles, resetLocalDragState]);
+
+  useEffect(() => {
+    const handleGlobalReset = () => {
+      if (dragCounterRef.current !== 0) {
+        dragCounterRef.current = 0;
+      }
+      setDragActive(false);
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') handleGlobalReset();
+    };
+    window.addEventListener('drop', handleGlobalReset, true);
+    window.addEventListener('dragend', handleGlobalReset, true);
+    window.addEventListener('blur', handleGlobalReset);
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      window.removeEventListener('drop', handleGlobalReset, true);
+      window.removeEventListener('dragend', handleGlobalReset, true);
+      window.removeEventListener('blur', handleGlobalReset);
+      window.removeEventListener('keydown', handleKeyDown, true);
+    };
+  }, []);
+
+  const handleTriggerAddFiles = useCallback(() => {
+    fileInputRef.current?.click();
+  }, []);
+
+  const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
+    resetLocalDragState();
+    onResetWindowDrag?.();
+    const files = event.target.files;
+    if (files && files.length > 0) {
+      void onLoadFiles(files);
+    }
+    event.target.value = '';
+  };
+
+  const handleDragEnter = (event: DragEvent<HTMLElement>) => {
+    if (event.dataTransfer && !event.dataTransfer.types.includes('Files')) return;
+    event.preventDefault();
+    dragCounterRef.current += 1;
+    if (!dragActive) setDragActive(true);
+  };
+
+  const handleDragOver = (event: DragEvent<HTMLElement>) => {
+    if (event.dataTransfer && !event.dataTransfer.types.includes('Files')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!dragActive) setDragActive(true);
+  };
+
+  const handleDragLeave = (event: DragEvent<HTMLElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    dragCounterRef.current = Math.max(0, dragCounterRef.current - 1);
+    const related = event.relatedTarget as Node | null;
+    if (
+      dragCounterRef.current === 0 ||
+      related === null ||
+      !event.currentTarget.contains(related)
+    ) {
+      resetLocalDragState();
+    }
+  };
+
+  const handleDrop = (event: DragEvent<HTMLElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    resetLocalDragState();
+    onResetWindowDrag?.();
+    const files = event.dataTransfer.files;
+    if (files && files.length > 0) {
+      void onLoadFiles(files);
+    }
+  };
+
+  return {
+    dragActive,
+    fileInputRef,
+    handleTriggerAddFiles,
+    handleFileChange,
+    handleDragEnter,
+    handleDragOver,
+    handleDragLeave,
+    handleDrop,
+  };
+}
+
