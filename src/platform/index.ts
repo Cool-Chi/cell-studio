@@ -2,14 +2,37 @@
  * Public entry point for CellStudio's platform I/O abstraction layer.
  *
  * Architecture invariant:
- * - Zero React, Three.js, `src/components/`, `src/hooks/`, Node.js, or WASM imports.
+ * - Zero React, Three.js, `src/project/`, `src/components/`, `src/hooks/`, Node.js, or WASM imports.
  */
 import type { PlatformBridge, PlatformDownloadOptions } from './types';
 import {
   createWebPlatformBridge,
   DEFAULT_DOWNLOAD_REVOKE_DELAY_MS,
   DEFAULT_TEXT_DOWNLOAD_MIME,
+  pickWebDirectoryHandle,
+  pickWebZipArchiveHandle,
 } from './webPlatform';
+
+export type {
+  FileSystemDirectoryHandleLike,
+  FileSystemFileHandleLike,
+  FileSystemFileLike,
+  FileSystemFileSliceLike,
+  FileSystemHandleLike,
+  FileSystemPermissionState,
+  FileSystemPickerHost,
+  HandlePermissionState,
+  HandleStorageErrorCode,
+  PersistedHandleKind,
+  PersistedProjectHandleRecord,
+  PickedZipFileHandle,
+} from './handleTypes';
+
+export {
+  HandleStorageError,
+  isAbortError,
+  isHandlePermissionError,
+} from './handleErrors';
 
 export type {
   PlatformBridge,
@@ -19,6 +42,7 @@ export type {
   PlatformExporter,
   PlatformFilePicker,
   PlatformRuntimeKind,
+  PlatformStorage,
 } from './types';
 
 export type {
@@ -28,7 +52,6 @@ export type {
   FileSystemObserverConstructorLike,
   FileSystemObserverHostLike,
   FileSystemObserverInstanceLike,
-  FileSystemPickerHost,
   FocusEventTargetLike,
   VisibilityEventTargetLike,
 } from './webTypes';
@@ -38,6 +61,9 @@ export {
   getDefaultObserverHost,
   getDefaultPickerHost,
   getDefaultWindowTarget,
+  supportsDirectoryHandlePicker,
+  supportsFileHandlePicker,
+  supportsFileSystemObserver,
   supportsWebkitDirectoryInput,
 } from './webTypes';
 
@@ -45,6 +71,8 @@ export {
   createWebPlatformBridge,
   DEFAULT_DOWNLOAD_REVOKE_DELAY_MS,
   DEFAULT_TEXT_DOWNLOAD_MIME,
+  pickWebDirectoryHandle,
+  pickWebZipArchiveHandle,
 };
 
 let defaultBridge: PlatformBridge | null = null;
@@ -100,4 +128,25 @@ export function downloadTextFile(
  */
 export function copyTextToClipboard(text: string): Promise<boolean> {
   return getPlatformBridge().clipboard.writeText(text);
+}
+
+/**
+ * Read a string value from persistent key-value storage through the active `PlatformBridge`.
+ */
+export function getStorageItem(key: string): string | null {
+  return getPlatformBridge().storage.getItem(key);
+}
+
+/**
+ * Persist a string value in key-value storage through the active `PlatformBridge`.
+ */
+export function setStorageItem(key: string, value: string): boolean {
+  return getPlatformBridge().storage.setItem(key, value);
+}
+
+/**
+ * Remove a key from persistent key-value storage through the active `PlatformBridge`.
+ */
+export function removeStorageItem(key: string): boolean {
+  return getPlatformBridge().storage.removeItem(key);
 }

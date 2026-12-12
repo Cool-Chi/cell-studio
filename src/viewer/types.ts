@@ -8,8 +8,6 @@ import type { Vec3 } from '../core';
 
 export type DisplayStyle = 'ball-and-stick' | 'space-filling' | 'stick' | 'polyhedral';
 
-export type DisplayMode = DisplayStyle;
-
 export type ColorPaletteId = 'cpk' | 'vesta' | 'muted';
 
 export type ShadingStyle = 'standard' | 'glossy' | 'matte' | 'toon';
@@ -252,8 +250,6 @@ export interface ViewerSettings {
   readonly depthCueing?: boolean;
 }
 
-export type ViewportSettings = ViewerSettings;
-
 export const DEFAULT_VIEWER_SETTINGS: Omit<Required<ViewerSettings>, 'bondSpecs'> & {
   readonly bondSpecs?: readonly BondSpec[];
 } = Object.freeze({
@@ -316,8 +312,6 @@ export interface RenderAtomInstance {
   readonly isFixed: boolean;
 }
 
-export type SceneAtom = RenderAtomInstance;
-
 export interface RenderBondHalf {
   /** Atom endpoint in Cartesian Å. */
   readonly from: Vec3;
@@ -338,8 +332,6 @@ export interface RenderBondHalf {
   /** Canonical BondSpec id that produced this bond half (e.g. "Br-Pb"). */
   readonly specId?: string;
 }
-
-export type SceneBond = RenderBondHalf;
 
 export interface UnitCellEdge {
   readonly from: Vec3;

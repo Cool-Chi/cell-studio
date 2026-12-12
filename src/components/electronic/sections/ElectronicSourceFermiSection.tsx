@@ -8,6 +8,7 @@ import type {
 import { useI18n } from '../../../i18n';
 import {
   buildElectronicGroups,
+  collectCalculationNodes,
   findProjectNodeById,
   type ElectronicGroup,
   type ElectronicGroupOverride,
@@ -23,21 +24,6 @@ import {
 
 const OVERRIDE_AUTO_VALUE = '__auto__';
 const OVERRIDE_NONE_VALUE = '__none__';
-
-function collectCalculationNodes(
-  nodes: readonly ProjectTreeNode[],
-  out: ProjectTreeNode[] = [],
-): ProjectTreeNode[] {
-  for (const node of nodes) {
-    if (node.isCalculation && node.calculation) {
-      out.push(node);
-    }
-    if (node.children.length > 0) {
-      collectCalculationNodes(node.children, out);
-    }
-  }
-  return out;
-}
 
 function getParentPrefix(relativePath: string): string {
   const slash = relativePath.lastIndexOf('/');
@@ -189,7 +175,9 @@ export const ElectronicSourceFermiSection = memo(function ElectronicSourceFermiS
       };
     }
 
-    const allCalcs = collectCalculationNodes(projectIndex.rootNodes);
+    const allCalcs = collectCalculationNodes(projectIndex.rootNodes).filter(
+      (node) => node.calculation !== null,
+    );
     const bandSame: ProjectTreeNode[] = [];
     const bandOther: ProjectTreeNode[] = [];
     const dosSame: ProjectTreeNode[] = [];

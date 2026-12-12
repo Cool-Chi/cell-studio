@@ -33,6 +33,20 @@ export function parseVaspFloat(token: string): number | null {
   return Number.isFinite(val) ? val : null;
 }
 
+/** Scan all VASP/Fortran floating-point numbers from a text line. */
+export function extractFloats(line: string): number[] {
+  FLOAT_SCAN_RE.lastIndex = 0;
+  const out: number[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = FLOAT_SCAN_RE.exec(line)) !== null) {
+    const val = parseVaspFloat(match[0]);
+    if (val !== null) {
+      out.push(val);
+    }
+  }
+  return out;
+}
+
 /** Strip UTF-8 BOM if present. */
 export function stripBom(text: string): string {
   return text.startsWith('\uFEFF') ? text.slice(1) : text;

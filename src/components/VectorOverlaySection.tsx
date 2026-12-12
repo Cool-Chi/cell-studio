@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { AlertTriangle, Check, Copy, Trash2, Upload } from 'lucide-react';
 import { parsePoscar, type StructureState, type Vec3 } from '../core';
+import { useCopyFeedback } from '../hooks/useCopyFeedback';
 import { useI18n } from '../i18n';
 import { deserializeProjectArchive, detectImportFormat, parseCif, parseXyz } from '../io';
-import { copyTextToClipboard } from '../platform';
 import {
   computeRelaxationDiff,
   DEFAULT_VECTOR_OVERLAY_SETTINGS,
@@ -88,19 +88,9 @@ export function VectorOverlaySection({
   const [tableUnit, setTableUnit] = useState('a.u.');
   const [diffSummary, setDiffSummary] = useState<DiffSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [copiedMagmom, setCopiedMagmom] = useState(false);
+  const { copied: copiedMagmom, copy: copyMagmomText } = useCopyFeedback();
 
   const diffFileInputRef = useRef<HTMLInputElement | null>(null);
-  const copyTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-        copyTimerRef.current = null;
-      }
-    };
-  }, []);
 
   const updateOverlay = (patch: Partial<VectorOverlaySettings>) => {
     onUpdateSettings({
@@ -148,17 +138,7 @@ export function VectorOverlaySection({
   const handleCopyMagmom = async () => {
     if (!vectorField) return;
     const content = formatMagmomString(structure.atoms, vectorField, nonCollinear);
-    const ok = await copyTextToClipboard(content);
-    if (ok) {
-      setCopiedMagmom(true);
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
-      copyTimerRef.current = window.setTimeout(() => {
-        setCopiedMagmom(false);
-        copyTimerRef.current = null;
-      }, 1800);
-    }
+    await copyMagmomText(content);
   };
 
   const handleApplyTable = (e: FormEvent) => {

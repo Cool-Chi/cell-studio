@@ -42,6 +42,7 @@ import {
   savePersistedProject,
   scanDirectoryHandle,
   scanProjectFiles,
+  stripZipExtension,
   supportsDirectoryHandlePicker,
   supportsFileHandlePicker,
   updatePersistedProjectUiState,
@@ -321,12 +322,6 @@ function yieldToEventLoop(): Promise<void> {
 
 function stripUtf8Bom(text: string): string {
   return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
-}
-
-function stripZipExtension(fileName: string): string {
-  const trimmed = fileName.trim();
-  const stripped = trimmed.replace(/\.zip$/i, '').trim();
-  return stripped || 'Project';
 }
 
 function normalizeGuardPath(rawPath: string): string {

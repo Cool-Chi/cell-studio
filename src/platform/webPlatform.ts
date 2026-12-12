@@ -2,26 +2,120 @@
  * Default Web browser implementation of `PlatformBridge`.
  *
  * Architecture invariant:
- * - Zero React, Three.js, `src/components/`, `src/hooks/`, Node.js, or WASM imports.
- * - Enforces ADR-05 (`application/octet-stream` default text download MIME) and
- *   deferred `URL.revokeObjectURL` (`1500ms` default) for Safari/Chromium safety.
+ * - Zero React, Three.js, `src/project/`, `src/components/`, `src/hooks/`, Node.js, or WASM imports.
+ * - Enforces ADR-02 (zero extension filter on file pickers, validating ZIP magic bytes directly)
+ *   and ADR-05 (`application/octet-stream` default text download MIME + deferred `URL.revokeObjectURL`).
  */
-import {
-  pickProjectDirectoryHandle,
-  pickProjectZipFileWithHandle,
-  supportsDirectoryHandlePicker,
-  supportsFileHandlePicker,
-} from '../project/handleStorage';
-import { supportsFileSystemObserver } from '../project/liveFolderSync';
+import { HandleStorageError, isAbortError } from './handleErrors';
+import type {
+  FileSystemDirectoryHandleLike,
+  FileSystemFileHandleLike,
+  FileSystemFileLike,
+  FileSystemPickerHost,
+  PickedZipFileHandle,
+} from './handleTypes';
 import type {
   PlatformBridge,
   PlatformCapabilities,
   PlatformDownloadOptions,
 } from './types';
-import { supportsWebkitDirectoryInput } from './webTypes';
+import {
+  getDefaultPickerHost,
+  supportsDirectoryHandlePicker,
+  supportsFileHandlePicker,
+  supportsFileSystemObserver,
+  supportsWebkitDirectoryInput,
+} from './webTypes';
 
 export const DEFAULT_DOWNLOAD_REVOKE_DELAY_MS = 1500;
 export const DEFAULT_TEXT_DOWNLOAD_MIME = 'application/octet-stream';
+
+const ZIP_MIN_EOCD_BYTES = 22;
+const ZIP_SIG_LOCAL_FILE_HEADER = 0x04034b50;
+const ZIP_SIG_EOCD = 0x06054b50;
+
+/**
+ * Self-contained 4-byte ZIP magic-bytes check (`PK\x03\x04` or empty `PK\x05\x06`).
+ */
+async function hasZipMagicBytes(
+  file: Pick<FileSystemFileLike, 'size' | 'slice'>,
+): Promise<boolean> {
+  if (file.size < ZIP_MIN_EOCD_BYTES) return false;
+  const headBuf = await file.slice(0, 4).arrayBuffer();
+  if (headBuf.byteLength < 4) return false;
+  const sig = new DataView(headBuf).getUint32(0, true);
+  return sig === ZIP_SIG_LOCAL_FILE_HEADER || sig === ZIP_SIG_EOCD;
+}
+
+/**
+ * Prompt the user to mount a local VASP project directory with read-only access.
+ * Returns `null` if the user cancels the picker.
+ */
+export async function pickWebDirectoryHandle(
+  host?: FileSystemPickerHost | null,
+  options?: { readonly id?: string },
+): Promise<FileSystemDirectoryHandleLike | null> {
+  const target = host === undefined ? getDefaultPickerHost() : host;
+  const showDirectoryPicker = target?.showDirectoryPicker;
+  if (typeof showDirectoryPicker !== 'function') {
+    throw new HandleStorageError(
+      'UNSUPPORTED',
+      'Directory handle picker is not supported in this browser.',
+    );
+  }
+  try {
+    return await showDirectoryPicker.call(target, {
+      id: options?.id ?? 'cellstudio-project',
+      mode: 'read',
+    });
+  } catch (err) {
+    if (isAbortError(err)) return null;
+    throw err;
+  }
+}
+
+/**
+ * Prompt the user to select a local `.zip` archive handle without any extension filter
+ * (strict ADR-02 compliance), verifying ZIP validity via 4-byte header magic bytes and
+ * returning both the handle and the already-fetched `File` snapshot.
+ * Returns `null` if the user cancels the picker.
+ */
+export async function pickWebZipArchiveHandle(
+  host?: FileSystemPickerHost | null,
+  options?: { readonly id?: string },
+): Promise<PickedZipFileHandle | null> {
+  const target = host === undefined ? getDefaultPickerHost() : host;
+  const showOpenFilePicker = target?.showOpenFilePicker;
+  if (typeof showOpenFilePicker !== 'function') {
+    throw new HandleStorageError(
+      'UNSUPPORTED',
+      'File handle picker is not supported in this browser.',
+    );
+  }
+  let picked: readonly FileSystemFileHandleLike[];
+  try {
+    picked = await showOpenFilePicker.call(target, {
+      id: options?.id ?? 'cellstudio-project-zip',
+      multiple: false,
+    });
+  } catch (err) {
+    if (isAbortError(err)) return null;
+    throw err;
+  }
+
+  const fileHandle = picked[0];
+  if (!fileHandle) return null;
+
+  const file = await fileHandle.getFile();
+  const validZip = await hasZipMagicBytes(file);
+  if (!validZip) {
+    throw new HandleStorageError(
+      'INVALID_ZIP',
+      `Selected file "${fileHandle.name}" is not a valid ZIP archive.`,
+    );
+  }
+  return { handle: fileHandle, file };
+}
 
 function triggerWebBlobDownload(
   blob: Blob,
@@ -127,9 +221,45 @@ async function writeWebClipboardText(text: string): Promise<boolean> {
   }
 }
 
+function readWebStorageItem(key: string): string | null {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage.getItem(key);
+    }
+  } catch {
+    // Ignore storage read errors in restricted contexts
+  }
+  return null;
+}
+
+function writeWebStorageItem(key: string, value: string): boolean {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(key, value);
+      return true;
+    }
+  } catch {
+    // Ignore storage write errors in restricted contexts
+  }
+  return false;
+}
+
+function removeWebStorageItem(key: string): boolean {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.removeItem(key);
+      return true;
+    }
+  } catch {
+    // Ignore storage removal errors in restricted contexts
+  }
+  return false;
+}
+
 /**
  * Create a Web browser `PlatformBridge` backed by File System Access API,
- * Blob anchor downloads, and Async Clipboard API with `<textarea>` fallback.
+ * Blob anchor downloads, Async Clipboard API with `<textarea>` fallback,
+ * and guarded `window.localStorage`.
  */
 export function createWebPlatformBridge(): PlatformBridge {
   return {
@@ -144,10 +274,10 @@ export function createWebPlatformBridge(): PlatformBridge {
     },
     picker: {
       pickDirectory(options) {
-        return pickProjectDirectoryHandle(undefined, options);
+        return pickWebDirectoryHandle(undefined, options);
       },
       pickZipArchive(options) {
-        return pickProjectZipFileWithHandle(undefined, options);
+        return pickWebZipArchiveHandle(undefined, options);
       },
     },
     exporter: {
@@ -167,6 +297,17 @@ export function createWebPlatformBridge(): PlatformBridge {
     clipboard: {
       writeText(text) {
         return writeWebClipboardText(text);
+      },
+    },
+    storage: {
+      getItem(key) {
+        return readWebStorageItem(key);
+      },
+      setItem(key, value) {
+        return writeWebStorageItem(key, value);
+      },
+      removeItem(key) {
+        return removeWebStorageItem(key);
       },
     },
   };

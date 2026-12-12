@@ -9,7 +9,7 @@
 import type {
   FileSystemDirectoryHandleLike,
   PickedZipFileHandle,
-} from '../project/handleStorage';
+} from './handleTypes';
 
 export type PlatformRuntimeKind = 'web' | 'tauri';
 
@@ -70,9 +70,28 @@ export interface PlatformClipboard {
   writeText(text: string): Promise<boolean>;
 }
 
+export interface PlatformStorage {
+  /**
+   * Read a persisted string value by key; returns `null` if absent or unavailable.
+   * Never throws in restricted storage contexts.
+   */
+  getItem(key: string): string | null;
+  /**
+   * Persist a string value by key; returns `true` on success, `false` if blocked.
+   * Never throws in restricted storage contexts.
+   */
+  setItem(key: string, value: string): boolean;
+  /**
+   * Remove a persisted key; returns `true` on success, `false` if blocked.
+   * Never throws in restricted storage contexts.
+   */
+  removeItem(key: string): boolean;
+}
+
 export interface PlatformBridge {
   getCapabilities(): PlatformCapabilities;
   readonly picker: PlatformFilePicker;
   readonly exporter: PlatformExporter;
   readonly clipboard: PlatformClipboard;
+  readonly storage: PlatformStorage;
 }

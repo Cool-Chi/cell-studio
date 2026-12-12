@@ -415,12 +415,6 @@ export function getPaulingElectronegativity(element: string): number {
   return PAULING_ELECTRONEGATIVITY[sym] ?? DEFAULT_UNKNOWN_ELECTRONEGATIVITY;
 }
 
-export function getElectronegativityDifference(elementA: string, elementB: string): number {
-  return Math.abs(
-    getPaulingElectronegativity(elementA) - getPaulingElectronegativity(elementB),
-  );
-}
-
 export function getElementChemicalCategory(element: string): ElementChemicalCategory {
   const sym = normalizeChemistrySymbol(element);
   if (ALKALI_SET.has(sym)) return 'alkali';

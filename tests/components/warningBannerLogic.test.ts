@@ -7,7 +7,7 @@ import {
   partitionStructureNotices,
   reduceInfoWarningsGate,
   shouldTriggerInfoWarningsBanner,
-} from '../../src/components/warningBannerLogic';
+} from '../../src/hooks/warningBannerLogic';
 
 describe('warningBannerLogic notice partitioning and auto-dismiss controller (M10.8.3)', () => {
   beforeEach(() => {

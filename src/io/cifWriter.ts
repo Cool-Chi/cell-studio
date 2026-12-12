@@ -5,21 +5,8 @@
  */
 import { cellVolume, latticeParameters, wrapFrac } from '../core';
 import type { StructureState } from '../core';
+import { clampPrecision, formatNumber } from './formatHelpers';
 import type { CifExportOptions } from './types';
-
-function clampPrecision(raw?: number): number {
-  if (raw === undefined || !Number.isFinite(raw)) return 8;
-  return Math.max(2, Math.min(16, Math.round(raw)));
-}
-
-function formatNumber(value: number, precision: number): string {
-  const threshold = 0.5 * Math.pow(10, -precision);
-  const cleaned = Math.abs(value) < threshold || Object.is(value, -0) ? 0 : value;
-  const formatted = cleaned.toFixed(precision);
-  return formatted === `-0.${'0'.repeat(precision)}` || formatted === '-0'
-    ? (0).toFixed(precision)
-    : formatted;
-}
 
 function sanitizeBlockName(raw?: string): string {
   const trimmed = (raw ?? 'cellstudio_structure').trim();
