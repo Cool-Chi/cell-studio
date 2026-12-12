@@ -2,13 +2,9 @@ name: Deploy CellStudio to GitHub Pages
 
 on:
   push:
-    branches: [main]
+    tags:
+      - 'v*'
   workflow_dispatch:
-
-permissions:
-  contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
@@ -16,6 +12,10 @@ concurrency:
 
 jobs:
   deploy:
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -23,6 +23,22 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Verify tag matches package.json version
+        if: github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          node <<'EOF'
+          const pkg = require('./package.json');
+          const expected = `v${pkg.version}`;
+          const actual = process.env.TAG || '';
+          if (actual !== expected) {
+            console.error(`::error::Tag (${actual}) 與 package.json 版本 (${expected}) 不一致。`);
+            process.exit(1);
+          }
+          console.log(`版本校驗通過：${actual}`);
+          EOF
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -55,3 +71,68 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+  release:
+    needs: deploy
+    if: github.ref_type == 'tag' && endsWith(github.ref_name, '.0')
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract release notes from CHANGELOG.md
+        id: changelog
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          node <<'EOF'
+          const fs = require('node:fs');
+
+          const tag = process.env.TAG || '';
+          if (!/^v\d+\.\d+\.0$/.test(tag)) {
+            console.log(`Tag ${tag} 非 vX.Y.0 格式，跳過建立 Release。`);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, 'should_release=false\n');
+            process.exit(0);
+          }
+
+          if (!fs.existsSync('CHANGELOG.md')) {
+            console.error('::error::找不到 CHANGELOG.md，無法建立 Release。');
+            process.exit(1);
+          }
+
+          const content = fs.readFileSync('CHANGELOG.md', 'utf8').replace(/\r\n/g, '\n');
+          const escaped = tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          const headingRe = new RegExp(`^##[ \\t]+\\[${escaped}\\](?:[ \\t].*)?$`, 'm');
+          const match = headingRe.exec(content);
+
+          if (!match) {
+            console.error(`::error::CHANGELOG.md 中找不到 ${tag} 區段（預期標題格式：## [${tag}] - YYYY-MM-DD）。`);
+            process.exit(1);
+          }
+
+          const afterHeading = content.slice(match.index + match[0].length).replace(/^\n/, '');
+          const nextH2 = afterHeading.search(/^##[ \t]+/m);
+          const section = (nextH2 === -1 ? afterHeading : afterHeading.slice(0, nextH2)).trim();
+
+          if (!section) {
+            console.error(`::error::CHANGELOG.md 中 ${tag} 區段內容為空。`);
+            process.exit(1);
+          }
+
+          fs.writeFileSync('release-notes.md', `${section}\n`, 'utf8');
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, 'should_release=true\n');
+          EOF
+
+      - name: Create or update GitHub Release
+        if: steps.changelog.outputs.should_release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TAG" --notes-file release-notes.md
+          else
+            gh release create "$TAG" --title "$TAG" --notes-file release-notes.md
+          fi
