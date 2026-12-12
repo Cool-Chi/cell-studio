@@ -1,4 +1,11 @@
-import { useCallback, useMemo, useRef, type Dispatch, type SetStateAction } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  type Dispatch,
+  type SetStateAction,
+} from 'react';
 import {
   applyManualGroupOverride,
   buildElectronicGroups,
@@ -291,9 +298,23 @@ export function useProjectElectronicBridge({
     ],
   );
 
+  const reloadStaleSeqRef = useRef<number>(0);
+  const openNodeSeqRef = useRef<number>(0);
+  const activeTabIdRef = useRef<string | null>(activeWorkspaceTabItem?.id ?? null);
+  activeTabIdRef.current = activeWorkspaceTabItem?.id ?? null;
+
+  useEffect(() => {
+    return () => {
+      reloadStaleSeqRef.current += 1;
+      openNodeSeqRef.current += 1;
+    };
+  }, []);
+
   const handleReloadStaleResource = useCallback(async () => {
     const stale = projectWorkspace.staleActiveResource;
     if (!stale || stale.isRemoved) return;
+
+    const seq = ++reloadStaleSeqRef.current;
 
     if (stale.target === 'electronic') {
       clearStaleActiveResourceForTarget('electronic');
@@ -301,6 +322,7 @@ export function useProjectElectronicBridge({
       return;
     }
 
+    const expectedTabId = activeTabIdRef.current;
     const targetNodeId =
       activeWorkspaceTabItem?.projectNodeId ?? projectWorkspace.activeNodeId;
     if (!targetNodeId) {
@@ -311,6 +333,9 @@ export function useProjectElectronicBridge({
       targetNodeId,
       activeTreeFilePath ?? undefined,
     );
+    if (seq !== reloadStaleSeqRef.current || activeTabIdRef.current !== expectedTabId) {
+      return;
+    }
     clearStaleActiveResourceForTarget('structure');
     if (!loaded.ok) {
       onOperationError(
@@ -342,6 +367,8 @@ export function useProjectElectronicBridge({
   ]);
 
   const handleClearProject = useCallback(() => {
+    reloadStaleSeqRef.current += 1;
+    openNodeSeqRef.current += 1;
     void clearProject();
     if (electronicWorkspace.sourceMode === 'project') {
       clearElectronicWorkspace();
@@ -353,8 +380,6 @@ export function useProjectElectronicBridge({
     clearElectronicWorkspace,
     closeProjectTreePanels,
   ]);
-
-  const openNodeSeqRef = useRef<number>(0);
 
   const handleOpenProjectNode = useCallback(
     async (node: ProjectTreeNode, overrideFilePath?: string) => {

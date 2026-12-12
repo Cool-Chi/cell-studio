@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ProjectFolderWatcher,
   createMemoryProjectStorage,
@@ -633,5 +633,163 @@ describe('hooks/useProjectWorkspace resilience (DW-04 hydrate race, DW-05 stop()
     expect(mounted.result.current.isHandleMounted).toBe(false);
 
     await mounted.unmount();
+  });
+
+  it('persists group overrides and expanded node updates only once per action under React 19 StrictMode', async () => {
+    const memoryBackend = createMemoryProjectStorage();
+    const initialIndex = scanProjectFiles(
+      [
+        { path: 'StrictProj/MatA/band/POSCAR', size: POSCAR_OLD.length, lastModified: 1_700_000_000_000 },
+        { path: 'StrictProj/MatB/relax/POSCAR', size: POSCAR_OLD.length, lastModified: 1_700_000_000_000 },
+      ],
+      { projectName: 'StrictProj', sourceType: 'folder' },
+    );
+    await savePersistedProject(
+      {
+        index: initialIndex,
+        referenceNodeId: null,
+        expandedNodeIds: [],
+        activeNodeId: null,
+        groupOverrides: {},
+      },
+      new Map([
+        ['MatA/band/POSCAR', POSCAR_OLD],
+        ['MatB/relax/POSCAR', POSCAR_OLD],
+      ]),
+      { backend: memoryBackend },
+    );
+
+    let saveMetaCalls = 0;
+    const spiedBackend: ProjectStorageBackend = {
+      ...memoryBackend,
+      async updateMeta(state: PersistedProjectState): Promise<void> {
+        saveMetaCalls += 1;
+        return memoryBackend.updateMeta(state);
+      },
+    };
+
+    const mounted = await renderHook<UseProjectWorkspaceReturn, UseProjectWorkspaceOptions>(
+      (props) => useProjectWorkspace(props),
+      {
+        strictMode: true,
+        initialProps: {
+          storageOptions: { backend: spiedBackend },
+        },
+      },
+    );
+
+    await act(async () => {
+      await flushMicrotasks(12);
+    });
+    expect(mounted.result.current.projectIndex?.name).toBe('StrictProj');
+
+    saveMetaCalls = 0;
+    await act(async () => {
+      mounted.result.current.setGroupOverride('MatA', { bandNodeId: 'MatA/band' });
+      await flushMicrotasks(8);
+    });
+    expect(saveMetaCalls).toBe(1);
+
+    await act(async () => {
+      mounted.result.current.resetGroupOverride('MatA');
+      await flushMicrotasks(8);
+    });
+    expect(saveMetaCalls).toBe(2);
+
+    await act(async () => {
+      mounted.result.current.toggleNodeExpanded('MatA');
+      await flushMicrotasks(8);
+    });
+    expect(saveMetaCalls).toBe(3);
+
+    await act(async () => {
+      mounted.result.current.setNodeExpanded('MatA', false);
+      await flushMicrotasks(8);
+    });
+    expect(saveMetaCalls).toBe(4);
+
+    // Idempotent no-op setNodeExpanded must trigger 0 writes
+    await act(async () => {
+      mounted.result.current.setNodeExpanded('MatA', false);
+      await flushMicrotasks(8);
+    });
+    expect(saveMetaCalls).toBe(4);
+
+    await mounted.unmount();
+  });
+
+  it('always stops stale ProjectFolderWatcher when hydration or reconnect becomes stale after start()', async () => {
+    const memoryBackend = createMemoryProjectStorage();
+    const clock = new FakeClock();
+    const winTarget = new FakeEventTarget();
+    const docTarget = new FakeEventTarget();
+
+    const dir = createVirtualDirHandle('StaleWatchProj', {
+      'scf/POSCAR': { content: POSCAR_OLD, lastModified: 1_710_000_000_000 },
+    });
+    const initialIndex = scanProjectFiles(
+      [{ path: 'scf/POSCAR', size: POSCAR_OLD.length, lastModified: 1_710_000_000_000 }],
+      { projectName: 'StaleWatchProj', sourceType: 'folder' },
+    );
+    await savePersistedProject(
+      {
+        index: initialIndex,
+        referenceNodeId: null,
+        expandedNodeIds: [],
+        activeNodeId: null,
+      },
+      new Map([['scf/POSCAR', POSCAR_OLD]]),
+      { backend: memoryBackend },
+    );
+    await memoryBackend.saveHandle?.({
+      key: 'active',
+      kind: 'directory',
+      name: 'StaleWatchProj',
+      handle: dir.handle,
+      savedAt: 1_710_000_000_000,
+    });
+
+    const startGate = createDeferred<'foreground'>();
+    const startSpy = vi
+      .spyOn(ProjectFolderWatcher.prototype, 'start')
+      .mockImplementation(() => startGate.promise);
+    const stopSpy = vi.spyOn(ProjectFolderWatcher.prototype, 'stop');
+
+    try {
+      const mounted = await renderHook<UseProjectWorkspaceReturn, UseProjectWorkspaceOptions>(
+        (props) => useProjectWorkspace(props),
+        {
+          initialProps: {
+            storageOptions: { backend: memoryBackend },
+            watcherOptions: {
+              clock,
+              windowTarget: winTarget,
+              documentTarget: docTarget,
+              observerHost: null,
+            },
+          },
+        },
+      );
+
+      await act(async () => {
+        await flushMicrotasks(12);
+      });
+      expect(startSpy).toHaveBeenCalledTimes(1);
+
+      // Unmount while watcher.start() is still in flight; watcherRef.current matches this watcher
+      await mounted.unmount();
+      const stopsAfterUnmount = stopSpy.mock.calls.length;
+      expect(stopsAfterUnmount).toBeGreaterThanOrEqual(1);
+
+      // Resolving start() after unmount must still stop the stale watcher cleanly
+      await act(async () => {
+        startGate.resolve('foreground');
+        await flushMicrotasks(12);
+      });
+      expect(stopSpy.mock.calls.length).toBeGreaterThan(stopsAfterUnmount);
+    } finally {
+      startSpy.mockRestore();
+      stopSpy.mockRestore();
+    }
   });
 });

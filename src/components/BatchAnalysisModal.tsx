@@ -161,6 +161,8 @@ export function BatchAnalysisModal({
   const { copied: copiedMarkdown, copy: copyMarkdown } = useCopyFeedback();
   const [copyError, setCopyError] = useState<string | null>(null);
   const prevOpenRef = useRef<boolean>(open);
+  const tRef = useRef(t);
+  tRef.current = t;
 
   // Sync initial source and local project reference if modal reopens before exit unmount
   useEffect(() => {
@@ -212,52 +214,83 @@ export function BatchAnalysisModal({
       const resolvedSources: WorkspaceTabAnalysisSource[] = [];
       const resolvedNodeMap = new Map<string, ProjectTreeNode>();
       const failed: SkippedProjectNode[] = [];
+      let completedCount = 0;
 
-      for (let i = 0; i < total; i += BATCH_PARSE_CHUNK_SIZE) {
-        if (cancelled) return;
-        const chunk = nodes.slice(i, i + BATCH_PARSE_CHUNK_SIZE);
-        const results = await Promise.all(
-          chunk.map(async (node) => ({
-            node,
-            result: await loadProjectNodeStructure(node.id),
-          })),
-        );
-        if (cancelled) return;
+      try {
+        for (let i = 0; i < total; i += BATCH_PARSE_CHUNK_SIZE) {
+          if (cancelled) return;
+          const chunk = nodes.slice(i, i + BATCH_PARSE_CHUNK_SIZE);
+          const results = await Promise.all(
+            chunk.map(async (node) => {
+              try {
+                return {
+                  node,
+                  result: await loadProjectNodeStructure(node.id),
+                };
+              } catch (err) {
+                return {
+                  node,
+                  result: {
+                    ok: false as const,
+                    message:
+                      err instanceof Error && err.message
+                        ? err.message
+                        : tRef.current('runtime.projectReadFileFailed', {
+                            name: node.relativePath,
+                          }),
+                  },
+                };
+              }
+            }),
+          );
+          if (cancelled) return;
 
-        for (const { node, result } of results) {
-          if (result.ok) {
-            resolvedNodeMap.set(node.id, node);
-            resolvedSources.push({
-              id: node.id,
-              formula: formatChemicalFormula(result.structure),
-              sourceLabel: node.relativePath,
-              isActive: node.id === activeProjectNodeId,
-              structure: result.structure,
-              projectNodeId: node.id,
-              projectFilePath: result.fileEntry.relativePath,
-            });
-          } else {
-            failed.push({
-              id: node.id,
-              label: node.relativePath,
-              reason: result.message,
-            });
+          for (const { node, result } of results) {
+            if (result.ok) {
+              resolvedNodeMap.set(node.id, node);
+              resolvedSources.push({
+                id: node.id,
+                formula: formatChemicalFormula(result.structure),
+                sourceLabel: node.relativePath,
+                isActive: false,
+                structure: result.structure,
+                projectNodeId: node.id,
+                projectFilePath: result.fileEntry.relativePath,
+              });
+            } else {
+              failed.push({
+                id: node.id,
+                label: node.relativePath,
+                reason: result.message,
+              });
+            }
+          }
+
+          completedCount = Math.min(i + chunk.length, total);
+          setLoadProgress({ active: completedCount < total, done: completedCount, total });
+
+          if (completedCount < total) {
+            await yieldToEventLoop();
           }
         }
 
-        const done = Math.min(i + chunk.length, total);
-        setLoadProgress({ active: done < total, done, total });
-
-        if (done < total) {
-          await yieldToEventLoop();
+        if (cancelled) return;
+        setProjectNodesById(resolvedNodeMap);
+        setProjectSources(resolvedSources);
+        setSkippedNodes(failed);
+        setLoadProgress({ active: false, done: total, total });
+      } catch {
+        if (cancelled) return;
+        setProjectNodesById(resolvedNodeMap);
+        setProjectSources(resolvedSources);
+        setSkippedNodes(failed);
+      } finally {
+        if (!cancelled) {
+          setLoadProgress((prev) =>
+            prev.active ? { active: false, done: completedCount, total } : prev,
+          );
         }
       }
-
-      if (cancelled) return;
-      setProjectNodesById(resolvedNodeMap);
-      setProjectSources(resolvedSources);
-      setSkippedNodes(failed);
-      setLoadProgress({ active: false, done: total, total });
     };
 
     void run();
@@ -270,11 +303,18 @@ export function BatchAnalysisModal({
     sourceMode,
     projectBatchList.nodes,
     loadProjectNodeStructure,
-    activeProjectNodeId,
   ]);
 
   const isProjectMode = sourceMode === 'project-nodes';
-  const activeSources = isProjectMode ? projectSources : analysisTabs;
+  const projectSourcesWithActive = useMemo<readonly WorkspaceTabAnalysisSource[]>(
+    () =>
+      projectSources.map((src) => ({
+        ...src,
+        isActive: src.id === activeProjectNodeId,
+      })),
+    [projectSources, activeProjectNodeId],
+  );
+  const activeSources = isProjectMode ? projectSourcesWithActive : analysisTabs;
   const activeReferenceId = isProjectMode ? localProjectRefNodeId : referenceTabId;
 
   const {

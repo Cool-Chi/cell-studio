@@ -237,6 +237,8 @@ export class CrystalViewport {
   private renderDirty = false;
   private frameHandle = 0;
   private timeoutHandle = 0;
+  private activeFenceSync: WebGLSync | null = null;
+  private activeFenceGl: WebGL2RenderingContext | null = null;
   private transition: CameraTransition | null = null;
 
   private readonly resizeObserver: ResizeObserver;
@@ -1658,16 +1660,35 @@ export class CrystalViewport {
     }
   }
 
-  private readonly handleContextLost = (event: Event): void => {
+  private releaseActiveFenceSync(): void {
+    const sync = this.activeFenceSync;
+    const gl = this.activeFenceGl;
+    this.activeFenceSync = null;
+    this.activeFenceGl = null;
+    if (sync && gl) {
+      try {
+        gl.deleteSync(sync);
+      } catch {
+        // Ignore GL errors if context was already torn down
+      }
+    }
+  }
+
+  private onContextLost(event: Event): void {
     event.preventDefault();
     this.contextLost = true;
     window.cancelAnimationFrame(this.frameHandle);
     window.clearTimeout(this.timeoutHandle);
     this.frameHandle = 0;
     this.timeoutHandle = 0;
+    this.releaseActiveFenceSync();
     this.renderBusy = false;
     this.renderDirty = false;
     this.callbacks.onContextLostChange?.(true);
+  }
+
+  private readonly handleContextLost = (event: Event): void => {
+    this.onContextLost(event);
   };
 
   private readonly handleContextRestored = (): void => {
@@ -1739,6 +1760,7 @@ export class CrystalViewport {
   }
 
   private afterDraw(cb: () => void): void {
+    this.releaseActiveFenceSync();
     if (this.isContextUnavailable()) {
       this.renderBusy = false;
       this.renderDirty = false;
@@ -1747,22 +1769,30 @@ export class CrystalViewport {
     const gl = this.renderer.getContext();
     if (typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext) {
       const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      if (sync) {
+        this.activeFenceSync = sync;
+        this.activeFenceGl = gl;
+      }
       gl.flush();
       const startedAt = performance.now();
       const poll = () => {
         if (this.isContextUnavailable()) {
-          if (sync && !gl.isContextLost()) gl.deleteSync(sync);
+          this.releaseActiveFenceSync();
           this.renderBusy = false;
           this.renderDirty = false;
           return;
         }
         const timedOut = performance.now() - startedAt >= 200;
         const status =
-          !timedOut && sync ? gl.getSyncParameter(sync, gl.SYNC_STATUS) : gl.SIGNALED;
+          !timedOut && sync && this.activeFenceSync === sync
+            ? gl.getSyncParameter(sync, gl.SYNC_STATUS)
+            : gl.SIGNALED;
         if (status === gl.UNSIGNALED) {
           this.timeoutHandle = window.setTimeout(poll, 8);
         } else {
-          if (sync) gl.deleteSync(sync);
+          if (this.activeFenceSync === sync) {
+            this.releaseActiveFenceSync();
+          }
           this.timeoutHandle = window.setTimeout(cb, 40);
         }
       };
@@ -1838,6 +1868,9 @@ export class CrystalViewport {
 
     window.cancelAnimationFrame(this.frameHandle);
     window.clearTimeout(this.timeoutHandle);
+    this.frameHandle = 0;
+    this.timeoutHandle = 0;
+    this.releaseActiveFenceSync();
     this.resizeObserver.disconnect();
 
     this.controls.removeEventListener('start', this.handleControlsStart);

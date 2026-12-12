@@ -1005,6 +1005,8 @@ export function useElectronicWorkspace(
       plotPrefsStorage !== undefined ? plotPrefsStorage : PLATFORM_STORAGE_ADAPTER,
     ),
   }));
+  const plotSettingsRef = useRef<ElectronicPlotSettings>(plotSettings);
+  plotSettingsRef.current = plotSettings;
   const [previewContainerSize, setPreviewContainerSizeState] = useState<{
     readonly width: number;
     readonly height: number;
@@ -1473,9 +1475,12 @@ export function useElectronicWorkspace(
           warningMessages: warnings,
         };
       }
-      setPlotSettings((prev) =>
-        resolvePlotSettingsForGroupSwitch(prev, groupTransition.isSameGroup),
+      const nextPlotSettings = resolvePlotSettingsForGroupSwitch(
+        plotSettingsRef.current,
+        groupTransition.isSameGroup,
       );
+      plotSettingsRef.current = nextPlotSettings;
+      setPlotSettings(nextPlotSettings);
 
       const speciesForChannels =
         nextProjected && nextProjected.speciesNames.length > 0
@@ -1695,7 +1700,12 @@ export function useElectronicWorkspace(
           };
           setProgress(IDLE_PROGRESS);
           setStatus('ready');
-          setPlotSettings((prev) => resolvePlotSettingsForGroupSwitch(prev, isSameGroup));
+          const nextPlotSettings = resolvePlotSettingsForGroupSwitch(
+            plotSettingsRef.current,
+            isSameGroup,
+          );
+          plotSettingsRef.current = nextPlotSettings;
+          setPlotSettings(nextPlotSettings);
 
           const speciesForChannels =
             cached.data.projected && cached.data.projected.speciesNames.length > 0
@@ -2372,12 +2382,14 @@ export function useElectronicWorkspace(
     });
     setChannelsState([]);
     setColorOverrides(EMPTY_ELECTRONIC_COLOR_OVERRIDES);
-    setPlotSettings((prev) => ({
-      ...prev,
+    const nextPlotSettings: ElectronicPlotSettings = {
+      ...plotSettingsRef.current,
       energyWindow: null,
       dosMax: DEFAULT_ELECTRONIC_PLOT_SETTINGS.dosMax,
       activeGapPairIndex: 0,
-    }));
+    };
+    plotSettingsRef.current = nextPlotSettings;
+    setPlotSettings(nextPlotSettings);
   }, []);
 
   const toggleProjectionChannel = useCallback((channelId: string) => {
@@ -2485,51 +2497,55 @@ export function useElectronicWorkspace(
   }, []);
 
   const updatePlotSettings = useCallback((patch: Partial<ElectronicPlotSettings>) => {
-    setPlotSettings((prev) => {
-      const next = { ...prev, ...patch };
-      savePersistedElectronicPlotPrefs(next, resolvePrefsStorage());
-      return next;
-    });
+    const next: ElectronicPlotSettings = { ...plotSettingsRef.current, ...patch };
+    plotSettingsRef.current = next;
+    setPlotSettings(next);
+    savePersistedElectronicPlotPrefs(next, resolvePrefsStorage());
   }, []);
 
   const cycleGapMarkerPair = useCallback(() => {
-    setPlotSettings((prev) => {
-      const currentBandData = bandDataRef.current;
-      const currentDosData = dosDataRef.current;
-      const currentBandGap = bandGapRef.current;
-      const isSpinPol = currentBandData?.spinMode === 2 || currentDosData?.spinMode === 2;
-      const activeGap =
-        isSpinPol && prev.spinDisplay === 'up' && currentBandGap?.spinUp
-          ? currentBandGap.spinUp
-          : isSpinPol && prev.spinDisplay === 'down' && currentBandGap?.spinDown
-            ? currentBandGap.spinDown
-            : currentBandGap?.overall ?? null;
-      const totalPairs = Math.max(1, activeGap?.degeneratePairs.length ?? 1);
-      if (!prev.showGapMarkers) {
-        return {
-          ...prev,
-          showGapMarkers: true,
-          activeGapPairIndex: 0,
-        };
-      }
+    const prev = plotSettingsRef.current;
+    const currentBandData = bandDataRef.current;
+    const currentDosData = dosDataRef.current;
+    const currentBandGap = bandGapRef.current;
+    const isSpinPol = currentBandData?.spinMode === 2 || currentDosData?.spinMode === 2;
+    const activeGap =
+      isSpinPol && prev.spinDisplay === 'up' && currentBandGap?.spinUp
+        ? currentBandGap.spinUp
+        : isSpinPol && prev.spinDisplay === 'down' && currentBandGap?.spinDown
+          ? currentBandGap.spinDown
+          : currentBandGap?.overall ?? null;
+    const totalPairs = Math.max(1, activeGap?.degeneratePairs.length ?? 1);
+    let next: ElectronicPlotSettings;
+    if (!prev.showGapMarkers) {
+      next = {
+        ...prev,
+        showGapMarkers: true,
+        activeGapPairIndex: 0,
+      };
+    } else {
       const curr = ((prev.activeGapPairIndex % totalPairs) + totalPairs) % totalPairs;
       if (curr + 1 < totalPairs) {
-        return {
+        next = {
           ...prev,
           showGapMarkers: true,
           activeGapPairIndex: curr + 1,
         };
+      } else {
+        next = {
+          ...prev,
+          showGapMarkers: false,
+          activeGapPairIndex: 0,
+        };
       }
-      return {
-        ...prev,
-        showGapMarkers: false,
-        activeGapPairIndex: 0,
-      };
-    });
+    }
+    plotSettingsRef.current = next;
+    setPlotSettings(next);
   }, []);
 
   const resetPlotSettings = useCallback(() => {
     clearPersistedElectronicPlotPrefs(resolvePrefsStorage());
+    plotSettingsRef.current = DEFAULT_ELECTRONIC_PLOT_SETTINGS;
     setPlotSettings(DEFAULT_ELECTRONIC_PLOT_SETTINGS);
   }, []);
 

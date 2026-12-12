@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeSupercell, substituteAtoms } from '../../src/core';
+import { createEditorState } from '../../src/editor';
 import {
   DEFAULT_VIEWER_SETTINGS,
   detectBondSpecs,
@@ -23,8 +24,15 @@ import {
   saveApplyElementColorGlobally,
   saveGlobalColorPalette,
   saveGlobalElementColors,
+  useViewportSettings,
   type StorageLike,
 } from '../../src/hooks/useViewportSettings';
+import {
+  act,
+  installTestDomGlobals,
+  renderHook,
+  uninstallTestDomGlobals,
+} from '../helpers/reactHookHarness';
 
 function createMemoryStorage(initial: Record<string, string> = {}): StorageLike & {
   readonly data: Map<string, string>;
@@ -361,6 +369,59 @@ describe('useViewportSettings M10.8.3 polyhedral style auto-enable and global co
 
     storage.setItem(GLOBAL_COLOR_PALETTE_STORAGE_KEY, 'unknown-palette');
     expect(loadGlobalColorPalette(storage)).toBe('cpk');
+  });
+});
+
+describe('useViewportSettings StrictMode vectorField prune notice', () => {
+  beforeEach(() => {
+    installTestDomGlobals();
+  });
+
+  afterEach(() => {
+    uninstallTestDomGlobals();
+  });
+
+  it('invokes onInfoNotice exactly once when all vectorField atoms are pruned under React 19 StrictMode', async () => {
+    const initialStructure = loadSampleStructure('cspbbr3');
+    const replacementStructure = loadSampleStructure('mg-hcp');
+    const onInfoNotice = vi.fn();
+    const setEditor = vi.fn();
+    const viewportRef = { current: null };
+
+    const mounted = await renderHook(
+      ({ structure }) =>
+        useViewportSettings({
+          editor: createEditorState(structure),
+          setEditor,
+          viewportRef,
+          onInfoNotice,
+        }),
+      {
+        strictMode: true,
+        initialProps: { structure: initialStructure },
+      },
+    );
+
+    const disappearingAtomId = initialStructure.atoms[initialStructure.atoms.length - 1]!.id;
+    await act(async () => {
+      mounted.result.current.setVectorField({
+        label: 'MAGMOM',
+        unit: 'μB',
+        vectorsByAtomId: {
+          [disappearingAtomId]: [0, 0, 2.5],
+        },
+      });
+    });
+    expect(mounted.result.current.vectorField).not.toBeNull();
+    expect(onInfoNotice).toHaveBeenCalledTimes(0);
+
+    // Replace structure with non-overlapping atom IDs so vectorField is fully cleared
+    await mounted.rerender({ structure: replacementStructure });
+
+    expect(mounted.result.current.vectorField).toBeNull();
+    expect(onInfoNotice).toHaveBeenCalledTimes(1);
+
+    await mounted.unmount();
   });
 });
 

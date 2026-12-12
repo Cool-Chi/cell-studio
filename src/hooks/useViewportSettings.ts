@@ -587,6 +587,8 @@ export function useViewportSettings({
   applyElementColorGloballyRef.current = applyElementColorGlobally;
 
   const [vectorField, setVectorField] = useState<VectorFieldData | null>(null);
+  const vectorFieldRef = useRef<VectorFieldData | null>(vectorField);
+  vectorFieldRef.current = vectorField;
   const [interactionMode, setInteractionMode] = useState<InteractionMode>('inspect');
   const [lastPickedAtom, setLastPickedAtom] = useState<RenderAtomInstance | null>(null);
   const [measurementKeys, setMeasurementKeys] = useState<readonly string[]>([]);
@@ -712,31 +714,35 @@ export function useViewportSettings({
     }
     skipPruneForStructureRef.current = null;
 
-    setVectorField((prev) => {
-      if (!prev) return null;
-      const entries = Object.entries(prev.vectorsByAtomId);
-      if (entries.length === 0) return prev;
+    const prev = vectorFieldRef.current;
+    if (!prev) return;
+    const entries = Object.entries(prev.vectorsByAtomId);
+    if (entries.length === 0) return;
 
-      const validIds = new Set(structure.atoms.map((a) => a.id));
-      let removed = 0;
-      const surviving: Record<string, Vec3> = {};
-      for (const [id, vec] of entries) {
-        if (validIds.has(id)) {
-          surviving[id] = vec;
-        } else {
-          removed += 1;
-        }
+    const validIds = new Set(structure.atoms.map((a) => a.id));
+    let removed = 0;
+    const surviving: Record<string, Vec3> = {};
+    for (const [id, vec] of entries) {
+      if (validIds.has(id)) {
+        surviving[id] = vec;
+      } else {
+        removed += 1;
       }
-      if (removed === 0) return prev;
-      if (Object.keys(surviving).length === 0) {
-        onInfoNotice((curr) => curr ?? tRef.current('runtime.vectorOverlayCleared'));
-        return null;
-      }
-      return {
-        ...prev,
-        vectorsByAtomId: surviving,
-      };
-    });
+    }
+    if (removed === 0) return;
+
+    const nextVectorField: VectorFieldData | null =
+      Object.keys(surviving).length === 0
+        ? null
+        : {
+            ...prev,
+            vectorsByAtomId: surviving,
+          };
+    vectorFieldRef.current = nextVectorField;
+    setVectorField(nextVectorField);
+    if (nextVectorField === null) {
+      onInfoNotice((curr) => curr ?? tRef.current('runtime.vectorOverlayCleared'));
+    }
   }, [structure, onInfoNotice]);
 
   // Reconcile M9.9 bondSpecs whenever structure edits occur (substitution, supercell, slab, undo/redo)
@@ -1026,6 +1032,7 @@ export function useViewportSettings({
           };
     settingsRef.current = hydratedSettings;
     setSettings(hydratedSettings);
+    vectorFieldRef.current = snapshot.vectorField;
     setVectorField(snapshot.vectorField);
     setInteractionMode(snapshot.interactionMode);
     setMeasurementKeys(snapshot.measurementKeys);

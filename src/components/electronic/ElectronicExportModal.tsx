@@ -112,6 +112,26 @@ export function ElectronicExportModal({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const previewUrlRef = useRef<string | null>(null);
+  const mountedRef = useRef<boolean>(true);
+  const openRef = useRef<boolean>(open);
+  openRef.current = open;
+  const exportSeqRef = useRef<number>(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      exportSeqRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!open) {
+      exportSeqRef.current += 1;
+      setIsExporting(false);
+      setErrorMessage(null);
+    }
+  }, [open]);
 
   const hasData = workspace.bandData !== null || workspace.dosData !== null;
 
@@ -283,6 +303,10 @@ export function ElectronicExportModal({
 
   const handleDownload = async () => {
     if (!svgString || !exportLayout) return;
+    const seq = ++exportSeqRef.current;
+    const isActive = () =>
+      mountedRef.current && openRef.current && exportSeqRef.current === seq;
+
     setErrorMessage(null);
     setIsExporting(true);
     try {
@@ -295,14 +319,18 @@ export function ElectronicExportModal({
           pngDimensions.height,
           exportLayout.colors.background,
         );
+        if (!isActive()) return;
         downloadBlobFile(pngBlob, outputFilename);
       }
     } catch (err) {
+      if (!isActive()) return;
       setErrorMessage(
         err instanceof Error ? err.message : t('electronic.exportFailedFallback'),
       );
     } finally {
-      setIsExporting(false);
+      if (isActive()) {
+        setIsExporting(false);
+      }
     }
   };
 

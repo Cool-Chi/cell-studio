@@ -103,6 +103,10 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
     const viewportRef = useRef<CrystalViewport | null>(null);
     const gizmoRef = useRef<AxisGizmo | null>(null);
     const lastCameraResetTokenRef = useRef<string>('');
+    const consumedCameraForTokenRef = useRef<{
+      readonly token: string;
+      readonly state: CameraSnapshotState;
+    } | null>(null);
     const latticeRef = useRef<Mat3>(lattice);
     const projectionRef = useRef<ProjectionMode>(projection);
     const onPickRef = useRef(onPick);
@@ -206,11 +210,21 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
 
       if (shouldResetCamera) {
         const pendingCamera = consumePendingCameraStateRef.current?.() ?? null;
-        if (pendingCamera) {
+        const effectiveCamera =
+          pendingCamera ??
+          (consumedCameraForTokenRef.current?.token === resetToken
+            ? consumedCameraForTokenRef.current.state
+            : null);
+        if (effectiveCamera) {
+          consumedCameraForTokenRef.current = {
+            token: resetToken,
+            state: effectiveCamera,
+          };
           viewport.setSceneData(sceneData, false);
-          viewport.setCameraState(pendingCamera);
+          viewport.setCameraState(effectiveCamera);
           return;
         }
+        consumedCameraForTokenRef.current = null;
         // Ensure active projection matches React state before initial/reset camera framing
         viewport.setProjection(projectionRef.current);
       }

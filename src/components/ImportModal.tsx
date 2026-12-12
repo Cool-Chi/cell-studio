@@ -137,8 +137,20 @@ export function ImportModal({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const projectZipInputRef = useRef<HTMLInputElement | null>(null);
   const projectFolderInputRef = useRef<HTMLInputElement | null>(null);
+  const mountedRef = useRef<boolean>(true);
+  const openRef = useRef<boolean>(open);
+  openRef.current = open;
+  const actionSeqRef = useRef<number>(0);
   const folderSupport = useMemo(() => detectWebkitDirectorySupport(), []);
   const canOpenFolder = supportsDirectoryHandle || folderSupport;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      actionSeqRef.current += 1;
+    };
+  }, []);
 
   // Configure non-standard webkitdirectory imperatively (no accept attribute)
   useEffect(() => {
@@ -176,6 +188,8 @@ export function ImportModal({
     if (open) {
       setLocalErrorKey(null);
       setDragOver(false);
+    } else {
+      actionSeqRef.current += 1;
     }
   }, [open]);
 
@@ -210,59 +224,98 @@ export function ImportModal({
     return { name: sample.name, description: sample.description };
   };
 
-  const triggerProjectZipImport = async (file: File) => {
+  const isActionCurrent = (seq: number): boolean =>
+    mountedRef.current && openRef.current && actionSeqRef.current === seq;
+
+  const triggerProjectZipImport = async (file: File, existingSeq?: number) => {
     if (!onImportProjectZip) return;
+    const seq = existingSeq ?? ++actionSeqRef.current;
     setLocalErrorKey(null);
     setMode('project');
-    const ok = await onImportProjectZip(file);
-    if (ok) {
-      onClose();
+    try {
+      const ok = await onImportProjectZip(file);
+      if (ok && isActionCurrent(seq)) {
+        onClose();
+      }
+    } catch {
+      if (isActionCurrent(seq)) {
+        setLocalErrorKey('importModal.errReadFile');
+      }
     }
   };
 
-  const triggerProjectFolderImport = async (input: FolderImportInput) => {
+  const triggerProjectFolderImport = async (
+    input: FolderImportInput,
+    existingSeq?: number,
+  ) => {
     if (!onImportProjectFolder) return;
+    const seq = existingSeq ?? ++actionSeqRef.current;
     setLocalErrorKey(null);
     setMode('project');
-    const ok = await onImportProjectFolder(input);
-    if (ok) {
-      onClose();
+    try {
+      const ok = await onImportProjectFolder(input);
+      if (ok && isActionCurrent(seq)) {
+        onClose();
+      }
+    } catch {
+      if (isActionCurrent(seq)) {
+        setLocalErrorKey('importModal.errReadFile');
+      }
     }
   };
 
   const triggerProjectDirectoryHandleImport = async (
     dirHandle: FileSystemDirectoryHandleLike,
+    existingSeq?: number,
   ) => {
     if (!onImportProjectDirectoryHandle) return;
+    const seq = existingSeq ?? ++actionSeqRef.current;
     setLocalErrorKey(null);
     setMode('project');
-    const ok = await onImportProjectDirectoryHandle(dirHandle);
-    if (ok) {
-      onClose();
+    try {
+      const ok = await onImportProjectDirectoryHandle(dirHandle);
+      if (ok && isActionCurrent(seq)) {
+        onClose();
+      }
+    } catch {
+      if (isActionCurrent(seq)) {
+        setLocalErrorKey('importModal.errReadFile');
+      }
     }
   };
 
   const triggerProjectZipHandleImport = async (
     fileHandle: FileSystemFileHandleLike,
+    existingSeq?: number,
   ) => {
     if (!onImportProjectZipHandle) return;
+    const seq = existingSeq ?? ++actionSeqRef.current;
     setLocalErrorKey(null);
     setMode('project');
-    const ok = await onImportProjectZipHandle(fileHandle);
-    if (ok) {
-      onClose();
+    try {
+      const ok = await onImportProjectZipHandle(fileHandle);
+      if (ok && isActionCurrent(seq)) {
+        onClose();
+      }
+    } catch {
+      if (isActionCurrent(seq)) {
+        setLocalErrorKey('importModal.errReadFile');
+      }
     }
   };
 
   const handleOpenProjectFolderButton = async () => {
     if (supportsDirectoryHandle && onPickProjectDirectoryHandle) {
+      const seq = ++actionSeqRef.current;
       setLocalErrorKey(null);
       setMode('project');
       try {
         const ok = await onPickProjectDirectoryHandle();
-        if (ok) onClose();
+        if (ok && isActionCurrent(seq)) onClose();
       } catch {
-        setLocalErrorKey('importModal.errReadFile');
+        if (isActionCurrent(seq)) {
+          setLocalErrorKey('importModal.errReadFile');
+        }
       }
       return;
     }
@@ -271,39 +324,49 @@ export function ImportModal({
 
   const handleOpenProjectZipButton = async () => {
     if (supportsFileHandle && onPickProjectZipHandle) {
+      const seq = ++actionSeqRef.current;
       setLocalErrorKey(null);
       setMode('project');
       try {
         const ok = await onPickProjectZipHandle();
-        if (ok) onClose();
+        if (ok && isActionCurrent(seq)) onClose();
       } catch {
-        setLocalErrorKey('importModal.errReadFile');
+        if (isActionCurrent(seq)) {
+          setLocalErrorKey('importModal.errReadFile');
+        }
       }
       return;
     }
     projectZipInputRef.current?.click();
   };
 
-  const readFileAndLoad = async (file: File) => {
+  const readFileAndLoad = async (file: File, existingSeq?: number) => {
+    const seq = existingSeq ?? ++actionSeqRef.current;
     setLocalErrorKey(null);
-    // Auto-route ZIP archives by filename or Magic Bytes to project import
-    if (
-      onImportProjectZip &&
-      (file.name.toLowerCase().endsWith('.zip') || (await isZipSignature(file)))
-    ) {
-      await triggerProjectZipImport(file);
-      return;
-    }
-
     try {
+      // Auto-route ZIP archives by filename or Magic Bytes to project import
+      const isZip =
+        Boolean(onImportProjectZip) &&
+        (file.name.toLowerCase().endsWith('.zip') || (await isZipSignature(file)));
+      if (!isActionCurrent(seq)) return;
+
+      if (isZip) {
+        await triggerProjectZipImport(file, seq);
+        return;
+      }
+
       const content = await file.text();
+      if (!isActionCurrent(seq)) return;
+
       const ok = onLoadText(content, file.name || 'POSCAR', effectiveTarget);
-      if (ok) {
+      if (ok && isActionCurrent(seq)) {
         setPastedText('');
         onClose();
       }
     } catch {
-      setLocalErrorKey('importModal.errReadFile');
+      if (isActionCurrent(seq)) {
+        setLocalErrorKey('importModal.errReadFile');
+      }
     }
   };
 
@@ -340,6 +403,7 @@ export function ImportModal({
     const handlePromises = extractDroppedHandlePromises(e.dataTransfer);
     const droppedEntries = extractDroppedEntries(e.dataTransfer);
     const firstFile = e.dataTransfer.files?.[0] ?? null;
+    const seq = ++actionSeqRef.current;
 
     if (
       handlePromises.length > 0 &&
@@ -347,6 +411,8 @@ export function ImportModal({
     ) {
       void (async () => {
         const settled = await Promise.allSettled(handlePromises);
+        if (!isActionCurrent(seq)) return;
+
         const handles: DroppedFileSystemHandleLike[] = [];
         for (const res of settled) {
           if (res.status === 'fulfilled' && res.value) {
@@ -358,7 +424,7 @@ export function ImportModal({
           (h): h is FileSystemDirectoryHandleLike => h.kind === 'directory',
         );
         if (dirHandle && onImportProjectDirectoryHandle) {
-          await triggerProjectDirectoryHandleImport(dirHandle);
+          await triggerProjectDirectoryHandleImport(dirHandle, seq);
           return;
         }
 
@@ -368,14 +434,17 @@ export function ImportModal({
         if (fileHandle && onImportProjectZipHandle) {
           try {
             const candidateFile = await fileHandle.getFile();
-            if (
+            if (!isActionCurrent(seq)) return;
+            const isZip =
               candidateFile.name.toLowerCase().endsWith('.zip') ||
-              (await isZipSignature(candidateFile))
-            ) {
-              await triggerProjectZipHandleImport(fileHandle);
+              (await isZipSignature(candidateFile));
+            if (!isActionCurrent(seq)) return;
+            if (isZip) {
+              await triggerProjectZipHandleImport(fileHandle, seq);
               return;
             }
           } catch {
+            if (!isActionCurrent(seq)) return;
             // Fall through to standard file reader below
           }
         }
@@ -384,12 +453,12 @@ export function ImportModal({
           onImportProjectFolder &&
           droppedEntries.some((entry) => entry.isDirectory)
         ) {
-          await triggerProjectFolderImport(droppedEntries);
+          await triggerProjectFolderImport(droppedEntries, seq);
           return;
         }
 
         if (firstFile) {
-          await readFileAndLoad(firstFile);
+          await readFileAndLoad(firstFile, seq);
         }
       })();
       return;
@@ -399,12 +468,12 @@ export function ImportModal({
       onImportProjectFolder &&
       droppedEntries.some((entry) => entry.isDirectory)
     ) {
-      void triggerProjectFolderImport(droppedEntries);
+      void triggerProjectFolderImport(droppedEntries, seq);
       return;
     }
 
     if (firstFile) {
-      void readFileAndLoad(firstFile);
+      void readFileAndLoad(firstFile, seq);
     }
   };
 

@@ -88,14 +88,23 @@ export function useSymmetryState({
   const isStandardizingRef = useRef<boolean>(isStandardizing);
   isStandardizingRef.current = isStandardizing;
   const generationRef = useRef<number>(0);
+  const analysisSeqRef = useRef<number>(0);
   const symmetryCacheRef = useRef<{
     readonly structure: StructureState;
     readonly symprec: number;
     readonly result: SymmetryAnalysisResult;
   } | null>(null);
 
+  useEffect(() => {
+    return () => {
+      generationRef.current += 1;
+      analysisSeqRef.current += 1;
+    };
+  }, []);
+
   const resetSymmetryState = useCallback((nextSymprec?: number) => {
     generationRef.current += 1;
+    analysisSeqRef.current += 1;
     symmetryCacheRef.current = null;
     isSelectingEquivalentRef.current = false;
     isStandardizingRef.current = false;
@@ -118,6 +127,7 @@ export function useSymmetryState({
       nextAnalysis: SymmetryAnalysisResult | null,
     ) => {
       generationRef.current += 1;
+      analysisSeqRef.current += 1;
       symprecRef.current = nextSymprec;
       isSelectingEquivalentRef.current = false;
       isStandardizingRef.current = false;
@@ -182,6 +192,7 @@ export function useSymmetryState({
   const runSymmetryAnalysis = useCallback(
     async (reqStructure: StructureState, reqSymprec: number) => {
       const reqGen = generationRef.current;
+      const analysisSeq = ++analysisSeqRef.current;
       setIsSymmetryAnalyzing(true);
       setSymmetryError(null);
       try {
@@ -189,6 +200,7 @@ export function useSymmetryState({
       } catch (err) {
         if (
           generationRef.current === reqGen &&
+          analysisSeqRef.current === analysisSeq &&
           editorRef.current.current === reqStructure &&
           symprecRef.current === reqSymprec
         ) {
@@ -197,11 +209,7 @@ export function useSymmetryState({
           );
         }
       } finally {
-        if (
-          generationRef.current === reqGen &&
-          editorRef.current.current === reqStructure &&
-          symprecRef.current === reqSymprec
-        ) {
+        if (analysisSeqRef.current === analysisSeq) {
           setIsSymmetryAnalyzing(false);
         }
       }

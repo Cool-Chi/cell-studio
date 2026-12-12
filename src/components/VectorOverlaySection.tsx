@@ -1,4 +1,4 @@
-import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { AlertTriangle, Check, Copy, Trash2, Upload } from 'lucide-react';
 import { parsePoscar, type StructureState, type Vec3 } from '../core';
 import { useCopyFeedback } from '../hooks/useCopyFeedback';
@@ -91,6 +91,22 @@ export function VectorOverlaySection({
   const { copied: copiedMagmom, copy: copyMagmomText } = useCopyFeedback();
 
   const diffFileInputRef = useRef<HTMLInputElement | null>(null);
+  const mountedRef = useRef<boolean>(true);
+  const diffSeqRef = useRef<number>(0);
+  const structureRef = useRef<StructureState>(structure);
+  structureRef.current = structure;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      diffSeqRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    diffSeqRef.current += 1;
+  }, [structure]);
 
   const updateOverlay = (patch: Partial<VectorOverlaySettings>) => {
     onUpdateSettings({
@@ -103,6 +119,7 @@ export function VectorOverlaySection({
 
   const handleApplyMagmom = (e: FormEvent) => {
     e.preventDefault();
+    diffSeqRef.current += 1;
     setError(null);
     try {
       const parsed = parseMagmomString(magmomText, structure.atoms, {
@@ -119,6 +136,7 @@ export function VectorOverlaySection({
 
   const handleQuickAssignSelected = (mz: number) => {
     if (selectedAtomIds.size === 0 || !Number.isFinite(mz)) return;
+    diffSeqRef.current += 1;
     setError(null);
     const nextMap: Record<string, Vec3> = vectorField ? { ...vectorField.vectorsByAtomId } : {};
     for (const id of selectedAtomIds) {
@@ -143,6 +161,7 @@ export function VectorOverlaySection({
 
   const handleApplyTable = (e: FormEvent) => {
     e.preventDefault();
+    diffSeqRef.current += 1;
     setError(null);
     try {
       const parsed = parseVectorTable(tableText, structure.atoms, {
@@ -162,9 +181,19 @@ export function VectorOverlaySection({
     e.target.value = '';
     if (!file) return;
 
+    const seq = ++diffSeqRef.current;
+    const reqStructure = structureRef.current;
     setError(null);
     try {
       const text = await file.text();
+      if (
+        !mountedRef.current ||
+        diffSeqRef.current !== seq ||
+        structureRef.current !== reqStructure
+      ) {
+        return;
+      }
+
       const format = detectImportFormat(text, file.name);
       let target: StructureState;
 
@@ -179,7 +208,15 @@ export function VectorOverlaySection({
         target = parsePoscar(text);
       }
 
-      const diff = computeRelaxationDiff(structure, target);
+      const diff = computeRelaxationDiff(reqStructure, target);
+      if (
+        !mountedRef.current ||
+        diffSeqRef.current !== seq ||
+        structureRef.current !== reqStructure
+      ) {
+        return;
+      }
+
       setDiffSummary({
         filename: file.name,
         maxDisplacement: diff.maxDisplacement,
@@ -193,6 +230,13 @@ export function VectorOverlaySection({
         colorMode: 'magnitude',
       });
     } catch (err) {
+      if (
+        !mountedRef.current ||
+        diffSeqRef.current !== seq ||
+        structureRef.current !== reqStructure
+      ) {
+        return;
+      }
       setError(
         err instanceof Error
           ? err.message
@@ -202,6 +246,7 @@ export function VectorOverlaySection({
   };
 
   const handleClearField = () => {
+    diffSeqRef.current += 1;
     setError(null);
     setDiffSummary(null);
     onChangeVectorField(null);

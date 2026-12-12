@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   analyzeStructure,
   formatBatchBenchmarkCsv,
@@ -18,10 +18,23 @@ import {
   reconcileAnalysisStoreWithTabs,
   resolveEffectiveAnalysisReference,
   resolveReferenceTabSource,
+  useStructureAnalysis,
   type StructureAnalysisStoreState,
   type WorkspaceTabAnalysisSource,
 } from '../../src/hooks/useStructureAnalysis';
-import { scanProjectFiles } from '../../src/project';
+import {
+  findProjectNodeById,
+  scanProjectFiles,
+  type ProjectFileEntry,
+  type ProjectTreeNode,
+} from '../../src/project';
+import { createDeferred, flushMicrotasks } from '../helpers/deferred';
+import {
+  act,
+  installTestDomGlobals,
+  renderHook,
+  uninstallTestDomGlobals,
+} from '../helpers/reactHookHarness';
 
 function makeCubicCsSnBr3(a: number): StructureState {
   return {
@@ -458,5 +471,84 @@ describe('useStructureAnalysis pure state helpers', () => {
 
     const csv = formatBatchBenchmarkCsv(result.rows, result.referenceLabel);
     expect(csv.trimEnd().split('\n')).toHaveLength(17); // header + 16 project rows
+  });
+});
+
+describe('useStructureAnalysis external reference async cleanup', () => {
+  beforeEach(() => {
+    installTestDomGlobals();
+  });
+
+  afterEach(() => {
+    uninstallTestDomGlobals();
+  });
+
+  it('invalidates in-flight external reference load when leaving analysis tab or unmounting', async () => {
+    const projectIndex = scanProjectFiles(
+      [
+        { path: 'Study/Vanilla/relax/CONTCAR', size: 1200 },
+        { path: 'Study/Doped/relax/CONTCAR', size: 1250 },
+      ],
+      { projectName: 'Study', sourceType: 'folder', projectId: 'study-1' },
+    );
+    const dopedTab = makeTabSource('tab-doped', 5.9, true, 'Doped/relax/CONTCAR', {
+      projectNodeId: 'Doped/relax',
+      projectFilePath: 'Doped/relax/CONTCAR',
+    });
+
+    const refLoadDeferred = createDeferred<{
+      readonly ok: true;
+      readonly structure: StructureState;
+      readonly node: ProjectTreeNode;
+      readonly fileEntry: ProjectFileEntry;
+      readonly ioWarnings: readonly [];
+      readonly usedEmptyContcarFallback: false;
+    }>();
+    const loadProjectNodeStructure = vi.fn(() => refLoadDeferred.promise);
+
+    const mounted = await renderHook(
+      ({ isAnalysisTabActive }) =>
+        useStructureAnalysis({
+          isAnalysisTabActive,
+          activeTabId: 'tab-doped',
+          structure: dopedTab.structure,
+          formula: dopedTab.formula,
+          sourceLabel: dopedTab.sourceLabel,
+          analysisTabs: [dopedTab],
+          projectIndex,
+          projectReferenceNodeId: 'Vanilla/relax',
+          loadProjectNodeStructure,
+        }),
+      {
+        initialProps: { isAnalysisTabActive: true },
+      },
+    );
+
+    expect(loadProjectNodeStructure).toHaveBeenCalledTimes(1);
+    expect(mounted.result.current.isLoadingReference).toBe(true);
+
+    // Leave Analysis tab before external reference finishes loading
+    await mounted.rerender({ isAnalysisTabActive: false });
+    expect(mounted.result.current.isLoadingReference).toBe(false);
+
+    // Resolve the stale in-flight load: must be ignored
+    const vanillaNode = findProjectNodeById(projectIndex.rootNodes, 'Vanilla/relax')!;
+    await act(async () => {
+      refLoadDeferred.resolve({
+        ok: true,
+        structure: makeCubicCsSnBr3(5.8),
+        node: vanillaNode,
+        fileEntry: vanillaNode.calculation!.structureFiles[0]!,
+        ioWarnings: [],
+        usedEmptyContcarFallback: false,
+      });
+      await flushMicrotasks(8);
+    });
+
+    expect(mounted.result.current.isLoadingReference).toBe(false);
+    expect(mounted.result.current.referenceLoadError).toBeNull();
+    expect(mounted.result.current.report).toBeNull();
+
+    await mounted.unmount();
   });
 });

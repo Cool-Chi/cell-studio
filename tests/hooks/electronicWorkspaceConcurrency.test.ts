@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getBandValueIndex } from '../../src/analysis/electronic';
 import {
   buildElectronicGroups,
@@ -27,6 +27,7 @@ import {
 } from '../../src/hooks/useProjectElectronicBridge';
 import {
   createControlledByteStream,
+  createDeferred,
   flushMicrotasks,
   type ControlledByteStream,
 } from '../helpers/deferred';
@@ -913,6 +914,183 @@ describe('hooks/useElectronicWorkspace concurrency, DW-02 cancellation, and DW-0
       ];
     expect(resetCbm).toBeCloseTo(1.5, 4);
     expect(mounted.result.current.electronicWorkspace.resolvedFermi.eFermi).toBeCloseTo(0.0, 4);
+
+    await mounted.unmount();
+  });
+
+  it('writes electronic plot preferences strictly once per updatePlotSettings call under React 19 StrictMode', async () => {
+    const store = new Map<string, string>();
+    const setItem = vi.fn((key: string, value: string) => {
+      store.set(key, value);
+    });
+    const spiedStorage = {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem,
+      removeItem: (key: string) => {
+        store.delete(key);
+      },
+    };
+
+    const mounted = await renderHook<UseElectronicWorkspaceReturn, UseElectronicWorkspaceOptions>(
+      (props) => useElectronicWorkspace(props),
+      {
+        strictMode: true,
+        initialProps: {
+          projectIndex: null,
+          readNodeFileText: vi.fn(async () => ({
+            ok: false as const,
+            code: 'no-project' as const,
+            message: 'no project',
+          })),
+          readProjectFileTailText: vi.fn(async () => ({
+            ok: false as const,
+            code: 'no-project' as const,
+            message: 'no project',
+          })),
+          openProjectFileStream: vi.fn(async () => ({
+            ok: false as const,
+            code: 'no-project' as const,
+            message: 'no project',
+          })),
+          resolveEffectiveElementColor: () => '#888888',
+          plotPrefsStorage: spiedStorage,
+        },
+      },
+    );
+
+    setItem.mockClear();
+    await act(async () => {
+      mounted.result.current.updatePlotSettings({ lineWidth: 2.4 });
+    });
+
+    expect(mounted.result.current.plotSettings.lineWidth).toBe(2.4);
+    expect(setItem).toHaveBeenCalledTimes(1);
+
+    await mounted.unmount();
+  });
+
+  it('discards stale handleReloadStaleResource result when active tab changes before load resolves', async () => {
+    const loadDeferred = createDeferred<{
+      readonly ok: true;
+      readonly structure: ReturnType<typeof Object>;
+      readonly fileEntry: { readonly relativePath: string };
+      readonly ioWarnings: readonly [];
+    }>();
+    const clearStaleActiveResourceForTarget = vi.fn();
+    const requestLoadAction = vi.fn();
+    const onOperationError = vi.fn();
+    const loadNodeStructure = vi.fn(() => loadDeferred.promise);
+
+    const mockProjectWorkspace = {
+      projectIndex: null,
+      groupOverrides: {},
+      staleActiveResource: {
+        target: 'structure' as const,
+        label: 'MatA/POSCAR',
+        filePath: 'MatA/POSCAR',
+        isRemoved: false,
+      },
+      activeNodeId: 'MatA',
+      importProjectFromZip: vi.fn(),
+      importProjectFromFolder: vi.fn(),
+      importProjectFromDirectoryHandle: vi.fn(),
+      importProjectFromZipHandle: vi.fn(),
+      pickAndImportDirectoryHandle: vi.fn(),
+      pickAndImportZipHandle: vi.fn(),
+      reconnectHandle: vi.fn(),
+      syncNow: vi.fn(),
+      clearStaleActiveResourceForTarget,
+      setGroupOverride: vi.fn(),
+      resetGroupOverride: vi.fn(),
+      loadNodeStructure,
+      clearProject: vi.fn(),
+      setActiveNodeId: vi.fn(),
+    } as unknown as ReturnType<typeof useProjectWorkspace>;
+
+    const mockElectronicWorkspace = {
+      activeGroup: null,
+      activeBundle: null,
+      groupId: null,
+      bandGap: null,
+      sourceMode: 'none' as const,
+      reloadActiveElectronic: vi.fn(),
+      loadElectronicFromProjectNode: vi.fn(),
+      loadElectronicFromGroup: vi.fn(),
+      clearElectronicWorkspace: vi.fn(),
+    } as unknown as UseElectronicWorkspaceReturn;
+
+    const tabA = {
+      id: 'tab-a',
+      title: 'MatA',
+      formula: 'CsPbBr3',
+      sourceLabel: 'MatA/POSCAR',
+      isDirty: false,
+      isActive: true,
+      projectNodeId: 'MatA',
+      projectFilePath: 'MatA/POSCAR',
+    };
+    const tabB = {
+      id: 'tab-b',
+      title: 'MatB',
+      formula: 'CsPbBr3',
+      sourceLabel: 'MatB/POSCAR',
+      isDirty: false,
+      isActive: true,
+      projectNodeId: 'MatB',
+      projectFilePath: 'MatB/POSCAR',
+    };
+
+    const mounted = await renderHook(
+      ({ activeTab }) =>
+        useProjectElectronicBridge({
+          mainView: '3d',
+          setMainView: vi.fn(),
+          projectWorkspace: mockProjectWorkspace,
+          electronicWorkspace: mockElectronicWorkspace,
+          activeTreeNodeId: activeTab.projectNodeId,
+          activeTreeFilePath: activeTab.projectFilePath,
+          activeWorkspaceTabItem: activeTab,
+          tabItems: [tabA, tabB],
+          handleSwitchTab: vi.fn(),
+          handleOpenProjectPinnedTab: vi.fn(() => true),
+          requestLoadAction,
+          dismissInfoWarnings: vi.fn(),
+          onCloseImportModal: vi.fn(),
+          revealProjectTreePanel: vi.fn(),
+          closeProjectTreePanels: vi.fn(),
+          onOperationError,
+          onInfoNotice: vi.fn(),
+        }),
+      {
+        initialProps: { activeTab: tabA },
+      },
+    );
+
+    let reloadPromise!: Promise<void>;
+    await act(async () => {
+      reloadPromise = mounted.result.current.handleReloadStaleResource();
+      await flushMicrotasks(4);
+    });
+    expect(loadNodeStructure).toHaveBeenCalledWith('MatA', 'MatA/POSCAR');
+
+    // User switches to Tab B while Tab A stale reload is still in flight
+    await mounted.rerender({ activeTab: tabB });
+
+    await act(async () => {
+      loadDeferred.resolve({
+        ok: true,
+        structure: {},
+        fileEntry: { relativePath: 'MatA/POSCAR' },
+        ioWarnings: [],
+      });
+      await reloadPromise;
+      await flushMicrotasks(4);
+    });
+
+    // Stale reload must NOT overwrite Tab B or clear stale banner or emit errors
+    expect(requestLoadAction).not.toHaveBeenCalled();
+    expect(clearStaleActiveResourceForTarget).not.toHaveBeenCalled();
+    expect(onOperationError).not.toHaveBeenCalled();
 
     await mounted.unmount();
   });

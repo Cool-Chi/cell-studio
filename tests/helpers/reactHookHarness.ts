@@ -144,7 +144,19 @@ class FakeNode extends FakeEventTarget {
 class FakeElement extends FakeNode {
   readonly tagName: string;
   readonly namespaceURI = 'http://www.w3.org/1999/xhtml';
-  readonly style: Record<string, string> = {};
+  readonly style: Record<string, unknown> = {
+    setProperty(prop: string, value: string): void {
+      (this as Record<string, unknown>)[prop] = value;
+    },
+    removeProperty(prop: string): string {
+      const prev = String((this as Record<string, unknown>)[prop] ?? '');
+      delete (this as Record<string, unknown>)[prop];
+      return prev;
+    },
+    getPropertyValue(prop: string): string {
+      return String((this as Record<string, unknown>)[prop] ?? '');
+    },
+  };
   readonly dataset: Record<string, string> = {};
   readonly attributes = new Map<string, string>();
   lang = 'en';
@@ -193,6 +205,54 @@ class FakeElement extends FakeNode {
       cursor = cursor.parentNode;
     }
     return false;
+  }
+
+  getBoundingClientRect(): {
+    x: number;
+    y: number;
+    left: number;
+    top: number;
+    right: number;
+    bottom: number;
+    width: number;
+    height: number;
+  } {
+    return { x: 0, y: 0, left: 0, top: 0, right: 100, bottom: 32, width: 100, height: 32 };
+  }
+
+  querySelector(_selector: string): FakeElement | null {
+    return null;
+  }
+
+  querySelectorAll(_selector: string): FakeElement[] {
+    return [];
+  }
+
+  value = '';
+  selected = false;
+  defaultSelected = false;
+
+  get options(): FakeElement[] {
+    const out: FakeElement[] = [];
+    const walk = (node: FakeNode): void => {
+      for (const child of node.childNodes) {
+        if (child instanceof FakeElement) {
+          if (child.tagName === 'OPTION') {
+            out.push(child);
+          } else {
+            walk(child);
+          }
+        }
+      }
+    };
+    walk(this);
+    return out;
+  }
+
+  focus(): void {
+    if (this.ownerDocument) {
+      this.ownerDocument.activeElement = this;
+    }
   }
 }
 
@@ -301,6 +361,40 @@ export class FakeWindow extends FakeEventTarget {
   clearInterval(id?: ReturnType<typeof setInterval>): void {
     globalThis.clearInterval(id);
   }
+
+  getComputedStyle(_el: unknown): Record<string, unknown> {
+    return {
+      paddingLeft: '8px',
+      paddingRight: '8px',
+      paddingTop: '4px',
+      paddingBottom: '4px',
+      fontSize: '13px',
+      fontWeight: '500',
+      lineHeight: '18px',
+      letterSpacing: '0px',
+      getPropertyValue: () => '',
+    };
+  }
+
+  requestAnimationFrame(cb: (time: number) => void): number {
+    return globalThis.setTimeout(() => cb(Date.now()), 0) as unknown as number;
+  }
+
+  cancelAnimationFrame(id: number): void {
+    globalThis.clearTimeout(id as unknown as ReturnType<typeof setTimeout>);
+  }
+
+  matchMedia(_query: string): {
+    readonly matches: boolean;
+    readonly addEventListener: () => void;
+    readonly removeEventListener: () => void;
+  } {
+    return {
+      matches: true,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    };
+  }
 }
 
 const PATCHED_GLOBAL_KEYS = [
@@ -406,6 +500,7 @@ export async function renderHook<TResult, TProps = undefined>(
   options?: {
     readonly initialProps?: TProps;
     readonly locale?: Locale;
+    readonly strictMode?: boolean;
   },
 ): Promise<MountedHookHandle<TResult, TProps>> {
   const doc = (globalThis as unknown as { document?: FakeDocument }).document;
@@ -421,6 +516,7 @@ export async function renderHook<TResult, TProps = undefined>(
   let renderCount = 0;
   let currentProps = options?.initialProps as TProps;
   const locale: Locale = options?.locale ?? 'en';
+  const strictMode = options?.strictMode ?? false;
 
   function HookProbe({ hookProps }: { readonly hookProps: TProps }): ReactNode {
     renderCount += 1;
@@ -428,11 +524,15 @@ export async function renderHook<TResult, TProps = undefined>(
     return null;
   }
 
-  const buildTree = (hookProps: TProps): ReactElement =>
-    createElement(
+  const buildTree = (hookProps: TProps): ReactElement => {
+    const providerTree = createElement(
       I18nProvider,
       { initialLocale: locale, children: createElement(HookProbe, { hookProps }) },
     );
+    return strictMode
+      ? createElement(React.StrictMode, null, providerTree)
+      : providerTree;
+  };
 
   await act(async () => {
     root.render(buildTree(currentProps));
@@ -463,6 +563,7 @@ export async function renderHook<TResult, TProps = undefined>(
 }
 
 export interface MountedTreeHandle {
+  readonly container: FakeElement;
   readonly rerender: (element: ReactElement) => Promise<void>;
   readonly unmount: () => Promise<void>;
 }
@@ -473,6 +574,7 @@ export interface MountedTreeHandle {
 export async function renderReactTree(
   element: ReactElement,
   locale: Locale = 'en',
+  options?: { readonly strictMode?: boolean },
 ): Promise<MountedTreeHandle> {
   const doc = (globalThis as unknown as { document?: FakeDocument }).document;
   if (!doc) {
@@ -482,15 +584,24 @@ export async function renderReactTree(
   const container = doc.createElement('div');
   doc.body.appendChild(container);
   const root: Root = createRoot(container as unknown as Element);
+  const strictMode = options?.strictMode ?? false;
 
-  const wrap = (child: ReactElement): ReactElement =>
-    createElement(I18nProvider, { initialLocale: locale, children: child });
+  const wrap = (child: ReactElement): ReactElement => {
+    const providerTree = createElement(I18nProvider, {
+      initialLocale: locale,
+      children: child,
+    });
+    return strictMode
+      ? createElement(React.StrictMode, null, providerTree)
+      : providerTree;
+  };
 
   await act(async () => {
     root.render(wrap(element));
   });
 
   return {
+    container,
     async rerender(nextElement: ReactElement): Promise<void> {
       await act(async () => {
         root.render(wrap(nextElement));

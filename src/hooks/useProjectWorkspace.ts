@@ -715,6 +715,13 @@ export function useProjectWorkspace(
 
   const projectIndexRef = useRef<ProjectIndex | null>(projectIndex);
   projectIndexRef.current = projectIndex;
+  const groupOverridesRef = useRef<Readonly<Record<string, ElectronicGroupOverride>>>(
+    groupOverrides,
+  );
+  groupOverridesRef.current = groupOverrides;
+  const expandedNodeIdsRef = useRef<ReadonlySet<string>>(expandedNodeIds);
+  expandedNodeIdsRef.current = expandedNodeIds;
+  const isMountedRef = useRef<boolean>(true);
 
   // Session-only file handles, live native handles, watcher, and in-memory text cache
   const memoryTextCacheRef = useRef<Map<string, string>>(new Map());
@@ -773,7 +780,19 @@ export function useProjectWorkspace(
       watcherRef.current.stop();
       watcherRef.current = null;
     }
-    setSyncEngineMode('inactive');
+    if (isMountedRef.current) {
+      setSyncEngineMode('inactive');
+    }
+  }, []);
+
+  const stopStaleWatcher = useCallback((watcher: ProjectFolderWatcher) => {
+    watcher.stop();
+    if (watcherRef.current === watcher) {
+      watcherRef.current = null;
+      if (isMountedRef.current) {
+        setSyncEngineMode('inactive');
+      }
+    }
   }, []);
 
   const handlePermissionDowngradeToPrompt = useCallback(() => {
@@ -908,10 +927,10 @@ export function useProjectWorkspace(
       });
       watcherRef.current = watcher;
       const mode = await watcher.start();
-      if (watcherRef.current === watcher) {
-        setSyncEngineMode(mode);
+      if (!isMountedRef.current || watcherRef.current !== watcher) {
+        stopStaleWatcher(watcher);
       } else {
-        watcher.stop();
+        setSyncEngineMode(mode);
       }
       return watcher;
     },
@@ -919,12 +938,15 @@ export function useProjectWorkspace(
       handlePermissionDowngradeToPrompt,
       handleWatcherSyncEvent,
       stopActiveWatcher,
+      stopStaleWatcher,
     ],
   );
 
   // Stop live watcher cleanly on unmount
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       watcherRef.current?.stop();
       watcherRef.current = null;
     };
@@ -954,11 +976,15 @@ export function useProjectWorkspace(
         let hydratedIndex: ProjectIndex | null = null;
         if (loaded.state) {
           hydratedIndex = loaded.state.index;
+          const hydratedExpanded = new Set(loaded.state.expandedNodeIds);
+          const hydratedOverrides = loaded.state.groupOverrides ?? {};
+          expandedNodeIdsRef.current = hydratedExpanded;
+          groupOverridesRef.current = hydratedOverrides;
           setProjectIndex(loaded.state.index);
           setProjectReferenceNodeIdState(loaded.state.referenceNodeId);
-          setExpandedNodeIds(new Set(loaded.state.expandedNodeIds));
+          setExpandedNodeIds(hydratedExpanded);
           setActiveNodeIdState(loaded.state.activeNodeId);
-          setGroupOverridesState(loaded.state.groupOverrides ?? {});
+          setGroupOverridesState(hydratedOverrides);
           setImportProgress({
             status: 'ready',
             processedFiles: 0,
@@ -987,9 +1013,7 @@ export function useProjectWorkspace(
                 hydratedIndex,
               );
               if (isStale()) {
-                if (watcherRef.current !== watcher) {
-                  watcher.stop();
-                }
+                stopStaleWatcher(watcher);
                 return;
               }
               // Skip forced full directory rescan when a valid ProjectIndex was already restored;
@@ -1003,7 +1027,9 @@ export function useProjectWorkspace(
                     const defaultExpanded = collectDefaultExpandedIds(
                       synced.nextIndex.rootNodes,
                     );
-                    setExpandedNodeIds(new Set(defaultExpanded));
+                    const nextExpanded = new Set(defaultExpanded);
+                    expandedNodeIdsRef.current = nextExpanded;
+                    setExpandedNodeIds(nextExpanded);
                     setImportProgress({
                       status: 'ready',
                       processedFiles: 0,
@@ -1048,9 +1074,7 @@ export function useProjectWorkspace(
                   hydratedIndex ? zipSig : null,
                 );
                 if (isStale()) {
-                  if (watcherRef.current !== watcher) {
-                    watcher.stop();
-                  }
+                  stopStaleWatcher(watcher);
                   return;
                 }
                 if (!hydratedIndex && watcherRef.current === watcher) {
@@ -1076,7 +1100,7 @@ export function useProjectWorkspace(
     return () => {
       cancelled = true;
     };
-  }, [handlePermissionDowngradeToPrompt, startLiveWatcher]);
+  }, [handlePermissionDowngradeToPrompt, startLiveWatcher, stopStaleWatcher]);
 
   const persistUiPatch = useCallback(
     (patch: {
@@ -1094,31 +1118,31 @@ export function useProjectWorkspace(
 
   const setGroupOverride = useCallback(
     (groupId: string, override: ElectronicGroupOverride) => {
-      setGroupOverridesState((prev) => {
-        const merged: ElectronicGroupOverride = {
-          ...(prev[groupId] ?? {}),
-          ...override,
-        };
-        const next: Record<string, ElectronicGroupOverride> = {
-          ...prev,
-          [groupId]: merged,
-        };
-        persistUiPatch({ groupOverrides: next });
-        return next;
-      });
+      const prev = groupOverridesRef.current;
+      const merged: ElectronicGroupOverride = {
+        ...(prev[groupId] ?? {}),
+        ...override,
+      };
+      const next: Record<string, ElectronicGroupOverride> = {
+        ...prev,
+        [groupId]: merged,
+      };
+      groupOverridesRef.current = next;
+      setGroupOverridesState(next);
+      persistUiPatch({ groupOverrides: next });
     },
     [persistUiPatch],
   );
 
   const resetGroupOverride = useCallback(
     (groupId: string) => {
-      setGroupOverridesState((prev) => {
-        if (!(groupId in prev)) return prev;
-        const next: Record<string, ElectronicGroupOverride> = { ...prev };
-        delete next[groupId];
-        persistUiPatch({ groupOverrides: next });
-        return next;
-      });
+      const prev = groupOverridesRef.current;
+      if (!(groupId in prev)) return;
+      const next: Record<string, ElectronicGroupOverride> = { ...prev };
+      delete next[groupId];
+      groupOverridesRef.current = next;
+      setGroupOverridesState(next);
+      persistUiPatch({ groupOverrides: next });
     },
     [persistUiPatch],
   );
@@ -1141,33 +1165,32 @@ export function useProjectWorkspace(
 
   const toggleNodeExpanded = useCallback(
     (nodeId: string) => {
-      setExpandedNodeIds((prev) => {
-        const next = new Set(prev);
-        if (next.has(nodeId)) {
-          next.delete(nodeId);
-        } else {
-          next.add(nodeId);
-        }
-        persistUiPatch({ expandedNodeIds: Array.from(next) });
-        return next;
-      });
+      const next = new Set(expandedNodeIdsRef.current);
+      if (next.has(nodeId)) {
+        next.delete(nodeId);
+      } else {
+        next.add(nodeId);
+      }
+      expandedNodeIdsRef.current = next;
+      setExpandedNodeIds(next);
+      persistUiPatch({ expandedNodeIds: Array.from(next) });
     },
     [persistUiPatch],
   );
 
   const setNodeExpanded = useCallback(
     (nodeId: string, expanded: boolean) => {
-      setExpandedNodeIds((prev) => {
-        if (prev.has(nodeId) === expanded) return prev;
-        const next = new Set(prev);
-        if (expanded) {
-          next.add(nodeId);
-        } else {
-          next.delete(nodeId);
-        }
-        persistUiPatch({ expandedNodeIds: Array.from(next) });
-        return next;
-      });
+      const prev = expandedNodeIdsRef.current;
+      if (prev.has(nodeId) === expanded) return;
+      const next = new Set(prev);
+      if (expanded) {
+        next.add(nodeId);
+      } else {
+        next.delete(nodeId);
+      }
+      expandedNodeIdsRef.current = next;
+      setExpandedNodeIds(next);
+      persistUiPatch({ expandedNodeIds: Array.from(next) });
     },
     [persistUiPatch],
   );
@@ -1176,12 +1199,16 @@ export function useProjectWorkspace(
     const index = projectIndexRef.current;
     if (!index) return;
     const allIds = collectAllExpandableIds(index.rootNodes);
-    setExpandedNodeIds(new Set(allIds));
+    const next = new Set(allIds);
+    expandedNodeIdsRef.current = next;
+    setExpandedNodeIds(next);
     persistUiPatch({ expandedNodeIds: allIds });
   }, [persistUiPatch]);
 
   const collapseAllNodes = useCallback(() => {
-    setExpandedNodeIds(new Set());
+    const next = new Set<string>();
+    expandedNodeIdsRef.current = next;
+    setExpandedNodeIds(next);
     persistUiPatch({ expandedNodeIds: [] });
   }, [persistUiPatch]);
 
@@ -1266,9 +1293,7 @@ export function useProjectWorkspace(
         currentIndex,
       );
       if (isStale()) {
-        if (watcherRef.current !== watcher) {
-          watcher.stop();
-        }
+        stopStaleWatcher(watcher);
         return false;
       }
       // Instant reconnect when ProjectIndex is already restored; only scan if index is missing.
@@ -1314,9 +1339,7 @@ export function useProjectWorkspace(
         currentIndex ? zipSig : null,
       );
       if (isStale()) {
-        if (watcherRef.current !== watcher) {
-          watcher.stop();
-        }
+        stopStaleWatcher(watcher);
         return false;
       }
       if (!currentIndex && watcherRef.current === watcher) {
@@ -1338,7 +1361,7 @@ export function useProjectWorkspace(
       }
       return false;
     }
-  }, [handlePermissionDowngradeToPrompt, startLiveWatcher]);
+  }, [handlePermissionDowngradeToPrompt, startLiveWatcher, stopStaleWatcher]);
 
   const finalizeImportedProject = useCallback(
     async (
@@ -1375,13 +1398,16 @@ export function useProjectWorkspace(
 
       resetElectronicCacheGuard();
       memoryTextCacheRef.current = new Map(extractedTexts);
+      const nextExpanded = new Set(defaultExpanded);
+      groupOverridesRef.current = {};
+      expandedNodeIdsRef.current = nextExpanded;
       setProjectIndex(saved.state.index);
       setGroupOverridesState({});
       setStaleActiveResource(null);
       setProjectReferenceNodeIdState(null);
       setActiveNodeIdState(null);
       setSelectedNodeIdsState(new Set());
-      setExpandedNodeIds(new Set(defaultExpanded));
+      setExpandedNodeIds(nextExpanded);
       setSearchQuery('');
       setFilterMode('all');
       setStorageMode(saved.storageMode);
@@ -1468,9 +1494,7 @@ export function useProjectWorkspace(
           finalized,
         );
         if (importSeq !== importSeqRef.current) {
-          if (watcherRef.current !== watcher) {
-            watcher.stop();
-          }
+          stopStaleWatcher(watcher);
           return null;
         }
         setLastSyncedAt(Date.now());
@@ -1491,7 +1515,7 @@ export function useProjectWorkspace(
         return null;
       }
     },
-    [finalizeImportedProject, startLiveWatcher, stopActiveWatcher],
+    [finalizeImportedProject, startLiveWatcher, stopActiveWatcher, stopStaleWatcher],
   );
 
   const importProjectFromZipHandle = useCallback(
@@ -1571,9 +1595,7 @@ export function useProjectWorkspace(
           { size: file.size, lastModified: file.lastModified },
         );
         if (importSeq !== importSeqRef.current) {
-          if (watcherRef.current !== watcher) {
-            watcher.stop();
-          }
+          stopStaleWatcher(watcher);
           return null;
         }
         setLastSyncedAt(Date.now());
@@ -1594,7 +1616,7 @@ export function useProjectWorkspace(
         return null;
       }
     },
-    [finalizeImportedProject, startLiveWatcher, stopActiveWatcher],
+    [finalizeImportedProject, startLiveWatcher, stopActiveWatcher, stopStaleWatcher],
   );
 
   const pickAndImportDirectoryHandle = useCallback(async (): Promise<ProjectIndex | null> => {
@@ -1891,11 +1913,14 @@ export function useProjectWorkspace(
     setLastSyncedAt(null);
     setSyncProgress(null);
     setStaleActiveResource(null);
+    const emptyExpanded = new Set<string>();
+    groupOverridesRef.current = {};
+    expandedNodeIdsRef.current = emptyExpanded;
     setProjectIndex(null);
     setGroupOverridesState({});
     setProjectReferenceNodeIdState(null);
     setActiveNodeIdState(null);
-    setExpandedNodeIds(new Set());
+    setExpandedNodeIds(emptyExpanded);
     setSelectedNodeIdsState(new Set());
     setSearchQuery('');
     setFilterMode('all');

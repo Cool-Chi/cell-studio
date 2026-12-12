@@ -298,11 +298,14 @@ export function useEditorSession({
   const [windowDragActive, setWindowDragActive] = useState<boolean>(false);
 
   const dragCounterRef = useRef<number>(0);
+  const windowDropSeqRef = useRef<number>(0);
   const pendingCameraStateRef = useRef<CameraSnapshotState | null>(null);
   const xyzVacuumPaddingRef = useRef<number>(xyzVacuumPadding);
   xyzVacuumPaddingRef.current = xyzVacuumPadding;
   const editorRef = useRef<EditorState>(editor);
   editorRef.current = editor;
+  const onOperationErrorRef = useRef(onOperationError);
+  onOperationErrorRef.current = onOperationError;
   const onWindowDropFileRef = useRef(onWindowDropFile);
   onWindowDropFileRef.current = onWindowDropFile;
   const onWindowDropRawFilesRef = useRef(onWindowDropRawFiles);
@@ -352,6 +355,7 @@ export function useEditorSession({
 
   const hydrateEditorSession = useCallback(
     (snapshot: HydrateEditorSessionInput) => {
+      windowDropSeqRef.current += 1;
       pendingCameraStateRef.current = snapshot.cameraState;
       editorRef.current = snapshot.editor;
       setEditor(snapshot.editor);
@@ -378,6 +382,7 @@ export function useEditorSession({
       sampleId: string | null,
       nextIoWarnings: readonly IoWarning[] = [],
     ) => {
+      windowDropSeqRef.current += 1;
       pendingCameraStateRef.current = null;
       const nextEditor = createEditorState(next);
       editorRef.current = nextEditor;
@@ -416,6 +421,7 @@ export function useEditorSession({
       fallbackLabel: string,
       nextIoWarnings: readonly IoWarning[] = [],
     ) => {
+      windowDropSeqRef.current += 1;
       const restoredEditor: EditorState = {
         baseState: archive.structure.base,
         cleanState: archive.structure.current,
@@ -813,6 +819,7 @@ export function useEditorSession({
           }
         }
         if (entries.some((entry) => entry.isDirectory)) {
+          windowDropSeqRef.current += 1;
           onWindowDropProjectEntriesRef.current(entries);
           return;
         }
@@ -822,27 +829,43 @@ export function useEditorSession({
       const file = files?.[0];
       if (!file || !files) return;
 
+      const dropSeq = ++windowDropSeqRef.current;
+
       void (async () => {
-        if (
-          onWindowDropProjectZipRef.current &&
-          (file.name.toLowerCase().endsWith('.zip') || (await isZipSignature(file)))
-        ) {
-          onWindowDropProjectZipRef.current(file);
-          return;
-        }
+        try {
+          const isZip =
+            Boolean(onWindowDropProjectZipRef.current) &&
+            (file.name.toLowerCase().endsWith('.zip') || (await isZipSignature(file)));
+          if (dropSeq !== windowDropSeqRef.current) return;
 
-        if (onWindowDropRawFilesRef.current && onWindowDropRawFilesRef.current(files)) {
-          return;
-        }
+          if (isZip && onWindowDropProjectZipRef.current) {
+            onWindowDropProjectZipRef.current(file);
+            return;
+          }
 
-        const text = await file.text();
-        const filename = file.name || 'POSCAR';
-        if (onWindowDropFileRef.current) {
-          onWindowDropFileRef.current(text, filename);
-          return;
+          if (onWindowDropRawFilesRef.current && onWindowDropRawFilesRef.current(files)) {
+            return;
+          }
+
+          const text = await file.text();
+          if (dropSeq !== windowDropSeqRef.current) return;
+
+          const filename = file.name || 'POSCAR';
+          if (onWindowDropFileRef.current) {
+            onWindowDropFileRef.current(text, filename);
+            return;
+          }
+          const ok = handleLoadText(text, filename);
+          if (ok) onCloseImportModal();
+        } catch (err) {
+          if (dropSeq !== windowDropSeqRef.current) return;
+          const fallbackName = file.name || 'POSCAR';
+          onOperationErrorRef.current(
+            err instanceof Error && err.message
+              ? err.message
+              : tRef.current('runtime.projectReadFileFailed', { name: fallbackName }),
+          );
         }
-        const ok = handleLoadText(text, filename);
-        if (ok) onCloseImportModal();
       })();
     };
 
@@ -855,6 +878,7 @@ export function useEditorSession({
     window.addEventListener('blur', resetDrag);
     window.addEventListener('keydown', onKeyDownCapture, true);
     return () => {
+      windowDropSeqRef.current += 1;
       window.removeEventListener('dragenter', onDragEnter, true);
       window.removeEventListener('dragover', onDragOver);
       window.removeEventListener('dragleave', onDragLeave, true);
