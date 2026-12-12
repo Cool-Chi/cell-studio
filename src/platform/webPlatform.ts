@@ -127,9 +127,45 @@ async function writeWebClipboardText(text: string): Promise<boolean> {
   }
 }
 
+function readWebStorageItem(key: string): string | null {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage.getItem(key);
+    }
+  } catch {
+    // Ignore storage read errors in restricted contexts
+  }
+  return null;
+}
+
+function writeWebStorageItem(key: string, value: string): boolean {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(key, value);
+      return true;
+    }
+  } catch {
+    // Ignore storage write errors in restricted contexts
+  }
+  return false;
+}
+
+function removeWebStorageItem(key: string): boolean {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.removeItem(key);
+      return true;
+    }
+  } catch {
+    // Ignore storage removal errors in restricted contexts
+  }
+  return false;
+}
+
 /**
  * Create a Web browser `PlatformBridge` backed by File System Access API,
- * Blob anchor downloads, and Async Clipboard API with `<textarea>` fallback.
+ * Blob anchor downloads, Async Clipboard API with `<textarea>` fallback,
+ * and guarded `window.localStorage`.
  */
 export function createWebPlatformBridge(): PlatformBridge {
   return {
@@ -167,6 +203,17 @@ export function createWebPlatformBridge(): PlatformBridge {
     clipboard: {
       writeText(text) {
         return writeWebClipboardText(text);
+      },
+    },
+    storage: {
+      getItem(key) {
+        return readWebStorageItem(key);
+      },
+      setItem(key, value) {
+        return writeWebStorageItem(key, value);
+      },
+      removeItem(key) {
+        return removeWebStorageItem(key);
       },
     },
   };

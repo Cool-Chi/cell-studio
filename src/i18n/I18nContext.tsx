@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { getStorageItem, setStorageItem } from '../platform';
 import { en } from './en';
 import { zhTW } from './zh-TW';
 import type { I18nContextValue, Locale, TranslateFn, TranslationKey, TranslationParams } from './types';
@@ -29,14 +30,7 @@ export function detectInitialLocale(
 }
 
 function readStoredLocale(): string | null {
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      return window.localStorage.getItem(LOCALE_STORAGE_KEY);
-    }
-  } catch {
-    // Ignore storage read errors in restricted contexts
-  }
-  return null;
+  return getStorageItem(LOCALE_STORAGE_KEY);
 }
 
 function readBrowserLanguage(): string | null {
@@ -91,13 +85,7 @@ export function I18nProvider({ children, initialLocale }: I18nProviderProps) {
     } catch {
       // Ignore DOM errors
     }
-    try {
-      if (typeof window !== 'undefined' && window.localStorage) {
-        window.localStorage.setItem(LOCALE_STORAGE_KEY, locale);
-      }
-    } catch {
-      // Ignore storage write errors
-    }
+    setStorageItem(LOCALE_STORAGE_KEY, locale);
   }, [locale]);
 
   const setLocale = useCallback((next: Locale) => {

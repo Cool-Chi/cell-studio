@@ -7,7 +7,10 @@ import {
   downloadBlobFile,
   downloadTextFile,
   getPlatformBridge,
+  getStorageItem,
+  removeStorageItem,
   setPlatformBridgeForTesting,
+  setStorageItem,
   type PlatformBridge,
 } from '../../src/platform';
 
@@ -340,10 +343,51 @@ describe('platform/webPlatform', () => {
     });
   });
 
+  it('reads, writes, and removes items via window.localStorage and handles restricted contexts safely', () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('window', {
+      localStorage: {
+        getItem: (key: string) => store.get(key) ?? null,
+        setItem: (key: string, value: string) => {
+          store.set(key, value);
+        },
+        removeItem: (key: string) => {
+          store.delete(key);
+        },
+      },
+    });
+
+    expect(getStorageItem('cellstudio.locale')).toBeNull();
+    expect(setStorageItem('cellstudio.locale', 'zh-TW')).toBe(true);
+    expect(getStorageItem('cellstudio.locale')).toBe('zh-TW');
+    expect(removeStorageItem('cellstudio.locale')).toBe(true);
+    expect(getStorageItem('cellstudio.locale')).toBeNull();
+
+    vi.stubGlobal('window', {
+      localStorage: {
+        getItem: () => {
+          throw new Error('SecurityError');
+        },
+        setItem: () => {
+          throw new Error('QuotaExceededError');
+        },
+        removeItem: () => {
+          throw new Error('SecurityError');
+        },
+      },
+    });
+    expect(getStorageItem('cellstudio.locale')).toBeNull();
+    expect(setStorageItem('cellstudio.locale', 'en')).toBe(false);
+    expect(removeStorageItem('cellstudio.locale')).toBe(false);
+  });
+
   it('allows setPlatformBridgeForTesting to intercept helpers and restores default bridge on null', async () => {
     const downloadBlob = vi.fn();
     const downloadText = vi.fn();
     const writeText = vi.fn(async () => true);
+    const getItem = vi.fn(() => 'zh-TW');
+    const setItem = vi.fn(() => true);
+    const removeItem = vi.fn(() => true);
 
     const mockBridge: PlatformBridge = {
       getCapabilities: () => ({
@@ -363,6 +407,11 @@ describe('platform/webPlatform', () => {
       },
       clipboard: {
         writeText,
+      },
+      storage: {
+        getItem,
+        setItem,
+        removeItem,
       },
     };
 
@@ -384,6 +433,13 @@ describe('platform/webPlatform', () => {
 
     await expect(copyTextToClipboard('copied')).resolves.toBe(true);
     expect(writeText).toHaveBeenCalledWith('copied');
+
+    expect(getStorageItem('cellstudio.locale')).toBe('zh-TW');
+    expect(getItem).toHaveBeenCalledWith('cellstudio.locale');
+    expect(setStorageItem('cellstudio.locale', 'en')).toBe(true);
+    expect(setItem).toHaveBeenCalledWith('cellstudio.locale', 'en');
+    expect(removeStorageItem('cellstudio.locale')).toBe(true);
+    expect(removeItem).toHaveBeenCalledWith('cellstudio.locale');
 
     setPlatformBridgeForTesting(null);
     expect(getPlatformBridge()).not.toBe(mockBridge);

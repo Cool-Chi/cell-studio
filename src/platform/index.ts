@@ -19,6 +19,7 @@ export type {
   PlatformExporter,
   PlatformFilePicker,
   PlatformRuntimeKind,
+  PlatformStorage,
 } from './types';
 
 export type {
@@ -100,4 +101,25 @@ export function downloadTextFile(
  */
 export function copyTextToClipboard(text: string): Promise<boolean> {
   return getPlatformBridge().clipboard.writeText(text);
+}
+
+/**
+ * Read a string value from persistent key-value storage through the active `PlatformBridge`.
+ */
+export function getStorageItem(key: string): string | null {
+  return getPlatformBridge().storage.getItem(key);
+}
+
+/**
+ * Persist a string value in key-value storage through the active `PlatformBridge`.
+ */
+export function setStorageItem(key: string, value: string): boolean {
+  return getPlatformBridge().storage.setItem(key, value);
+}
+
+/**
+ * Remove a key from persistent key-value storage through the active `PlatformBridge`.
+ */
+export function removeStorageItem(key: string): boolean {
+  return getPlatformBridge().storage.removeItem(key);
 }

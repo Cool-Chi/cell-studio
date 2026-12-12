@@ -8,6 +8,20 @@ import {
   zhTW,
   type TranslationKey,
 } from '../../src/i18n';
+import { enAnalysis } from '../../src/i18n/locales/en/analysis';
+import { enCommon } from '../../src/i18n/locales/en/common';
+import { enElectronic } from '../../src/i18n/locales/en/electronic';
+import { enModals } from '../../src/i18n/locales/en/modals';
+import { enProject } from '../../src/i18n/locales/en/project';
+import { enRuntime } from '../../src/i18n/locales/en/runtime';
+import { enViewer } from '../../src/i18n/locales/en/viewer';
+import { zhTWAnalysis } from '../../src/i18n/locales/zh-TW/analysis';
+import { zhTWCommon } from '../../src/i18n/locales/zh-TW/common';
+import { zhTWElectronic } from '../../src/i18n/locales/zh-TW/electronic';
+import { zhTWModals } from '../../src/i18n/locales/zh-TW/modals';
+import { zhTWProject } from '../../src/i18n/locales/zh-TW/project';
+import { zhTWRuntime } from '../../src/i18n/locales/zh-TW/runtime';
+import { zhTWViewer } from '../../src/i18n/locales/zh-TW/viewer';
 
 function extractPlaceholders(text: string): string[] {
   const matches = text.match(/\{([a-zA-Z0-9_]+)\}/g) ?? [];
@@ -49,6 +63,39 @@ describe('i18n dictionaries', () => {
       expect(zhTW[key]).not.toContain('—');
       expect(zhTW[key]).not.toContain(' – ');
     }
+  });
+
+  it('partitions all translation keys across 7 symmetric domain modules with zero duplicates', () => {
+    const domainPairs: Array<[string, Record<string, string>, Record<string, string>]> = [
+      ['common', enCommon, zhTWCommon],
+      ['viewer', enViewer, zhTWViewer],
+      ['analysis', enAnalysis, zhTWAnalysis],
+      ['electronic', enElectronic, zhTWElectronic],
+      ['project', enProject, zhTWProject],
+      ['modals', enModals, zhTWModals],
+      ['runtime', enRuntime, zhTWRuntime],
+    ];
+
+    const seenEn = new Set<string>();
+    const seenZh = new Set<string>();
+
+    for (const [domainName, enDomain, zhDomain] of domainPairs) {
+      const domainEnKeys = Object.keys(enDomain).sort();
+      const domainZhKeys = Object.keys(zhDomain).sort();
+      expect(domainZhKeys, `Domain "${domainName}" keys must mirror en`).toEqual(domainEnKeys);
+
+      for (const key of domainEnKeys) {
+        expect(seenEn.has(key), `Duplicate en key across domains: ${key}`).toBe(false);
+        seenEn.add(key);
+      }
+      for (const key of domainZhKeys) {
+        expect(seenZh.has(key), `Duplicate zh-TW key across domains: ${key}`).toBe(false);
+        seenZh.add(key);
+      }
+    }
+
+    expect(seenEn.size).toBe(enKeys.length);
+    expect(seenZh.size).toBe(zhKeys.length);
   });
 });
 
