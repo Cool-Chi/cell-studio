@@ -30,6 +30,7 @@ desktop.ini
 *.swo
 
 # AI Studio / Hosting artifacts
+.agent/
 .aistudio-relay.json
 .aistudio/
 .bridge_tmp/
