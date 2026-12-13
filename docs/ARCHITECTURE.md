@@ -1,4 +1,4 @@
-# ARCHITECTURE.md: CellStudio 系統架構與技術契約（v1.0.x）
+# ARCHITECTURE.md: CellStudio 系統架構與技術契約（v1.1.0）
 
 本文件定義 `cell-studio` 的分層依賴、單向資料流、數學慣例與 3D 渲染效能契約。
 
