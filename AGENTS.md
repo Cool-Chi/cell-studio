@@ -32,8 +32,8 @@
 ## 3. 架構鐵律（詳見 `docs/ARCHITECTURE.md`）
 1. **無頭與渲染嚴格分離**：
    - `src/core/`、`src/editor/`、`src/io/`、`src/viewer/`、`src/analysis/`（含 `structure/` 與 `electronic/`）及 `src/project/` 核心模組**嚴禁**匯入 React、Three.js、DOM / WebGL、`node:*` 或任何 WASM。
-   - `src/project/` 僅允許 `projectStorage.ts`、`handleStorage.ts`、`liveFolderSync.ts` 使用瀏覽器 `indexedDB` / File System Access API。
-   - `src/platform/` 僅允許 `webPlatform.ts` 接觸瀏覽器宿主 API（剪貼簿、下載、檔案與目錄挑選器、`localStorage`、SW 註冊），其餘層級不直接耦合宿主細節；`src/hooks/` **嚴格零匯入** `src/components/`。
+   - `src/project/` 僅允許 `storage/{idbConnection,idbProjectStore,idbElectronicCache}.ts`、`sync/{folderWatcher,activeProbe}.ts`、`scanner/directoryWalker.ts` 與 `handleStorage.ts` 使用瀏覽器 `indexedDB` / File System Access API。
+   - `src/platform/` 僅允許 `webPlatform.ts` 接觸瀏覽器宿主 API（剪貼簿、下載、檔案與目錄挑選器、`localStorage`、SW 註冊），其餘層級不直接耦合宿主細節且 `src/platform/` 嚴格零匯入 `src/project/`；`src/hooks/` **嚴格零匯入** `src/components/`，其下 `project/`、`electronic/`、`viewport/`、`analysis/` 子目錄嚴格零 React 依賴。
    - `src/core/` 維持**唯讀穩定**，禁止改動公開簽章與既有物理演算；`src/renderer/` 與 `src/components/` 僅作為狀態投影與互動外殼。
 2. **單向資料流與不可變性**：所有結構編輯、歷史狀態機、定量分析、電子結構解析、SVG 版面幾何與專案掃描皆須為無頭純函式，嚴禁就地突變（Mutate）參數，亦禁止以 Three.js Mesh 狀態取代底層 `StructureState`。
 3. **對稱性 WASM 邊界**：所有空間群、Wyckoff 與標準化計算一律透過 `src/symmetry/` 封裝 `@spglib/moyo-wasm`（v0.22.3），禁止手寫對稱性演算法或在其他層直接匯入該套件。
@@ -57,7 +57,7 @@
   4. 零嵌套圓角卡片與裝飾性膠囊（區段摘要與能力標記一律使用等寬純文字）。
   5. UI 文案與程式碼中嚴禁出現 em-dash（`—`）或前後帶空白之 en-dash（` – `）。
   6. 全站所有 `<input type="file">` 嚴格維持**零 `accept=` 屬性**（原生 `showOpenFilePicker()` 亦不得設副檔名白名單，以相容無副檔名 VASP 檔）。
-- **多語言（i18n）同步紅線**：凡新增或修改 UI 文案、通知與歷史標籤，皆須同步維護 `src/i18n/en.ts` 與 `src/i18n/zh-TW.ts`，確保鍵值與 `{param}` 佔位符 100% 一致並通過 `tests/i18n/i18n.test.ts`。
+- **多語言（i18n）同步紅線**：凡新增或修改 UI 文案、通知與歷史標籤，皆須同步維護 `src/i18n/locales/en/*.ts` 與 `src/i18n/locales/zh-TW/*.ts`（由 `en.ts` / `zh-TW.ts` 門面聚合），確保鍵值與 `{param}` 佔位符 100% 一致並通過 `tests/i18n/i18n.test.ts`。
 
 ---
 
@@ -69,7 +69,7 @@
   - Plan Mode 產出方案後，須透過 `grill-me`（`ask_question`）等待使用者明確核准，才可交由 AI Studio 實作。
   - 每次向使用者回報 AI Studio 狀態（Plan 回覆、問答或實作完成摘要）時，**必附該次任務執行時間（`Ran for ...`）**。
 - **AI Studio 端職責**：
-  - 負責程式碼實作、單元測試、完整執行 `npm run check`（`tsc --noEmit && vitest run && vite build`）及 `docs/DESIGN_SYSTEM.md` 6 項靜態紅線掃描，確認全數通過後才交付。
+  - 負責程式碼實作、單元測試、完整執行 `npm run check`（`tsc --noEmit && npm run guard && vitest run && vite build`，內建 `scripts/verify-guards.mjs` 自動化守門涵蓋設計系統紅線、分層隔離、旁路檢查與 0 循環依賴）及 `docs/DESIGN_SYSTEM.md` 6 項靜態紅線掃描，確認全數通過後才交付。
   - 於每個里程碑的**最終收尾 Phase**（或架構／元件有實質變更時），由 AI Studio 端**一併同步更新 4 份基準文檔**：`docs/ARCHITECTURE.md`、`docs/COMPONENTS.md`、`docs/DECISIONS.md`、`PROJECT_STATE.md`。
 - **本機 Agent 職責**：
   - 負責檢查當前分支與工作區狀態、轉發派工、審核回流 Diff、執行白名單回流與原子化 Git 提交。
@@ -81,8 +81,8 @@
 - **雙遠端定義**：主儲存庫為 `origin`，AI Studio 同步庫為 `aistudio`（`https://github.com/Cool-Chi/cell-studio-aistudio.git`）。
 - **嚴禁寫入 `aistudio`**：`aistudio` 僅作唯讀同步來源，**嚴禁對 `aistudio` 遠端執行任何 `git push` 或寫入操作**（需新增給 AI Studio 的檔案由使用者手動處理）。
 - **白名單回流**：**禁止**執行 `git merge aistudio/main`；回流一律先審核 Diff，只提取白名單檔案（一般 Phase 僅提取 `src/`、`tests/`；收尾 Phase 另含已更新之 `docs/ARCHITECTURE.md`、`docs/COMPONENTS.md`、`docs/DECISIONS.md`、`PROJECT_STATE.md`），並核對本地修正未被覆寫。
-- **分支治理**：所有功能分支（`feat/*`）與修復分支（`fix/*`）合併至 `main` 後**一律保留不刪除**。
-- **回流與發版 SOP**：執行 AI Studio 白名單回流、歷史規格歸檔、合併 `main` 或打標發版前，優先讀取並遵循 `cellstudio-backport-and-release` skill。
+- **分支治理**：所有功能分支（`feat/*`）、修復分支（`fix/*`）與重構分支（`refactor/*`）合併至 `main` 後**一律保留不刪除**（`.agent/` 已納入 `.gitignore` 僅供本機使用）。
+- **回流與發版 SOP**：執行 AI Studio 白名單回流、歷史規格歸檔、合併 `main` 或打標發版前，優先讀取並遵循 `cellstudio-backport-and-release` skill；`.github/workflows/deploy.yml` 採全 Tag（`v*`）驅動部署（推送 `main` 僅備份；Patch `vX.Y.Z` 僅部署 Pages；Minor/Major `vX.Y.0` 另依 `CHANGELOG.md` 自動建立繁體中文 GitHub Release）。
 - **提交與推送節奏**：
   - 採用 Conventional Commits，落實原子化提交、說明「為什麼」並執行敏感關鍵字掃描。
   - **同一對話視窗首次**執行 `commit`、`merge` 或 `tag` 前，必須讀取一次 `git-workflow-and-versioning` skill（同一視窗內不重複讀取）。

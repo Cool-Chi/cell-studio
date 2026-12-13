@@ -8,9 +8,10 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
+    "guard": "node scripts/verify-guards.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
-    "check": "tsc --noEmit && vitest run && vite build"
+    "check": "tsc --noEmit && npm run guard && vitest run && vite build"
   },
   "dependencies": {
     "@spglib/moyo-wasm": "^0.22.3",
