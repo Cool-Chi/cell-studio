@@ -210,3 +210,41 @@ export interface ElectronicGroup {
   readonly capabilities: ElectronicGroupCapabilities;
   readonly hasManualOverride: boolean;
 }
+
+export type ProjectSourceKind =
+  | 'directory-handle'
+  | 'zip-handle'
+  | 'folder-upload'
+  | 'zip-upload';
+
+/**
+ * Multi-project registry metadata stored in IndexedDB v3 `projects` store.
+ */
+export interface ProjectRegistryEntry {
+  readonly projectId: string;
+  readonly name: string;
+  readonly sourceKind: ProjectSourceKind;
+  readonly createdAt: number;
+  readonly lastOpenedAt: number;
+  readonly fileCount: number;
+  readonly nodeCount: number;
+  readonly cachedFileBytes: number;
+  readonly cachedElectronicBytes: number;
+  readonly hasPersistedHandle: boolean;
+  readonly rootPathLabel: string;
+}
+
+/**
+ * Cross-project dynamic storage budget and current byte usage snapshot.
+ */
+export interface ProjectCacheQuotaSummary {
+  readonly projectCount: number;
+  readonly usedFileBytes: number;
+  readonly effectiveFileBudgetBytes: number;
+  readonly usedElectronicBytes: number;
+  readonly effectiveElectronicBudgetBytes: number;
+  readonly totalUsedBytes: number;
+  readonly totalEffectiveBudgetBytes: number;
+  readonly browserUsageBytes: number | null;
+  readonly browserQuotaBytes: number | null;
+}

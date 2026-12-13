@@ -10,25 +10,34 @@ import {
   MAX_ELECTRONIC_CACHE_ENTRY_BYTES,
   MAX_ELECTRONIC_CACHE_FREE_SPACE_RATIO,
   MAX_ELECTRONIC_CACHE_TOTAL_BYTES,
+  MAX_GLOBAL_ELECTRONIC_CACHE_BYTES,
+  MAX_GLOBAL_PROJECT_CACHE_BYTES,
   MAX_PROJECT_CACHE_BYTES,
+  PROJECT_CACHE_ACTIVE_PROJECT_KEY,
   PROJECT_CACHE_DB_VERSION,
   PROJECT_CACHE_ELECTRONIC_STORE,
   PROJECT_CACHE_FILES_STORE,
   PROJECT_CACHE_HANDLES_STORE,
   PROJECT_CACHE_META_KEY,
   PROJECT_CACHE_META_STORE,
+  PROJECT_CACHE_PROJECTS_STORE,
   buildElectronicCacheKey,
   buildElectronicGroups,
   cacheSingleProjectFile,
   clearPersistedProject,
+  clearProjectCacheData,
   computeEffectiveElectronicCacheBudget,
+  computeProjectCacheQuotaSummary,
   createHandleConcurrencyLimiter,
   createIndexedDbProjectStorage,
   createMemoryProjectStorage,
   detectKpointsLineModeHeader,
+  encodeElectronicCachePayload,
   findProjectNodeById,
+  getActiveProjectId,
   invalidateElectronicCacheByPaths,
   isCacheableElectronicFileName,
+  listRegisteredProjects,
   loadCachedProjectFile,
   loadElectronicCacheEntry,
   loadPersistedProject,
@@ -43,6 +52,7 @@ import {
   readHandleFileStream,
   readHandleFileTailText,
   readHandleFileText,
+  removePersistedProject,
   requestHandlePermission,
   restorePersistedProjectHandle,
   saveElectronicCacheEntry,
@@ -50,9 +60,11 @@ import {
   savePersistedProjectHandle,
   scanDirectoryHandle,
   scanProjectFiles,
+  setActiveProjectId,
   supportsDirectoryHandlePicker,
   supportsFileHandlePicker,
   updatePersistedProjectUiState,
+  updateProjectRegistryMetadata,
   type CachedProjectFileRecord,
   type DirectoryScanProgress,
   type ElectronicCacheRecord,
@@ -887,9 +899,9 @@ function buildStoredZipBytes(entries: Readonly<Record<string, string>>): Uint8Ar
   return out;
 }
 
-describe('M10.5 Phase 2: IndexedDB v2 upgrade, handles, LRU electronic cache, and scanDirectoryHandle', () => {
-  it('upgrades existing IndexedDB v1 database to v2 without losing meta/files and enables handles + electronic_cache stores', async () => {
-    expect(PROJECT_CACHE_DB_VERSION).toBe(2);
+describe('M10.5 Phase 2: IndexedDB v2/v3 upgrade, handles, LRU electronic cache, and scanDirectoryHandle', () => {
+  it('upgrades existing IndexedDB v1 database to v3 without losing meta/files and enables projects + handles + electronic_cache stores', async () => {
+    expect(PROJECT_CACHE_DB_VERSION).toBe(3);
     expect(MAX_ELECTRONIC_CACHE_ENTRY_BYTES).toBe(30 * 1024 * 1024);
     expect(MAX_ELECTRONIC_CACHE_TOTAL_BYTES).toBe(80 * 1024 * 1024);
     expect(MAX_ELECTRONIC_CACHE_FREE_SPACE_RATIO).toBe(0.25);
@@ -912,9 +924,10 @@ describe('M10.5 Phase 2: IndexedDB v2 upgrade, handles, LRU electronic cache, an
     const backend = createIndexedDbProjectStorage(fakeIdb.factory)!;
     const fallback = createMemoryProjectStorage();
 
-    // Opening triggers v1 -> v2 upgrade while keeping existing meta & files intact
+    // Opening triggers v1 -> v3 upgrade while keeping existing meta & files intact
     const loaded = await loadPersistedProject({ backend, fallbackBackend: fallback });
-    expect(fakeIdb.getVersion()).toBe(2);
+    expect(fakeIdb.getVersion()).toBe(3);
+    expect(fakeIdb.stores.has(PROJECT_CACHE_PROJECTS_STORE)).toBe(true);
     expect(fakeIdb.stores.has(PROJECT_CACHE_HANDLES_STORE)).toBe(true);
     expect(fakeIdb.stores.has(PROJECT_CACHE_ELECTRONIC_STORE)).toBe(true);
     expect(loaded.state?.index.name).toBe('Legacy');
@@ -2089,5 +2102,539 @@ describe('M10.5 Phase 2: IndexedDB v2 upgrade, handles, LRU electronic cache, an
     expect(filesGetAllCount).toBe(2);
     expect(await backend.getFileText('relax/CONTCAR')).toBe('CONTCAR_V1');
     expect(openCount).toBe(3);
+  });
+});
+
+describe('v1.2 Phase 1: IndexedDB v3 multi-project registry, v2->v3 atomic migration, isolation, and dynamic LRU accounting', () => {
+  function createV2UpgradeableFakeIdb(seed: {
+    readonly meta: PersistedProjectState;
+    readonly files: readonly CachedProjectFileRecord[];
+    readonly handle?: PersistedProjectHandleRecord;
+    readonly electronic?: readonly ElectronicCacheRecord[];
+  }) {
+    const stores = new Map<string, Map<string, unknown>>();
+    const keyPaths = new Map<string, string | null>();
+    let version = 2;
+
+    const metaMap = new Map<string, unknown>([[PROJECT_CACHE_META_KEY, seed.meta]]);
+    const filesMap = new Map<string, unknown>();
+    for (const f of seed.files) {
+      filesMap.set(f.path, { ...f });
+    }
+    const handlesMap = new Map<string, unknown>();
+    if (seed.handle) {
+      handlesMap.set(seed.handle.key, { ...seed.handle });
+    }
+    const electronicMap = new Map<string, unknown>();
+    for (const e of seed.electronic ?? []) {
+      electronicMap.set(e.key, { ...e });
+    }
+
+    stores.set(PROJECT_CACHE_META_STORE, metaMap);
+    keyPaths.set(PROJECT_CACHE_META_STORE, null);
+    stores.set(PROJECT_CACHE_FILES_STORE, filesMap);
+    keyPaths.set(PROJECT_CACHE_FILES_STORE, 'path');
+    stores.set(PROJECT_CACHE_HANDLES_STORE, handlesMap);
+    keyPaths.set(PROJECT_CACHE_HANDLES_STORE, 'key');
+    stores.set(PROJECT_CACHE_ELECTRONIC_STORE, electronicMap);
+    keyPaths.set(PROJECT_CACHE_ELECTRONIC_STORE, 'key');
+
+    const makeReq = <T,>(executor: () => T): IDBRequest<T> => {
+      const req: {
+        result: T | undefined;
+        error: DOMException | null;
+        onsuccess: ((ev: Event) => void) | null;
+        onerror: ((ev: Event) => void) | null;
+      } = { result: undefined, error: null, onsuccess: null, onerror: null };
+      queueMicrotask(() => {
+        try {
+          req.result = executor();
+          req.onsuccess?.({} as Event);
+        } catch (err) {
+          req.error = err as DOMException;
+          req.onerror?.({} as Event);
+        }
+      });
+      return req as unknown as IDBRequest<T>;
+    };
+
+    const makeTransaction = (deferComplete: boolean): IDBTransaction => {
+      const tx: {
+        oncomplete: ((ev: Event) => void) | null;
+        onerror: ((ev: Event) => void) | null;
+        onabort: ((ev: Event) => void) | null;
+        error: DOMException | null;
+        objectStore: (name: string) => IDBObjectStore;
+      } = {
+        oncomplete: null,
+        onerror: null,
+        onabort: null,
+        error: null,
+        objectStore(name: string) {
+          const map = stores.get(name);
+          if (!map) throw new Error(`Missing object store ${name}`);
+          const kp = keyPaths.get(name) ?? null;
+          return {
+            get: (key: string) => makeReq(() => map.get(key)),
+            getAll: () => makeReq(() => Array.from(map.values())),
+            put: (value: unknown, explicitKey?: string) => {
+              const key =
+                kp && value && typeof value === 'object'
+                  ? String((value as Record<string, unknown>)[kp])
+                  : String(explicitKey ?? '');
+              map.set(key, value);
+              return makeReq(() => key);
+            },
+            delete: (key: string) => {
+              map.delete(key);
+              return makeReq(() => undefined);
+            },
+            clear: () => {
+              map.clear();
+              return makeReq(() => undefined);
+            },
+          } as unknown as IDBObjectStore;
+        },
+      };
+      if (deferComplete) {
+        queueMicrotask(() => {
+          queueMicrotask(() => {
+            tx.oncomplete?.({} as Event);
+          });
+        });
+      }
+      return tx as unknown as IDBTransaction;
+    };
+
+    const db = {
+      objectStoreNames: {
+        contains: (name: string) => stores.has(name),
+      },
+      createObjectStore(name: string, options?: IDBObjectStoreParameters) {
+        if (!stores.has(name)) {
+          stores.set(name, new Map());
+          keyPaths.set(name, typeof options?.keyPath === 'string' ? options.keyPath : null);
+        }
+        return {} as IDBObjectStore;
+      },
+      transaction() {
+        return makeTransaction(true);
+      },
+      close() {},
+      onversionchange: null,
+      onclose: null,
+    } as unknown as IDBDatabase;
+
+    const factory = {
+      open(_name: string, requestedVersion?: number) {
+        const upgradeTx = makeTransaction(false);
+        const req: {
+          result: IDBDatabase;
+          error: DOMException | null;
+          transaction: IDBTransaction | null;
+          onupgradeneeded: ((ev: IDBVersionChangeEvent) => void) | null;
+          onsuccess: ((ev: Event) => void) | null;
+          onerror: ((ev: Event) => void) | null;
+          onblocked: ((ev: Event) => void) | null;
+        } = {
+          result: db,
+          error: null,
+          transaction: upgradeTx,
+          onupgradeneeded: null,
+          onsuccess: null,
+          onerror: null,
+          onblocked: null,
+        };
+        queueMicrotask(() => {
+          const targetVersion = requestedVersion ?? 1;
+          const oldVersion = version;
+          if (targetVersion > version) {
+            version = targetVersion;
+            req.onupgradeneeded?.({ oldVersion, newVersion: targetVersion } as IDBVersionChangeEvent);
+          }
+          // Flush chained upgrade microtasks before firing onsuccess (simulating real IDB versionchange tx commit)
+          setTimeout(() => {
+            req.transaction = null;
+            req.onsuccess?.({} as Event);
+          }, 10);
+        });
+        return req as unknown as IDBOpenDBRequest;
+      },
+    } as unknown as IDBFactory;
+
+    return { factory, stores, getVersion: () => version };
+  }
+
+  it('migrates legacy v2 single-project database atomically to v3 preserving meta, files, handles, and electronic_cache', async () => {
+    const legacyIndex = scanProjectFiles(
+      [
+        { path: 'LegacyV2/relax/CONTCAR', size: 22 },
+        { path: 'LegacyV2/dos/DOSCAR', size: 40 },
+      ],
+      { projectName: 'LegacyV2', sourceType: 'folder' },
+    );
+    const legacyMeta: PersistedProjectState = {
+      index: legacyIndex,
+      referenceNodeId: 'relax',
+      expandedNodeIds: ['relax'],
+      activeNodeId: 'relax',
+    };
+    const mockDir = makeMockDirectoryHandle('LegacyV2', {}, { initial: 'prompt' });
+    const legacyHandle: PersistedProjectHandleRecord = {
+      key: 'active',
+      kind: 'directory',
+      name: 'LegacyV2',
+      handle: mockDir,
+      savedAt: 1_710_000_000_000,
+    };
+    const encodedLegacy = encodeElectronicCachePayload({
+      band: null,
+      projected: null,
+      dos: makeSampleDosPayload(8, 1.25),
+      fermi: {
+        eFermi: 1.25,
+        source: 'sibling-doscar',
+        sourceLabel: 'dos/DOSCAR',
+        nonScfWarning: false,
+      },
+      savedAt: 1_710_000_000_100,
+    });
+    const legacyElectronic: ElectronicCacheRecord = {
+      key: buildElectronicCacheKey('LegacyV2', 'v2-sig'),
+      payload: encodedLegacy,
+      approxBytes: 1200,
+      savedAt: 1_710_000_000_100,
+      lastAccessedAt: 1_710_000_000_200,
+      sourcePaths: ['dos/DOSCAR'],
+    };
+
+    const fakeV2 = createV2UpgradeableFakeIdb({
+      meta: legacyMeta,
+      files: [{ path: 'relax/CONTCAR', text: 'LEGACY_V2_CONTCAR_TEXT', size: 22 }],
+      handle: legacyHandle,
+      electronic: [legacyElectronic],
+    });
+
+    const backend = createIndexedDbProjectStorage(fakeV2.factory)!;
+    const fallback = createMemoryProjectStorage();
+
+    // First load triggers atomic v2 -> v3 migration
+    const loaded = await loadPersistedProject({ backend, fallbackBackend: fallback });
+    expect(fakeV2.getVersion()).toBe(3);
+    expect(loaded.state?.index.id).toBe(legacyIndex.id);
+    expect(loaded.state?.index.name).toBe('LegacyV2');
+
+    // Active project pointer & registry entry created accurately
+    expect(await getActiveProjectId({ backend, fallbackBackend: fallback })).toBe(legacyIndex.id);
+    const listed = await listRegisteredProjects({ backend, fallbackBackend: fallback });
+    expect(listed.projects).toHaveLength(1);
+    const migratedEntry = listed.projects[0]!;
+    expect(migratedEntry.projectId).toBe(legacyIndex.id);
+    expect(migratedEntry.sourceKind).toBe('directory-handle');
+    expect(migratedEntry.hasPersistedHandle).toBe(true);
+    expect(migratedEntry.cachedFileBytes).toBe(22);
+    expect(migratedEntry.cachedElectronicBytes).toBe(1200);
+
+    // Legacy 'active' keys migrated to project-scoped keys
+    expect(fakeV2.stores.get(PROJECT_CACHE_META_STORE)?.has(PROJECT_CACHE_META_KEY)).toBe(false);
+    expect(fakeV2.stores.get(PROJECT_CACHE_META_STORE)?.get(PROJECT_CACHE_ACTIVE_PROJECT_KEY)).toEqual(
+      { projectId: legacyIndex.id },
+    );
+    expect(fakeV2.stores.get(PROJECT_CACHE_HANDLES_STORE)?.has('active')).toBe(false);
+    expect(fakeV2.stores.get(PROJECT_CACHE_HANDLES_STORE)?.has(legacyIndex.id)).toBe(true);
+
+    // Migrated file & handle remain seamlessly readable via public v3 API
+    expect(
+      await loadCachedProjectFile('relax/CONTCAR', {
+        backend,
+        fallbackBackend: fallback,
+        projectId: legacyIndex.id,
+      }),
+    ).toBe('LEGACY_V2_CONTCAR_TEXT');
+
+    const restoredHandle = await restorePersistedProjectHandle({
+      backend,
+      fallbackBackend: fallback,
+      projectId: legacyIndex.id,
+    });
+    expect(restoredHandle.record?.name).toBe('LegacyV2');
+    expect(restoredHandle.record?.projectId).toBe(legacyIndex.id);
+
+    // Migrated electronic record has projectId backfilled
+    const migratedElec = fakeV2.stores
+      .get(PROJECT_CACHE_ELECTRONIC_STORE)
+      ?.get(legacyElectronic.key) as ElectronicCacheRecord | undefined;
+    expect(migratedElec?.projectId).toBe(legacyIndex.id);
+  });
+
+  it('isolates multiple projects with identical relative paths, orders registry by lastOpenedAt, and supports cache-only clear vs full project removal', async () => {
+    const backend = createMemoryProjectStorage();
+
+    const indexA = scanProjectFiles([{ path: 'MatA/relax/CONTCAR', size: 20 }], {
+      projectName: 'MatA',
+      sourceType: 'folder',
+    });
+    const indexB = scanProjectFiles([{ path: 'MatB/relax/CONTCAR', size: 24 }], {
+      projectName: 'MatB',
+      sourceType: 'zip',
+    });
+
+    await savePersistedProject(
+      {
+        index: indexA,
+        referenceNodeId: null,
+        expandedNodeIds: [],
+        activeNodeId: 'relax',
+      },
+      new Map([['relax/CONTCAR', 'CONTCAR_FROM_PROJECT_A']]),
+      {
+        backend,
+        sourceKind: 'directory-handle',
+        rootPathLabel: 'MatA',
+        now: () => 10_000,
+      },
+    );
+    const dirHandleA = makeMockDirectoryHandle('MatA', {}, { initial: 'granted' });
+    await persistActiveProjectHandle('directory', dirHandleA, {
+      backend,
+      projectId: indexA.id,
+      savedAt: 10_001,
+    });
+
+    await savePersistedProject(
+      {
+        index: indexB,
+        referenceNodeId: null,
+        expandedNodeIds: [],
+        activeNodeId: 'relax',
+      },
+      new Map([['relax/CONTCAR', 'CONTCAR_FROM_PROJECT_B']]),
+      {
+        backend,
+        sourceKind: 'zip-upload',
+        rootPathLabel: 'MatB.zip',
+        now: () => 20_000,
+      },
+    );
+
+    // Identical relative path 'relax/CONTCAR' stays strictly isolated per projectId
+    expect(
+      await loadCachedProjectFile('relax/CONTCAR', { backend, projectId: indexA.id }),
+    ).toBe('CONTCAR_FROM_PROJECT_A');
+    expect(
+      await loadCachedProjectFile('relax/CONTCAR', { backend, projectId: indexB.id }),
+    ).toBe('CONTCAR_FROM_PROJECT_B');
+
+    // Registry sorted by lastOpenedAt desc (B then A)
+    let listed = await listRegisteredProjects({ backend });
+    expect(listed.projects.map((p) => p.projectId)).toEqual([indexB.id, indexA.id]);
+    expect(await getActiveProjectId({ backend })).toBe(indexB.id);
+
+    // Touching A via setActiveProjectId promotes A to top of registry
+    await setActiveProjectId(indexA.id, { backend, now: () => 30_000 });
+    listed = await listRegisteredProjects({ backend });
+    expect(listed.projects.map((p) => p.projectId)).toEqual([indexA.id, indexB.id]);
+    expect(await getActiveProjectId({ backend })).toBe(indexA.id);
+
+    // Add electronic cache entries for both A and B
+    const elecKeyA = buildElectronicCacheKey('A', 'sigA');
+    const elecKeyB = buildElectronicCacheKey('B', 'sigB');
+    const estimateStorage = async () => ({ usage: 0, quota: 4 * 1024 * 1024 * 1024 });
+    await saveElectronicCacheEntry(
+      elecKeyA,
+      {
+        band: null,
+        projected: null,
+        dos: makeSampleDosPayload(8, 1.5),
+        fermi: { eFermi: 1.5, source: 'sibling-doscar', sourceLabel: 'DOSCAR', nonScfWarning: false },
+      },
+      { backend, projectId: indexA.id, sourcePaths: ['dos/DOSCAR'], estimateStorage },
+    );
+    await saveElectronicCacheEntry(
+      elecKeyB,
+      {
+        band: null,
+        projected: null,
+        dos: makeSampleDosPayload(8, 2.5),
+        fermi: { eFermi: 2.5, source: 'sibling-doscar', sourceLabel: 'DOSCAR', nonScfWarning: false },
+      },
+      { backend, projectId: indexB.id, sourcePaths: ['dos/DOSCAR'], estimateStorage },
+    );
+
+    // Clear cache only for A -> clears A's files + electronic_cache, keeps A's registry, meta, handle, and B untouched
+    const clearedA = await clearProjectCacheData(indexA.id, { backend });
+    expect(clearedA.cleared).toBe(true);
+    expect(
+      await loadCachedProjectFile('relax/CONTCAR', { backend, projectId: indexA.id }),
+    ).toBeNull();
+    expect(
+      (await loadElectronicCacheEntry(elecKeyA, { backend, projectId: indexA.id })).data,
+    ).toBeNull();
+    // A's meta, handle, and registry survive
+    expect((await loadPersistedProject({ backend, projectId: indexA.id })).state?.index.id).toBe(
+      indexA.id,
+    );
+    expect(
+      (await restorePersistedProjectHandle({ backend, projectId: indexA.id })).record?.name,
+    ).toBe('MatA');
+    // B's files & electronic cache remain intact
+    expect(
+      await loadCachedProjectFile('relax/CONTCAR', { backend, projectId: indexB.id }),
+    ).toBe('CONTCAR_FROM_PROJECT_B');
+    expect(
+      (await loadElectronicCacheEntry(elecKeyB, { backend, projectId: indexB.id })).data,
+    ).not.toBeNull();
+
+    // Registry metadata patch updates name/rootPathLabel cleanly
+    const updatedMeta = await updateProjectRegistryMetadata(
+      indexA.id,
+      { name: 'MatA_Renamed' },
+      { backend },
+    );
+    expect(updatedMeta?.name).toBe('MatA_Renamed');
+    expect(updatedMeta?.cachedFileBytes).toBe(0);
+    expect(updatedMeta?.cachedElectronicBytes).toBe(0);
+
+    // Remove active project A -> cleans all stores for A and falls back activeProjectId to B
+    const removedA = await removePersistedProject(indexA.id, { backend });
+    expect(removedA.removed).toBe(true);
+    expect(removedA.nextActiveProjectId).toBe(indexB.id);
+    expect(await getActiveProjectId({ backend })).toBe(indexB.id);
+    expect((await loadPersistedProject({ backend, projectId: indexA.id })).state).toBeNull();
+    expect(
+      (await restorePersistedProjectHandle({ backend, projectId: indexA.id })).record,
+    ).toBeNull();
+
+    // Remove last remaining project B -> nextActiveProjectId becomes null
+    const removedB = await removePersistedProject(indexB.id, { backend });
+    expect(removedB.removed).toBe(true);
+    expect(removedB.nextActiveProjectId).toBeNull();
+    expect((await listRegisteredProjects({ backend })).projects).toHaveLength(0);
+  });
+
+  it('tracks live cachedFileBytes / cachedElectronicBytes across saves, cross-project LRU evictions, and path invalidation', async () => {
+    const backend = createMemoryProjectStorage();
+    const indexOld = scanProjectFiles([{ path: 'OldProj/relax/CONTCAR', size: 120 }], {
+      projectName: 'OldProj',
+      sourceType: 'folder',
+    });
+    const indexActive = scanProjectFiles([{ path: 'ActiveProj/relax/CONTCAR', size: 120 }], {
+      projectName: 'ActiveProj',
+      sourceType: 'folder',
+    });
+
+    await savePersistedProject(
+      { index: indexOld, referenceNodeId: null, expandedNodeIds: [], activeNodeId: null },
+      new Map([['relax/CONTCAR', 'A'.repeat(120)]]),
+      { backend, now: () => 1_000 },
+    );
+    await savePersistedProject(
+      { index: indexActive, referenceNodeId: null, expandedNodeIds: [], activeNodeId: null },
+      new Map([['relax/CONTCAR', 'B'.repeat(120)]]),
+      { backend, now: () => 2_000 },
+    );
+
+    const estimateGenerous = async () => ({ usage: 0, quota: 4 * 1024 * 1024 * 1024 });
+    const oldElecKey = buildElectronicCacheKey('OldProj', 'elec1');
+    const activeElecKey = buildElectronicCacheKey('ActiveProj', 'elec2');
+
+    await saveElectronicCacheEntry(
+      oldElecKey,
+      {
+        band: null,
+        projected: null,
+        dos: makeSampleDosPayload(40, 1.0),
+        fermi: { eFermi: 1.0, source: 'sibling-doscar', sourceLabel: 'DOSCAR', nonScfWarning: false },
+      },
+      {
+        backend,
+        projectId: indexOld.id,
+        sourcePaths: ['dos/DOSCAR'],
+        estimateStorage: estimateGenerous,
+        now: () => 2_100,
+      },
+    );
+    await saveElectronicCacheEntry(
+      activeElecKey,
+      {
+        band: null,
+        projected: null,
+        dos: makeSampleDosPayload(40, 2.0),
+        fermi: { eFermi: 2.0, source: 'sibling-doscar', sourceLabel: 'DOSCAR', nonScfWarning: false },
+      },
+      {
+        backend,
+        projectId: indexActive.id,
+        sourcePaths: ['dos/DOSCAR'],
+        estimateStorage: estimateGenerous,
+        now: () => 2_200,
+      },
+    );
+
+    const quotaBefore = await computeProjectCacheQuotaSummary({
+      backend,
+      estimateStorage: estimateGenerous,
+    });
+    expect(quotaBefore.projectCount).toBe(2);
+    expect(quotaBefore.usedFileBytes).toBe(240);
+    expect(quotaBefore.usedElectronicBytes).toBeGreaterThan(0);
+    expect(quotaBefore.effectiveFileBudgetBytes).toBe(
+      Math.min(2 * MAX_PROJECT_CACHE_BYTES, MAX_GLOBAL_PROJECT_CACHE_BYTES),
+    );
+    expect(quotaBefore.effectiveElectronicBudgetBytes).toBe(
+      Math.min(2 * MAX_ELECTRONIC_CACHE_TOTAL_BYTES, MAX_GLOBAL_ELECTRONIC_CACHE_BYTES),
+    );
+
+    // Trigger cross-project LRU eviction by writing a second entry for ActiveProj under tight budget
+    const activeElecKey2 = buildElectronicCacheKey('ActiveProj', 'elec3');
+    const entrySize = quotaBefore.usedElectronicBytes / 2;
+    const tightBudget = Math.ceil(entrySize * 2.2);
+    const saved = await saveElectronicCacheEntry(
+      activeElecKey2,
+      {
+        band: null,
+        projected: null,
+        dos: makeSampleDosPayload(40, 3.0),
+        fermi: { eFermi: 3.0, source: 'sibling-doscar', sourceLabel: 'DOSCAR', nonScfWarning: false },
+      },
+      {
+        backend,
+        projectId: indexActive.id,
+        sourcePaths: ['dos2/DOSCAR'],
+        maxTotalElectronicBytes: tightBudget,
+        estimateStorage: estimateGenerous,
+        now: () => 2_300,
+      },
+    );
+    expect(saved.saved).toBe(true);
+    // OldProj's electronic cache was evicted first, while ActiveProj's earlier entry survived
+    expect(saved.evictedKeys).toContain(oldElecKey);
+    expect(
+      (await loadElectronicCacheEntry(oldElecKey, { backend, projectId: indexOld.id })).data,
+    ).toBeNull();
+    expect(
+      (await loadElectronicCacheEntry(activeElecKey, { backend, projectId: indexActive.id })).data,
+    ).not.toBeNull();
+
+    // Registry cachedElectronicBytes for OldProj must reflect 0 after eviction
+    const listedAfterEvict = await listRegisteredProjects({ backend });
+    const oldEntry = listedAfterEvict.projects.find((p) => p.projectId === indexOld.id);
+    const activeEntry = listedAfterEvict.projects.find((p) => p.projectId === indexActive.id);
+    expect(oldEntry?.cachedElectronicBytes).toBe(0);
+    expect(activeEntry?.cachedElectronicBytes).toBeGreaterThan(0);
+
+    // Path invalidation decrements ActiveProj's cachedElectronicBytes accurately
+    const inv = await invalidateElectronicCacheByPaths(['dos/DOSCAR'], {
+      backend,
+      projectId: indexActive.id,
+    });
+    expect(inv).toEqual([activeElecKey]);
+    const listedAfterInv = await listRegisteredProjects({ backend });
+    const activeEntryAfterInv = listedAfterInv.projects.find(
+      (p) => p.projectId === indexActive.id,
+    );
+    expect(activeEntryAfterInv?.cachedElectronicBytes).toBeLessThan(
+      activeEntry!.cachedElectronicBytes,
+    );
   });
 });

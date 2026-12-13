@@ -36,7 +36,10 @@ import {
   supportsFileHandlePicker,
 } from '../platform/webTypes';
 import {
+  deletePersistedProjectHandle,
+  listPersistedProjectHandles,
   loadPersistedProjectHandle,
+  PROJECT_CACHE_HANDLE_KEY,
   savePersistedProjectHandle,
   type ProjectCacheWarningCode,
   type ProjectStorageOptions,
@@ -227,7 +230,8 @@ export async function requestHandlePermission(
 }
 
 /**
- * Persist an active directory or `.zip` file handle into IndexedDB `handles` store.
+ * Persist a directory or `.zip` file handle into the IndexedDB `handles` store,
+ * scoped by `options.projectId` (or falling back to `'active'` for legacy single-project callers).
  */
 export async function persistActiveProjectHandle(
   kind: PersistedHandleKind,
@@ -238,8 +242,10 @@ export async function persistActiveProjectHandle(
   readonly record: PersistedProjectHandleRecord;
   readonly warning: ProjectCacheWarningCode | null;
 }> {
+  const projectId = options?.projectId;
   const record: PersistedProjectHandleRecord = {
-    key: 'active',
+    key: projectId ?? PROJECT_CACHE_HANDLE_KEY,
+    ...(projectId ? { projectId } : {}),
     kind,
     handle,
     name: handle.name,
@@ -254,7 +260,8 @@ export async function persistActiveProjectHandle(
 }
 
 /**
- * Restore the persisted active handle and probe its current permission state.
+ * Restore the persisted handle (for `options.projectId` or active project) and probe
+ * its current permission state.
  */
 export async function restorePersistedProjectHandle(
   options?: ProjectStorageOptions,
@@ -273,6 +280,51 @@ export async function restorePersistedProjectHandle(
     permission,
     warning: loaded.warning,
   };
+}
+
+/**
+ * Remove a persisted handle for `projectId` (or active project).
+ */
+export async function removePersistedProjectHandle(
+  projectId?: string,
+  options?: ProjectStorageOptions,
+): Promise<void> {
+  await deletePersistedProjectHandle({
+    ...options,
+    ...(projectId ? { projectId } : {}),
+  });
+}
+
+/**
+ * Compare an incoming native handle against all persisted handles of the same `kind`
+ * using `FileSystemHandle.isSameEntry()` to deduplicate re-mounts of the same directory.
+ * Returns the existing `projectId` on match, or `null` if none match or unsupported.
+ */
+export async function findMatchingPersistedHandleProjectId(
+  handle: FileSystemHandleLike,
+  kind: PersistedHandleKind,
+  options?: ProjectStorageOptions,
+): Promise<string | null> {
+  if (typeof handle.isSameEntry !== 'function') {
+    return null;
+  }
+  const candidates = await listPersistedProjectHandles(options);
+  for (const candidate of candidates) {
+    if (candidate.kind !== kind) continue;
+    const candidateProjectId =
+      candidate.projectId ??
+      (candidate.key && candidate.key !== PROJECT_CACHE_HANDLE_KEY ? candidate.key : null);
+    if (!candidateProjectId) continue;
+    try {
+      const same = await handle.isSameEntry(candidate.handle);
+      if (same) {
+        return candidateProjectId;
+      }
+    } catch {
+      // Ignore cross-origin or revoked handle comparison errors
+    }
+  }
+  return null;
 }
 
 /**

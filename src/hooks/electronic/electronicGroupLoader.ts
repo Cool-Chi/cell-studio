@@ -221,13 +221,18 @@ export function createElectronicGroupLoaderController(
       sessionMeta: groupTransition.sessionMeta,
     });
 
+    const activeProjectId = refs.projectIndexRef.current?.id;
+    const scopedCacheOptions = activeProjectId
+      ? { ...refs.electronicCacheOptionsRef.current, projectId: activeProjectId }
+      : refs.electronicCacheOptionsRef.current;
+
     writeThroughGuardedElectronicCache({
       cacheKey: binaryCacheWriteKey,
       promptPartialUncached,
       cacheSourcePaths: groupTransition.cacheSourcePaths ?? [],
       cacheWriteStartEpoch: groupTransition.cacheWriteStartEpoch ?? 0,
       guard: refs.electronicCacheGuardRef.current,
-      cacheOptions: refs.electronicCacheOptionsRef.current,
+      cacheOptions: scopedCacheOptions,
       band: nextBand,
       projected: nextProjected,
       dos: nextDos,
@@ -272,8 +277,9 @@ export function createElectronicGroupLoaderController(
       refs.isHandleMountedRef.current ||
       refs.mountedHandleKindRef.current !== null ||
       refs.handlePermissionRef.current === 'prompt';
+    const currentProjectId = refs.projectIndexRef.current?.id ?? null;
     const cacheKey = computeBundleCacheKey(bundle, {
-      projectId: refs.projectIndexRef.current?.id ?? null,
+      projectId: currentProjectId,
       stablePathsOnly: usesStableHandleKey,
     });
     const cacheSourcePaths = collectBundleSourcePaths(bundle);
@@ -286,12 +292,16 @@ export function createElectronicGroupLoaderController(
       activeProjectTarget: refs.activeProjectTargetRef.current,
     };
 
+    const scopedReadCacheOptions = currentProjectId
+      ? { ...refs.electronicCacheOptionsRef.current, projectId: currentProjectId }
+      : refs.electronicCacheOptionsRef.current;
+
     const cacheResult = await tryReadGuardedElectronicCache({
       cacheKey,
       bypassCache,
       cacheSourcePaths,
       guard: refs.electronicCacheGuardRef.current,
-      cacheOptions: refs.electronicCacheOptionsRef.current,
+      cacheOptions: scopedReadCacheOptions,
       isStale: () => isRequestStale(reqSeq, controller.signal),
     });
     if (cacheResult.status === 'aborted') return false;

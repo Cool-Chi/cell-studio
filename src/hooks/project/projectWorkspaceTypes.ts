@@ -1,39 +1,43 @@
 import type { StructureState } from '../../core';
 import type { TranslateFn } from '../../i18n';
 import type { IoWarning } from '../../io';
-import type {
-  ActiveResourceWatchContext,
-  DirectoryScanProgress,
-  ElectronicGroup,
-  ElectronicGroupOverride,
-  FileSystemDirectoryHandleLike,
-  FileSystemFileHandleLike,
-  FileSystemFileLike,
-  FileSystemObserverHostLike,
-  FileSystemPickerHost,
-  FocusEventTargetLike,
-  HandleFileSource,
-  HandlePermissionState,
-  LiveFolderSource,
-  LiveFolderSyncEvent,
-  LiveSyncEngineMode,
-  PersistedHandleKind,
-  PersistedProjectHandleRecord,
-  ProjectCacheWarningCode,
-  ProjectFileEntry,
-  ProjectFilterMode,
-  ProjectFolderWatcher,
-  ProjectIndex,
-  ProjectStorageMode,
-  ProjectStorageOptions,
-  ProjectTreeNode,
-  StaleActiveResource,
-  StaleActiveResourceTarget,
-  VisibilityEventTargetLike,
-  WatcherClockLike,
-  ZipEntryRecord,
-  ZipFileSignature,
-  createHandleConcurrencyLimiter,
+import {
+  MAX_ELECTRONIC_CACHE_TOTAL_BYTES,
+  MAX_PROJECT_CACHE_BYTES,
+  type ActiveResourceWatchContext,
+  type DirectoryScanProgress,
+  type ElectronicGroup,
+  type ElectronicGroupOverride,
+  type FileSystemDirectoryHandleLike,
+  type FileSystemFileHandleLike,
+  type FileSystemFileLike,
+  type FileSystemObserverHostLike,
+  type FileSystemPickerHost,
+  type FocusEventTargetLike,
+  type HandleFileSource,
+  type HandlePermissionState,
+  type LiveFolderSource,
+  type LiveFolderSyncEvent,
+  type LiveSyncEngineMode,
+  type PersistedHandleKind,
+  type PersistedProjectHandleRecord,
+  type ProjectCacheQuotaSummary,
+  type ProjectCacheWarningCode,
+  type ProjectFileEntry,
+  type ProjectFilterMode,
+  type ProjectFolderWatcher,
+  type ProjectIndex,
+  type ProjectRegistryEntry,
+  type ProjectStorageMode,
+  type ProjectStorageOptions,
+  type ProjectTreeNode,
+  type StaleActiveResource,
+  type StaleActiveResourceTarget,
+  type VisibilityEventTargetLike,
+  type WatcherClockLike,
+  type ZipEntryRecord,
+  type ZipFileSignature,
+  type createHandleConcurrencyLimiter,
 } from '../../project';
 
 export const CACHE_EXTRACTION_BATCH_SIZE = 16;
@@ -57,6 +61,18 @@ export const IDLE_PROGRESS: ProjectImportProgress = {
   totalFiles: 0,
   errorMessage: null,
   warnings: [],
+};
+
+export const EMPTY_CACHE_QUOTA_SUMMARY: ProjectCacheQuotaSummary = {
+  projectCount: 0,
+  usedFileBytes: 0,
+  effectiveFileBudgetBytes: MAX_PROJECT_CACHE_BYTES,
+  usedElectronicBytes: 0,
+  effectiveElectronicBudgetBytes: MAX_ELECTRONIC_CACHE_TOTAL_BYTES,
+  totalUsedBytes: 0,
+  totalEffectiveBudgetBytes: MAX_PROJECT_CACHE_BYTES + MAX_ELECTRONIC_CACHE_TOTAL_BYTES,
+  browserUsageBytes: null,
+  browserQuotaBytes: null,
 };
 
 /**
@@ -183,6 +199,9 @@ export interface ReconnectHandleOptions {
 
 export interface UseProjectWorkspaceReturn {
   readonly projectIndex: ProjectIndex | null;
+  readonly registeredProjects: readonly ProjectRegistryEntry[];
+  readonly activeProjectId: string | null;
+  readonly cacheQuotaSummary: ProjectCacheQuotaSummary;
   readonly filteredRootNodes: readonly ProjectTreeNode[];
   readonly electronicGroups: readonly ElectronicGroup[];
   readonly electronicCacheGuard: ElectronicCacheGuard;
@@ -242,6 +261,9 @@ export interface UseProjectWorkspaceReturn {
   ) => Promise<ProjectIndex | null>;
   readonly pickAndImportDirectoryHandle: () => Promise<ProjectIndex | null>;
   readonly pickAndImportZipHandle: () => Promise<ProjectIndex | null>;
+  readonly switchProject: (projectId: string) => Promise<boolean>;
+  readonly clearProjectCache: (projectId: string) => Promise<boolean>;
+  readonly removeProject: (projectId: string) => Promise<boolean>;
   readonly clearProject: () => Promise<void>;
   readonly readNodeFileText: (
     nodeId: string,
@@ -303,6 +325,8 @@ export interface ProjectWorkspaceRefs {
   readonly watcherOptionsRef: MutableBox<ProjectWatcherInjectionOptions | undefined>;
   readonly watchContextRef: MutableBox<ActiveResourceWatchContext>;
   readonly projectIndexRef: MutableBox<ProjectIndex | null>;
+  readonly activeProjectIdRef: MutableBox<string | null>;
+  readonly registeredProjectsRef: MutableBox<readonly ProjectRegistryEntry[]>;
   readonly groupOverridesRef: MutableBox<Readonly<Record<string, ElectronicGroupOverride>>>;
   readonly expandedNodeIdsRef: MutableBox<ReadonlySet<string>>;
   readonly isMountedRef: MutableBox<boolean>;
@@ -322,6 +346,9 @@ export interface ProjectWorkspaceRefs {
 /** Strictly useState setter container (all setters have permanent identity in React). */
 export interface ProjectWorkspaceSetters {
   readonly setProjectIndex: StateSetter<ProjectIndex | null>;
+  readonly setRegisteredProjects: StateSetter<readonly ProjectRegistryEntry[]>;
+  readonly setActiveProjectIdState: StateSetter<string | null>;
+  readonly setCacheQuotaSummary: StateSetter<ProjectCacheQuotaSummary>;
   readonly setGroupOverridesState: StateSetter<
     Readonly<Record<string, ElectronicGroupOverride>>
   >;
@@ -349,6 +376,9 @@ export interface ProjectWorkspaceRuntimeContext {
   readonly setters: ProjectWorkspaceSetters;
   readonly resetElectronicCacheGuard: () => void;
   readonly persistUiPatch: (patch: ProjectUiPersistPatch) => void;
+  readonly refreshRegistryAndQuota: (
+    isStale?: () => boolean,
+  ) => Promise<readonly ProjectRegistryEntry[]>;
 }
 
 export interface ProjectLiveSyncController {

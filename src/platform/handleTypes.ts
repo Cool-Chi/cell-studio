@@ -45,6 +45,7 @@ export interface FileSystemHandleLike {
   requestPermission?: (descriptor?: {
     mode?: 'read' | 'readwrite';
   }) => Promise<FileSystemPermissionState>;
+  isSameEntry?: (other: FileSystemHandleLike) => Promise<boolean>;
 }
 
 export interface FileSystemFileHandleLike extends FileSystemHandleLike {
@@ -60,7 +61,8 @@ export interface FileSystemDirectoryHandleLike extends FileSystemHandleLike {
 }
 
 export interface PersistedProjectHandleRecord {
-  readonly key: 'active';
+  readonly key: string;
+  readonly projectId?: string;
   readonly kind: PersistedHandleKind;
   readonly handle: FileSystemDirectoryHandleLike | FileSystemFileHandleLike;
   readonly name: string;
