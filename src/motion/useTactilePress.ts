@@ -25,10 +25,11 @@ export const DEFAULT_DARK_DEEPEN_ALPHA = 0.24;
 export const DEFAULT_CANCEL_RADIUS_PX = 44;
 export const HOLD_LOCK_DELAY_MS = 70;
 export const TOUCH_SLOP_PX = 8;
+export const SCROLL_CANCEL_THRESHOLD_PX = 4;
+export const SYNTHETIC_CLICK_SUPPRESS_MS = 400;
 
 /**
- * Dual-axis touch scroll-yield check during the unlocked hold-delay window (< 70ms).
- * Yields to native scrolling whenever radial finger travel exceeds `touchSlopPx`.
+ * Dual-axis touch travel check comparing radial finger displacement against `touchSlopPx`.
  */
 export function shouldYieldTactilePressToScroll(
   dx: number,
@@ -41,6 +42,34 @@ export function shouldYieldTactilePressToScroll(
       ? touchSlopPx
       : TOUCH_SLOP_PX;
   return Math.hypot(dx, dy) > slop;
+}
+
+/**
+ * Checks whether an ancestor's scroll position shifted past `thresholdPx` since touch start.
+ */
+export function hasScrollOffsetExceeded(
+  startTop: number,
+  startLeft: number,
+  currentTop: number,
+  currentLeft: number,
+  thresholdPx: number = SCROLL_CANCEL_THRESHOLD_PX,
+): boolean {
+  if (
+    !Number.isFinite(startTop) ||
+    !Number.isFinite(startLeft) ||
+    !Number.isFinite(currentTop) ||
+    !Number.isFinite(currentLeft)
+  ) {
+    return false;
+  }
+  const threshold =
+    Number.isFinite(thresholdPx) && thresholdPx >= 0
+      ? thresholdPx
+      : SCROLL_CANCEL_THRESHOLD_PX;
+  return (
+    Math.abs(currentTop - startTop) > threshold ||
+    Math.abs(currentLeft - startLeft) > threshold
+  );
 }
 
 export const TACTILE_PRESS_SPRING: SpringConfig = {
@@ -69,6 +98,7 @@ export interface TactilePressOptions<T extends HTMLElement = HTMLElement> {
   readonly cancelRadius?: number;
   readonly holdLockDelayMs?: number;
   readonly touchSlopPx?: number;
+  readonly scrollCancelThresholdPx?: number;
   readonly externalRef?: Ref<T>;
   readonly onPointerDown?: PointerEventHandler<T>;
   readonly onPointerMove?: PointerEventHandler<T>;
@@ -88,16 +118,24 @@ export interface TactilePressBindings<T extends HTMLElement = HTMLElement> {
   readonly onClick: MouseEventHandler<T>;
 }
 
+interface AncestorScrollSnapshot {
+  readonly target: EventTarget;
+  readonly scrollTop: number;
+  readonly scrollLeft: number;
+}
+
 interface ActiveGesture {
   pointerId: number;
   pointerType: string;
   startX: number;
   startY: number;
   baseRect: DOMRect;
-  locked: boolean;
   isOutside: boolean;
-  yieldedToScroll: boolean;
+  everLeftBounds: boolean;
+  movedBeyondSlop: boolean;
+  cancelled: boolean;
   maxAlpha: number;
+  ancestorScrolls: readonly AncestorScrollSnapshot[];
 }
 
 function resolveDefaultDeepenAlpha(): number {
@@ -118,9 +156,81 @@ function assignRef<T>(ref: Ref<T> | undefined, value: T | null): void {
   }
 }
 
+function isPointInsideRect(
+  clientX: number,
+  clientY: number,
+  rect: Pick<DOMRect, 'left' | 'top' | 'width' | 'height'>,
+): boolean {
+  const localX = clientX - rect.left;
+  const localY = clientY - rect.top;
+  return (
+    localX >= 0 &&
+    localX <= rect.width &&
+    localY >= 0 &&
+    localY <= rect.height
+  );
+}
+
+function resolveParentElement(node: HTMLElement): HTMLElement | null {
+  if (node.parentElement) return node.parentElement;
+  const parent = node.parentNode;
+  return parent && parent.nodeType === 1 ? (parent as HTMLElement) : null;
+}
+
+function captureAncestorScrollSnapshots(el: HTMLElement): AncestorScrollSnapshot[] {
+  const snapshots: AncestorScrollSnapshot[] = [];
+  let parent: HTMLElement | null = resolveParentElement(el);
+  while (parent) {
+    const top = typeof parent.scrollTop === 'number' ? parent.scrollTop : 0;
+    const left = typeof parent.scrollLeft === 'number' ? parent.scrollLeft : 0;
+    snapshots.push({ target: parent, scrollTop: top, scrollLeft: left });
+    parent = resolveParentElement(parent);
+  }
+  if (typeof window !== 'undefined') {
+    const winY = typeof window.scrollY === 'number' ? window.scrollY : 0;
+    const winX = typeof window.scrollX === 'number' ? window.scrollX : 0;
+    snapshots.push({ target: window, scrollTop: winY, scrollLeft: winX });
+  }
+  return snapshots;
+}
+
+function hasAnyAncestorScrolled(
+  snapshots: readonly AncestorScrollSnapshot[],
+  thresholdPx: number,
+): boolean {
+  for (const snap of snapshots) {
+    if (typeof window !== 'undefined' && snap.target === window) {
+      const curY = typeof window.scrollY === 'number' ? window.scrollY : 0;
+      const curX = typeof window.scrollX === 'number' ? window.scrollX : 0;
+      if (hasScrollOffsetExceeded(snap.scrollTop, snap.scrollLeft, curY, curX, thresholdPx)) {
+        return true;
+      }
+      continue;
+    }
+    const node = snap.target as HTMLElement;
+    const curTop = typeof node.scrollTop === 'number' ? node.scrollTop : 0;
+    const curLeft = typeof node.scrollLeft === 'number' ? node.scrollLeft : 0;
+    if (
+      hasScrollOffsetExceeded(
+        snap.scrollTop,
+        snap.scrollLeft,
+        curTop,
+        curLeft,
+        thresholdPx,
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
- * Tactile press-sink and slide-out-cancel hook (`slide-out-cancel-tactile`).
- * Mutates element transform and `--tactile-dim-alpha` directly via ref in RAF (0 React re-renders).
+ * Tactile press-sink hook (`slide-out-cancel-tactile`) with reversible touch press.
+ * - Mutates element transform and `--tactile-dim-alpha` directly via ref in RAF (0 React re-renders).
+ * - Touch pointers never call `setPointerCapture`; paired window listeners track slide-out and
+ *   slide-back without cancelling unless `pointercancel` fires or a scrollable ancestor actually scrolls.
+ * - Desktop mouse and pen retain `setPointerCapture` + `cancelRadius` continuous slide-out feedback.
  */
 export function useTactilePress<T extends HTMLElement = HTMLElement>(
   options: TactilePressOptions<T> = {},
@@ -139,21 +249,22 @@ export function useTactilePress<T extends HTMLElement = HTMLElement>(
   const lastTimeRef = useRef<number>(0);
 
   const gestureRef = useRef<ActiveGesture | null>(null);
-  const holdTimerRef = useRef<number | null>(null);
+  const touchWindowCleanupRef = useRef<(() => void) | null>(null);
   const suppressClickRef = useRef<boolean>(false);
   const suppressTimerRef = useRef<number | null>(null);
-
-  const clearHoldTimer = useCallback(() => {
-    if (holdTimerRef.current !== null) {
-      window.clearTimeout(holdTimerRef.current);
-      holdTimerRef.current = null;
-    }
-  }, []);
+  const dispatchingSyntheticClickRef = useRef<boolean>(false);
 
   const clearSuppressTimer = useCallback(() => {
     if (suppressTimerRef.current !== null) {
       window.clearTimeout(suppressTimerRef.current);
       suppressTimerRef.current = null;
+    }
+  }, []);
+
+  const detachTouchWindowListeners = useCallback(() => {
+    if (touchWindowCleanupRef.current) {
+      touchWindowCleanupRef.current();
+      touchWindowCleanupRef.current = null;
     }
   }, []);
 
@@ -247,11 +358,12 @@ export function useTactilePress<T extends HTMLElement = HTMLElement>(
   );
 
   const resetImmediately = useCallback(() => {
-    clearHoldTimer();
+    detachTouchWindowListeners();
     clearSuppressTimer();
     stopRaf();
     gestureRef.current = null;
     suppressClickRef.current = false;
+    dispatchingSyntheticClickRef.current = false;
     springStateRef.current = { value: 0, velocity: 0 };
     targetRef.current = 0;
     const el = elementRef.current;
@@ -259,7 +371,7 @@ export function useTactilePress<T extends HTMLElement = HTMLElement>(
       el.style.transform = '';
       el.style.removeProperty('--tactile-dim-alpha');
     }
-  }, [clearHoldTimer, clearSuppressTimer, stopRaf]);
+  }, [clearSuppressTimer, detachTouchWindowListeners, stopRaf]);
 
   useEffect(() => {
     if (options.disabled) {
@@ -269,11 +381,11 @@ export function useTactilePress<T extends HTMLElement = HTMLElement>(
 
   useEffect(() => {
     return () => {
-      clearHoldTimer();
+      detachTouchWindowListeners();
       clearSuppressTimer();
       stopRaf();
     };
-  }, [clearHoldTimer, clearSuppressTimer, stopRaf]);
+  }, [clearSuppressTimer, detachTouchWindowListeners, stopRaf]);
 
   const ref = useCallback((node: T | null) => {
     elementRef.current = node;
@@ -286,22 +398,185 @@ export function useTactilePress<T extends HTMLElement = HTMLElement>(
     suppressTimerRef.current = window.setTimeout(() => {
       suppressClickRef.current = false;
       suppressTimerRef.current = null;
-    }, 350);
+    }, SYNTHETIC_CLICK_SUPPRESS_MS);
   }, [clearSuppressTimer]);
 
-  const measureUntransformedRect = useCallback(
-    (el: HTMLElement): DOMRect => {
-      const hadTransform = el.style.transform !== '';
-      if (hadTransform) {
-        const savedTransform = el.style.transform;
-        el.style.transform = '';
-        const rect = el.getBoundingClientRect();
-        el.style.transform = savedTransform;
-        return rect;
+  const measureUntransformedRect = useCallback((el: HTMLElement): DOMRect => {
+    const savedTransform = el.style.transform;
+    if (savedTransform) {
+      el.style.transform = '';
+      const rect = el.getBoundingClientRect();
+      el.style.transform = savedTransform;
+      return rect;
+    }
+    return el.getBoundingClientRect();
+  }, []);
+
+  const cancelTouchGesture = useCallback(
+    (gesture: ActiveGesture) => {
+      if (gesture.cancelled) return;
+      gesture.cancelled = true;
+      detachTouchWindowListeners();
+      if (gestureRef.current === gesture) {
+        gestureRef.current = null;
       }
-      return el.getBoundingClientRect();
+      armSuppressClick();
+      animateTo(0, TACTILE_RELEASE_SPRING, gesture.maxAlpha);
     },
-    [],
+    [animateTo, armSuppressClick, detachTouchWindowListeners],
+  );
+
+  const attachTouchWindowListeners = useCallback(
+    (gesture: ActiveGesture) => {
+      detachTouchWindowListeners();
+      if (typeof window === 'undefined') return;
+
+      const resolveScrollThreshold = () =>
+        optionsRef.current.scrollCancelThresholdPx ?? SCROLL_CANCEL_THRESHOLD_PX;
+
+      const handleWindowScroll = () => {
+        const active = gestureRef.current;
+        if (!active || active !== gesture || active.cancelled) return;
+        if (hasAnyAncestorScrolled(active.ancestorScrolls, resolveScrollThreshold())) {
+          cancelTouchGesture(active);
+        }
+      };
+
+      const handleWindowPointerMove = (e: PointerEvent) => {
+        const active = gestureRef.current;
+        if (
+          !active ||
+          active !== gesture ||
+          active.pointerId !== e.pointerId ||
+          active.cancelled
+        ) {
+          return;
+        }
+
+        if (hasAnyAncestorScrolled(active.ancestorScrolls, resolveScrollThreshold())) {
+          cancelTouchGesture(active);
+          return;
+        }
+
+        const touchSlop = optionsRef.current.touchSlopPx ?? TOUCH_SLOP_PX;
+        if (
+          !active.movedBeyondSlop &&
+          shouldYieldTactilePressToScroll(
+            e.clientX - active.startX,
+            e.clientY - active.startY,
+            touchSlop,
+          )
+        ) {
+          active.movedBeyondSlop = true;
+        }
+
+        const el = elementRef.current;
+        const rect = el ? measureUntransformedRect(el) : active.baseRect;
+        const isInside = isPointInsideRect(e.clientX, e.clientY, rect);
+
+        if (isInside) {
+          if (active.isOutside) {
+            active.isOutside = false;
+            animateTo(1, TACTILE_REENTER_SPRING, active.maxAlpha);
+          }
+          return;
+        }
+
+        active.everLeftBounds = true;
+        if (!active.isOutside) {
+          active.isOutside = true;
+          animateTo(0, TACTILE_RELEASE_SPRING, active.maxAlpha);
+        }
+      };
+
+      const handleWindowPointerUp = (e: PointerEvent) => {
+        const active = gestureRef.current;
+        if (!active || active !== gesture || active.pointerId !== e.pointerId) {
+          return;
+        }
+
+        detachTouchWindowListeners();
+        gestureRef.current = null;
+
+        const scrolled = hasAnyAncestorScrolled(
+          active.ancestorScrolls,
+          resolveScrollThreshold(),
+        );
+        const el = elementRef.current;
+        const rect = el ? measureUntransformedRect(el) : active.baseRect;
+        const isInsideNow = isPointInsideRect(e.clientX, e.clientY, rect);
+
+        animateTo(0, TACTILE_RELEASE_SPRING, active.maxAlpha);
+
+        if (active.cancelled || scrolled || !isInsideNow) {
+          armSuppressClick();
+          return;
+        }
+
+        // Reversible slide-out-and-back or travel past slop: browsers frequently suppress native click.
+        // Dispatch a synchronous el.click() within pointerup user activation and suppress any trailing native click.
+        if (active.everLeftBounds || active.movedBeyondSlop) {
+          if (el && !optionsRef.current.disabled) {
+            dispatchingSyntheticClickRef.current = true;
+            try {
+              if (typeof el.click === 'function') {
+                el.click();
+              }
+            } finally {
+              dispatchingSyntheticClickRef.current = false;
+            }
+            armSuppressClick();
+          }
+        }
+      };
+
+      const handleWindowPointerCancel = (e: PointerEvent) => {
+        const active = gestureRef.current;
+        if (!active || active !== gesture || active.pointerId !== e.pointerId) {
+          return;
+        }
+        cancelTouchGesture(active);
+      };
+
+      window.addEventListener('pointermove', handleWindowPointerMove, {
+        capture: true,
+        passive: true,
+      });
+      window.addEventListener('pointerup', handleWindowPointerUp, {
+        capture: true,
+        passive: true,
+      });
+      window.addEventListener('pointercancel', handleWindowPointerCancel, {
+        capture: true,
+        passive: true,
+      });
+      window.addEventListener('scroll', handleWindowScroll, {
+        capture: true,
+        passive: true,
+      });
+
+      touchWindowCleanupRef.current = () => {
+        window.removeEventListener('pointermove', handleWindowPointerMove, {
+          capture: true,
+        });
+        window.removeEventListener('pointerup', handleWindowPointerUp, {
+          capture: true,
+        });
+        window.removeEventListener('pointercancel', handleWindowPointerCancel, {
+          capture: true,
+        });
+        window.removeEventListener('scroll', handleWindowScroll, {
+          capture: true,
+        });
+      };
+    },
+    [
+      animateTo,
+      armSuppressClick,
+      cancelTouchGesture,
+      detachTouchWindowListeners,
+      measureUntransformedRect,
+    ],
   );
 
   const onPointerDown = useCallback<PointerEventHandler<T>>(
@@ -315,14 +590,13 @@ export function useTactilePress<T extends HTMLElement = HTMLElement>(
       const el = elementRef.current ?? e.currentTarget;
       if (!el) return;
 
-      clearHoldTimer();
+      detachTouchWindowListeners();
       clearSuppressTimer();
       suppressClickRef.current = false;
 
       const maxAlpha = opts.maxDeepenAlpha ?? resolveDefaultDeepenAlpha();
       const baseRect = measureUntransformedRect(el);
       const isTouch = e.pointerType === 'touch';
-      const holdDelay = opts.holdLockDelayMs ?? HOLD_LOCK_DELAY_MS;
 
       const gesture: ActiveGesture = {
         pointerId: e.pointerId,
@@ -330,33 +604,30 @@ export function useTactilePress<T extends HTMLElement = HTMLElement>(
         startX: e.clientX,
         startY: e.clientY,
         baseRect,
-        locked: !isTouch,
         isOutside: false,
-        yieldedToScroll: false,
+        everLeftBounds: false,
+        movedBeyondSlop: false,
+        cancelled: false,
         maxAlpha,
+        ancestorScrolls: isTouch ? captureAncestorScrollSnapshots(el) : [],
       };
       gestureRef.current = gesture;
 
-      if (!isTouch) {
-        setPointerCaptureSafe(el, e.pointerId);
+      if (isTouch) {
+        attachTouchWindowListeners(gesture);
       } else {
-        holdTimerRef.current = window.setTimeout(() => {
-          holdTimerRef.current = null;
-          const active = gestureRef.current;
-          if (!active || active.pointerId !== e.pointerId || active.yieldedToScroll) {
-            return;
-          }
-          active.locked = true;
-          const currentEl = elementRef.current;
-          if (currentEl) {
-            setPointerCaptureSafe(currentEl, e.pointerId);
-          }
-        }, holdDelay);
+        setPointerCaptureSafe(el, e.pointerId);
       }
 
       animateTo(1, TACTILE_PRESS_SPRING, maxAlpha);
     },
-    [animateTo, clearHoldTimer, clearSuppressTimer, measureUntransformedRect],
+    [
+      animateTo,
+      attachTouchWindowListeners,
+      clearSuppressTimer,
+      detachTouchWindowListeners,
+      measureUntransformedRect,
+    ],
   );
 
   const onPointerMove = useCallback<PointerEventHandler<T>>(
@@ -365,31 +636,14 @@ export function useTactilePress<T extends HTMLElement = HTMLElement>(
       opts.onPointerMove?.(e);
 
       const gesture = gestureRef.current;
-      if (!gesture || gesture.pointerId !== e.pointerId || gesture.yieldedToScroll) {
+      if (!gesture || gesture.pointerId !== e.pointerId || gesture.pointerType === 'touch') {
         return;
-      }
-
-      const touchSlop = opts.touchSlopPx ?? TOUCH_SLOP_PX;
-      if (!gesture.locked && gesture.pointerType === 'touch') {
-        const dx = e.clientX - gesture.startX;
-        const dy = e.clientY - gesture.startY;
-        if (shouldYieldTactilePressToScroll(dx, dy, touchSlop)) {
-          clearHoldTimer();
-          gesture.yieldedToScroll = true;
-          gestureRef.current = null;
-          animateTo(0, TACTILE_RELEASE_SPRING, gesture.maxAlpha);
-          return;
-        }
       }
 
       const { baseRect } = gesture;
       const localX = e.clientX - baseRect.left;
       const localY = e.clientY - baseRect.top;
-      const isInside =
-        localX >= 0 &&
-        localX <= baseRect.width &&
-        localY >= 0 &&
-        localY <= baseRect.height;
+      const isInside = isPointInsideRect(e.clientX, e.clientY, baseRect);
 
       if (isInside) {
         if (gesture.isOutside) {
@@ -421,7 +675,7 @@ export function useTactilePress<T extends HTMLElement = HTMLElement>(
       targetRef.current = strength;
       writeDom(strength, gesture.maxAlpha);
     },
-    [animateTo, clearHoldTimer, stopRaf, writeDom],
+    [animateTo, stopRaf, writeDom],
   );
 
   const onPointerUp = useCallback<PointerEventHandler<T>>(
@@ -430,9 +684,10 @@ export function useTactilePress<T extends HTMLElement = HTMLElement>(
       opts.onPointerUp?.(e);
 
       const gesture = gestureRef.current;
-      if (!gesture || gesture.pointerId !== e.pointerId) return;
+      if (!gesture || gesture.pointerId !== e.pointerId || gesture.pointerType === 'touch') {
+        return;
+      }
 
-      clearHoldTimer();
       gestureRef.current = null;
 
       const el = elementRef.current ?? e.currentTarget;
@@ -440,22 +695,14 @@ export function useTactilePress<T extends HTMLElement = HTMLElement>(
         releasePointerCaptureSafe(el, e.pointerId);
       }
 
-      const { baseRect } = gesture;
-      const localX = e.clientX - baseRect.left;
-      const localY = e.clientY - baseRect.top;
-      const isOutside =
-        localX < 0 ||
-        localX > baseRect.width ||
-        localY < 0 ||
-        localY > baseRect.height;
-
-      if (isOutside || gesture.isOutside || gesture.yieldedToScroll) {
+      const isInsideNow = isPointInsideRect(e.clientX, e.clientY, gesture.baseRect);
+      if (!isInsideNow || gesture.isOutside) {
         armSuppressClick();
       }
 
       animateTo(0, TACTILE_RELEASE_SPRING, gesture.maxAlpha);
     },
-    [animateTo, armSuppressClick, clearHoldTimer],
+    [animateTo, armSuppressClick],
   );
 
   const onPointerCancel = useCallback<PointerEventHandler<T>>(
@@ -464,9 +711,10 @@ export function useTactilePress<T extends HTMLElement = HTMLElement>(
       opts.onPointerCancel?.(e);
 
       const gesture = gestureRef.current;
-      if (!gesture || gesture.pointerId !== e.pointerId) return;
+      if (!gesture || gesture.pointerId !== e.pointerId || gesture.pointerType === 'touch') {
+        return;
+      }
 
-      clearHoldTimer();
       gestureRef.current = null;
 
       const el = elementRef.current ?? e.currentTarget;
@@ -476,7 +724,7 @@ export function useTactilePress<T extends HTMLElement = HTMLElement>(
 
       animateTo(0, TACTILE_RELEASE_SPRING, gesture.maxAlpha);
     },
-    [animateTo, clearHoldTimer],
+    [animateTo],
   );
 
   const onLostPointerCapture = useCallback<PointerEventHandler<T>>(
@@ -485,17 +733,23 @@ export function useTactilePress<T extends HTMLElement = HTMLElement>(
       opts.onLostPointerCapture?.(e);
 
       const gesture = gestureRef.current;
-      if (!gesture || gesture.pointerId !== e.pointerId) return;
+      if (!gesture || gesture.pointerId !== e.pointerId || gesture.pointerType === 'touch') {
+        return;
+      }
 
-      clearHoldTimer();
       gestureRef.current = null;
       animateTo(0, TACTILE_RELEASE_SPRING, gesture.maxAlpha);
     },
-    [animateTo, clearHoldTimer],
+    [animateTo],
   );
 
   const onClick = useCallback<MouseEventHandler<T>>(
     (e: ReactMouseEvent<T>) => {
+      if (dispatchingSyntheticClickRef.current) {
+        optionsRef.current.onClick?.(e);
+        return;
+      }
+
       if (suppressClickRef.current) {
         suppressClickRef.current = false;
         clearSuppressTimer();
