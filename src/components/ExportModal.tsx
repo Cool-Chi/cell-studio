@@ -8,7 +8,7 @@ import {
   Copy,
   Download,
 } from 'lucide-react';
-import { writePoscar, type StructureState } from '../core';
+import { writePoscar, type ExportResult, type StructureState } from '../core';
 import {
   serializeProjectArchive,
   writeCif,
@@ -60,6 +60,161 @@ function deriveFileStem(sourceLabel: string, fallbackComment: string): string {
 function sanitizeCifBlockName(raw: string): string {
   const safe = raw.trim().replace(/[^A-Za-z0-9_.-]/g, '_').replace(/^_+/, '');
   return safe.length > 0 ? safe : 'cellstudio_structure';
+}
+
+export type ActiveExportSerializationRequest =
+  | {
+      readonly format: 'poscar';
+      readonly structure: StructureState;
+      readonly comment: string;
+      readonly coordMode: 'Direct' | 'Cartesian';
+      readonly mergeSpecies: boolean;
+      readonly speciesLabel: 'rawLabel' | 'element';
+      readonly precision: number;
+      readonly includeSelectiveDynamics: boolean;
+      readonly fallbackError: string;
+    }
+  | {
+      readonly format: 'cif';
+      readonly structure: StructureState;
+      readonly blockName: string;
+      readonly precision: number;
+      readonly fallbackError: string;
+    }
+  | {
+      readonly format: 'xyz';
+      readonly structure: StructureState;
+      readonly extended: boolean;
+      readonly precision: number;
+      readonly comment: string;
+      readonly fallbackError: string;
+    }
+  | {
+      readonly format: 'project';
+      readonly savedAt: string;
+      readonly sourceLabel: string;
+      readonly baseStructure: StructureState;
+      readonly structure: StructureState;
+      readonly viewerSettings: ViewerSettings;
+      readonly vectorField: VectorFieldData | null;
+      readonly cameraSnapshot: CameraSnapshotState | null;
+      readonly symprec: number;
+      readonly fallbackError: string;
+    };
+
+export type ActiveExportSerializationResult =
+  | {
+      readonly ok: true;
+      readonly format: 'poscar';
+      readonly content: string;
+      readonly poscarResult: ExportResult;
+    }
+  | {
+      readonly ok: true;
+      readonly format: 'cif' | 'xyz' | 'project';
+      readonly content: string;
+    }
+  | {
+      readonly ok: false;
+      readonly format: ExportFormatTab;
+      readonly error: string;
+    };
+
+export interface ExportSerializers {
+  readonly writePoscar: typeof writePoscar;
+  readonly writeCif: typeof writeCif;
+  readonly writeXyz: typeof writeXyz;
+  readonly serializeProjectArchive: typeof serializeProjectArchive;
+}
+
+/**
+ * Pure on-demand serializer dispatcher: invokes only the serializer matching
+ * `request.format`, avoiding synchronous 4-format serialization on large cells.
+ */
+export function serializeActiveExportFormat(
+  request: ActiveExportSerializationRequest,
+  serializers?: Partial<ExportSerializers>,
+): ActiveExportSerializationResult {
+  try {
+    switch (request.format) {
+      case 'poscar': {
+        const runWritePoscar = serializers?.writePoscar ?? writePoscar;
+        const poscarResult = runWritePoscar(
+          { ...request.structure, comment: request.comment },
+          {
+            coordMode: request.coordMode,
+            mergeSpecies: request.mergeSpecies,
+            speciesLabel: request.speciesLabel,
+            precision: request.precision,
+            includeSelectiveDynamics: request.includeSelectiveDynamics,
+          },
+        );
+        return {
+          ok: true,
+          format: 'poscar',
+          content: poscarResult.content,
+          poscarResult,
+        };
+      }
+      case 'cif': {
+        const runWriteCif = serializers?.writeCif ?? writeCif;
+        const content = runWriteCif(request.structure, {
+          dataBlockName: sanitizeCifBlockName(request.blockName),
+          precision: request.precision,
+        });
+        return {
+          ok: true,
+          format: 'cif',
+          content,
+        };
+      }
+      case 'xyz': {
+        const runWriteXyz = serializers?.writeXyz ?? writeXyz;
+        const content = runWriteXyz(request.structure, {
+          extended: request.extended,
+          precision: request.precision,
+          comment: request.comment,
+        });
+        return {
+          ok: true,
+          format: 'xyz',
+          content,
+        };
+      }
+      case 'project': {
+        const runSerializeProjectArchive =
+          serializers?.serializeProjectArchive ?? serializeProjectArchive;
+        const archive: ProjectArchiveV1 = {
+          schemaVersion: 1,
+          appName: 'CellStudio',
+          savedAt: request.savedAt,
+          sourceLabel: request.sourceLabel,
+          structure: {
+            base: request.baseStructure,
+            current: request.structure,
+          },
+          viewerSettings: request.viewerSettings,
+          vectorField: request.vectorField ?? undefined,
+          cameraState: request.cameraSnapshot,
+          symmetry: {
+            symprec: request.symprec,
+          },
+        };
+        const content = runSerializeProjectArchive(archive);
+        return {
+          ok: true,
+          format: 'project',
+          content,
+        };
+      }
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      format: request.format,
+      error: err instanceof Error ? err.message : request.fallbackError,
+    };
+  }
 }
 
 const FIELD_INPUT_CLASS =
@@ -143,27 +298,27 @@ export function ExportModal({
     resetCopied();
   }, [activeTab, resetCopied]);
 
-  // POSCAR serialization
+  const isPoscarActive = activeTab === 'poscar';
+  const isCifActive = activeTab === 'cif';
+  const isXyzActive = activeTab === 'xyz';
+  const isProjectActive = activeTab === 'project';
+
+  // On-demand POSCAR serialization (only executes when POSCAR tab is active)
   const poscarOutput = useMemo(() => {
-    try {
-      const result = writePoscar(
-        { ...structure, comment: poscarComment },
-        {
-          coordMode,
-          mergeSpecies,
-          speciesLabel,
-          precision: poscarPrecision,
-          includeSelectiveDynamics,
-        },
-      );
-      return { ok: true as const, result };
-    } catch (err) {
-      return {
-        ok: false as const,
-        error: err instanceof Error ? err.message : t('exportModal.errPoscar'),
-      };
-    }
+    if (!isPoscarActive) return null;
+    return serializeActiveExportFormat({
+      format: 'poscar',
+      structure,
+      comment: poscarComment,
+      coordMode,
+      mergeSpecies,
+      speciesLabel,
+      precision: poscarPrecision,
+      includeSelectiveDynamics,
+      fallbackError: t('exportModal.errPoscar'),
+    });
   }, [
+    isPoscarActive,
     structure,
     poscarComment,
     coordMode,
@@ -174,67 +329,48 @@ export function ExportModal({
     t,
   ]);
 
-  // CIF serialization
+  // On-demand CIF serialization (only executes when CIF tab is active)
   const cifOutput = useMemo(() => {
-    try {
-      const content = writeCif(structure, {
-        dataBlockName: sanitizeCifBlockName(cifBlockName),
-        precision: cifPrecision,
-      });
-      return { ok: true as const, content };
-    } catch (err) {
-      return {
-        ok: false as const,
-        error: err instanceof Error ? err.message : t('exportModal.errCif'),
-      };
-    }
-  }, [structure, cifBlockName, cifPrecision, t]);
+    if (!isCifActive) return null;
+    return serializeActiveExportFormat({
+      format: 'cif',
+      structure,
+      blockName: cifBlockName,
+      precision: cifPrecision,
+      fallbackError: t('exportModal.errCif'),
+    });
+  }, [isCifActive, structure, cifBlockName, cifPrecision, t]);
 
-  // XYZ serialization
+  // On-demand XYZ serialization (only executes when XYZ tab is active)
   const xyzOutput = useMemo(() => {
-    try {
-      const content = writeXyz(structure, {
-        extended: xyzExtended,
-        precision: xyzPrecision,
-        comment: xyzComment,
-      });
-      return { ok: true as const, content };
-    } catch (err) {
-      return {
-        ok: false as const,
-        error: err instanceof Error ? err.message : t('exportModal.errXyz'),
-      };
-    }
-  }, [structure, xyzExtended, xyzPrecision, xyzComment, t]);
+    if (!isXyzActive) return null;
+    return serializeActiveExportFormat({
+      format: 'xyz',
+      structure,
+      extended: xyzExtended,
+      precision: xyzPrecision,
+      comment: xyzComment,
+      fallbackError: t('exportModal.errXyz'),
+    });
+  }, [isXyzActive, structure, xyzExtended, xyzPrecision, xyzComment, t]);
 
-  // Project Archive V1 serialization
+  // On-demand Project Archive V1 serialization (only executes when Project tab is active)
   const projectOutput = useMemo(() => {
-    try {
-      const archive: ProjectArchiveV1 = {
-        schemaVersion: 1,
-        appName: 'CellStudio',
-        savedAt,
-        sourceLabel,
-        structure: {
-          base: baseStructure,
-          current: structure,
-        },
-        viewerSettings,
-        vectorField: vectorField ?? undefined,
-        cameraState: cameraSnapshot,
-        symmetry: {
-          symprec,
-        },
-      };
-      const content = serializeProjectArchive(archive);
-      return { ok: true as const, content };
-    } catch (err) {
-      return {
-        ok: false as const,
-        error: err instanceof Error ? err.message : t('exportModal.errProject'),
-      };
-    }
+    if (!isProjectActive) return null;
+    return serializeActiveExportFormat({
+      format: 'project',
+      savedAt,
+      sourceLabel,
+      baseStructure,
+      structure,
+      viewerSettings,
+      vectorField,
+      cameraSnapshot,
+      symprec,
+      fallbackError: t('exportModal.errProject'),
+    });
   }, [
+    isProjectActive,
     savedAt,
     sourceLabel,
     baseStructure,
@@ -246,57 +382,27 @@ export function ExportModal({
     t,
   ]);
 
-  const activeSerialization = useMemo(() => {
-    if (activeTab === 'poscar') {
-      return poscarOutput.ok
-        ? {
-            ok: true as const,
-            content: poscarOutput.result.content,
-            filename: poscarFilename.trim() || 'POSCAR',
-          }
-        : { ok: false as const, error: poscarOutput.error };
-    }
-    if (activeTab === 'cif') {
-      return cifOutput.ok
-        ? {
-            ok: true as const,
-            content: cifOutput.content,
-            filename: cifFilename.trim() || `${stem}.cif`,
-          }
-        : { ok: false as const, error: cifOutput.error };
-    }
-    if (activeTab === 'xyz') {
-      return xyzOutput.ok
-        ? {
-            ok: true as const,
-            content: xyzOutput.content,
-            filename: xyzFilename.trim() || `${stem}.xyz`,
-          }
-        : { ok: false as const, error: xyzOutput.error };
-    }
-    return projectOutput.ok
-      ? {
-          ok: true as const,
-          content: projectOutput.content,
-          filename: projectFilename.trim() || `${stem}.cellstudio.json`,
-        }
-      : { ok: false as const, error: projectOutput.error };
-  }, [
-    activeTab,
-    poscarOutput,
-    poscarFilename,
-    cifOutput,
-    cifFilename,
-    xyzOutput,
-    xyzFilename,
-    projectOutput,
-    projectFilename,
-    stem,
-  ]);
+  const activeOutput =
+    activeTab === 'poscar'
+      ? poscarOutput
+      : activeTab === 'cif'
+        ? cifOutput
+        : activeTab === 'xyz'
+          ? xyzOutput
+          : projectOutput;
+
+  const activeFilename =
+    activeTab === 'poscar'
+      ? poscarFilename.trim() || 'POSCAR'
+      : activeTab === 'cif'
+        ? cifFilename.trim() || `${stem}.cif`
+        : activeTab === 'xyz'
+          ? xyzFilename.trim() || `${stem}.xyz`
+          : projectFilename.trim() || `${stem}.cellstudio.json`;
 
   const previewInfo = useMemo(() => {
-    if (!activeSerialization.ok) return { text: '', totalLines: 0, isLong: false };
-    const lines = activeSerialization.content.split('\n');
+    if (!activeOutput?.ok) return { text: '', totalLines: 0, isLong: false };
+    const lines = activeOutput.content.split('\n');
     const totalLines =
       lines.length > 0 && lines[lines.length - 1] === '' ? lines.length - 1 : lines.length;
     const isLong = totalLines > PREVIEW_COLLAPSED_LINES;
@@ -305,21 +411,21 @@ export function ExportModal({
         ? `${lines.slice(0, PREVIEW_COLLAPSED_LINES).join('\n')}\n${t('exportModal.moreLines', {
             count: totalLines - PREVIEW_COLLAPSED_LINES,
           })}`
-        : activeSerialization.content;
+        : activeOutput.content;
     return { text, totalLines, isLong };
-  }, [activeSerialization, expandedPreview, t]);
+  }, [activeOutput, expandedPreview, t]);
 
   const handleCopy = async () => {
-    if (!activeSerialization.ok) return;
-    const ok = await copyExportContent(activeSerialization.content);
+    if (!activeOutput?.ok) return;
+    const ok = await copyExportContent(activeOutput.content);
     if (ok) {
       onExportSuccess();
     }
   };
 
   const handleDownload = () => {
-    if (!activeSerialization.ok) return;
-    downloadTextFile(activeSerialization.content, activeSerialization.filename);
+    if (!activeOutput?.ok) return;
+    downloadTextFile(activeOutput.content, activeFilename);
     onExportSuccess();
   };
 
@@ -393,7 +499,7 @@ export function ExportModal({
           <Button
             variant="secondary"
             size="md"
-            disabled={!activeSerialization.ok}
+            disabled={!activeOutput?.ok}
             aria-label={copied ? t('exportModal.copiedAria') : t('exportModal.copyAria')}
             onClick={() => void handleCopy()}
             className="px-3! sm:px-4!"
@@ -420,7 +526,7 @@ export function ExportModal({
         <Button
           variant="primary"
           size="md"
-          disabled={!activeSerialization.ok}
+          disabled={!activeOutput?.ok}
           onClick={handleDownload}
           className="px-3! sm:px-4!"
         >
@@ -433,18 +539,18 @@ export function ExportModal({
       {/* POSCAR Tab Controls */}
       {activeTab === 'poscar' && (
         <>
-          {poscarOutput.ok ? (
+          {poscarOutput && poscarOutput.ok && poscarOutput.format === 'poscar' ? (
             <div
               role="status"
               className={`space-y-2.5 rounded-lg border p-3.5 ${
-                poscarOutput.result.speciesOrderChanged
+                poscarOutput.poscarResult.speciesOrderChanged
                   ? 'border-[var(--color-warning)]/50 bg-[var(--color-warning-subtle)] text-[var(--color-text)]'
                   : 'border-[var(--color-success)]/45 bg-[var(--color-success-subtle)] text-[var(--color-text)]'
               }`}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5 text-[length:var(--text-body)] font-semibold leading-[1.4]">
-                  {poscarOutput.result.speciesOrderChanged ? (
+                  {poscarOutput.poscarResult.speciesOrderChanged ? (
                     <AlertTriangle
                       className="h-4 w-4 shrink-0 text-[var(--color-warning)]"
                       aria-hidden="true"
@@ -459,12 +565,12 @@ export function ExportModal({
                 </span>
                 <span
                   className={`text-[length:var(--text-sm)] font-semibold leading-[1.4] ${
-                    poscarOutput.result.speciesOrderChanged
+                    poscarOutput.poscarResult.speciesOrderChanged
                       ? 'text-[var(--color-warning)]'
                       : 'text-[var(--color-success)]'
                   }`}
                 >
-                  {poscarOutput.result.speciesOrderChanged
+                  {poscarOutput.poscarResult.speciesOrderChanged
                     ? t('exportModal.potcarChanged')
                     : t('exportModal.potcarMatches')}
                 </span>
@@ -476,7 +582,7 @@ export function ExportModal({
                     {t('exportModal.speciesOrder')}
                   </span>
                   <div className="font-semibold text-[var(--color-text)]">
-                    {poscarOutput.result.speciesOrder.join('  ')}
+                    {poscarOutput.poscarResult.speciesOrder.join('  ')}
                   </div>
                 </div>
                 <div>
@@ -484,25 +590,25 @@ export function ExportModal({
                     {t('exportModal.speciesCounts')}
                   </span>
                   <div className="font-semibold text-[var(--color-text)]">
-                    {poscarOutput.result.speciesCounts.join('  ')}
+                    {poscarOutput.poscarResult.speciesCounts.join('  ')}
                   </div>
                 </div>
               </div>
 
-              {poscarOutput.result.speciesOrderChanged && (
+              {poscarOutput.poscarResult.speciesOrderChanged && (
                 <p className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)]">
                   {t('exportModal.potcarWarning')}
                 </p>
               )}
             </div>
-          ) : (
+          ) : poscarOutput && !poscarOutput.ok ? (
             <div
               role="alert"
               className="rounded-lg border border-[var(--color-danger)]/40 bg-[var(--color-danger-subtle)] px-3.5 py-2.5 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-danger)]"
             >
               {poscarOutput.error}
             </div>
-          )}
+          ) : null}
 
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="space-y-1">
@@ -788,17 +894,17 @@ export function ExportModal({
       )}
 
       {/* Active Format Error (non-POSCAR tabs) */}
-      {activeTab !== 'poscar' && !activeSerialization.ok && (
+      {activeTab !== 'poscar' && activeOutput && !activeOutput.ok && (
         <div
           role="alert"
           className="rounded-lg border border-[var(--color-danger)]/40 bg-[var(--color-danger-subtle)] px-3.5 py-2.5 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-danger)]"
         >
-          {activeSerialization.error}
+          {activeOutput.error}
         </div>
       )}
 
       {/* Read-only Live Output Preview (sole --font-mono block) */}
-      {activeSerialization.ok && (
+      {activeOutput?.ok && (
         <div className="space-y-2">
           <SectionHeader
             title={t('exportModal.previewTitle', { count: previewInfo.totalLines })}

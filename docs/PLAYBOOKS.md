@@ -1,41 +1,41 @@
-# PLAYBOOKS.md — 標準擴充 SOP 檢查表
+# PLAYBOOKS.md: 標準擴充 SOP 檢查表
 
 本文件為常見功能擴充與發版作業的標準檢核清單；執行前請先依 `AGENTS.md` 路由表讀取對應基準文檔。
 
 ## 1. 新增 3D 視覺疊加圖層（Overlay Layer）
 - [ ] **無頭投影（`src/viewer/`）**：新增純 TS 資料結構與計算函式（嚴禁匯入 Three.js / React / DOM / WASM），並於 `src/viewer/types.ts` 擴充 `ViewerSettings` 與 `RenderSceneData`（或獨立投影資料型別）。
 - [ ] **單元測試（`tests/viewer/`）**：補齊幾何計算、邊界條件與空輸入測試。
-- [ ] **Three.js 圖層（`src/renderer/`）**：新增 `XxxLayer.ts`，實作 `update()`、`setStyle()`（若有樣式分離需求）與 `dispose()` 釋放 `BufferGeometry` / `Material`，並依 `docs/ARCHITECTURE.md` 明確設定 `renderOrder`。
-- [ ] **協調與出圖（`src/renderer/CrystalViewport.ts`）**：掛載新圖層至場景並於 `dispose()` 清理，同時確認 `captureSnapshot` 離屏合成時依可見狀態完整納入該圖層（透明背景須隔離霧效）。
-- [ ] **效能隔離與分頁快照（`src/hooks/`）**：於 `useViewportSettings.ts` 將純樣式欄位自 Tier 1 `sceneSettings` 剔除；若狀態獨立於晶體結構，同步納入 `workspaceTabs.ts` 分頁快照。
+- [ ] **Three.js 圖層（`src/renderer/`）**：比照 `src/renderer/PolyhedraLayer.ts`、`src/renderer/LatticePlaneLayer.ts`、`src/renderer/VectorFieldLayer.ts` 新增獨立圖層模組，實作 `update()`、`setStyle()`（若有樣式分離需求）與 `dispose()` 釋放 `BufferGeometry` / `Material`，並依 `docs/ARCHITECTURE.md` 明確設定 `renderOrder`。
+- [ ] **協調與出圖（`src/renderer/CrystalViewport.ts` 與 `src/renderer/Viewport*.ts`）**：於 `src/renderer/CrystalViewport.ts` 依初始化時序掛載新圖層並於 `dispose()` 清理，按需協同 `src/renderer/ViewportSceneMeshes.ts`、`src/renderer/ViewportSceneVisuals.ts` 與 `src/renderer/ViewportRenderLoop.ts`，並確認 `src/renderer/ViewportSnapshotExporter.ts` 之離屏 `captureSnapshot` 依可見狀態完整納入該圖層（透明背景須隔離霧效）。
+- [ ] **效能隔離與分頁快照（`src/hooks/`）**：於 `src/hooks/viewport/viewportSettingsRules.ts`（`buildTier1SceneSettings`）將純樣式欄位自 Tier 1 `sceneSettings` 剔除，並於 `src/hooks/viewport/viewportActions.ts` 與 `src/hooks/useViewportSettings.ts` 接線；若狀態獨立於晶體結構，同步納入 `src/hooks/workspaceTabs.ts` 分頁快照。
 - [ ] **專案存檔相容（`src/io/projectArchive.ts`）**：若需保存規則或資料，於 `ProjectArchiveV1` 新增**選填**欄位，確保舊版 `.cellstudio.json` 缺少該欄位時可安全降級。
-- [ ] **UI 與雙語（`src/components/` + `src/i18n/`）**：依 `docs/DESIGN_SYSTEM.md` 新增或擴充折疊區段（附等寬純文字 `summary`），補齊 `en.ts` / `zh-TW.ts` 詞條並更新 `docs/COMPONENTS.md`。
+- [ ] **UI 與雙語（`src/components/` + `src/i18n/`）**：依 `docs/DESIGN_SYSTEM.md` 於 `src/components/InspectorPanel.tsx` 與 `src/components/useWorkspacePanelSlices.ts` 擴充折疊區段（附等寬純文字 `summary`），同步補齊 `src/i18n/locales/en/viewer.ts` 與 `src/i18n/locales/zh-TW/viewer.ts`（由 `src/i18n/en.ts` / `src/i18n/zh-TW.ts` 門面聚合）並更新 `docs/COMPONENTS.md`。
 - [ ] **總驗證**：依 `AGENTS.md` 分工，經 `/aistudio-plan-relay` 交付者由 AI Studio 端完成 `npm run check` 與 6 項靜態掃描；純本地改碼則於本機執行 `npm.cmd run check`。
 
 ## 2. 新增可 Undo 結構編輯操作
 - [ ] **純函式實作**：若屬 M1 基礎核心外的新建模演算，置於 `src/editor/`（維持 `src/core/` 唯讀穩定），確保輸入 `StructureState` 不被就地突變並回傳新物件。
-- [ ] **狀態機接線與雙語標籤（`src/hooks/useEditorSession.ts`）**：透過 `runEdit(t('history....'), transform)` 執行變更（全面走 `src/i18n/` 鍵值），確保自動推進當前分頁 Undo 堆疊、更新 `editorRef.current`、計算 `isDirty`，並在結構異動時清除過期 `measurementKeys` 與 `disambiguation`。
-- [ ] **大結構與向量防護**：若操作可能大量增殖原子（如擴胞／切層），檢查 `LARGE_STRUCTURE_ATOM_THRESHOLD`（`2000`）自動關閉鍵結／多面體防護；確認 `useViewportSettings` 依 `AtomSite.id` 自動修剪過期向量場。
-- [ ] **觸發入口與測試**：於 `EditorToolbar`（或對應 Modal）與 `src/i18n/` 接線，並於 `tests/editor/` 新增不可變性與 Undo/Redo 單元測試。
+- [ ] **狀態機接線與雙語標籤（`src/hooks/useEditorSession.ts`）**：透過 `runEdit(t('history....'), transform)` 執行變更（全面走 `src/i18n/locales/en/runtime.ts` 與 `src/i18n/locales/zh-TW/runtime.ts` 鍵值），確保自動推進當前分頁 Undo 堆疊、更新 `editorRef.current`、計算 `isDirty`，並在結構異動時清除過期 `measurementKeys` 與 `disambiguation`。
+- [ ] **大結構與向量防護**：若操作可能大量增殖原子（如擴胞／切層），檢查 `src/hooks/useEditorSession.ts` 之 `LARGE_STRUCTURE_ATOM_THRESHOLD`（`2000`）自動關閉鍵結／多面體防護；確認 `src/hooks/viewport/viewportSettingsRules.ts`（`pruneVectorFieldForStructure`）與 `src/hooks/useViewportSettings.ts` 依 `AtomSite.id` 自動修剪過期向量場。
+- [ ] **觸發入口與測試**：於 `src/components/EditorToolbar.tsx`（或經 `src/components/WorkspaceModalsHost.tsx` 延遲掛載之對應 Modal）與 `src/i18n/` 接線，並於 `tests/editor/` 新增不可變性與 Undo/Redo 單元測試。
 - [ ] **總驗證**：依 `AGENTS.md` 執行對應端之 `npm run check`。
 
 ## 3. 新增電子結構繪圖設定或 VASP 解析／專案配對擴充
-- [ ] **無頭引擎與單一來源（`src/analysis/electronic/`）**：解析與幾何計算嚴禁 React / DOM 依賴；所有繪圖座標、能隙斷口與字級（強制 `>= 13`）一律收斂於 `plotLayout.ts`，確保即時互動畫布（`ElectronicPlotCanvas`）與離線匯出（`ElectronicExportModal` SVG / 300–600 DPI PNG）100% 同源。
-- [ ] **大檔記憶體與快取紅線（`src/project/`）**：`PROCAR` 須維持串流壓縮為扁平 `Float32Array`（含負號黏連正規防呆）；`OUTCAR` 僅讀尾端 `256 KB`；嚴禁將原始 `PROCAR` / `OUTCAR` / `WAVECAR` / `CHGCAR` 寫入 IndexedDB；若新增解析二進位快取欄位，須同步更新 `electronicCacheCodec.ts` 並遵守 30/80 MB＋25% 剩餘配額 LRU 上限。
-- [ ] **繪圖偏好持久化（`src/hooks/useElectronicWorkspace.ts`）**：若屬跨會話繪圖偏好，納入 `cellstudio-electronic-plot-prefs-v1` `localStorage` 讀取與嚴格型別範圍驗證；切換專案群組時尊重 `lockEnergyWindow` 設定。
-- [ ] **專案樹配對與手機效能（`src/project/`）**：若調整 `electronicGrouping.ts` 或 `projectScanner.ts`，確認不破壞非對稱目錄樹（如 `VASP_CsPbBr3/`）黃金測試集、維持黑名單短路不呼叫 `getFile()` 與 Android 前景 `'active-only'` 輕量探測。
-- [ ] **單元測試與驗證**：補齊 `tests/analysis/electronic/` 或 `tests/project/` 測試並依 `AGENTS.md` 完成驗證。
+- [ ] **無頭引擎與單一來源（`src/analysis/electronic/`）**：解析與幾何計算嚴禁 React / DOM 依賴；所有繪圖座標、能隙斷口與字級（強制 `>= 13`）一律收斂於 `src/analysis/electronic/plot/`（8 支無頭子模組：`bandGeometry.ts`、`dosGeometry.ts`、`hitTesting.ts`、`paletteAndStyle.ts`、`scalesAndTicks.ts`、`stageAndMagnifier.ts`、`svgSerializer.ts`、`types.ts`，由門面 `src/analysis/electronic/plotLayout.ts` 聚合），確保即時互動畫布（`src/components/electronic/ElectronicPlotCanvas.tsx`、`src/components/electronic/useElectronicPlotLayout.ts`、`src/components/electronic/layers/`）與離線匯出（`src/components/electronic/ElectronicExportModal.tsx` SVG / 300–600 DPI PNG）100% 同源。
+- [ ] **大檔記憶體、OOM 與快取紅線（`src/analysis/electronic/` + `src/project/`）**：`src/analysis/electronic/procarParser.ts` 須維持串流壓縮為扁平 `Float32Array`（含負號黏連正規防呆與維度上限檢查），`src/analysis/electronic/eigenvalParser.ts`、`src/analysis/electronic/doscarParser.ts` 與 `src/project/zipReader.ts` 維持 OOM／截斷防護；`OUTCAR` 僅讀尾端 `256 KB`；嚴禁將原始 `PROCAR` / `OUTCAR` / `WAVECAR` / `CHGCAR` 寫入 IndexedDB；若新增解析二進位快取欄位，須同步更新 `src/project/electronicCacheCodec.ts` 與 `src/project/storage/`（`cachePolicy.ts`、`idbElectronicCache.ts`、`idbConnection.ts`、`idbProjectStore.ts`、`memoryBackend.ts`、`storageTypes.ts`，門面 `src/project/projectStorage.ts`）並遵守 30/80 MB＋25% 剩餘配額 LRU 上限。
+- [ ] **繪圖偏好與零 React 控制器（`src/hooks/electronic/` + `src/platform/`）**：若屬跨會話繪圖偏好，納入 `src/hooks/electronic/electronicPlotPrefs.ts` 與 `src/hooks/electronic/electronicWorkspaceTypes.ts`（鍵名 `cellstudio-electronic-plot-prefs-v1`，一律經 `src/platform/` 之 `PLATFORM_STORAGE_ADAPTER` 讀寫，禁止直接呼叫 `localStorage`）並保留嚴格型別範圍驗證；工作流與串流載入維持於 `src/hooks/electronic/`（`electronicGroupLoader.ts`、`electronicLoadHelpers.ts`、`electronicSessionActions.ts`、`electronicStashParser.ts`）零 React 控制器並由 `src/hooks/useElectronicWorkspace.ts` 協調，切換群組時尊重 `lockEnergyWindow` 設定。
+- [ ] **專案樹配對、動態同步與手機效能（`src/project/` + `src/hooks/project/`）**：若調整 `src/project/grouping/`（門面 `src/project/electronicGrouping.ts`）、`src/project/scanner/`（門面 `src/project/projectScanner.ts`）或 `src/project/sync/`（含 `activeProbe.ts`、`folderWatcher.ts`、`diffEngine.ts`，門面 `src/project/liveFolderSync.ts`），確認不破壞非對稱目錄樹黃金測試集、維持黑名單短路不呼叫 `getFile()` 與 Android 前景 `'active-only'` 輕量探測，並同步維護 `src/hooks/project/` 零 React 控制器與 `src/hooks/useProjectWorkspace.ts`；若涉及定量結構分析區段擴充，同步遵循 `src/analysis/structure/`、`src/hooks/analysis/`、`src/hooks/useStructureAnalysis.ts` 與 `src/components/analysis/` 分層。
+- [ ] **單元測試與驗證**：補齊 `tests/analysis/electronic/`、`tests/project/` 或 `tests/hooks/` 測試並依 `AGENTS.md` 完成驗證。
 
 ## 4. 新增 UI Modal、側欄面板或互動控制
-- [ ] **設計系統與原語（`src/components/ui/`）**：Modal 一律使用 `ModalShell`（輸入型 Modal 標記 `isTextInput` 啟用行動端 IME 首幀定錨，數值欄位加 `inputMode="decimal"` / `"numeric"`）；表單優先採用 `Button`、`SegmentedControl`、`Switch`、`SliderField`、`DualRangeSlider`、`SectionHeader` 與 `CollapsibleSection`；頂部列與 Modal Footer 至多保留 1 個 `variant="primary"` 主 CTA。
-- [ ] **動效、手勢與容錯（`src/motion/`、`ErrorBoundary`）**：自訂互動按鈕接入 `useTactilePress`；新增連續動畫或抽屜手勢一律以 DOM `ref` 操作合成屬性（零 React `setState`），並實作 `prefers-reduced-motion: reduce` 降級；新增獨立高風險視圖須納入 `ErrorBoundary` 保護。
-- [ ] **紅線檢查**：確認只使用 `src/index.css` 語意 Token（零 `slate-*`/`sky-*`/`emerald-*`）、字號 `>= 13px`、零 `transition-all`、零 em-dash (`—`) 與帶空白 en-dash (` – `)、零巢狀卡片與裝飾膠囊；全站檔案選擇器嚴禁加 `accept=`；若新增鍵盤快捷鍵須確保 `3D` 與 `Band & DOS` 雙視圖嚴格隔離並補入 `ShortcutsModal`。
-- [ ] **雙語同步（`src/i18n/`）**：同步新增 `types.ts`、`en.ts`（Sentence case）與 `zh-TW.ts`（台灣物理材料術語）詞條，確保 `tests/i18n/i18n.test.ts` 通過。
-- [ ] **匯出與文件同步**：於 `src/components/index.ts` 匯出新元件，並於 `docs/COMPONENTS.md` 補上正式中英文名稱、檔案路徑、入口觸發點與一句話職責。
+- [ ] **設計系統、平台邊界與原語（`src/components/ui/` + `src/platform/`）**：Modal 一律使用 `src/components/ui/ModalShell.tsx`（輸入型 Modal 標記 `isTextInput` 啟用行動端 IME 首幀定錨，數值欄位加 `inputMode="decimal"` / `"numeric"`）；表單優先採用 `src/components/ui/` 原語（`Button.tsx`、`SegmentedControl.tsx`、`Switch.tsx`、`SliderField.tsx`、`DualRangeSlider.tsx`、`SectionHeader.tsx` 含 `CollapsibleSection`）；頂部列與 Modal Footer 至多保留 1 個 `variant="primary"` 主 CTA；右側面板沿用 `src/components/RightPanelShell.tsx`（分析區段置於 `src/components/analysis/`，電子面板區段置於 `src/components/electronic/sections/`，專案樹子模組置於 `src/components/project/`）；剪貼簿、Blob 下載、檔案與目錄挑選器及鍵值儲存一律經 `src/platform/`（`src/platform/index.ts`）與 `src/hooks/useCopyFeedback.ts` 呼叫。
+- [ ] **動效、手勢與容錯（`src/motion/`、`src/components/ErrorBoundary.tsx`）**：自訂互動按鈕接入 `src/motion/useTactilePress.ts`（指標捕獲共用 `src/motion/pointerCapture.ts`）；新增連續動畫或抽屜手勢一律以 DOM `ref` 操作合成屬性（零 React `setState`），並實作 `prefers-reduced-motion: reduce` 降級；新增獨立高風險視圖須納入 `src/components/ErrorBoundary.tsx` 保護。
+- [ ] **紅線檢查**：確認只使用 `src/index.css` 語意 Token（零 `slate-*`/`sky-*`/`emerald-*`）、字號 `>= 13px`、零 `transition-all`、零 em-dash (`U+2014`) 與帶空白 en-dash (`U+2013`)、零巢狀卡片與裝飾膠囊；全站檔案選擇器嚴禁加 `accept=`；若新增鍵盤快捷鍵須於 `src/hooks/useKeyboardShortcuts.ts` 確保 `3D` 與 `Band & DOS` 雙視圖嚴格隔離並補入 `src/components/ShortcutsModal.tsx`。
+- [ ] **雙語同步（`src/i18n/`）**：同步新增 `src/i18n/types.ts` 與 `src/i18n/locales/en/`（Sentence case）／`src/i18n/locales/zh-TW/`（台灣物理材料術語）對應領域子字典（`common.ts`、`viewer.ts`、`analysis.ts`、`electronic.ts`、`project.ts`、`modals.ts`、`runtime.ts`，由 `src/i18n/en.ts` 與 `src/i18n/zh-TW.ts` 門面聚合），確保 `tests/i18n/i18n.test.ts` 通過。
+- [ ] **掛載、重繪隔離與文件同步**：元件依實際模組路徑直接匯入（不建立頂層元件桶檔）；新增 Modal 透過 `React.lazy` 掛載於 `src/components/WorkspaceModalsHost.tsx` 並於 `src/hooks/useWorkspaceModalControls.ts` 管理開關狀態；大型面板新增屬性納入 `src/components/useWorkspacePanelSlices.ts` 維持 `React.memo` 切片隔離；補齊 `tests/components/` 必要測試並於 `docs/COMPONENTS.md` 補上正式中英文名稱、檔案路徑、入口觸發點與一句話職責。
 - [ ] **靜態掃描與驗證**：確認 `docs/DESIGN_SYSTEM.md` 第 3 節之 6 項靜態掃描全數 0 命中且 `npm run check` 通過。
 
 ## 5. 白名單回流、規格歸檔與 GitHub Pages PWA 發版流程
-- [ ] **AI Studio 驗證與白名單回流**：確認 AI Studio 端已完成 `npm run check` 與 6 項靜態掃描（收尾 Phase 須確認 4 份基準文檔 `ARCHITECTURE.md`、`COMPONENTS.md`、`DECISIONS.md`、`PROJECT_STATE.md` 已同步）；先審核 `aistudio` Diff，僅提取白名單路徑至本地倉庫並核對本機修正未被覆寫（**嚴禁 `git merge aistudio/main` 或推送 `aistudio`**；不重複於本機跑測試建置）。
+- [ ] **AI Studio 驗證與白名單回流**：確認 AI Studio 端已完成 `npm run check` 與 6 項靜態掃描（收尾 Phase 須確認 4 份基準文檔 `docs/ARCHITECTURE.md`、`docs/COMPONENTS.md`、`docs/DECISIONS.md`、`PROJECT_STATE.md` 已同步）；先審核 `aistudio` Diff，僅提取白名單路徑至本地倉庫並核對本機修正未被覆寫（**嚴禁 `git merge aistudio/main` 或推送 `aistudio`**；不重複於本機跑測試建置）。
 - [ ] **規格書歸檔與文檔檢查**：里程碑結案後，將已完成的規格書 `docs/M*_SPEC.md` 以 `git mv` 移入 `docs/archive/`，必要時同步 `README.md` 與 `PROJECT_STATE.md` 檔案樹。
 - [ ] **提交、合併與保留分支**：依 `git-workflow-and-versioning` 執行原子提交，合併功能／修復分支至 `main`（**合併後一律保留原分支不刪除**）。若需本機模擬子路徑建置（僅純本地改碼或明確要求時）：
   ```powershell
