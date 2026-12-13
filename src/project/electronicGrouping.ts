@@ -20,3 +20,12 @@ export {
   findElectronicGroupForStructureNode,
   findPrimaryStructureNodeForElectronicGroup,
 } from './grouping/materialLookup';
+
+export {
+  buildProjectOverviewTree,
+  collectOverviewFolderIds,
+  collectOverviewMaterials,
+  compactOverviewNodes,
+  filterOverviewTree,
+  getInitialExpandedOverviewFolderIds,
+} from './grouping/overviewTreeBuilder';

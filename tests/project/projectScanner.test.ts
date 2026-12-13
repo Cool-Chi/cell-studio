@@ -1,20 +1,29 @@
 import { describe, expect, it } from 'vitest';
 import { markNodeEmptyContcarFallback } from '../../src/hooks/useProjectWorkspace';
 import {
+  applyCachedFlagsToProjectIndex,
+  classifyProjectFileMetadata,
   classifyVaspFileRole,
   collectCalculationNodes,
   collectCalculationNodesByFolderName,
   createMemoryProjectStorage,
   filterProjectTree,
   findProjectNodeById,
+  findRawTreeNodeById,
+  getPreferredTextPreviewMode,
   isBlacklistedDirSegment,
   isIgnoredLargeVaspFile,
   isKnownEmptyFile,
   isPotentiallyNonEmptyFile,
+  isTextViewableFileName,
   loadPersistedProject,
+  planStructureCacheSelection,
   savePersistedProject,
+  scanDirectoryHandle,
   scanProjectFiles,
   updatePersistedProjectUiState,
+  type FileSystemDirectoryHandleLike,
+  type FileSystemFileHandleLike,
   type RawProjectFileInput,
 } from '../../src/project';
 
@@ -304,5 +313,307 @@ describe('projectScanner (headless VASP calculation tree engine)', () => {
     expect(reloadedRelax.calculation?.primaryStructurePath).toBe('Sn/relax/POSCAR');
     expect(reloadedRelax.calculation?.emptyContcarFallback).toBe(true);
     expect(reloadedRelax.calculation?.roleFlags.hasContcar).toBe(false);
+  });
+
+  it('classifies scientific text/script/config files, tail-preferred outputs, and preserves rawRootNodes alongside pruned rootNodes', () => {
+    // Blacklist includes PROOUT and TMPCAR
+    expect(isIgnoredLargeVaspFile('PROOUT')).toBe(true);
+    expect(isIgnoredLargeVaspFile('TMPCAR')).toBe(true);
+    expect(isIgnoredLargeVaspFile('CHG')).toBe(true);
+    expect(isIgnoredLargeVaspFile('AECCAR1')).toBe(true);
+
+    // Rich metadata classification + isTextViewable + tail preview preference
+    const outcarMeta = classifyProjectFileMetadata('OUTCAR');
+    expect(outcarMeta).toEqual({
+      role: 'energy',
+      fileCategory: 'energy',
+      isTextViewable: true,
+      preferredPreviewMode: 'tail',
+    });
+    expect(classifyProjectFileMetadata('OSZICAR')).toEqual({
+      role: 'energy',
+      fileCategory: 'energy',
+      isTextViewable: true,
+      preferredPreviewMode: 'tail',
+    });
+    expect(getPreferredTextPreviewMode('OUTCAR')).toBe('tail');
+    expect(getPreferredTextPreviewMode('OSZICAR')).toBe('tail');
+    expect(getPreferredTextPreviewMode('INCAR')).toBe('full');
+
+    const viewableCases: Array<[string, string]> = [
+      ['INCAR', 'config'],
+      ['KPOINTS', 'config'],
+      ['POTCAR', 'config'],
+      ['vasprun.xml', 'electronic'],
+      ['POSCAR_init', 'structure'],
+      ['CONTCAR.bak', 'structure'],
+      ['cell.cif', 'structure'],
+      ['mol.xyz', 'structure'],
+      ['submit.slurm', 'script'],
+      ['run.pbs', 'script'],
+      ['analyze.sh', 'script'],
+      ['plot_band.py', 'script'],
+      ['README.md', 'document'],
+      ['notes.txt', 'document'],
+      ['config.json', 'data'],
+      ['params.yaml', 'data'],
+      ['meta.yml', 'data'],
+      ['vasp.log', 'log'],
+    ];
+    for (const [name, expectedCategory] of viewableCases) {
+      const meta = classifyProjectFileMetadata(name);
+      expect(meta.fileCategory).toBe(expectedCategory);
+      expect(meta.isTextViewable).toBe(true);
+      expect(isTextViewableFileName(name)).toBe(true);
+    }
+
+    // Non-text binary assets are not marked text-viewable
+    expect(isTextViewableFileName('band_preview.png')).toBe(false);
+    expect(isTextViewableFileName('wave.h5')).toBe(false);
+    expect(classifyProjectFileMetadata('band_preview.png').fileCategory).toBe('other');
+
+    // rawRootNodes retains non-calculation script/doc directories and root files while rootNodes stays pruned
+    const index = scanProjectFiles(
+      [
+        { path: 'README.md', size: 640 },
+        { path: 'scripts/plot.py', size: 1200 },
+        { path: 'scripts/run.slurm', size: 420 },
+        { path: 'Sn/relax/CONTCAR', size: 0 },
+        { path: 'Sn/relax/POSCAR', size: 1450 },
+        { path: 'Sn/relax/INCAR', size: 310 },
+        { path: 'Sn/relax/OSZICAR', size: 1850 },
+        { path: 'Sn/relax/OUTCAR', size: 180_000 },
+        { path: 'Sn/relax/PROOUT', size: 95_000_000 },
+        { path: 'Sn/relax/WAVECAR', size: 600_000_000 },
+      ],
+      { projectName: 'Study', sourceType: 'folder' },
+    );
+
+    // Calculation tree behavior remains 100% backwards-compatible
+    expect(index.ignoredLargeFileCount).toBe(2);
+    expect(findProjectNodeById(index.rootNodes, 'scripts')).toBeNull();
+    const relaxCalc = findProjectNodeById(index.rootNodes, 'Sn/relax')!;
+    expect(relaxCalc.isCalculation).toBe(true);
+    expect(relaxCalc.calculation?.primaryStructurePath).toBe('Sn/relax/POSCAR');
+    expect(relaxCalc.calculation?.emptyContcarFallback).toBe(true);
+
+    // Raw file tree preserves root files, scripts/, and classified file entries, excluding blacklisted giant files
+    expect(index.rawRootNodes).toBeDefined();
+    const rawRoot = findRawTreeNodeById(index.rawRootNodes!, '.')!;
+    expect(rawRoot.files.map((f) => f.name)).toEqual(['README.md']);
+    expect(rawRoot.files[0]?.fileCategory).toBe('document');
+    expect(rawRoot.files[0]?.isTextViewable).toBe(true);
+
+    const rawScripts = findRawTreeNodeById(index.rawRootNodes!, 'scripts')!;
+    expect(rawScripts.files.map((f) => f.name)).toEqual(['plot.py', 'run.slurm']);
+    expect(rawScripts.files.every((f) => f.fileCategory === 'script' && f.isTextViewable)).toBe(true);
+
+    const rawRelax = findRawTreeNodeById(index.rawRootNodes!, 'Sn/relax')!;
+    const rawRelaxNames = rawRelax.files.map((f) => f.name);
+    expect(rawRelaxNames).toEqual(['CONTCAR', 'INCAR', 'OSZICAR', 'OUTCAR', 'POSCAR']);
+    expect(rawRelaxNames).not.toContain('PROOUT');
+    expect(rawRelaxNames).not.toContain('WAVECAR');
+    expect(rawRelax.files.find((f) => f.name === 'OUTCAR')?.preferredPreviewMode).toBe('tail');
+    expect(rawRelax.files.find((f) => f.name === 'OSZICAR')?.preferredPreviewMode).toBe('tail');
+  });
+
+  it('guarantees zero getFile() calls on blacklisted giant binaries and excluded directories during scanDirectoryHandle', async () => {
+    const getFileCalls: string[] = [];
+
+    const makeFileHandle = (
+      name: string,
+      size: number,
+      content = '',
+    ): FileSystemFileHandleLike => ({
+      kind: 'file',
+      name,
+      async getFile() {
+        getFileCalls.push(name);
+        const bytes = new TextEncoder().encode(content);
+        return {
+          name,
+          size,
+          lastModified: 1710000000000,
+          async text() {
+            return content;
+          },
+          async arrayBuffer() {
+            return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+          },
+          slice(start?: number, end?: number) {
+            const sliced = content.slice(start ?? 0, end ?? content.length);
+            const slicedBytes = new TextEncoder().encode(sliced);
+            return {
+              async text() {
+                return sliced;
+              },
+              async arrayBuffer() {
+                return slicedBytes.buffer.slice(
+                  slicedBytes.byteOffset,
+                  slicedBytes.byteOffset + slicedBytes.byteLength,
+                );
+              },
+            };
+          },
+        };
+      },
+    });
+
+    const makeDirHandle = (
+      name: string,
+      entriesList: Array<FileSystemDirectoryHandleLike | FileSystemFileHandleLike>,
+    ): FileSystemDirectoryHandleLike => {
+      const entryMap = new Map(entriesList.map((entry) => [entry.name, entry]));
+      return {
+        kind: 'directory',
+        name,
+        async *entries() {
+          for (const entry of entriesList) {
+            yield [entry.name, entry];
+          }
+        },
+        async getDirectoryHandle(childName: string) {
+          const found = entryMap.get(childName);
+          if (!found || found.kind !== 'directory') {
+            throw new Error(`Directory not found: ${childName}`);
+          }
+          return found;
+        },
+        async getFileHandle(childName: string) {
+          const found = entryMap.get(childName);
+          if (!found || found.kind !== 'file') {
+            throw new Error(`File not found: ${childName}`);
+          }
+          return found;
+        },
+      };
+    };
+
+    const giantBlacklistedNames = [
+      'WAVECAR',
+      'CHGCAR',
+      'CHG',
+      'AECCAR0',
+      'AECCAR1',
+      'AECCAR2',
+      'LOCPOT',
+      'ELFCAR',
+      'PROOUT',
+      'TMPCAR',
+    ];
+
+    const rootHandle = makeDirHandle('VASP_Bench', [
+      makeDirHandle('Sn', [
+        makeDirHandle('relax', [
+          makeFileHandle('CONTCAR', 1200, 'Sn\n1.0\n'),
+          makeFileHandle('POSCAR', 1180, 'Sn\n1.0\n'),
+          makeFileHandle('INCAR', 256, 'ENCUT = 520\n'),
+          makeFileHandle('OUTCAR', 180_000, 'E-fermi : 2.10\n'),
+          makeFileHandle('OSZICAR', 1400, '1 F= -12.3\n'),
+          ...giantBlacklistedNames.map((name) => makeFileHandle(name, 500_000_000)),
+        ]),
+      ]),
+      makeDirHandle('scripts', [
+        makeFileHandle('submit.slurm', 380, '#!/bin/bash\n'),
+        makeFileHandle('parse.py', 950, 'print("ok")\n'),
+      ]),
+      makeDirHandle('__MACOSX', [makeFileHandle('._POSCAR', 212)]),
+      makeDirHandle('.git', [makeFileHandle('HEAD', 24)]),
+      makeDirHandle('node_modules', [makeFileHandle('index.js', 512)]),
+    ]);
+
+    const result = await scanDirectoryHandle(rootHandle, {
+      projectId: 'dir-blacklist-check',
+      probePaths: [
+        'Sn/relax/CONTCAR',
+        ...giantBlacklistedNames.map((name) => `Sn/relax/${name}`),
+      ],
+    });
+
+    // Strictly ZERO getFile() calls on any giant binary or excluded directory file
+    for (const forbidden of [...giantBlacklistedNames, '._POSCAR', 'HEAD', 'index.js']) {
+      expect(getFileCalls).not.toContain(forbidden);
+    }
+    expect(getFileCalls).toContain('CONTCAR');
+
+    expect(result.ignoredLargeFileCount).toBe(giantBlacklistedNames.length);
+    expect(result.index.ignoredLargeFileCount).toBe(giantBlacklistedNames.length);
+    const rawFilePaths = result.rawFiles.map((f) => f.path);
+    expect(rawFilePaths).toContain('Sn/relax/CONTCAR');
+    expect(rawFilePaths).toContain('scripts/submit.slurm');
+    expect(rawFilePaths).not.toContain('Sn/relax/PROOUT');
+    expect(rawFilePaths).not.toContain('Sn/relax/WAVECAR');
+
+    // Excluded directories never appear in either rootNodes or rawRootNodes
+    expect(findRawTreeNodeById(result.index.rawRootNodes!, '__MACOSX')).toBeNull();
+    expect(findRawTreeNodeById(result.index.rawRootNodes!, '.git')).toBeNull();
+    expect(findRawTreeNodeById(result.index.rawRootNodes!, 'node_modules')).toBeNull();
+    expect(findRawTreeNodeById(result.index.rawRootNodes!, 'scripts')?.files.map((f) => f.name)).toEqual([
+      'parse.py',
+      'submit.slurm',
+    ]);
+  });
+
+  it('strictly excludes OUTCAR, PROCAR, POTCAR, INCAR, scripts, and logs from IndexedDB cache planning and syncs cached flags onto rawRootNodes', () => {
+    const index = scanProjectFiles(
+      [
+        { path: 'README.md', size: 800 },
+        { path: 'scripts/plot.py', size: 1200 },
+        { path: 'scripts/run.slurm', size: 420 },
+        { path: 'Sn/band/POSCAR', size: 1100 },
+        { path: 'Sn/band/CONTCAR', size: 1150 },
+        { path: 'Sn/band/INCAR', size: 320 },
+        { path: 'Sn/band/POTCAR', size: 420_000 },
+        { path: 'Sn/band/KPOINTS', size: 300, kpointsLineMode: true },
+        { path: 'Sn/band/EIGENVAL', size: 85_000 },
+        { path: 'Sn/band/DOSCAR', size: 180_000 },
+        { path: 'Sn/band/PROCAR', size: 1_500_000 },
+        { path: 'Sn/band/OUTCAR', size: 220_000 },
+        { path: 'Sn/band/OSZICAR', size: 2400 },
+        { path: 'Sn/band/vasp.log', size: 6400 },
+      ],
+      { projectName: 'Study', sourceType: 'folder' },
+    );
+
+    const fullPlan = planStructureCacheSelection(index, { cacheMode: 'full' });
+    const fullPaths = Array.from(fullPlan.selectedPaths).sort();
+    expect(fullPaths).toEqual([
+      'Sn/band/CONTCAR',
+      'Sn/band/DOSCAR',
+      'Sn/band/EIGENVAL',
+      'Sn/band/KPOINTS',
+      'Sn/band/POSCAR',
+    ]);
+
+    for (const forbidden of [
+      'Sn/band/OUTCAR',
+      'Sn/band/PROCAR',
+      'Sn/band/POTCAR',
+      'Sn/band/INCAR',
+      'Sn/band/OSZICAR',
+      'Sn/band/vasp.log',
+      'scripts/plot.py',
+      'scripts/run.slurm',
+      'README.md',
+    ]) {
+      expect(fullPlan.selectedPaths.has(forbidden)).toBe(false);
+    }
+
+    const lightPlan = planStructureCacheSelection(index, { cacheMode: 'handle-light' });
+    expect(Array.from(lightPlan.selectedPaths).sort()).toEqual([
+      'Sn/band/CONTCAR',
+      'Sn/band/POSCAR',
+    ]);
+
+    const lazyPlan = planStructureCacheSelection(index, { cacheMode: 'handle-lazy' });
+    expect(lazyPlan.selected).toHaveLength(0);
+
+    // applyCachedFlagsToProjectIndex immutably syncs cached flags onto both rootNodes and rawRootNodes
+    const flagged = applyCachedFlagsToProjectIndex(index, fullPlan.selectedPaths);
+    expect(flagged).not.toBe(index);
+    const rawBand = findRawTreeNodeById(flagged.rawRootNodes!, 'Sn/band')!;
+    expect(rawBand.files.find((f) => f.name === 'CONTCAR')?.cached).toBe(true);
+    expect(rawBand.files.find((f) => f.name === 'OUTCAR')?.cached).toBe(false);
+    expect(rawBand.files.find((f) => f.name === 'PROCAR')?.cached).toBe(false);
   });
 });

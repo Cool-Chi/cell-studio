@@ -115,12 +115,16 @@ describe('electronicGrouping (stage-semantic two-tier VASP electronic structure 
     expect(classifyCalculationStage('convergence', ['OUTCAR'])).toBe('conv');
     expect(classifyCalculationStage('ktest_666', ['EIGENVAL'])).toBe('conv');
     expect(classifyCalculationStage('encut_550', ['DOSCAR'])).toBe('conv');
+    expect(classifyCalculationStage('test', ['DOSCAR', 'EIGENVAL'])).toBe('conv');
+    expect(classifyCalculationStage('test_01', ['OUTCAR'])).toBe('conv');
 
     // Material and system names must not false-match stage tokens
     expect(classifyStageName('CsPbBr3')).toBeNull();
     expect(classifyStageName('Rb')).toBeNull();
     expect(classifyStageName('Mn_444_33')).toBeNull();
     expect(classifyStageName('bulk')).toBeNull();
+    expect(classifyStageName('latest')).toBeNull();
+    expect(classifyStageName('contest')).toBeNull();
     expect(classifyCalculationStage('CsPbBr3', ['DOSCAR', 'EIGENVAL'])).toBe('generic');
 
     // Variant suffix extraction

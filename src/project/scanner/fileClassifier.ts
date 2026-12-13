@@ -7,7 +7,9 @@
 import type {
   CalculationBundle,
   CalculationRoleFlags,
+  ProjectFileCategory,
   ProjectFileEntry,
+  TextPreviewMode,
   VaspFileRole,
 } from '../types';
 
@@ -21,6 +23,7 @@ const IGNORED_LARGE_EXACT_FILES = new Set([
   'chgcar',
   'locpot',
   'elfcar',
+  'proout',
   'tmpcar',
   'xdatcar',
   'report',
@@ -29,6 +32,48 @@ const IGNORED_LARGE_EXACT_FILES = new Set([
 const ELECTRONIC_EXACT_FILES = new Set(['doscar', 'eigenval', 'procar', 'vasprun.xml']);
 const ENERGY_EXACT_FILES = new Set(['outcar', 'oszicar']);
 const CONFIG_EXACT_FILES = new Set(['incar', 'kpoints', 'potcar']);
+
+const SCRIPT_EXTENSIONS = new Set([
+  '.slurm',
+  '.pbs',
+  '.sh',
+  '.bash',
+  '.zsh',
+  '.py',
+  '.sub',
+  '.job',
+  '.sbatch',
+  '.lsf',
+  '.awk',
+  '.pl',
+]);
+
+const DOCUMENT_EXTENSIONS = new Set(['.txt', '.md', '.markdown', '.rst']);
+const DOCUMENT_EXACT_NAMES = new Set(['readme', 'license', 'notes', 'changelog']);
+
+const DATA_EXTENSIONS = new Set([
+  '.json',
+  '.yaml',
+  '.yml',
+  '.toml',
+  '.ini',
+  '.cfg',
+  '.conf',
+  '.csv',
+  '.tsv',
+  '.dat',
+  '.xml',
+]);
+
+const LOG_EXTENSIONS = new Set(['.log', '.out', '.err']);
+const LOG_EXACT_NAMES = new Set(['stdout', 'stderr', 'vasp.out']);
+
+export interface ProjectFileMetadataClassification {
+  readonly role: VaspFileRole;
+  readonly fileCategory: ProjectFileCategory;
+  readonly isTextViewable: boolean;
+  readonly preferredPreviewMode?: TextPreviewMode;
+}
 
 export const NATURAL_COLLATOR = new Intl.Collator('en', {
   numeric: true,
@@ -45,8 +90,8 @@ export function isBlacklistedDirSegment(segment: string): boolean {
 
 /**
  * Returns `true` if a filename matches the VASP large binary/trajectory blacklist
- * (`WAVECAR`, `CHG`, `CHGCAR`, `AECCAR*`, `LOCPOT`, `ELFCAR`, `TMPCAR`, `PARCHG*`,
- * `XDATCAR`, `REPORT`).
+ * (`WAVECAR`, `CHG`, `CHGCAR`, `AECCAR*`, `LOCPOT`, `ELFCAR`, `PROOUT`, `TMPCAR`,
+ * `PARCHG*`, `XDATCAR`, `REPORT`).
  */
 export function isIgnoredLargeVaspFile(fileName: string): boolean {
   const lower = fileName.trim().toLowerCase();
@@ -67,6 +112,21 @@ function extractFileBaseName(fileName: string): string {
   const normalized = fileName.replace(/\\/g, '/');
   const idx = normalized.lastIndexOf('/');
   return (idx >= 0 ? normalized.slice(idx + 1) : normalized).trim().toLowerCase();
+}
+
+function extractFileExtension(lowerBaseName: string): string {
+  const dotIdx = lowerBaseName.lastIndexOf('.');
+  if (dotIdx <= 0 || dotIdx === lowerBaseName.length - 1) return '';
+  return lowerBaseName.slice(dotIdx);
+}
+
+function isPrefixedVaspName(lowerBaseName: string, stem: string): boolean {
+  return (
+    lowerBaseName === stem ||
+    lowerBaseName.startsWith(`${stem}_`) ||
+    lowerBaseName.startsWith(`${stem}.`) ||
+    lowerBaseName.startsWith(`${stem}-`)
+  );
 }
 
 export function isContcarName(fileName: string): boolean {
@@ -96,7 +156,7 @@ export function isPoscarName(fileName: string): boolean {
 }
 
 function isOtherStructureName(fileName: string): boolean {
-  const lower = fileName.toLowerCase();
+  const lower = extractFileBaseName(fileName);
   return (
     lower.endsWith('.vasp') ||
     lower.endsWith('.cif') ||
@@ -110,7 +170,7 @@ function isOtherStructureName(fileName: string): boolean {
  */
 export function classifyVaspFileRole(fileName: string): VaspFileRole {
   const trimmed = fileName.trim();
-  const lower = trimmed.toLowerCase();
+  const lower = extractFileBaseName(trimmed);
   if (isContcarName(trimmed) || isPoscarName(trimmed) || isOtherStructureName(trimmed)) {
     return 'structure';
   }
@@ -124,6 +184,122 @@ export function classifyVaspFileRole(fileName: string): VaspFileRole {
     return 'config';
   }
   return 'other';
+}
+
+/**
+ * Pure scientific/VASP file metadata classifier returning role, fine-grained category,
+ * read-only text preview eligibility, and recommended preview mode (`'tail'` for
+ * `OUTCAR` and `OSZICAR`).
+ */
+export function classifyProjectFileMetadata(
+  fileName: string,
+): ProjectFileMetadataClassification {
+  const trimmed = fileName.trim();
+  const lower = extractFileBaseName(trimmed);
+  const role = classifyVaspFileRole(trimmed);
+
+  if (role === 'structure') {
+    return {
+      role,
+      fileCategory: 'structure',
+      isTextViewable: true,
+      preferredPreviewMode: 'full',
+    };
+  }
+
+  if (role === 'electronic') {
+    return {
+      role,
+      fileCategory: 'electronic',
+      isTextViewable: true,
+      preferredPreviewMode: 'full',
+    };
+  }
+
+  if (
+    role === 'energy' ||
+    isPrefixedVaspName(lower, 'outcar') ||
+    isPrefixedVaspName(lower, 'oszicar')
+  ) {
+    return {
+      role,
+      fileCategory: 'energy',
+      isTextViewable: true,
+      preferredPreviewMode: 'tail',
+    };
+  }
+
+  if (
+    role === 'config' ||
+    isPrefixedVaspName(lower, 'incar') ||
+    isPrefixedVaspName(lower, 'kpoints') ||
+    isPrefixedVaspName(lower, 'potcar')
+  ) {
+    return {
+      role,
+      fileCategory: 'config',
+      isTextViewable: true,
+      preferredPreviewMode: 'full',
+    };
+  }
+
+  const ext = extractFileExtension(lower);
+
+  if (SCRIPT_EXTENSIONS.has(ext)) {
+    return {
+      role,
+      fileCategory: 'script',
+      isTextViewable: true,
+      preferredPreviewMode: 'full',
+    };
+  }
+
+  if (DOCUMENT_EXACT_NAMES.has(lower) || DOCUMENT_EXTENSIONS.has(ext)) {
+    return {
+      role,
+      fileCategory: 'document',
+      isTextViewable: true,
+      preferredPreviewMode: 'full',
+    };
+  }
+
+  if (DATA_EXTENSIONS.has(ext)) {
+    return {
+      role,
+      fileCategory: 'data',
+      isTextViewable: true,
+      preferredPreviewMode: 'full',
+    };
+  }
+
+  if (LOG_EXACT_NAMES.has(lower) || LOG_EXTENSIONS.has(ext)) {
+    return {
+      role,
+      fileCategory: 'log',
+      isTextViewable: true,
+      preferredPreviewMode: 'full',
+    };
+  }
+
+  return {
+    role,
+    fileCategory: 'other',
+    isTextViewable: false,
+  };
+}
+
+export function classifyProjectFileCategory(fileName: string): ProjectFileCategory {
+  return classifyProjectFileMetadata(fileName).fileCategory;
+}
+
+export function isTextViewableFileName(fileName: string): boolean {
+  return classifyProjectFileMetadata(fileName).isTextViewable;
+}
+
+export function getPreferredTextPreviewMode(
+  fileName: string,
+): TextPreviewMode | undefined {
+  return classifyProjectFileMetadata(fileName).preferredPreviewMode;
 }
 
 function getStructurePriority(fileName: string): number {

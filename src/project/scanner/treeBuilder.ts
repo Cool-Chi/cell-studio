@@ -13,6 +13,7 @@ import type {
   ProjectFileEntry,
   ProjectFilterMode,
   ProjectIndex,
+  ProjectRawTreeNode,
   ProjectTreeNode,
   RawProjectFileInput,
   ScanProjectOptions,
@@ -20,7 +21,7 @@ import type {
 import { normalizeArchivePath } from '../zipReader';
 import {
   buildCalculationBundle,
-  classifyVaspFileRole,
+  classifyProjectFileMetadata,
   isBlacklistedDirSegment,
   isCalculationDir,
   isIgnoredLargeVaspFile,
@@ -89,9 +90,39 @@ function finalizeBucket(
   };
 }
 
+function finalizeRawBucket(bucket: MutableDirBucket): ProjectRawTreeNode | null {
+  const sortedFiles = [...bucket.files].sort((a, b) =>
+    NATURAL_COLLATOR.compare(a.name, b.name),
+  );
+  const childNodes: ProjectRawTreeNode[] = [];
+
+  const sortedChildBuckets = Array.from(bucket.children.values()).sort((a, b) =>
+    NATURAL_COLLATOR.compare(a.name, b.name),
+  );
+
+  for (const child of sortedChildBuckets) {
+    const finalized = finalizeRawBucket(child);
+    if (finalized !== null) {
+      childNodes.push(finalized);
+    }
+  }
+
+  if (sortedFiles.length === 0 && childNodes.length === 0) {
+    return null;
+  }
+
+  return {
+    id: bucket.relativePath || '.',
+    name: bucket.name,
+    relativePath: bucket.relativePath,
+    files: sortedFiles,
+    children: childNodes,
+  };
+}
+
 /**
  * Scan raw file entries (from a folder or lazy ZIP index) into a pruned,
- * normalized, immutable `ProjectIndex`.
+ * normalized, immutable `ProjectIndex` (plus full non-blacklisted `rawRootNodes`).
  */
 export function scanProjectFiles(
   rawFiles: readonly RawProjectFileInput[],
@@ -181,7 +212,7 @@ export function scanProjectFiles(
     const relativePath = entry.segments.join('/');
     const fileName = entry.segments[entry.segments.length - 1]!;
     const dirSegments = entry.segments.slice(0, -1);
-    const role = classifyVaspFileRole(fileName);
+    const meta = classifyProjectFileMetadata(fileName);
 
     const fileEntry: ProjectFileEntry = {
       id: relativePath,
@@ -190,7 +221,12 @@ export function scanProjectFiles(
       sourcePath: entry.sourcePath,
       size: entry.size,
       ...(entry.sizeKnown !== undefined ? { sizeKnown: entry.sizeKnown } : {}),
-      role,
+      role: meta.role,
+      fileCategory: meta.fileCategory,
+      isTextViewable: meta.isTextViewable,
+      ...(meta.preferredPreviewMode !== undefined
+        ? { preferredPreviewMode: meta.preferredPreviewMode }
+        : {}),
       cached: false,
       ...(entry.lastModified !== undefined ? { lastModified: entry.lastModified } : {}),
       ...(entry.kpointsLineMode !== undefined
@@ -242,6 +278,24 @@ export function scanProjectFiles(
     }
   }
 
+  let rawRootNodes: ProjectRawTreeNode[] = [];
+  if (syntheticRoot.files.length > 0) {
+    const rawRoot = finalizeRawBucket(syntheticRoot);
+    if (rawRoot !== null) {
+      rawRootNodes = [rawRoot];
+    }
+  } else {
+    const sortedTopBuckets = Array.from(syntheticRoot.children.values()).sort((a, b) =>
+      NATURAL_COLLATOR.compare(a.name, b.name),
+    );
+    for (const bucket of sortedTopBuckets) {
+      const node = finalizeRawBucket(bucket);
+      if (node !== null) {
+        rawRootNodes.push(node);
+      }
+    }
+  }
+
   const commonSubfolderNames: CommonSubfolderSummary[] = Array.from(folderNameCounts.entries())
     .filter(([, count]) => count >= 2)
     .map(([name, count]) => ({ name, count }))
@@ -260,6 +314,7 @@ export function scanProjectFiles(
     sourceType: options.sourceType,
     importedAt,
     rootNodes,
+    rawRootNodes,
     calculationCount,
     ignoredLargeFileCount,
     commonSubfolderNames,
@@ -386,6 +441,24 @@ export function findProjectNodeById(
     if (node.id === nodeId) return node;
     if (node.children.length > 0) {
       const found = findProjectNodeById(node.children, nodeId);
+      if (found !== null) return found;
+    }
+  }
+  return null;
+}
+
+/**
+ * Locate a raw directory tree node by its `id` (or `relativePath`) via DFS.
+ */
+export function findRawTreeNodeById(
+  nodes: readonly ProjectRawTreeNode[] | undefined,
+  nodeId: string,
+): ProjectRawTreeNode | null {
+  if (!nodes || nodes.length === 0) return null;
+  for (const node of nodes) {
+    if (node.id === nodeId) return node;
+    if (node.children.length > 0) {
+      const found = findRawTreeNodeById(node.children, nodeId);
       if (found !== null) return found;
     }
   }

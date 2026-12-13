@@ -8,6 +8,7 @@ import { collectCalculationNodes } from '../projectScanner';
 import type {
   ProjectFileEntry,
   ProjectIndex,
+  ProjectRawTreeNode,
   ProjectRegistryEntry,
   ProjectSourceKind,
   ProjectSourceType,
@@ -333,6 +334,27 @@ function updateTreeNodesCachedFlag(
   return changed ? nextNodes : nodes;
 }
 
+function updateRawTreeNodesCachedFlag(
+  nodes: readonly ProjectRawTreeNode[],
+  cachedPaths: ReadonlySet<string>,
+): readonly ProjectRawTreeNode[] {
+  let changed = false;
+  const nextNodes = nodes.map((node) => {
+    const nextFiles = updateFileEntriesCachedFlag(node.files, cachedPaths);
+    const nextChildren = updateRawTreeNodesCachedFlag(node.children, cachedPaths);
+    if (nextFiles === node.files && nextChildren === node.children) {
+      return node;
+    }
+    changed = true;
+    return {
+      ...node,
+      files: nextFiles,
+      children: nextChildren,
+    };
+  });
+  return changed ? nextNodes : nodes;
+}
+
 /**
  * Pure immutable transform that updates `cached` flags across every file entry
  * in a `ProjectIndex` to match the set of persisted `relativePath` keys.
@@ -342,10 +364,16 @@ export function applyCachedFlagsToProjectIndex(
   cachedPaths: ReadonlySet<string>,
 ): ProjectIndex {
   const nextRootNodes = updateTreeNodesCachedFlag(index.rootNodes, cachedPaths);
-  if (nextRootNodes === index.rootNodes) return index;
+  const nextRawRootNodes = index.rawRootNodes
+    ? updateRawTreeNodesCachedFlag(index.rawRootNodes, cachedPaths)
+    : index.rawRootNodes;
+  if (nextRootNodes === index.rootNodes && nextRawRootNodes === index.rawRootNodes) {
+    return index;
+  }
   return {
     ...index,
     rootNodes: nextRootNodes,
+    ...(index.rawRootNodes ? { rawRootNodes: nextRawRootNodes } : {}),
   };
 }
 
