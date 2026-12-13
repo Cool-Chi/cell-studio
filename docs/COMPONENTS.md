@@ -1,4 +1,4 @@
-# CellStudio 元件索引（Component Index，v1.0.x）
+# CellStudio 元件索引（Component Index，v1.1.0）
 
 本文件彙整 `src/App.tsx`、`src/components/**/*.tsx`、`src/components/ui/*.tsx` 與 `src/platform/` I/O 收斂之正式 UI 名稱、元件路徑與入口觸發點，供後續維護、動效對照與多語言（i18n）使用。
 

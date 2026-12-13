@@ -1,8 +1,8 @@
 # PROJECT_STATE.md: CellStudio
 
 - **專案名稱**：CellStudio（Repo：`cell-studio`）
-- **目前版本**：`v1.0.9`（`v1.0.*` 程式碼健檢、除錯、模組化重構與自動化守門已全數完成）
-- **當前階段**：`v1.0.9` 已封版（含 `ExportModal` 按需序列化、`verify-guards.mjs` 與 `tests/renderer/` 單元測試補齊）
+- **目前版本**：`v1.1.0`（`v1.0.*` 程式碼健檢、除錯、模組化重構與自動化守門正式封版）
+- **當前階段**：`v1.1.0` 已正式封版（涵蓋 Phase 1A–6B 模組化重構、`verify-guards.mjs` 靜態守門、`ExportModal` 按需序列化、`tests/renderer/` 測試補強、PWA 圖標與 `README.md` 翻新及 `CHANGELOG.md` 建立）
 - **最後更新**：2026-12-13
 
 ---
@@ -61,7 +61,7 @@
 - [x] **基準文檔與版號同步**：更新 `docs/DECISIONS.md`（ADR-60 補註回退版號已隨 `v1.0.x` 發行版號對齊；ADR-64 補註三組輔助 Hook 與解構回呼穩定化；ADR-65 補註 `reconnectHandle()` 競態與 `ignoreStoredOverride` 同幀防護）與 `PROJECT_STATE.md`，並同步 `package.json`、`vite.config.ts`（`__APP_VERSION__`）與 `src/hooks/appVersionController.ts`（`FALLBACK_APP_VERSION`）版號至 `1.0.1`
 - [x] `npm run check`（`tsc --noEmit && vitest run && vite build`）預設 `/` 與 `VITE_BASE_PATH=/cell-studio/` 雙路徑 100% 通過（**63 個測試檔、545 項測試**全數通過，設計系統 6 項靜態掃描 0 違規）
 
-### `v1.0.*` 程式碼健檢、除錯與模組化重構（Phase 1A–6B）`[已完成 · 待本地端最終封版]`
+### `v1.0.*`–`v1.1.0` 程式碼健檢、除錯與模組化重構（Phase 1A–6B）`[已完成 · 已於 v1.1.0 正式封版]`
 - 歸檔審計報告：`docs/archive/PHASE0_AUDIT_REPORT.md`（Phase 0 唯讀盤點基準）、`docs/archive/PRE_PHASE6_AUDIT_REPORT.md`（Pre-Phase 6 總檢核與戰前測繪）
 - [x] **Phase 1A / 1B（依賴解環、跨平台收斂與死碼清除）**：新增純型別契約 `src/platform/handleTypes.ts` 與葉節點錯誤守衛 `src/platform/handleErrors.ts`，徹底消除 `src/platform/` ↔ `src/project/` 4 檔型別循環（全專案 0 執行期循環、0 型別循環）；實作 `PlatformStorage` 並將 `useViewportSettings`、`useElectronicWorkspace` 與 `I18nContext` 全面收斂經 `src/platform/`；抽出 `src/io/formatHelpers.ts` 與 `src/motion/pointerCapture.ts` 消除重複邏輯；移除 Phase 0 盤點之 11 項死碼、廢棄元件桶檔、元件層舊過渡轉匯出檔與廢棄空佔位元件
 - [x] **Phase 2A / 2B（StrictMode 修復、非同步防線與底層解析防呆）**：修復 `ViewportCanvas.tsx` React 19 StrictMode 相機快照遺失（`consumedCameraForTokenRef`）；補齊全域拖放、`useSymmetryState`、`useStructureAnalysis` 外部基準 `useEffect` cleanup、`useProjectElectronicBridge` 重載、`ImportModal`、`VectorOverlaySection`、`ElectronicExportModal` 與 `appVersionController`（`inFlightCheckPromise` 去重與全路徑 `disposed` 守衛）非同步競態防線；清除 React `setState` updater 內 IndexedDB／`localStorage`／通知副作用；強化 `idbConnection.ts` `onversionchange`/`onclose` 斷線自癒、`handleStorage.ts` `PERMISSION_DENIED` 分類、`zipReader.ts`（`MAX_ZIP_INFLATE_BYTES = 256 MB`）、`eigenvalParser.ts`（`MAX_EIGENVAL_ENTRIES = 5_000_000`）、`procarParser.ts`（`MAX_PROCAR_*` 上限）與 `doscarParser.ts` 截斷檢核；新增共用 `src/hooks/useCopyFeedback.ts` 與 3 支新回歸測試檔（`phase2aComponentGuards`、`phase2aHookGuards`、`useCopyFeedback`）
@@ -86,6 +86,7 @@ cell-studio/
 ├── .gitattributes
 ├── .gitignore
 ├── AGENTS.md
+├── CHANGELOG.md
 ├── PROJECT_STATE.md
 ├── README.md
 ├── index.html
@@ -93,6 +94,8 @@ cell-studio/
 ├── package-lock.json
 ├── tsconfig.json
 ├── vite.config.ts
+├── scripts/
+│   └── verify-guards.mjs
 ├── docs/
 │   ├── ARCHITECTURE.md
 │   ├── COMPONENTS.md
@@ -140,5 +143,5 @@ cell-studio/
 ---
 
 ## 4. 下一步行動（Next Actions）
-1. **本地端收尾封版**：於本地端同步 `package.json`、`vite.config.ts`（`__APP_VERSION__`）與 `src/hooks/appVersionController.ts`（`FALLBACK_APP_VERSION`）最終發行版號（並視需要套用 `PRE_PHASE6_AUDIT_REPORT.md` 建議之 `manualChunks` 細化分包），執行預設 `/` 與 `VITE_BASE_PATH=/cell-studio/` 雙路徑 `npm run check`、6 項設計系統靜態掃描與 PWA 預快取稽核後打標發佈至 `origin`。
+1. **v1.1.0 正式封版已完成**：已將 `package.json`、`vite.config.ts`（`__APP_VERSION__`）、`src/hooks/appVersionController.ts`（`FALLBACK_APP_VERSION`）、測試斷言與四大基準文檔對齊至 `1.1.0`，套用 `manualChunks` 主包瘦身與 `scripts/verify-guards.mjs` 自動化守門，完成 PWA 圖標與雙語 `README.md` 翻新、建立繁體中文 `CHANGELOG.md` 並通過雙路徑 `npm run check` 與 Tag 發版至 `origin`。
 2. **後續維護與跨平台演進**：以 Phase 1A–6B 建立之無環分層架構（`src/platform/`、`src/hooks/{project,electronic,viewport,analysis}/`、`src/project/{storage,sync,grouping,scanner}/`、`src/renderer/Viewport*.ts`）與 `ADR-01`–`ADR-69` 為基準推進後續迭代，必要時以 `src/platform/` 邊界無縫接入桌面原生封裝（如 Tauri）。
