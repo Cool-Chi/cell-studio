@@ -1,0 +1,17 @@
+cff-version: 1.2.0
+message: "If you use CellStudio in your research or presentations, please cite it as below."
+title: "CellStudio"
+type: software
+authors:
+  - alias: "Cool-Chi"
+version: "1.1.0"
+date-released: "2026-12-13"
+license: MIT
+repository-code: "https://github.com/Cool-Chi/cell-studio"
+keywords:
+  - VASP
+  - crystal-structure
+  - band-structure
+  - materials-science
+  - WebGL
+  - PWA

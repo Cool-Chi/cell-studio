@@ -26,7 +26,7 @@
   <img src="https://img.shields.io/badge/Three.js-0.172-000000?style=flat-square&logo=threedotjs&logoColor=white" alt="Three.js 0.172" />
   <img src="https://img.shields.io/badge/Vite-6%20%2B%20PWA-646CFF?style=flat-square&logo=vite&logoColor=white" alt="Vite 6 + PWA" />
   <img src="https://img.shields.io/badge/Spglib-moyo--wasm%200.22-047857?style=flat-square" alt="moyo-wasm 0.22" />
-  <!-- TODO: 補上 LICENSE 檔案後可於此加入 License 徽章 -->
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-0F766E?style=flat-square" alt="MIT License" /></a>
 </p>
 
 <p>
