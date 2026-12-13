@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
 } from 'react';
 import {
   ChevronDown,
@@ -313,6 +314,23 @@ export const ProjectTreeFileView = memo(function ProjectTreeFileView({
     rowRefs.current.get(rowId)?.focus();
   }, []);
 
+  const openFileEntry = useCallback(
+    (
+      file: ProjectFileEntry,
+      options?: { readonly keepSidebarOpen?: boolean },
+    ) => {
+      if (isRawFileTextViewable(file)) {
+        onOpenFileViewer?.(file);
+        if (isOverlayMode && !options?.keepSidebarOpen) {
+          onCloseOverlay();
+        }
+      } else {
+        onBinaryFileNotice?.(file);
+      }
+    },
+    [onOpenFileViewer, onBinaryFileNotice, isOverlayMode, onCloseOverlay],
+  );
+
   const handleRowPrimaryClick = useCallback(
     (row: VisibleRawRow) => {
       setFocusedRowId(row.id);
@@ -320,22 +338,31 @@ export const ProjectTreeFileView = memo(function ProjectTreeFileView({
         toggleDirExpanded(row.node.id);
         return;
       }
-      if (isRawFileTextViewable(row.file)) {
-        onOpenFileViewer?.(row.file);
-        if (isOverlayMode) {
-          onCloseOverlay();
-        }
-      } else {
-        onBinaryFileNotice?.(row.file);
+      openFileEntry(row.file);
+    },
+    [toggleDirExpanded, openFileEntry],
+  );
+
+  const handleFileMiddleMouseDown = useCallback(
+    (event: ReactMouseEvent<HTMLDivElement>) => {
+      if (event.button === 1) {
+        event.preventDefault();
       }
     },
-    [
-      toggleDirExpanded,
-      onOpenFileViewer,
-      onBinaryFileNotice,
-      isOverlayMode,
-      onCloseOverlay,
-    ],
+    [],
+  );
+
+  const handleFileMiddleAuxClick = useCallback(
+    (
+      row: Extract<VisibleRawRow, { readonly kind: 'file' }>,
+      event: ReactMouseEvent<HTMLDivElement>,
+    ) => {
+      if (event.button !== 1) return;
+      event.preventDefault();
+      setFocusedRowId(row.id);
+      openFileEntry(row.file, { keepSidebarOpen: true });
+    },
+    [openFileEntry],
   );
 
   const handleRowKeyDown = useCallback(
@@ -549,6 +576,8 @@ export const ProjectTreeFileView = memo(function ProjectTreeFileView({
                 tabIndex={isFocused ? 0 : -1}
                 onFocus={() => setFocusedRowId(row.id)}
                 onKeyDown={(e) => handleRowKeyDown(e, rowIndex)}
+                onMouseDown={handleFileMiddleMouseDown}
+                onAuxClick={(e) => handleFileMiddleAuxClick(row, e)}
                 onClick={() => handleRowPrimaryClick(row)}
                 style={{ paddingLeft: `${8 + depth * 14 + (useTouchTargetSizing ? 12 : 8)}px` }}
                 className={`flex ${treeRowHeightClass} cursor-pointer select-none items-center gap-1.5 pr-2.5 text-[length:var(--text-sm)] leading-[1.4] transition-[background-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${

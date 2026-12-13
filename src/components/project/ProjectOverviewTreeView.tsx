@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
 } from 'react';
 import {
   Activity,
@@ -273,10 +274,14 @@ export const ProjectOverviewTreeView = memo(function ProjectOverviewTreeView({
   }, []);
 
   const handleOpenMaterial3D = useCallback(
-    (material: OverviewMaterialNode, overrideFilePath?: string) => {
+    (
+      material: OverviewMaterialNode,
+      overrideFilePath?: string,
+      options?: { readonly keepSidebarOpen?: boolean },
+    ) => {
       if (!material.primaryStructureNodeId) return;
       onOpenStructureByNodeId(material.primaryStructureNodeId, overrideFilePath);
-      if (isOverlayMode) {
+      if (isOverlayMode && !options?.keepSidebarOpen) {
         onCloseOverlay();
       }
     },
@@ -284,10 +289,13 @@ export const ProjectOverviewTreeView = memo(function ProjectOverviewTreeView({
   );
 
   const handleOpenMaterialElectronic = useCallback(
-    (material: OverviewMaterialNode) => {
+    (
+      material: OverviewMaterialNode,
+      options?: { readonly keepSidebarOpen?: boolean },
+    ) => {
       if (!material.electronicGroupId) return;
       onSelectElectronicGroupById(material.electronicGroupId);
-      if (isOverlayMode) {
+      if (isOverlayMode && !options?.keepSidebarOpen) {
         onCloseOverlay();
       }
     },
@@ -314,6 +322,31 @@ export const ProjectOverviewTreeView = memo(function ProjectOverviewTreeView({
       handleOpenMaterialElectronic,
       handleOpenMaterial3D,
     ],
+  );
+
+  const handleMaterialMiddleMouseDown = useCallback(
+    (event: ReactMouseEvent<HTMLElement>) => {
+      if (event.button === 1) {
+        event.preventDefault();
+      }
+    },
+    [],
+  );
+
+  const handleMaterialMiddleAuxClick = useCallback(
+    (row: VisibleOverviewRow, event: ReactMouseEvent<HTMLDivElement>) => {
+      if (event.button !== 1) return;
+      event.preventDefault();
+      if (row.node.kind !== 'material') return;
+      setFocusedRowId(row.node.id);
+      const action = resolveOverviewMaterialRowAction(row.node, mainView);
+      if (action === 'electronic') {
+        handleOpenMaterialElectronic(row.node, { keepSidebarOpen: true });
+      } else if (action === '3d') {
+        handleOpenMaterial3D(row.node, undefined, { keepSidebarOpen: true });
+      }
+    },
+    [mainView, handleOpenMaterialElectronic, handleOpenMaterial3D],
   );
 
   const handleRowKeyDown = useCallback(
@@ -544,6 +577,8 @@ export const ProjectOverviewTreeView = memo(function ProjectOverviewTreeView({
                   aria-selected={isRowHighlighted}
                   onFocus={() => setFocusedRowId(node.id)}
                   onKeyDown={(e) => handleRowKeyDown(e, rowIndex)}
+                  onMouseDown={handleMaterialMiddleMouseDown}
+                  onAuxClick={(e) => handleMaterialMiddleAuxClick(row, e)}
                   onClick={() => handleRowPrimaryClick(row)}
                   style={{ paddingLeft: `${8 + depth * 14}px` }}
                   className={`group flex ${treeRowHeightClass} cursor-pointer items-center gap-1 pr-2 text-[length:var(--text-sm)] leading-[1.4] transition-[background-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${
@@ -557,6 +592,18 @@ export const ProjectOverviewTreeView = memo(function ProjectOverviewTreeView({
                     <button
                       type="button"
                       tabIndex={-1}
+                      onMouseDown={(e) => {
+                        if (e.button === 1) {
+                          e.preventDefault();
+                          e.stopPropagation();
+                        }
+                      }}
+                      onAuxClick={(e) => {
+                        if (e.button === 1) {
+                          e.preventDefault();
+                          e.stopPropagation();
+                        }
+                      }}
                       onClick={(e) => {
                         e.stopPropagation();
                         onToggleNodeSelected(structureNodeId);
@@ -615,6 +662,18 @@ export const ProjectOverviewTreeView = memo(function ProjectOverviewTreeView({
                       <button
                         type="button"
                         tabIndex={-1}
+                        onMouseDown={(e) => {
+                          if (e.button === 1) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                          }
+                        }}
+                        onAuxClick={(e) => {
+                          if (e.button === 1) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                          }
+                        }}
                         onClick={(e) => {
                           e.stopPropagation();
                           onSetReferenceNodeId(isReference ? null : structureNodeId);
@@ -650,6 +709,21 @@ export const ProjectOverviewTreeView = memo(function ProjectOverviewTreeView({
                       <button
                         type="button"
                         tabIndex={-1}
+                        onMouseDown={(e) => {
+                          if (e.button === 1) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                          }
+                        }}
+                        onAuxClick={(e) => {
+                          if (e.button === 1) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            handleOpenMaterial3D(node, undefined, {
+                              keepSidebarOpen: true,
+                            });
+                          }
+                        }}
                         onClick={(e) => {
                           e.stopPropagation();
                           handleOpenMaterial3D(node);
@@ -672,6 +746,21 @@ export const ProjectOverviewTreeView = memo(function ProjectOverviewTreeView({
                       <button
                         type="button"
                         tabIndex={-1}
+                        onMouseDown={(e) => {
+                          if (e.button === 1) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                          }
+                        }}
+                        onAuxClick={(e) => {
+                          if (e.button === 1) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            handleOpenMaterialElectronic(node, {
+                              keepSidebarOpen: true,
+                            });
+                          }
+                        }}
                         onClick={(e) => {
                           e.stopPropagation();
                           handleOpenMaterialElectronic(node);
@@ -706,6 +795,21 @@ export const ProjectOverviewTreeView = memo(function ProjectOverviewTreeView({
                             <button
                               key={file.relativePath}
                               type="button"
+                              onMouseDown={(e) => {
+                                if (e.button === 1) {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                }
+                              }}
+                              onAuxClick={(e) => {
+                                if (e.button === 1) {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  handleOpenMaterial3D(node, file.relativePath, {
+                                    keepSidebarOpen: true,
+                                  });
+                                }
+                              }}
                               onClick={() =>
                                 handleOpenMaterial3D(node, file.relativePath)
                               }

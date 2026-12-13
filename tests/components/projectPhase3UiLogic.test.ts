@@ -611,3 +611,459 @@ describe('Phase 5 cross-device modal and dropdown boundary guards', () => {
     await mounted.unmount();
   });
 });
+
+describe('Overview persistence across drawer/view lifecycle & sidebar middle-click multi-open', () => {
+  beforeEach(() => {
+    installTestDomGlobals();
+  });
+
+  afterEach(() => {
+    uninstallTestDomGlobals();
+  });
+
+  it('preserves Overview expand/collapse state in ProjectTreeSidebar across overlay drawer unmount/remount and Overview/Files view switches', async () => {
+    const { useCallback, useState } = await import('react');
+    const { ProjectTreeSidebar } = await import('../../src/components/ProjectTreeSidebar');
+    const { buildProjectOverviewTree, getInitialExpandedOverviewFolderIds, scanProjectFiles } =
+      await import('../../src/project');
+
+    const index = scanProjectFiles(
+      [
+        { path: 'RootDir/README.txt', size: 64 },
+        { path: 'RootDir/Sub1/Mat1/POSCAR', size: 900 },
+        { path: 'RootDir/Sub2/Mat2/CONTCAR', size: 950 },
+      ],
+      { projectName: 'RootDir', sourceType: 'folder' },
+    );
+    const overviewTree = buildProjectOverviewTree(index);
+    expect(overviewTree.rootNodes).toHaveLength(1);
+    expect(overviewTree.rootNodes[0]?.id).toBe('folder::RootDir');
+
+    function SidebarHost({
+      drawerOpen,
+      onCloseOverlay,
+    }: {
+      readonly drawerOpen: boolean;
+      readonly onCloseOverlay: () => void;
+    }) {
+      const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(
+        () => new Set(getInitialExpandedOverviewFolderIds(overviewTree, 0)),
+      );
+      const toggleFolder = useCallback((folderId: string) => {
+        setExpandedIds((prev) => {
+          const next = new Set(prev);
+          if (next.has(folderId)) {
+            next.delete(folderId);
+          } else {
+            next.add(folderId);
+          }
+          return next;
+        });
+      }, []);
+      const setFolder = useCallback((folderId: string, expanded: boolean) => {
+        setExpandedIds((prev) => {
+          const has = prev.has(folderId);
+          if (has === expanded) return prev;
+          const next = new Set(prev);
+          if (expanded) {
+            next.add(folderId);
+          } else {
+            next.delete(folderId);
+          }
+          return next;
+        });
+      }, []);
+
+      return createElement(ProjectTreeSidebar, {
+        layout: {
+          mode: 'overlay-drawer',
+          open: drawerOpen,
+          onCloseOverlay,
+          mainView: '3d',
+        },
+        tree: {
+          projectIndex: index,
+          registeredProjects: [],
+          activeProjectId: index.id,
+          cacheQuotaSummary: EMPTY_CACHE_QUOTA_SUMMARY,
+          overviewTree,
+          importProgress: IDLE_PROGRESS,
+          storageWarnings: [],
+          activeNodeId: null,
+          activeFilePath: null,
+          overviewExpandedFolderIds: expandedIds,
+          onToggleOverviewFolderExpanded: toggleFolder,
+          onSetOverviewFolderExpanded: setFolder,
+          selectedNodeIds: new Set<string>(),
+          projectReferenceNodeId: null,
+          onToggleNodeSelected: vi.fn(),
+          onClearNodeSelection: vi.fn(),
+          onSetReferenceNodeId: vi.fn(),
+          onOpenStructureByNodeId: vi.fn(),
+          onImportZipFile: vi.fn(),
+          onImportFolderFiles: vi.fn(),
+          onClearProject: vi.fn(),
+        },
+        electronic: {},
+        liveSync: {},
+      });
+    }
+
+    const onCloseOverlay = vi.fn();
+    const mounted = await renderReactTree(
+      createElement(SidebarHost, { drawerOpen: true, onCloseOverlay }),
+    );
+
+    const getOverviewTreeItemLabels = (): string[] =>
+      Array.from(
+        mounted.container.querySelectorAll('[role="treeitem"]'),
+      ).map((el) => readAllText(el as unknown as FakeNodeLike));
+
+    // Initially only RootDir (depth 0) is expanded; Sub1 and Sub2 are collapsed so Mat1/Mat2 are hidden
+    const initialLabels = getOverviewTreeItemLabels().join(' | ');
+    expect(initialLabels).toContain('RootDir');
+    expect(initialLabels).toContain('Sub1');
+    expect(initialLabels).toContain('Sub2');
+    expect(initialLabels).not.toContain('Mat1');
+    expect(initialLabels).not.toContain('Mat2');
+
+    // Manually expand Sub1 and collapse RootDir
+    const sub1Row = Array.from(mounted.container.querySelectorAll('[role="treeitem"]')).find(
+      (el) => readAllText(el as unknown as FakeNodeLike).includes('Sub1'),
+    );
+    expect(sub1Row).toBeDefined();
+    await act(async () => {
+      (getReactProps(sub1Row as unknown as FakeNodeLike)?.onClick as (() => void) | undefined)?.();
+    });
+    expect(getOverviewTreeItemLabels().join(' | ')).toContain('Mat1');
+
+    const rootRow = Array.from(mounted.container.querySelectorAll('[role="treeitem"]')).find(
+      (el) => readAllText(el as unknown as FakeNodeLike).includes('RootDir'),
+    );
+    expect(rootRow).toBeDefined();
+    await act(async () => {
+      (getReactProps(rootRow as unknown as FakeNodeLike)?.onClick as (() => void) | undefined)?.();
+    });
+    expect(getOverviewTreeItemLabels().join(' | ')).not.toContain('Sub1');
+
+    // Switch Overview -> Files -> Overview (unmounts and remounts ProjectOverviewTreeView)
+    const viewButtons = Array.from(mounted.container.querySelectorAll('[role="radio"]'));
+    expect(viewButtons).toHaveLength(2);
+    await act(async () => {
+      (getReactProps(viewButtons[1] as unknown as FakeNodeLike)?.onClick as (() => void) | undefined)?.();
+    });
+    expect(mounted.container.querySelector('[data-testid="project-raw-file-tree"]')).not.toBeNull();
+
+    await act(async () => {
+      (getReactProps(viewButtons[0] as unknown as FakeNodeLike)?.onClick as (() => void) | undefined)?.();
+    });
+    // RootDir must stay collapsed after switching back to Overview
+    expect(getOverviewTreeItemLabels().join(' | ')).not.toContain('Sub1');
+
+    // Expand RootDir again, then close overlay drawer (drawerOpen: false -> unmounts ProjectOverviewTreeView)
+    const rootRowAgain = Array.from(mounted.container.querySelectorAll('[role="treeitem"]')).find(
+      (el) => readAllText(el as unknown as FakeNodeLike).includes('RootDir'),
+    );
+    await act(async () => {
+      (getReactProps(rootRowAgain as unknown as FakeNodeLike)?.onClick as (() => void) | undefined)?.();
+    });
+    expect(getOverviewTreeItemLabels().join(' | ')).toContain('Mat1');
+
+    await mounted.rerender(createElement(SidebarHost, { drawerOpen: false, onCloseOverlay }));
+    await act(async () => {
+      await flushMicrotasks(8);
+    });
+    // Reopen overlay drawer -> manual RootDir + Sub1 expansion and Sub2 collapse remain preserved
+    await mounted.rerender(createElement(SidebarHost, { drawerOpen: true, onCloseOverlay }));
+    const reopenedLabels = getOverviewTreeItemLabels().join(' | ');
+    expect(reopenedLabels).toContain('Mat1');
+    expect(reopenedLabels).not.toContain('Mat2');
+
+    await mounted.unmount();
+  });
+
+  it('middle-clicks in ProjectOverviewTreeView and ProjectTreeFileView open targets without closing overlay drawer and obey Decision 2', async () => {
+    const { ProjectOverviewTreeView } = await import(
+      '../../src/components/project/ProjectOverviewTreeView'
+    );
+    const { ProjectTreeFileView } = await import(
+      '../../src/components/project/ProjectTreeFileView'
+    );
+
+    const makeMouseEvt = (button = 1) => {
+      let prevented = false;
+      let stopped = false;
+      return {
+        button,
+        get defaultPrevented() {
+          return prevented;
+        },
+        get propagationStopped() {
+          return stopped;
+        },
+        preventDefault() {
+          prevented = true;
+        },
+        stopPropagation() {
+          stopped = true;
+        },
+      };
+    };
+
+    const structureFileA: ProjectFileEntry = {
+      id: 'MatA/relax/CONTCAR',
+      relativePath: 'MatA/relax/CONTCAR',
+      sourcePath: 'MatA/relax/CONTCAR',
+      name: 'CONTCAR',
+      role: 'structure',
+      size: 1200,
+      cached: true,
+      isTextViewable: true,
+    };
+    const structureFileB: ProjectFileEntry = {
+      id: 'MatA/relax/POSCAR',
+      relativePath: 'MatA/relax/POSCAR',
+      sourcePath: 'MatA/relax/POSCAR',
+      name: 'POSCAR',
+      role: 'structure',
+      size: 1100,
+      cached: true,
+      isTextViewable: true,
+    };
+
+    const overviewTree: ProjectOverviewTree = {
+      rootNodes: [
+        {
+          kind: 'folder',
+          id: 'folder::Series',
+          name: 'Series',
+          relativePath: 'Series',
+          segments: ['Series'],
+          compactedPaths: ['Series'],
+          materialCount: 1,
+          primaryMaterialCount: 1,
+          auxiliaryMaterialCount: 0,
+          children: [
+            {
+              kind: 'material',
+              id: 'mat::MatA',
+              name: 'MatA',
+              displayName: 'MatA',
+              relativePath: 'Series/MatA',
+              primaryStructureNodeId: 'node-matA',
+              primaryStructurePath: 'MatA/relax/CONTCAR',
+              structureCandidates: [structureFileA, structureFileB],
+              emptyContcarFallback: false,
+              electronicGroupId: 'eg-matA',
+              capabilities: { has3D: true, hasBand: true, hasDos: true, hasProcar: false },
+              isAuxiliary: false,
+              memberNodeIds: ['node-matA'],
+            },
+          ],
+        },
+      ],
+      totalMaterialCount: 1,
+      primaryMaterialCount: 1,
+      auxiliaryMaterialCount: 0,
+    };
+
+    const onCloseOverlay = vi.fn();
+    const onOpenStructureByNodeId = vi.fn();
+    const onSelectElectronicGroupById = vi.fn();
+    const onToggleNodeSelected = vi.fn();
+    const onSetReferenceNodeId = vi.fn();
+
+    const mountedOverview = await renderReactTree(
+      createElement(ProjectOverviewTreeView, {
+        projectId: 'proj-mid-1',
+        overviewTree,
+        mainView: '3d',
+        activeNodeId: 'node-matA',
+        activeFilePath: 'MatA/relax/CONTCAR',
+        activeElectronicGroupId: null,
+        expandedFolderIds: new Set(['folder::Series']),
+        selectedNodeIds: new Set<string>(),
+        projectReferenceNodeId: null,
+        isOverlayMode: true,
+        supportsHoverReveal: true,
+        useTouchTargetSizing: false,
+        onCloseOverlay,
+        onToggleNodeSelected,
+        onClearNodeSelection: vi.fn(),
+        onSetReferenceNodeId,
+        onOpenStructureByNodeId,
+        onSelectElectronicGroupById,
+      }),
+    );
+
+    const treeItems = Array.from(mountedOverview.container.querySelectorAll('[role="treeitem"]'));
+    expect(treeItems).toHaveLength(2);
+    const folderRow = treeItems[0]!;
+    const materialRow = treeItems[1]!;
+
+    // Decision 2: folder row middle-click triggers no open action
+    const folderAux = makeMouseEvt(1);
+    await act(async () => {
+      (getReactProps(folderRow as unknown as FakeNodeLike)?.onAuxClick as ((e: unknown) => void) | undefined)?.(folderAux);
+    });
+    expect(onOpenStructureByNodeId).not.toHaveBeenCalled();
+    expect(onSelectElectronicGroupById).not.toHaveBeenCalled();
+    expect(onCloseOverlay).not.toHaveBeenCalled();
+
+    // Material row middle-click opens 3D WITHOUT closing overlay drawer
+    const matMd = makeMouseEvt(1);
+    const matAux = makeMouseEvt(1);
+    await act(async () => {
+      (getReactProps(materialRow as unknown as FakeNodeLike)?.onMouseDown as ((e: unknown) => void) | undefined)?.(matMd);
+      (getReactProps(materialRow as unknown as FakeNodeLike)?.onAuxClick as ((e: unknown) => void) | undefined)?.(matAux);
+    });
+    expect(matMd.defaultPrevented).toBe(true);
+    expect(matAux.defaultPrevented).toBe(true);
+    expect(onOpenStructureByNodeId).toHaveBeenCalledTimes(1);
+    expect(onOpenStructureByNodeId).toHaveBeenCalledWith('node-matA', undefined);
+    expect(onCloseOverlay).not.toHaveBeenCalled();
+
+    // Nested buttons: [0] checkbox, [1] star, [2] 3D Box, [3] Electronic Activity, [4] CONTCAR, [5] POSCAR
+    const rowContainer = materialRow.parentNode!;
+    const buttons = Array.from(
+      (rowContainer as unknown as { querySelectorAll: (sel: string) => Element[] }).querySelectorAll('button'),
+    );
+    expect(buttons).toHaveLength(6);
+
+    // Decision 2: checkbox & star stop propagation on button === 1 and do NOT trigger open
+    const cbMd = makeMouseEvt(1);
+    const cbAux = makeMouseEvt(1);
+    const starMd = makeMouseEvt(1);
+    const starAux = makeMouseEvt(1);
+    await act(async () => {
+      (getReactProps(buttons[0] as unknown as FakeNodeLike)?.onMouseDown as ((e: unknown) => void) | undefined)?.(cbMd);
+      (getReactProps(buttons[0] as unknown as FakeNodeLike)?.onAuxClick as ((e: unknown) => void) | undefined)?.(cbAux);
+      (getReactProps(buttons[1] as unknown as FakeNodeLike)?.onMouseDown as ((e: unknown) => void) | undefined)?.(starMd);
+      (getReactProps(buttons[1] as unknown as FakeNodeLike)?.onAuxClick as ((e: unknown) => void) | undefined)?.(starAux);
+    });
+    expect(cbMd.propagationStopped).toBe(true);
+    expect(cbAux.propagationStopped).toBe(true);
+    expect(starMd.propagationStopped).toBe(true);
+    expect(starAux.propagationStopped).toBe(true);
+    expect(onOpenStructureByNodeId).toHaveBeenCalledTimes(1);
+    expect(onToggleNodeSelected).not.toHaveBeenCalled();
+    expect(onSetReferenceNodeId).not.toHaveBeenCalled();
+
+    // Direct 3D Box button middle-click keeps sidebar open
+    const boxAux = makeMouseEvt(1);
+    await act(async () => {
+      (getReactProps(buttons[2] as unknown as FakeNodeLike)?.onAuxClick as ((e: unknown) => void) | undefined)?.(boxAux);
+    });
+    expect(boxAux.defaultPrevented).toBe(true);
+    expect(boxAux.propagationStopped).toBe(true);
+    expect(onOpenStructureByNodeId).toHaveBeenCalledTimes(2);
+    expect(onCloseOverlay).not.toHaveBeenCalled();
+
+    // Direct Electronic Activity button middle-click keeps sidebar open
+    const elecAux = makeMouseEvt(1);
+    await act(async () => {
+      (getReactProps(buttons[3] as unknown as FakeNodeLike)?.onAuxClick as ((e: unknown) => void) | undefined)?.(elecAux);
+    });
+    expect(elecAux.defaultPrevented).toBe(true);
+    expect(elecAux.propagationStopped).toBe(true);
+    expect(onSelectElectronicGroupById).toHaveBeenCalledWith('eg-matA');
+    expect(onCloseOverlay).not.toHaveBeenCalled();
+
+    // Inline candidate switcher button (POSCAR) middle-click opens specific file path and keeps sidebar open
+    const poscarAux = makeMouseEvt(1);
+    await act(async () => {
+      (getReactProps(buttons[5] as unknown as FakeNodeLike)?.onAuxClick as ((e: unknown) => void) | undefined)?.(poscarAux);
+    });
+    expect(poscarAux.defaultPrevented).toBe(true);
+    expect(poscarAux.propagationStopped).toBe(true);
+    expect(onOpenStructureByNodeId).toHaveBeenLastCalledWith('node-matA', 'MatA/relax/POSCAR');
+    expect(onCloseOverlay).not.toHaveBeenCalled();
+
+    // Control: left-click still closes overlay drawer
+    await act(async () => {
+      (getReactProps(materialRow as unknown as FakeNodeLike)?.onClick as (() => void) | undefined)?.();
+    });
+    expect(onCloseOverlay).toHaveBeenCalledTimes(1);
+    await mountedOverview.unmount();
+
+    // ProjectTreeFileView middle-click test
+    const onFileCloseOverlay = vi.fn();
+    const onOpenFileViewer = vi.fn();
+    const onBinaryFileNotice = vi.fn();
+    const wavecarFile: ProjectFileEntry = {
+      id: 'MatA/relax/WAVECAR',
+      relativePath: 'MatA/relax/WAVECAR',
+      sourcePath: 'MatA/relax/WAVECAR',
+      name: 'WAVECAR',
+      role: 'other',
+      size: 64 * 1024 * 1024,
+      cached: false,
+      isTextViewable: false,
+    };
+    const fileIndex: ProjectIndex = {
+      id: 'proj-files-1',
+      name: 'FilesProj',
+      sourceType: 'folder',
+      importedAt: 1000,
+      calculationCount: 1,
+      ignoredLargeFileCount: 0,
+      commonSubfolderNames: [],
+      rootNodes: [],
+      rawRootNodes: [
+        {
+          id: 'MatA',
+          name: 'MatA',
+          relativePath: 'MatA',
+          children: [],
+          files: [structureFileA, wavecarFile],
+        },
+      ],
+    };
+
+    const mountedFiles = await renderReactTree(
+      createElement(ProjectTreeFileView, {
+        projectIndex: fileIndex,
+        isOverlayMode: true,
+        useTouchTargetSizing: false,
+        onCloseOverlay: onFileCloseOverlay,
+        onOpenFileViewer,
+        onBinaryFileNotice,
+      }),
+    );
+
+    const rawItems = Array.from(mountedFiles.container.querySelectorAll('[role="treeitem"]'));
+    // [0] MatA directory, [1] CONTCAR, [2] WAVECAR
+    expect(rawItems).toHaveLength(3);
+    const contcarRow = rawItems[1]!;
+    const wavecarRow = rawItems[2]!;
+
+    const fileMd = makeMouseEvt(1);
+    const fileAux = makeMouseEvt(1);
+    await act(async () => {
+      (getReactProps(contcarRow as unknown as FakeNodeLike)?.onMouseDown as ((e: unknown) => void) | undefined)?.(fileMd);
+      (getReactProps(contcarRow as unknown as FakeNodeLike)?.onAuxClick as ((e: unknown) => void) | undefined)?.(fileAux);
+    });
+    expect(fileMd.defaultPrevented).toBe(true);
+    expect(fileAux.defaultPrevented).toBe(true);
+    expect(onOpenFileViewer).toHaveBeenCalledTimes(1);
+    expect(onOpenFileViewer).toHaveBeenCalledWith(structureFileA);
+    expect(onFileCloseOverlay).not.toHaveBeenCalled();
+
+    const binAux = makeMouseEvt(1);
+    await act(async () => {
+      (getReactProps(wavecarRow as unknown as FakeNodeLike)?.onAuxClick as ((e: unknown) => void) | undefined)?.(binAux);
+    });
+    expect(onBinaryFileNotice).toHaveBeenCalledTimes(1);
+    expect(onBinaryFileNotice).toHaveBeenCalledWith(wavecarFile);
+    expect(onFileCloseOverlay).not.toHaveBeenCalled();
+
+    // Control: left-click on text-viewable file closes overlay drawer
+    await act(async () => {
+      (getReactProps(contcarRow as unknown as FakeNodeLike)?.onClick as (() => void) | undefined)?.();
+    });
+    expect(onOpenFileViewer).toHaveBeenCalledTimes(2);
+    expect(onFileCloseOverlay).toHaveBeenCalledTimes(1);
+
+    await mountedFiles.unmount();
+  });
+});

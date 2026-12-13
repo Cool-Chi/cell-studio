@@ -335,6 +335,8 @@ function createTestRefs(options?: {
     registeredProjectsRef: { current: [] },
     groupOverridesRef: { current: {} },
     expandedNodeIdsRef: { current: new Set<string>() },
+    overviewExpandedFolderIdsRef: { current: new Set<string>() },
+    overviewExpandedByProjectRef: { current: new Map<string, ReadonlySet<string>>() },
     isMountedRef: { current: true },
     memoryTextCacheRef: { current: new Map<string, string>() },
     folderFilesBySourcePathRef: { current: new Map<string, File>() },

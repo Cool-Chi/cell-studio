@@ -1119,4 +1119,389 @@ describe('hooks/workspaceMemoAndTabs (A3-03 memo stability, DW-06 dirty ref sync
     ).toBeNull();
     await singleTree.unmount();
   });
+
+  it('supports vertical-to-horizontal wheel scroll and middle-click close across 3D and electronic tabs, including sole 3D tab rebuild and dirty guard (Decision 1)', async () => {
+    const getElementReactProps = (node: unknown): Record<string, unknown> | null => {
+      const record = node as Record<string, unknown> | null;
+      if (!record) return null;
+      for (const key of Object.keys(record)) {
+        if (key.startsWith('__reactProps$')) {
+          return (record[key] as Record<string, unknown>) ?? null;
+        }
+      }
+      return null;
+    };
+
+    const makeMiddleMouseEvent = (button = 1) => {
+      let prevented = false;
+      let stopped = false;
+      return {
+        button,
+        get defaultPrevented() {
+          return prevented;
+        },
+        get propagationStopped() {
+          return stopped;
+        },
+        preventDefault() {
+          prevented = true;
+        },
+        stopPropagation() {
+          stopped = true;
+        },
+      };
+    };
+
+    const makeWheelEvent = (deltaY: number, deltaX = 0, deltaMode = 0) => {
+      let prevented = false;
+      let stopped = false;
+      return {
+        type: 'wheel',
+        deltaY,
+        deltaX,
+        deltaMode,
+        get defaultPrevented() {
+          return prevented;
+        },
+        get propagationStopped() {
+          return stopped;
+        },
+        returnValue: undefined as unknown,
+        preventDefault() {
+          prevented = true;
+        },
+        stopPropagation() {
+          stopped = true;
+        },
+      };
+    };
+
+    // 1. Wheel horizontal scroll & middle-click close on 3D and electronic tabs
+    const onCloseTab = vi.fn();
+    const onCloseElectronicTab = vi.fn();
+
+    const mounted3D = await renderReactTree(
+      React.createElement(WorkspaceTabBar, {
+        viewMode: '3d',
+        tabs: [
+          {
+            id: 'tab-a',
+            formula: 'CsPbBr3',
+            sourceLabel: 'CsPbBr3',
+            isDirty: false,
+            isActive: true,
+          },
+          {
+            id: 'tab-b',
+            formula: 'Mg',
+            sourceLabel: 'Mg',
+            isDirty: false,
+            isActive: false,
+          },
+        ],
+        maxTabs: MAX_WORKSPACE_TABS,
+        canAddTab: true,
+        onSelectTab: NOOP,
+        onCloseTab,
+        onNewTab: NOOP,
+        onDuplicateTab: NOOP,
+      }),
+    );
+
+    const tablist3D = mounted3D.container.querySelector('[role="tablist"]');
+    expect(tablist3D).not.toBeNull();
+    Object.defineProperty(tablist3D, 'scrollWidth', { value: 640, configurable: true });
+    Object.defineProperty(tablist3D, 'clientWidth', { value: 240, configurable: true });
+    (tablist3D as unknown as { scrollLeft: number }).scrollLeft = 0;
+
+    const wheel3D = makeWheelEvent(120, 0, 0);
+    tablist3D!.dispatchEvent(wheel3D);
+    expect(wheel3D.defaultPrevented).toBe(true);
+    expect(wheel3D.propagationStopped).toBe(true);
+    expect((tablist3D as unknown as { scrollLeft: number }).scrollLeft).toBe(120);
+
+    // Non-overflowing strip should not prevent default or mutate scrollLeft
+    Object.defineProperty(tablist3D, 'scrollWidth', { value: 200, configurable: true });
+    const nonOverflowWheel = makeWheelEvent(80, 0, 0);
+    tablist3D!.dispatchEvent(nonOverflowWheel);
+    expect(nonOverflowWheel.defaultPrevented).toBe(false);
+    expect((tablist3D as unknown as { scrollLeft: number }).scrollLeft).toBe(120);
+
+    // Middle-click tab-b in 3D mode
+    const tabBButton = mounted3D.container
+      .querySelector('[data-testid="workspace-tab-tab-b"]')
+      ?.querySelector('[role="tab"]');
+    expect(tabBButton).not.toBeNull();
+    const tabBProps = getElementReactProps(tabBButton);
+    const md3D = makeMiddleMouseEvent(1);
+    await act(async () => {
+      (tabBProps?.onMouseDown as ((e: unknown) => void) | undefined)?.(md3D);
+    });
+    expect(md3D.defaultPrevented).toBe(true);
+    expect(md3D.propagationStopped).toBe(true);
+    expect(onCloseTab).not.toHaveBeenCalled();
+
+    const auxLeftIgnored = makeMiddleMouseEvent(0);
+    await act(async () => {
+      (tabBProps?.onAuxClick as ((e: unknown) => void) | undefined)?.(auxLeftIgnored);
+    });
+    expect(onCloseTab).not.toHaveBeenCalled();
+
+    const aux3D = makeMiddleMouseEvent(1);
+    await act(async () => {
+      (tabBProps?.onAuxClick as ((e: unknown) => void) | undefined)?.(aux3D);
+    });
+    expect(aux3D.defaultPrevented).toBe(true);
+    expect(aux3D.propagationStopped).toBe(true);
+    expect(onCloseTab).toHaveBeenCalledTimes(1);
+    expect(onCloseTab).toHaveBeenCalledWith('tab-b');
+    await mounted3D.unmount();
+
+    // Electronic mode: wheel horizontal scroll & middle-click close
+    const mountedElec = await renderReactTree(
+      React.createElement(WorkspaceTabBar, {
+        viewMode: 'electronic',
+        tabs: [
+          {
+            id: 'tab-a',
+            formula: 'CsPbBr3',
+            sourceLabel: 'CsPbBr3',
+            isDirty: false,
+            isActive: true,
+          },
+        ],
+        maxTabs: MAX_WORKSPACE_TABS,
+        canAddTab: true,
+        onSelectTab: NOOP,
+        onCloseTab: NOOP,
+        onNewTab: NOOP,
+        onDuplicateTab: NOOP,
+        electronicTabs: [
+          {
+            id: 'etab-1',
+            sourceMode: 'project',
+            projectId: 'proj-1',
+            groupId: 'matA',
+            title: 'matA',
+            fullPath: 'series/matA',
+            structureFormula: 'CsPbBr3',
+            status: 'ready',
+            isActive: true,
+          },
+          {
+            id: 'etab-2',
+            sourceMode: 'project',
+            projectId: 'proj-1',
+            groupId: 'matB',
+            title: 'matB',
+            fullPath: 'series/matB',
+            structureFormula: 'Mg',
+            status: 'ready',
+            isActive: false,
+          },
+        ],
+        maxElectronicTabs: MAX_ELECTRONIC_TABS,
+        canAddElectronicTab: true,
+        onSelectElectronicTab: NOOP,
+        onCloseElectronicTab,
+        onAddElectronicFiles: NOOP,
+      }),
+    );
+
+    const tablistElec = mountedElec.container.querySelector('[role="tablist"]');
+    Object.defineProperty(tablistElec, 'scrollWidth', { value: 520, configurable: true });
+    Object.defineProperty(tablistElec, 'clientWidth', { value: 200, configurable: true });
+    (tablistElec as unknown as { scrollLeft: number }).scrollLeft = 10;
+
+    const wheelElec = makeWheelEvent(3, 0, 1); // DOM_DELTA_LINE (3 * 16 = 48px)
+    tablistElec!.dispatchEvent(wheelElec);
+    expect(wheelElec.defaultPrevented).toBe(true);
+    expect((tablistElec as unknown as { scrollLeft: number }).scrollLeft).toBe(58);
+
+    const etab2Button = mountedElec.container
+      .querySelector('[data-testid="electronic-tab-etab-2"]')
+      ?.querySelector('[role="tab"]');
+    const etab2Props = getElementReactProps(etab2Button);
+    const mdElec = makeMiddleMouseEvent(1);
+    const auxElec = makeMiddleMouseEvent(1);
+    await act(async () => {
+      (etab2Props?.onMouseDown as ((e: unknown) => void) | undefined)?.(mdElec);
+      (etab2Props?.onAuxClick as ((e: unknown) => void) | undefined)?.(auxElec);
+    });
+    expect(mdElec.defaultPrevented).toBe(true);
+    expect(auxElec.defaultPrevented).toBe(true);
+    expect(onCloseElectronicTab).toHaveBeenCalledTimes(1);
+    expect(onCloseElectronicTab).toHaveBeenCalledWith('etab-2');
+    await mountedElec.unmount();
+
+    // 2. Decision 1 integration: sole remaining 3D tab middle-click rebuilds fresh sample when clean,
+    // and triggers pendingCloseTab dirty confirmation dialog when dirty.
+    const initialTab = createDefaultWorkspaceTab();
+    function SoleTabHarness({
+      onApiReady,
+    }: {
+      readonly onApiReady: (api: {
+        readonly editorSession: UseEditorSessionReturn;
+        readonly workspaceTabs: UseWorkspaceTabsReturn;
+      }) => void;
+    }) {
+      const viewportRef = useRef<null>(null);
+      const [, setOperationError] = useState<string | null>(null);
+      const [, setParseError] = useState<ParseErrorState | null>(null);
+      const [, setInfoNotice] = useState<string | null>(null);
+
+      const editorSession = useEditorSession({
+        initialEditor: initialTab.editor,
+        disableBeforeUnload: true,
+        onClearTransientViewport: NOOP,
+        onNewStructureViewportReset: NOOP,
+        onProjectArchiveViewportRestore: NOOP,
+        onLargeEditViewportGuard: NOOP,
+        onResetSymmetryForLoad: NOOP,
+        onCloseImportModal: NOOP,
+        onOpenAddAtomWithFrac: NOOP,
+        onParseError: setParseError,
+        onOperationError: setOperationError,
+        onInfoNotice: setInfoNotice,
+      });
+
+      const viewportState = useViewportSettings({
+        editor: editorSession.editor,
+        setEditor: editorSession.setEditor,
+        viewportRef,
+        onInfoNotice: setInfoNotice,
+      });
+
+      const symmetryState = useSymmetryState({
+        structure: editorSession.structure,
+        editorRef: editorSession.editorRef,
+        setEditor: editorSession.setEditor,
+        runEdit: editorSession.runEdit,
+        onClearLastPickedAtom: NOOP,
+        onStandardizeCameraReset: NOOP,
+        onOperationError: setOperationError,
+      });
+
+      const workspaceTabs = useWorkspaceTabs({
+        initialTab,
+        viewportRef,
+        editor: editorSession.editor,
+        formula: editorSession.formula,
+        sourceLabel: editorSession.sourceLabel,
+        activeSampleId: editorSession.activeSampleId,
+        ioWarnings: editorSession.ioWarnings,
+        settings: viewportState.settings,
+        polyhedraAutoEnabled: viewportState.polyhedraAutoEnabled,
+        globalColorPalette: viewportState.globalColorPalette,
+        hasCustomColorPalette: viewportState.hasCustomColorPalette,
+        vectorField: viewportState.vectorField,
+        interactionMode: viewportState.interactionMode,
+        measurementKeys: viewportState.measurementKeys,
+        activeAxisPreset: viewportState.activeAxisPreset,
+        symprec: symmetryState.symprec,
+        symmetryAnalysis: symmetryState.symmetryAnalysis,
+        hydrateEditorSession: editorSession.hydrateEditorSession,
+        hydrateViewportSession: viewportState.hydrateViewportSession,
+        hydrateSymmetryState: symmetryState.hydrateSymmetryState,
+        parseTextToAction: editorSession.parseTextToAction,
+        requestLoadAction: editorSession.requestLoadAction,
+        onCloseImportModal: NOOP,
+        onInfoNotice: setInfoNotice,
+        getTabLimitNotice: (max) => `MAX_TABS_${max}`,
+      });
+
+      onApiReady({ editorSession, workspaceTabs });
+
+      return React.createElement(WorkspaceTabBar, {
+        viewMode: '3d',
+        tabs: workspaceTabs.tabItems,
+        maxTabs: MAX_WORKSPACE_TABS,
+        canAddTab: workspaceTabs.canAddTab,
+        onSelectTab: workspaceTabs.handleSwitchTab,
+        onCloseTab: workspaceTabs.handleRequestCloseTab,
+        onNewTab: () => workspaceTabs.handleImportSelectSample('cspbbr3-cubic', 'new-tab'),
+        onDuplicateTab: workspaceTabs.handleDuplicateActiveTab,
+      });
+    }
+
+    let latestApi!: {
+      readonly editorSession: UseEditorSessionReturn;
+      readonly workspaceTabs: UseWorkspaceTabsReturn;
+    };
+    const soleMounted = await renderReactTree(
+      React.createElement(SoleTabHarness, {
+        onApiReady: (api) => {
+          latestApi = api;
+        },
+      }),
+    );
+
+    expect(latestApi.workspaceTabs.tabCount).toBe(1);
+    const firstSoleTabId = latestApi.workspaceTabs.activeTabId;
+    const firstTabWrapper = soleMounted.container.querySelector(
+      `[data-testid="workspace-tab-${firstSoleTabId}"]`,
+    );
+    expect(firstTabWrapper).not.toBeNull();
+    // Single 3D tab hides X button (1 button total) yet supports middle-click close
+    expect(firstTabWrapper?.querySelectorAll('button')).toHaveLength(1);
+
+    // Load mg-hcp cleanly so rebuilding CsPbBr3 clearly changes formula & tab ID
+    await act(async () => {
+      latestApi.workspaceTabs.handleImportSelectSample('mg-hcp', 'replace');
+    });
+    expect(latestApi.editorSession.formula).toBe('Mg₂');
+    expect(latestApi.editorSession.editor.isDirty).toBe(false);
+
+    const soleCleanTabBtn = soleMounted.container
+      .querySelector(`[data-testid="workspace-tab-${firstSoleTabId}"]`)
+      ?.querySelector('[role="tab"]');
+    const soleCleanProps = getElementReactProps(soleCleanTabBtn);
+    const cleanMd = makeMiddleMouseEvent(1);
+    const cleanAux = makeMiddleMouseEvent(1);
+    await act(async () => {
+      (soleCleanProps?.onMouseDown as ((e: unknown) => void) | undefined)?.(cleanMd);
+      (soleCleanProps?.onAuxClick as ((e: unknown) => void) | undefined)?.(cleanAux);
+    });
+    expect(cleanMd.defaultPrevented).toBe(true);
+    expect(cleanAux.defaultPrevented).toBe(true);
+    expect(latestApi.workspaceTabs.tabCount).toBe(1);
+    expect(latestApi.workspaceTabs.activeTabId).not.toBe(firstSoleTabId);
+    expect(latestApi.workspaceTabs.pendingCloseTab).toBeNull();
+    expect(latestApi.editorSession.activeSampleId).toBe('cspbbr3');
+
+    // Now dirty the sole tab and middle-click close -> MUST open pendingCloseTab confirmation instead of discarding
+    const rebuiltTabId = latestApi.workspaceTabs.activeTabId;
+    await act(async () => {
+      latestApi.editorSession.runEdit('Sub Pb -> Sn', (s) =>
+        substituteAtoms(s, [1], 'Sn'),
+      );
+    });
+    expect(latestApi.editorSession.editor.isDirty).toBe(true);
+
+    const soleDirtyTabBtn = soleMounted.container
+      .querySelector(`[data-testid="workspace-tab-${rebuiltTabId}"]`)
+      ?.querySelector('[role="tab"]');
+    const soleDirtyProps = getElementReactProps(soleDirtyTabBtn);
+    const dirtyMd = makeMiddleMouseEvent(1);
+    const dirtyAux = makeMiddleMouseEvent(1);
+    await act(async () => {
+      (soleDirtyProps?.onMouseDown as ((e: unknown) => void) | undefined)?.(dirtyMd);
+      (soleDirtyProps?.onAuxClick as ((e: unknown) => void) | undefined)?.(dirtyAux);
+    });
+    expect(dirtyMd.defaultPrevented).toBe(true);
+    expect(dirtyAux.defaultPrevented).toBe(true);
+    expect(latestApi.workspaceTabs.activeTabId).toBe(rebuiltTabId);
+    expect(latestApi.workspaceTabs.pendingCloseTab?.id).toBe(rebuiltTabId);
+    expect(latestApi.editorSession.editor.isDirty).toBe(true);
+
+    // Confirming closes and rebuilds default sample cleanly
+    await act(async () => {
+      latestApi.workspaceTabs.handleConfirmCloseTab();
+    });
+    expect(latestApi.workspaceTabs.pendingCloseTab).toBeNull();
+    expect(latestApi.workspaceTabs.activeTabId).not.toBe(rebuiltTabId);
+    expect(latestApi.editorSession.editor.isDirty).toBe(false);
+
+    await soleMounted.unmount();
+  });
 });

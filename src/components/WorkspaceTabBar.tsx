@@ -1,4 +1,11 @@
-import { useCallback, useMemo, useRef, type ChangeEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  type ChangeEvent,
+  type MouseEvent as ReactMouseEvent,
+} from 'react';
 import { AlertCircle, Copy, Loader2, Plus, X } from 'lucide-react';
 import {
   MAX_ELECTRONIC_TABS,
@@ -7,6 +14,7 @@ import {
 } from '../hooks';
 import { useI18n } from '../i18n';
 import { useExpandingTabs, useTactilePress } from '../motion';
+import { normalizeWheelDeltaToPx } from './EditorToolbar';
 import { Button } from './ui';
 
 export interface WorkspaceTabBarProps {
@@ -78,6 +86,21 @@ function WorkspaceTabItem({
     onClick: () => onCloseTab(tab.id),
   });
 
+  const handleMiddleMouseDown = (e: ReactMouseEvent<HTMLButtonElement>) => {
+    if (e.button === 1) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
+
+  const handleMiddleAuxClick = (e: ReactMouseEvent<HTMLButtonElement>) => {
+    if (e.button === 1) {
+      e.preventDefault();
+      e.stopPropagation();
+      onCloseTab(tab.id);
+    }
+  };
+
   return (
     <div
       ref={(el) => onRegisterTab(tab.id, el)}
@@ -102,6 +125,8 @@ function WorkspaceTabItem({
         onPointerUp={tabTactile.onPointerUp}
         onPointerCancel={tabTactile.onPointerCancel}
         onLostPointerCapture={tabTactile.onLostPointerCapture}
+        onMouseDown={handleMiddleMouseDown}
+        onAuxClick={handleMiddleAuxClick}
         onClick={tabTactile.onClick}
         className={`tactile-press-surface flex h-full min-w-0 items-center gap-0.5 rounded-t-sm text-left text-[length:var(--text-sm)] leading-[1.4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${
           showCloseButton ? 'pl-3 pr-1' : 'px-3'
@@ -127,6 +152,8 @@ function WorkspaceTabItem({
           onPointerUp={closeTactile.onPointerUp}
           onPointerCancel={closeTactile.onPointerCancel}
           onLostPointerCapture={closeTactile.onLostPointerCapture}
+          onMouseDown={handleMiddleMouseDown}
+          onAuxClick={handleMiddleAuxClick}
           onClick={closeTactile.onClick}
           aria-label={t('tabs.closeTabAria', { name: tooltip })}
           title={t('tabs.closeTabTitle')}
@@ -186,6 +213,21 @@ function ElectronicTabItem({
     onClick: () => onCloseTab(tab.id),
   });
 
+  const handleMiddleMouseDown = (e: ReactMouseEvent<HTMLButtonElement>) => {
+    if (e.button === 1) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
+
+  const handleMiddleAuxClick = (e: ReactMouseEvent<HTMLButtonElement>) => {
+    if (e.button === 1) {
+      e.preventDefault();
+      e.stopPropagation();
+      onCloseTab(tab.id);
+    }
+  };
+
   return (
     <div
       ref={(el) => onRegisterTab(tab.id, el)}
@@ -211,6 +253,8 @@ function ElectronicTabItem({
         onPointerUp={tabTactile.onPointerUp}
         onPointerCancel={tabTactile.onPointerCancel}
         onLostPointerCapture={tabTactile.onLostPointerCapture}
+        onMouseDown={handleMiddleMouseDown}
+        onAuxClick={handleMiddleAuxClick}
         onClick={tabTactile.onClick}
         className={`tactile-press-surface flex h-full min-w-0 items-center gap-1.5 rounded-t-sm pl-3 pr-1 text-left text-[length:var(--text-sm)] leading-[1.4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${
           tab.isActive ? 'font-semibold' : 'font-medium'
@@ -239,6 +283,8 @@ function ElectronicTabItem({
         onPointerUp={closeTactile.onPointerUp}
         onPointerCancel={closeTactile.onPointerCancel}
         onLostPointerCapture={closeTactile.onLostPointerCapture}
+        onMouseDown={handleMiddleMouseDown}
+        onAuxClick={handleMiddleAuxClick}
         onClick={closeTactile.onClick}
         aria-label={t('tabs.closeTabAria', { name: tooltip })}
         title={t('tabs.closeTabTitle')}
@@ -296,6 +342,42 @@ export function WorkspaceTabBar({
     tabIds,
     activeTabId,
   });
+
+  // Map vertical mouse wheel to horizontal tab-strip scrolling when overflowing (ADR-17)
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+
+    const handleWheel = (event: WheelEvent) => {
+      if (el.scrollWidth <= el.clientWidth) return;
+
+      const absY = Math.abs(event.deltaY);
+      const absX = Math.abs(event.deltaX);
+
+      if (absY > absX && event.deltaY !== 0) {
+        const deltaPx = normalizeWheelDeltaToPx(
+          event.deltaY,
+          event.deltaMode,
+          el.clientWidth,
+        );
+        if (deltaPx !== 0) {
+          event.preventDefault();
+          event.stopPropagation();
+          el.scrollLeft += deltaPx;
+        }
+        return;
+      }
+
+      if (absX > 0) {
+        event.stopPropagation();
+      }
+    };
+
+    el.addEventListener('wheel', handleWheel, { passive: false });
+    return () => {
+      el.removeEventListener('wheel', handleWheel);
+    };
+  }, [scrollRef, viewMode]);
 
   const handleSelectElectronicTabSafe = useCallback(
     (tabId: string) => {
