@@ -457,6 +457,7 @@ async function inflateRawBytes(
 }
 
 const DEFAULT_STREAM_CHUNK_BYTES = 256 * 1024;
+const DEFAULT_HEAD_TEXT_BYTES = 128 * 1024;
 const DEFAULT_TAIL_TEXT_BYTES = 256 * 1024;
 
 interface LocalEntryDataRange {
@@ -561,6 +562,33 @@ function createSliceReadableStream(
       }
     },
   });
+}
+
+function decodeHeadUtf8Bytes(bytes: Uint8Array, mayBeTruncated: boolean): string {
+  let endOffset = bytes.length;
+  if (mayBeTruncated && endOffset > 0) {
+    // Walk back past trailing continuation bytes (10xxxxxx) to inspect the lead byte
+    let leadIndex = endOffset - 1;
+    let continuationCount = 0;
+    while (leadIndex >= 0 && (bytes[leadIndex]! & 0xc0) === 0x80 && continuationCount < 3) {
+      leadIndex -= 1;
+      continuationCount += 1;
+    }
+    if (leadIndex >= 0) {
+      const lead = bytes[leadIndex]!;
+      let expectedLength = 1;
+      if ((lead & 0xe0) === 0xc0) expectedLength = 2;
+      else if ((lead & 0xf0) === 0xe0) expectedLength = 3;
+      else if ((lead & 0xf8) === 0xf0) expectedLength = 4;
+
+      if (expectedLength > 1 && endOffset - leadIndex < expectedLength) {
+        endOffset = leadIndex;
+      }
+    }
+  }
+  const view = endOffset < bytes.length ? bytes.subarray(0, endOffset) : bytes;
+  const text = new TextDecoder('utf-8', { fatal: false }).decode(view);
+  return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
 }
 
 function decodeTailUtf8Bytes(bytes: Uint8Array, mayBeMidChar: boolean): string {
@@ -763,6 +791,74 @@ export async function* extractZipEntryStream(
       reader.releaseLock();
     }
     return;
+  }
+
+  throw new ZipReaderError(
+    'UNSUPPORTED_COMPRESSION',
+    `Entry "${entry.path}" uses unsupported compression method ${entry.compressionMethod}.`,
+  );
+}
+
+/**
+ * Extract only the leading `headBytes` (default 128 KB) of a ZIP entry as UTF-8 text.
+ * - Method 0 (STORE): slices only the head byte range directly without reading trailing bytes.
+ * - Method 8 (DEFLATE): pulls from `extractZipEntryStream` and cancels decompression
+ *   immediately once `headBytes` have been collected.
+ */
+export async function extractZipEntryHeadText(
+  blob: ZipBlobLike,
+  entry: ZipEntryRecord,
+  headBytes: number = DEFAULT_HEAD_TEXT_BYTES,
+): Promise<string> {
+  const maxHead = Math.max(1, Math.floor(headBytes));
+  const { dataStart, dataEnd } = await resolveLocalEntryDataRange(blob, entry);
+
+  if (entry.compressedSize === 0 && entry.uncompressedSize === 0) {
+    return '';
+  }
+
+  if (entry.compressionMethod === METHOD_STORE) {
+    const headEnd = Math.min(dataEnd, dataStart + maxHead);
+    const buf = await blob.slice(dataStart, headEnd).arrayBuffer();
+    return decodeHeadUtf8Bytes(new Uint8Array(buf), headEnd < dataEnd);
+  }
+
+  if (entry.compressionMethod === METHOD_DEFLATE) {
+    const collected: Uint8Array[] = [];
+    let totalBytes = 0;
+    let truncated = false;
+
+    for await (const chunk of extractZipEntryStream(
+      blob,
+      entry,
+      Math.min(DEFAULT_STREAM_CHUNK_BYTES, Math.max(16 * 1024, maxHead)),
+    )) {
+      if (chunk.byteLength === 0) continue;
+      const remaining = maxHead - totalBytes;
+      if (chunk.byteLength >= remaining) {
+        if (remaining > 0) {
+          const slice = new Uint8Array(remaining);
+          slice.set(chunk.subarray(0, remaining));
+          collected.push(slice);
+          totalBytes += remaining;
+        }
+        if (chunk.byteLength > remaining || entry.uncompressedSize > maxHead) {
+          truncated = true;
+        }
+        break;
+      }
+      collected.push(chunk);
+      totalBytes += chunk.byteLength;
+    }
+
+    if (totalBytes === 0) return '';
+    const merged = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of collected) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return decodeHeadUtf8Bytes(merged, truncated);
   }
 
   throw new ZipReaderError(

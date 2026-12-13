@@ -5,6 +5,7 @@ import {
   ProjectFolderWatcher,
   applyManualGroupOverride,
   buildElectronicGroups,
+  buildProjectOverviewTree,
   computeProjectCacheQuotaSummary,
   createHandleConcurrencyLimiter,
   filterProjectTree,
@@ -26,6 +27,7 @@ import {
   type ProjectCacheWarningCode,
   type ProjectFilterMode,
   type ProjectIndex,
+  type ProjectOverviewTree,
   type ProjectRegistryEntry,
   type ProjectStorageMode,
   type ProjectStorageOptions,
@@ -33,6 +35,7 @@ import {
   type StaleActiveResource,
 } from '../project';
 import { createProjectFileAccessController } from './project/projectFileAccess';
+import { createProjectFileReaderController } from './project/projectFileReader';
 import { createProjectImportController } from './project/projectImportFlow';
 import {
   createProjectLifecycleController,
@@ -58,6 +61,19 @@ import {
 } from './project/projectWorkspaceTypes';
 
 export { markNodeEmptyContcarFallback };
+export {
+  FILE_VIEWER_FULL_LIMIT_BYTES,
+  FILE_VIEWER_HEAD_BYTES,
+  FILE_VIEWER_TAIL_BYTES,
+  resolveDefaultPreviewMode,
+  trimPreviewSliceLines,
+  type ProjectFilePreviewErrorCode,
+  type ProjectFilePreviewMode,
+  type ProjectFilePreviewRequestMode,
+  type ProjectFilePreviewResult,
+  type ProjectFilePreviewSourceKind,
+  type ReadProjectFilePreviewOptions,
+} from './project/projectFileReader';
 export type {
   ElectronicCacheGuard,
   FileSystemEntryLike,
@@ -71,6 +87,13 @@ export type {
   UseProjectWorkspaceOptions,
   UseProjectWorkspaceReturn,
 } from './project/projectWorkspaceTypes';
+
+const EMPTY_OVERVIEW_TREE: ProjectOverviewTree = {
+  rootNodes: [],
+  totalMaterialCount: 0,
+  primaryMaterialCount: 0,
+  auxiliaryMaterialCount: 0,
+};
 
 /**
  * Manages the active VASP project file tree, native File System Access handle
@@ -194,6 +217,8 @@ export function useProjectWorkspace(
   const activeZipSessionRef = useRef<ActiveZipSession | null>(null);
   const persistedHandleRecordRef = useRef<PersistedProjectHandleRecord | null>(null);
   const activeHandleSourceRef = useRef<HandleFileSource | null>(null);
+  const handlePermissionRef = useRef<HandlePermissionState>(handlePermission);
+  handlePermissionRef.current = handlePermission;
   const handleReadLimiterRef = useRef(
     createHandleConcurrencyLimiter(DEFAULT_HANDLE_READ_CONCURRENCY),
   );
@@ -271,6 +296,7 @@ export function useProjectWorkspace(
         activeZipSessionRef,
         persistedHandleRecordRef,
         activeHandleSourceRef,
+        handlePermissionRef,
         handleReadLimiterRef,
         watcherRef,
         importSeqRef,
@@ -309,11 +335,12 @@ export function useProjectWorkspace(
 
     const liveSync = createProjectLiveSyncController(runtimeCtx);
     const fileAccess = createProjectFileAccessController(runtimeCtx, liveSync);
+    const fileReader = createProjectFileReaderController(runtimeCtx, liveSync);
     const lifecycle = createProjectLifecycleController(runtimeCtx, liveSync);
     const importFlow = createProjectImportController(runtimeCtx, liveSync);
     const uiActions = createProjectTreeUiActions(runtimeCtx);
 
-    return { liveSync, fileAccess, lifecycle, importFlow, uiActions };
+    return { liveSync, fileAccess, fileReader, lifecycle, importFlow, uiActions };
   }, [persistUiPatch, refreshRegistryAndQuota, resetElectronicCacheGuard]);
 
   // Stop live watcher cleanly on unmount
@@ -351,6 +378,11 @@ export function useProjectWorkspace(
     });
   }, [projectIndex, groupOverrides]);
 
+  const overviewTree = useMemo<ProjectOverviewTree>(() => {
+    if (!projectIndex) return EMPTY_OVERVIEW_TREE;
+    return buildProjectOverviewTree(projectIndex, electronicGroups);
+  }, [projectIndex, electronicGroups]);
+
   const isHandleMounted =
     mountedHandleKind !== null && handlePermission === 'granted';
 
@@ -361,6 +393,7 @@ export function useProjectWorkspace(
       activeProjectId,
       cacheQuotaSummary,
       filteredRootNodes,
+      overviewTree,
       electronicGroups,
       electronicCacheGuard,
       groupOverrides,
@@ -417,6 +450,7 @@ export function useProjectWorkspace(
       readNodeFileText: controllers.fileAccess.readNodeFileText,
       readProjectFileTailText: controllers.fileAccess.readProjectFileTailText,
       openProjectFileStream: controllers.fileAccess.openProjectFileStream,
+      readProjectFilePreview: controllers.fileReader.readProjectFilePreview,
       loadNodeStructure: controllers.fileAccess.loadNodeStructure,
     }),
     [
@@ -425,6 +459,7 @@ export function useProjectWorkspace(
       activeProjectId,
       cacheQuotaSummary,
       filteredRootNodes,
+      overviewTree,
       electronicGroups,
       electronicCacheGuard,
       groupOverrides,

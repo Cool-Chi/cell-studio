@@ -5,6 +5,7 @@ import type { SnapshotOptions } from '../renderer';
 import type {
   FileSystemDirectoryHandleLike,
   FileSystemFileHandleLike,
+  ProjectFileEntry,
   ProjectTreeNode,
 } from '../project';
 import {
@@ -24,6 +25,7 @@ import {
 import type { WorkspaceModalControls } from '../hooks/useWorkspaceModalControls';
 import { useI18n } from '../i18n';
 import { useExitPresence, useReducedMotion } from '../motion';
+import { ErrorBoundary } from './ErrorBoundary';
 import type { ViewportCanvasHandle } from './ViewportCanvas';
 import type { ParseErrorState } from './WarningBanner';
 import { Button, ModalShell } from './ui';
@@ -60,6 +62,11 @@ const BatchAnalysisModal = lazy(() =>
 const ShortcutsModal = lazy(() =>
   import('./ShortcutsModal').then((m) => ({ default: m.ShortcutsModal })),
 );
+const ProjectFileViewerModal = lazy(() =>
+  import('./ProjectFileViewerModal').then((m) => ({
+    default: m.ProjectFileViewerModal,
+  })),
+);
 
 export interface WorkspaceModalProjectHandlers {
   readonly handleImportProjectZip: (file: File) => Promise<boolean>;
@@ -76,6 +83,10 @@ export interface WorkspaceModalProjectHandlers {
     node: ProjectTreeNode,
     overrideFilePath?: string,
   ) => Promise<void>;
+  readonly handleReconnectHandle: () => Promise<boolean>;
+  readonly handleOpenStructureFileEntry: (
+    fileEntry: ProjectFileEntry,
+  ) => Promise<boolean>;
 }
 
 export interface WorkspaceModalsHostProps {
@@ -144,6 +155,8 @@ export const WorkspaceModalsHost = memo(function WorkspaceModalsHost({
     closeBatchAnalysis: onCloseBatchAnalysis,
     shortcutsOpen,
     closeShortcuts: onCloseShortcuts,
+    fileViewerTarget,
+    closeFileViewer: onCloseFileViewer,
     pendingUpdateConfirm,
     closePendingUpdateConfirm: onCancelPendingUpdate,
   } = modals;
@@ -159,11 +172,19 @@ export const WorkspaceModalsHost = memo(function WorkspaceModalsHost({
   const electronicExportPresent = useExitPresence(electronicExportOpen, exitDurationMs);
   const batchAnalysisPresent = useExitPresence(batchAnalysisOpen, exitDurationMs);
   const shortcutsPresent = useExitPresence(shortcutsOpen, exitDurationMs);
+  const fileViewerOpen = fileViewerTarget !== null;
+  const fileViewerPresent = useExitPresence(fileViewerOpen, exitDurationMs);
 
   const { pendingLoad, setPendingLoad, executePendingLoad, setEditor } = editorSession;
   const { setLastPickedAtom } = viewportState;
   const { pendingCloseTab, handleCancelCloseTab, handleConfirmCloseTab } = workspaceTabs;
   const { handleOpenProjectNode } = projectHandlers;
+
+  const lastFileViewerTargetRef = useRef<ProjectFileEntry | null>(fileViewerTarget);
+  if (fileViewerTarget !== null) {
+    lastFileViewerTargetRef.current = fileViewerTarget;
+  }
+  const displayedFileViewerTarget = fileViewerTarget ?? lastFileViewerTargetRef.current;
 
   const lastPendingLoadRef = useRef<PendingLoadAction | null>(pendingLoad);
   if (pendingLoad !== null) {
@@ -372,6 +393,24 @@ export const WorkspaceModalsHost = memo(function WorkspaceModalsHost({
             onApplyUpdate={onRequestApplyUpdate}
           />
         </Suspense>
+      )}
+
+      {fileViewerPresent && (
+        <ErrorBoundary
+          scopeLabel={t('errorBoundary.scopeFileViewer')}
+          resetKey={displayedFileViewerTarget?.relativePath ?? 'file-viewer'}
+        >
+          <Suspense fallback={null}>
+            <ProjectFileViewerModal
+              open={fileViewerOpen}
+              fileEntry={displayedFileViewerTarget}
+              readProjectFilePreview={projectWorkspace.readProjectFilePreview}
+              onReconnectHandle={projectHandlers.handleReconnectHandle}
+              onOpenStructureFileEntry={projectHandlers.handleOpenStructureFileEntry}
+              onClose={onCloseFileViewer}
+            />
+          </Suspense>
+        </ErrorBoundary>
       )}
 
       {/* Unsaved Modifications Discard Confirmation Modal */}

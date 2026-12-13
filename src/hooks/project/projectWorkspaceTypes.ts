@@ -27,6 +27,7 @@ import {
   type ProjectFilterMode,
   type ProjectFolderWatcher,
   type ProjectIndex,
+  type ProjectOverviewTree,
   type ProjectRegistryEntry,
   type ProjectStorageMode,
   type ProjectStorageOptions,
@@ -137,6 +138,56 @@ export type OpenProjectFileStreamResult =
       readonly message: string;
     };
 
+export type ProjectFilePreviewMode = 'full' | 'head' | 'tail';
+export type ProjectFilePreviewRequestMode = 'auto' | 'head' | 'tail';
+export type ProjectFilePreviewSourceKind =
+  | 'handle'
+  | 'memory'
+  | 'session-folder'
+  | 'session-zip'
+  | 'idb-cache';
+
+export interface ReadProjectFilePreviewOptions {
+  readonly mode?: ProjectFilePreviewRequestMode;
+  readonly signal?: AbortSignal;
+  /** Optional custom thresholds for deterministic unit tests. */
+  readonly fullLimitBytes?: number;
+  readonly headBytes?: number;
+  readonly tailBytes?: number;
+}
+
+export type ProjectFilePreviewErrorCode =
+  | 'no-project'
+  | 'uncached'
+  | 'read-failed';
+
+export type ProjectFilePreviewResult =
+  | {
+      readonly status: 'ok';
+      readonly text: string;
+      readonly totalBytes: number;
+      readonly sizeKnown: boolean;
+      readonly lastModified?: number;
+      readonly mode: ProjectFilePreviewMode;
+      readonly isTruncated: boolean;
+      readonly displayedBytes: number;
+      readonly trimmedStartLine: boolean;
+      readonly trimmedEndLine: boolean;
+      readonly sourceKind: ProjectFilePreviewSourceKind;
+    }
+  | {
+      readonly status: 'permission-required';
+      readonly message: string;
+    }
+  | {
+      readonly status: 'aborted';
+    }
+  | {
+      readonly status: 'error';
+      readonly code: ProjectFilePreviewErrorCode;
+      readonly message: string;
+    };
+
 export type LoadNodeStructureResult =
   | {
       readonly ok: true;
@@ -203,6 +254,7 @@ export interface UseProjectWorkspaceReturn {
   readonly activeProjectId: string | null;
   readonly cacheQuotaSummary: ProjectCacheQuotaSummary;
   readonly filteredRootNodes: readonly ProjectTreeNode[];
+  readonly overviewTree: ProjectOverviewTree;
   readonly electronicGroups: readonly ElectronicGroup[];
   readonly electronicCacheGuard: ElectronicCacheGuard;
   readonly groupOverrides: Readonly<Record<string, ElectronicGroupOverride>>;
@@ -278,6 +330,10 @@ export interface UseProjectWorkspaceReturn {
     nodeId: string,
     fileRelativePath: string,
   ) => Promise<OpenProjectFileStreamResult>;
+  readonly readProjectFilePreview: (
+    fileEntry: ProjectFileEntry,
+    options?: ReadProjectFilePreviewOptions,
+  ) => Promise<ProjectFilePreviewResult>;
   readonly loadNodeStructure: (
     nodeId: string,
     overrideFilePath?: string,
@@ -335,6 +391,7 @@ export interface ProjectWorkspaceRefs {
   readonly activeZipSessionRef: MutableBox<ActiveZipSession | null>;
   readonly persistedHandleRecordRef: MutableBox<PersistedProjectHandleRecord | null>;
   readonly activeHandleSourceRef: MutableBox<HandleFileSource | null>;
+  readonly handlePermissionRef: MutableBox<HandlePermissionState>;
   readonly handleReadLimiterRef: MutableBox<HandleConcurrencyLimiter>;
   readonly watcherRef: MutableBox<ProjectFolderWatcher | null>;
   readonly importSeqRef: MutableBox<number>;

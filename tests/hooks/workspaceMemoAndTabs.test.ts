@@ -167,13 +167,14 @@ describe('hooks/workspaceMemoAndTabs (A3-03 memo stability, DW-06 dirty ref sync
     });
 
     const staticBridge: WorkspacePanelBridgeHandlers = {
-      activeElectronicNodeIds: new Set<string>(),
-      handleOpenProjectNode: async () => {},
+      handleOpenStructureNodeById: async () => {},
+      handleSelectElectronicGroupById: NOOP,
       handleImportProjectZip: async () => false,
       handleImportProjectFolder: async () => false,
+      handleSwitchProject: async () => false,
+      handleClearProjectCache: async () => false,
+      handleRemoveProject: async () => false,
       handleClearProject: NOOP,
-      handlePlotElectronicNode: NOOP,
-      handleSelectElectronicGroup: NOOP,
       handleSyncNow: async () => {},
       handleReconnectHandle: async () => false,
       handlePickProjectDirectoryHandle: async () => false,
@@ -318,6 +319,8 @@ describe('hooks/workspaceMemoAndTabs (A3-03 memo stability, DW-06 dirty ref sync
         onAnalysisTabActiveChange: NOOP,
         onOpenBatchAnalysisFromSidebar: NOOP,
         onOpenBatchAnalysisFromAnalysis: NOOP,
+        onOpenFileViewer: NOOP,
+        onBinaryFileNotice: NOOP,
       });
 
       latestSnapshot = {
@@ -377,7 +380,7 @@ describe('hooks/workspaceMemoAndTabs (A3-03 memo stability, DW-06 dirty ref sync
 
     // Scoped state update in projectWorkspace must NOT re-render unrelated Inspector slices or other Hooks
     await act(async () => {
-      latestSnapshot.projectWorkspace.setSearchQuery('relax');
+      latestSnapshot.projectWorkspace.toggleNodeSelected('calc/relax');
     });
     expect(renderCounts.project).toBe(countsBefore.project + 1);
     expect(renderCounts.projectTreeDataSlice).toBe(countsBefore.projectTreeDataSlice + 1);

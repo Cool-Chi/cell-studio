@@ -46,6 +46,7 @@ import {
 } from './projectStorage';
 import type { ZipEntryRecord } from './types';
 import {
+  extractZipEntryHeadText,
   extractZipEntryStream,
   extractZipEntryTailText,
   extractZipEntryText,
@@ -101,6 +102,7 @@ export interface RestorePersistedHandleResult {
   readonly warning: ProjectCacheWarningCode | null;
 }
 
+export const DEFAULT_HANDLE_HEAD_BYTES = 128 * 1024;
 export const DEFAULT_HANDLE_TAIL_BYTES = 256 * 1024;
 export const DEFAULT_HANDLE_STREAM_CHUNK_BYTES = 256 * 1024;
 export const DEFAULT_HANDLE_READ_CONCURRENCY = 4;
@@ -371,6 +373,31 @@ export async function resolveFileHandleByRelativePath(
 
 function stripLeadingBom(text: string): string {
   return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+}
+
+function decodeHeadUtf8(bytes: Uint8Array, mayBeTruncated: boolean): string {
+  let endOffset = bytes.length;
+  if (mayBeTruncated && endOffset > 0) {
+    let leadIndex = endOffset - 1;
+    let continuationCount = 0;
+    while (leadIndex >= 0 && (bytes[leadIndex]! & 0xc0) === 0x80 && continuationCount < 3) {
+      leadIndex -= 1;
+      continuationCount += 1;
+    }
+    if (leadIndex >= 0) {
+      const lead = bytes[leadIndex]!;
+      let expectedLength = 1;
+      if ((lead & 0xe0) === 0xc0) expectedLength = 2;
+      else if ((lead & 0xf0) === 0xe0) expectedLength = 3;
+      else if ((lead & 0xf8) === 0xf0) expectedLength = 4;
+      if (expectedLength > 1 && endOffset - leadIndex < expectedLength) {
+        endOffset = leadIndex;
+      }
+    }
+  }
+  const slice = endOffset < bytes.length ? bytes.subarray(0, endOffset) : bytes;
+  const decoded = new TextDecoder('utf-8', { fatal: false }).decode(slice);
+  return stripLeadingBom(decoded);
 }
 
 function decodeTailUtf8(bytes: Uint8Array, mayBeMidChar: boolean): string {
@@ -670,4 +697,167 @@ export async function readHandleFileTailText(
 ): Promise<string> {
   const result = await readHandleFileTailTextWithMeta(source, relativePath, tailBytes);
   return result.text;
+}
+
+export interface HandleFilePreviewOptions {
+  readonly fullLimitBytes: number;
+  readonly headBytes: number;
+  readonly tailBytes: number;
+  readonly sliceMode: 'head' | 'tail';
+}
+
+export interface HandleFilePreviewWithMetaResult {
+  readonly text: string;
+  readonly size: number;
+  readonly lastModified?: number;
+  readonly mode: 'full' | 'head' | 'tail';
+  readonly isTruncated: boolean;
+  readonly displayedBytes: number;
+}
+
+/**
+ * Single-IPC tiered preview reader for a mounted directory handle or `.zip` handle.
+ * Inspects true file size from the single `getFile()` / ZIP entry lookup and reads:
+ * - full UTF-8 text when `size <= fullLimitBytes`
+ * - leading `headBytes` slice when `size > fullLimitBytes && sliceMode === 'head'`
+ * - trailing `tailBytes` slice when `size > fullLimitBytes && sliceMode === 'tail'`
+ */
+export async function readHandleFilePreviewWithMeta(
+  source: HandleFileSource,
+  relativePath: string,
+  options: HandleFilePreviewOptions,
+): Promise<HandleFilePreviewWithMetaResult> {
+  const fullLimit = Math.max(1, Math.floor(options.fullLimitBytes));
+  const maxHead = Math.max(1, Math.floor(options.headBytes));
+  const maxTail = Math.max(1, Math.floor(options.tailBytes));
+
+  if (source.kind === 'zip-file') {
+    const readZipPreview = async (
+      forceRefresh: boolean,
+    ): Promise<HandleFilePreviewWithMetaResult> => {
+      const { file, entry } = await resolveZipEntryFromHandle(
+        source,
+        relativePath,
+        forceRefresh,
+      );
+      const totalSize = Math.max(0, entry.uncompressedSize);
+      const safeLastModified =
+        Number.isFinite(file.lastModified) && file.lastModified >= 0
+          ? file.lastModified
+          : undefined;
+
+      if (totalSize === 0) {
+        return {
+          text: '',
+          size: 0,
+          ...(safeLastModified !== undefined ? { lastModified: safeLastModified } : {}),
+          mode: 'full',
+          isTruncated: false,
+          displayedBytes: 0,
+        };
+      }
+
+      if (totalSize <= fullLimit) {
+        const text = await extractZipEntryText(file, entry, fullLimit);
+        return {
+          text,
+          size: totalSize,
+          ...(safeLastModified !== undefined ? { lastModified: safeLastModified } : {}),
+          mode: 'full',
+          isTruncated: false,
+          displayedBytes: totalSize,
+        };
+      }
+
+      if (options.sliceMode === 'tail') {
+        const displayedBytes = Math.min(totalSize, maxTail);
+        const text = await extractZipEntryTailText(file, entry, maxTail);
+        return {
+          text,
+          size: totalSize,
+          ...(safeLastModified !== undefined ? { lastModified: safeLastModified } : {}),
+          mode: 'tail',
+          isTruncated: displayedBytes < totalSize,
+          displayedBytes,
+        };
+      }
+
+      const displayedBytes = Math.min(totalSize, maxHead);
+      const text = await extractZipEntryHeadText(file, entry, maxHead);
+      return {
+        text,
+        size: totalSize,
+        ...(safeLastModified !== undefined ? { lastModified: safeLastModified } : {}),
+        mode: 'head',
+        isTruncated: displayedBytes < totalSize,
+        displayedBytes,
+      };
+    };
+
+    try {
+      return await readZipPreview(false);
+    } catch (err) {
+      if (!source.cachedFile || isHandlePermissionError(err)) {
+        throw err;
+      }
+      return await readZipPreview(true);
+    }
+  }
+
+  const fileHandle = await resolveFileHandleByRelativePath(source.handle, relativePath);
+  const file = await fileHandle.getFile();
+  const safeSize = Number.isFinite(file.size) && file.size >= 0 ? file.size : 0;
+  const safeLastModified =
+    Number.isFinite(file.lastModified) && file.lastModified >= 0
+      ? file.lastModified
+      : undefined;
+
+  if (safeSize === 0) {
+    return {
+      text: '',
+      size: 0,
+      ...(safeLastModified !== undefined ? { lastModified: safeLastModified } : {}),
+      mode: 'full',
+      isTruncated: false,
+      displayedBytes: 0,
+    };
+  }
+
+  if (safeSize <= fullLimit) {
+    const text = stripLeadingBom(await file.text());
+    return {
+      text,
+      size: safeSize,
+      ...(safeLastModified !== undefined ? { lastModified: safeLastModified } : {}),
+      mode: 'full',
+      isTruncated: false,
+      displayedBytes: safeSize,
+    };
+  }
+
+  if (options.sliceMode === 'tail') {
+    const start = Math.max(0, safeSize - maxTail);
+    const buf = await file.slice(start, safeSize).arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    return {
+      text: decodeTailUtf8(bytes, start > 0),
+      size: safeSize,
+      ...(safeLastModified !== undefined ? { lastModified: safeLastModified } : {}),
+      mode: 'tail',
+      isTruncated: start > 0,
+      displayedBytes: bytes.byteLength,
+    };
+  }
+
+  const end = Math.min(safeSize, maxHead);
+  const buf = await file.slice(0, end).arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  return {
+    text: decodeHeadUtf8(bytes, end < safeSize),
+    size: safeSize,
+    ...(safeLastModified !== undefined ? { lastModified: safeLastModified } : {}),
+    mode: 'head',
+    isTruncated: end < safeSize,
+    displayedBytes: bytes.byteLength,
+  };
 }

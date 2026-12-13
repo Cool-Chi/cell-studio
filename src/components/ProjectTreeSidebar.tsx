@@ -19,22 +19,23 @@ import {
 import { supportsWebkitDirectoryInput } from '../platform';
 import type {
   DirectoryScanProgress,
-  ElectronicGroup,
   HandlePermissionState,
   LiveSyncEngineMode,
   PersistedHandleKind,
+  ProjectCacheQuotaSummary,
   ProjectCacheWarningCode,
-  ProjectFilterMode,
+  ProjectFileEntry,
   ProjectIndex,
-  ProjectTreeNode,
+  ProjectOverviewTree,
+  ProjectRegistryEntry,
 } from '../project';
 import type { MainCanvasView } from './AppHeader';
 import { ProjectConnectionBar } from './project/ProjectConnectionBar';
-import { ProjectElectronicGroupList } from './project/ProjectElectronicGroupList';
+import { ProjectOverviewTreeView } from './project/ProjectOverviewTreeView';
 import { ProjectTreeFileView } from './project/ProjectTreeFileView';
 import { SegmentedControl, type SegmentedControlOption } from './ui';
 
-type ProjectSidebarView = 'files' | 'electronic';
+type ProjectSidebarView = 'overview' | 'files';
 
 export interface ProjectTreeLayoutSlice {
   readonly mode: ProjectTreeMode;
@@ -47,38 +48,37 @@ export interface ProjectTreeLayoutSlice {
 
 export interface ProjectTreeDataSlice {
   readonly projectIndex: ProjectIndex | null;
-  readonly filteredRootNodes: readonly ProjectTreeNode[];
+  readonly registeredProjects: readonly ProjectRegistryEntry[];
+  readonly activeProjectId: string | null;
+  readonly cacheQuotaSummary: ProjectCacheQuotaSummary;
+  readonly overviewTree: ProjectOverviewTree;
   readonly importProgress: ProjectImportProgress;
   readonly storageWarnings: readonly ProjectCacheWarningCode[];
-  readonly searchQuery: string;
-  readonly filterMode: ProjectFilterMode;
-  readonly expandedNodeIds: ReadonlySet<string>;
   readonly activeNodeId: string | null;
   readonly activeFilePath: string | null;
   readonly selectedNodeIds: ReadonlySet<string>;
   readonly projectReferenceNodeId: string | null;
-  readonly onChangeSearchQuery: (query: string) => void;
-  readonly onChangeFilterMode: (mode: ProjectFilterMode) => void;
-  readonly onToggleNodeExpanded: (nodeId: string) => void;
-  readonly onSetNodeExpanded: (nodeId: string, expanded: boolean) => void;
   readonly onToggleNodeSelected: (nodeId: string) => void;
-  readonly onSelectNodesByFolderName: (folderName: string) => void;
   readonly onClearNodeSelection: () => void;
   readonly onSetReferenceNodeId: (nodeId: string | null) => void;
-  readonly onOpenNodePinned: (node: ProjectTreeNode) => void;
-  readonly onOpenNodeStructureFile: (node: ProjectTreeNode, filePath: string) => void;
+  readonly onOpenStructureByNodeId: (
+    nodeId: string,
+    overrideFilePath?: string,
+  ) => void;
+  readonly onOpenFileViewer?: (file: ProjectFileEntry) => void;
+  readonly onBinaryFileNotice?: (file: ProjectFileEntry) => void;
   readonly onImportZipFile: (file: File) => void;
   readonly onImportFolderFiles: (files: FileList) => void;
+  readonly onSwitchProject?: (projectId: string) => void;
+  readonly onClearProjectCache?: (projectId: string) => void;
+  readonly onRemoveProject?: (projectId: string) => void;
   readonly onClearProject: () => void;
   readonly onOpenBatchAnalysis?: () => void;
 }
 
 export interface ProjectTreeElectronicSlice {
-  readonly electronicGroups?: readonly ElectronicGroup[];
   readonly activeElectronicGroupId?: string | null;
-  readonly activeElectronicNodeIds?: ReadonlySet<string>;
-  readonly onPlotElectronicNode?: (node: ProjectTreeNode) => void;
-  readonly onSelectElectronicGroup?: (group: ElectronicGroup) => void;
+  readonly onSelectElectronicGroupById?: (groupId: string) => void;
 }
 
 export interface ProjectTreeLiveSyncSlice {
@@ -102,8 +102,6 @@ export interface ProjectTreeSidebarProps {
   readonly liveSync: ProjectTreeLiveSyncSlice;
 }
 
-const EMPTY_ELECTRONIC_GROUPS: readonly ElectronicGroup[] = [];
-
 export const ProjectTreeSidebar = memo(function ProjectTreeSidebar({
   layout,
   tree,
@@ -124,39 +122,33 @@ export const ProjectTreeSidebar = memo(function ProjectTreeSidebar({
 
   const {
     projectIndex,
-    filteredRootNodes,
+    registeredProjects,
+    activeProjectId,
+    cacheQuotaSummary,
+    overviewTree,
     importProgress,
     storageWarnings,
-    searchQuery,
-    filterMode,
-    expandedNodeIds,
     activeNodeId,
     activeFilePath,
     selectedNodeIds,
     projectReferenceNodeId,
-    onChangeSearchQuery,
-    onChangeFilterMode,
-    onToggleNodeExpanded,
-    onSetNodeExpanded,
     onToggleNodeSelected,
-    onSelectNodesByFolderName,
     onClearNodeSelection,
     onSetReferenceNodeId,
-    onOpenNodePinned,
-    onOpenNodeStructureFile,
+    onOpenStructureByNodeId,
+    onOpenFileViewer,
+    onBinaryFileNotice,
     onImportZipFile,
     onImportFolderFiles,
+    onSwitchProject,
+    onClearProjectCache,
+    onRemoveProject,
     onClearProject,
     onOpenBatchAnalysis,
   } = tree;
 
-  const {
-    electronicGroups = EMPTY_ELECTRONIC_GROUPS,
-    activeElectronicGroupId = null,
-    activeElectronicNodeIds,
-    onPlotElectronicNode,
-    onSelectElectronicGroup,
-  } = electronic;
+  const { activeElectronicGroupId = null, onSelectElectronicGroupById } =
+    electronic;
 
   const {
     supportsDirectoryHandle = false,
@@ -172,27 +164,25 @@ export const ProjectTreeSidebar = memo(function ProjectTreeSidebar({
     onPickZipHandle,
   } = liveSync;
 
-  const [batchMode, setBatchMode] = useState(false);
-  const [sidebarView, setSidebarView] = useState<ProjectSidebarView>(() =>
-    mainView === 'electronic' ? 'electronic' : 'files',
-  );
-  const [electronicSearch, setElectronicSearch] = useState('');
-  const [showAuxiliaryGroups, setShowAuxiliaryGroups] = useState(false);
+  const [sidebarView, setSidebarView] = useState<ProjectSidebarView>('overview');
   const [mobileEntered, setMobileEntered] = useState(false);
 
-  const prevMainViewRef = useRef<MainCanvasView>(mainView);
+  const prevProjectIdRef = useRef<string | null>(projectIndex?.id ?? null);
   const zipInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const folderSupport = useMemo(() => supportsWebkitDirectoryInput(), []);
   const canOpenFolder = supportsDirectoryHandle || folderSupport;
 
-  // Auto-switch sidebar tab to Electronic when entering Band & DOS view while preserving manual switch-back
+  // Default to Overview tab whenever a project is newly loaded or switched
   useEffect(() => {
-    if (mainView === 'electronic' && prevMainViewRef.current !== 'electronic') {
-      setSidebarView('electronic');
+    const nextId = projectIndex?.id ?? null;
+    if (nextId !== prevProjectIdRef.current) {
+      prevProjectIdRef.current = nextId;
+      if (nextId !== null) {
+        setSidebarView('overview');
+      }
     }
-    prevMainViewRef.current = mainView;
-  }, [mainView]);
+  }, [projectIndex]);
 
   // Configure non-standard webkitdirectory attribute imperatively (unfiltered file inputs)
   useEffect(() => {
@@ -201,15 +191,6 @@ export const ProjectTreeSidebar = memo(function ProjectTreeSidebar({
     input.setAttribute('webkitdirectory', '');
     input.setAttribute('directory', '');
   }, [folderSupport, projectIndex]);
-
-  // Reset batch mode and electronic search when project is cleared
-  useEffect(() => {
-    if (!projectIndex) {
-      setBatchMode(false);
-      setElectronicSearch('');
-      setShowAuxiliaryGroups(false);
-    }
-  }, [projectIndex]);
 
   const isOverlayMode = mode === 'overlay-drawer';
 
@@ -246,18 +227,19 @@ export const ProjectTreeSidebar = memo(function ProjectTreeSidebar({
     };
   }, [isOverlayMode, open, reducedMotion]);
 
-  // Close overlay drawer on Escape
+  // Close overlay drawer on Escape (bubble phase so open dropdown menus intercept first)
   useEffect(() => {
     if (!isOverlayMode || !open) return;
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.defaultPrevented) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
         onCloseOverlay();
       }
     };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keydown', onKeyDown, false);
+    return () => window.removeEventListener('keydown', onKeyDown, false);
   }, [isOverlayMode, open, onCloseOverlay]);
 
   const handleZipInputChange = useCallback(
@@ -298,14 +280,19 @@ export const ProjectTreeSidebar = memo(function ProjectTreeSidebar({
     folderInputRef.current?.click();
   }, [supportsDirectoryHandle, onPickDirectoryHandle]);
 
-  const handleToggleBatchMode = useCallback(() => {
-    setBatchMode((prev) => !prev);
-  }, []);
+  const handleSelectElectronicGroup = useCallback(
+    (groupId: string) => {
+      onSelectElectronicGroupById?.(groupId);
+    },
+    [onSelectElectronicGroupById],
+  );
 
-  const sidebarViewOptions = useMemo<readonly SegmentedControlOption<ProjectSidebarView>[]>(
+  const sidebarViewOptions = useMemo<
+    readonly SegmentedControlOption<ProjectSidebarView>[]
+  >(
     () => [
+      { value: 'overview', label: t('projectTree.viewOverview') },
       { value: 'files', label: t('projectTree.viewFiles') },
-      { value: 'electronic', label: t('projectTree.viewElectronic') },
     ],
     [t],
   );
@@ -342,6 +329,9 @@ export const ProjectTreeSidebar = memo(function ProjectTreeSidebar({
 
       <ProjectConnectionBar
         projectIndex={projectIndex}
+        registeredProjects={registeredProjects}
+        activeProjectId={activeProjectId}
+        cacheQuotaSummary={cacheQuotaSummary}
         importProgress={importProgress}
         storageWarnings={storageWarnings}
         isOverlayMode={isOverlayMode}
@@ -355,13 +345,16 @@ export const ProjectTreeSidebar = memo(function ProjectTreeSidebar({
         syncProgress={syncProgress}
         onOpenZipAction={handleOpenZipAction}
         onOpenFolderAction={handleOpenFolderAction}
+        onSwitchProject={onSwitchProject}
+        onClearProjectCache={onClearProjectCache}
+        onRemoveProject={onRemoveProject}
         onClearProject={onClearProject}
         onCloseOverlay={onCloseOverlay}
         onSyncNow={onSyncNow}
         onReconnectHandle={onReconnectHandle}
       />
 
-      {/* Loaded Project Dual View (Files / Electronic Groups) */}
+      {/* Loaded Project Dual-Track Views (Overview / Files) */}
       {projectIndex && (
         <>
           <div className="shrink-0 border-b border-[var(--color-border)] px-3 py-2">
@@ -375,50 +368,35 @@ export const ProjectTreeSidebar = memo(function ProjectTreeSidebar({
             />
           </div>
 
-          {sidebarView === 'files' ? (
-            <ProjectTreeFileView
-              projectIndex={projectIndex}
-              filteredRootNodes={filteredRootNodes}
-              searchQuery={searchQuery}
-              filterMode={filterMode}
-              expandedNodeIds={expandedNodeIds}
+          {sidebarView === 'overview' ? (
+            <ProjectOverviewTreeView
+              projectId={projectIndex.id}
+              overviewTree={overviewTree}
+              mainView={mainView}
               activeNodeId={activeNodeId}
               activeFilePath={activeFilePath}
+              activeElectronicGroupId={activeElectronicGroupId}
               selectedNodeIds={selectedNodeIds}
               projectReferenceNodeId={projectReferenceNodeId}
-              batchMode={batchMode}
-              onToggleBatchMode={handleToggleBatchMode}
               isOverlayMode={isOverlayMode}
-              mainView={mainView}
-              activeElectronicGroupId={activeElectronicGroupId}
-              activeElectronicNodeIds={activeElectronicNodeIds}
               supportsHoverReveal={supportsHoverReveal}
               useTouchTargetSizing={useTouchTargetSizing}
               onCloseOverlay={onCloseOverlay}
-              onChangeSearchQuery={onChangeSearchQuery}
-              onChangeFilterMode={onChangeFilterMode}
-              onToggleNodeExpanded={onToggleNodeExpanded}
-              onSetNodeExpanded={onSetNodeExpanded}
               onToggleNodeSelected={onToggleNodeSelected}
-              onSelectNodesByFolderName={onSelectNodesByFolderName}
               onClearNodeSelection={onClearNodeSelection}
               onSetReferenceNodeId={onSetReferenceNodeId}
-              onOpenNodePinned={onOpenNodePinned}
-              onOpenNodeStructureFile={onOpenNodeStructureFile}
-              onPlotElectronicNode={onPlotElectronicNode}
+              onOpenStructureByNodeId={onOpenStructureByNodeId}
+              onSelectElectronicGroupById={handleSelectElectronicGroup}
               onOpenBatchAnalysis={onOpenBatchAnalysis}
             />
           ) : (
-            <ProjectElectronicGroupList
-              electronicGroups={electronicGroups}
-              activeElectronicGroupId={activeElectronicGroupId}
-              electronicSearch={electronicSearch}
-              showAuxiliaryGroups={showAuxiliaryGroups}
+            <ProjectTreeFileView
+              projectIndex={projectIndex}
               isOverlayMode={isOverlayMode}
-              onChangeElectronicSearch={setElectronicSearch}
-              onChangeShowAuxiliaryGroups={setShowAuxiliaryGroups}
-              onSelectElectronicGroup={onSelectElectronicGroup}
+              useTouchTargetSizing={useTouchTargetSizing}
               onCloseOverlay={onCloseOverlay}
+              onOpenFileViewer={onOpenFileViewer}
+              onBinaryFileNotice={onBinaryFileNotice}
             />
           )}
         </>

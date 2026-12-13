@@ -88,4 +88,7 @@ export const zhTWRuntime = {
   'runtime.electronicSkippedFile': '已略過無法辨識的檔案「{name}」。',
   'runtime.electronicNoFermiInOutcar': '在「{name}」尾部內容中找不到 E-fermi 數值。',
   'runtime.electronicNoRecognizedFiles': '未選取可辨識的 VASP 電子結構檔案（EIGENVAL、PROCAR、DOSCAR、KPOINTS、POSCAR、OUTCAR）。',
+  'runtime.fileViewerReadFailed': '無法讀取檔案「{name}」。',
+  'runtime.fileViewerUncached': '檔案「{path}」尚未快取於本機，請重新匯入或恢復連線專案後檢視。',
+  'runtime.fileViewerPermissionRequired': '需要本機磁碟存取授權才能讀取「{name}」。',
 } as const satisfies Record<keyof typeof enRuntime, string>;

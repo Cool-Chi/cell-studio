@@ -20,6 +20,7 @@ import {
   type ViewerSettings,
 } from './viewer';
 import type { ProjectArchiveV1 } from './io';
+import type { ProjectFileEntry } from './project';
 import type { SnapshotOptions } from './renderer';
 import {
   LARGE_STRUCTURE_ATOM_THRESHOLD,
@@ -435,6 +436,7 @@ export function App() {
     requestLoadAction: editorSession.requestLoadAction,
     dismissInfoWarnings: editorSession.dismissInfoWarnings,
     onCloseImportModal: modals.closeImport,
+    onCloseFileViewer: modals.closeFileViewer,
     revealProjectTreePanel: chrome.revealProjectTreePanel,
     closeProjectTreePanels: chrome.closeProjectTreePanels,
     onOperationError: setOperationError,
@@ -468,6 +470,15 @@ export function App() {
   const handleOpenBatchAnalysisFromSidebar = useCallback(() => {
     modals.openBatchAnalysis('project-nodes');
   }, [modals.openBatchAnalysis]);
+
+  const handleBinaryFileNotice = useCallback(
+    (file: ProjectFileEntry) => {
+      setInfoNotice(
+        t('projectTree.binaryNotPreviewableNotice', { name: file.name }),
+      );
+    },
+    [setInfoNotice, t],
+  );
 
   const handleSelectAnalysisAtoms = useCallback(
     (atomIds: readonly string[]) => {
@@ -744,6 +755,8 @@ export function App() {
     onAnalysisTabActiveChange: setIsAnalysisTabActive,
     onOpenBatchAnalysisFromSidebar: handleOpenBatchAnalysisFromSidebar,
     onOpenBatchAnalysisFromAnalysis: handleOpenBatchAnalysisFromAnalysis,
+    onOpenFileViewer: modals.openFileViewer,
+    onBinaryFileNotice: handleBinaryFileNotice,
   });
 
   return (

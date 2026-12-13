@@ -1,6 +1,7 @@
 export const enCommon = {
   // Common
   'common.cancel': 'Cancel',
+  'common.confirm': 'Confirm',
   'common.close': 'Close',
   'common.clear': 'Clear',
   'common.copied': 'Copied',
@@ -83,6 +84,7 @@ export const enCommon = {
   'errorBoundary.scopeViewport3d': '3D Structure Viewport',
   'errorBoundary.scopeElectronicPlot': 'Band & DOS Canvas',
   'errorBoundary.scopeInspector': 'Inspector Panel',
+  'errorBoundary.scopeFileViewer': 'File Viewer',
 
   // Shortcuts & Gestures Modal
   'shortcutsModal.title': 'Shortcuts & Gestures',

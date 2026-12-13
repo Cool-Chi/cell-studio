@@ -11,10 +11,12 @@ import {
   buildElectronicGroups,
   findElectronicGroupForStructureNode,
   findPrimaryStructureNodeForElectronicGroup,
+  findProjectNodeById,
   type ElectronicGroup,
   type ElectronicGroupOverride,
   type FileSystemDirectoryHandleLike,
   type FileSystemFileHandleLike,
+  type ProjectFileEntry,
   type ProjectIndex,
   type ProjectTreeNode,
 } from '../project';
@@ -40,6 +42,7 @@ export interface UseProjectElectronicBridgeOptions {
   readonly requestLoadAction: (action: PendingLoadAction) => void;
   readonly dismissInfoWarnings: () => void;
   readonly onCloseImportModal: () => void;
+  readonly onCloseFileViewer?: () => void;
   readonly revealProjectTreePanel: () => void;
   readonly closeProjectTreePanels: () => void;
   readonly onOperationError: Dispatch<SetStateAction<string | null>>;
@@ -60,6 +63,7 @@ export function useProjectElectronicBridge({
   requestLoadAction,
   dismissInfoWarnings,
   onCloseImportModal,
+  onCloseFileViewer,
   revealProjectTreePanel,
   closeProjectTreePanels,
   onOperationError,
@@ -74,6 +78,9 @@ export function useProjectElectronicBridge({
     importProjectFromZipHandle,
     pickAndImportDirectoryHandle,
     pickAndImportZipHandle,
+    switchProject,
+    clearProjectCache,
+    removeProject,
     reconnectHandle: reconnectProjectHandle,
     syncNow: syncProjectNow,
     clearStaleActiveResourceForTarget,
@@ -376,17 +383,123 @@ export function useProjectElectronicBridge({
   const handleClearProject = useCallback(() => {
     reloadStaleSeqRef.current += 1;
     openNodeSeqRef.current += 1;
+    onCloseFileViewer?.();
     void clearProject();
     if (electronicWorkspace.sourceMode === 'project') {
       clearElectronicWorkspace();
     }
     closeProjectTreePanels();
   }, [
+    onCloseFileViewer,
     clearProject,
     electronicWorkspace.sourceMode,
     clearElectronicWorkspace,
     closeProjectTreePanels,
   ]);
+
+  const handleSwitchProject = useCallback(
+    async (projectId: string): Promise<boolean> => {
+      if (projectId === projectWorkspace.activeProjectId) return true;
+      reloadStaleSeqRef.current += 1;
+      openNodeSeqRef.current += 1;
+      onCloseFileViewer?.();
+      onOperationError(null);
+      const targetEntry = projectWorkspace.registeredProjects.find(
+        (entry) => entry.projectId === projectId,
+      );
+      const ok = await switchProject(projectId);
+      if (ok) {
+        if (electronicWorkspace.sourceMode === 'project') {
+          clearElectronicWorkspace();
+        }
+        onInfoNotice(
+          t('projectTree.switchProjectNotice', {
+            name: targetEntry?.name ?? projectId,
+          }),
+        );
+      }
+      return ok;
+    },
+    [
+      projectWorkspace.activeProjectId,
+      projectWorkspace.registeredProjects,
+      onCloseFileViewer,
+      onOperationError,
+      switchProject,
+      electronicWorkspace.sourceMode,
+      clearElectronicWorkspace,
+      onInfoNotice,
+      t,
+    ],
+  );
+
+  const handleClearProjectCache = useCallback(
+    async (projectId: string): Promise<boolean> => {
+      const targetEntry = projectWorkspace.registeredProjects.find(
+        (entry) => entry.projectId === projectId,
+      );
+      const ok = await clearProjectCache(projectId);
+      if (ok) {
+        onInfoNotice(
+          t('projectTree.clearCacheDoneNotice', {
+            name: targetEntry?.name ?? projectName,
+          }),
+        );
+      }
+      return ok;
+    },
+    [
+      projectWorkspace.registeredProjects,
+      clearProjectCache,
+      onInfoNotice,
+      t,
+      projectName,
+    ],
+  );
+
+  const handleRemoveProject = useCallback(
+    async (projectId: string): Promise<boolean> => {
+      const isActive = projectId === projectWorkspace.activeProjectId;
+      const remainingCount = projectWorkspace.registeredProjects.filter(
+        (entry) => entry.projectId !== projectId,
+      ).length;
+      const targetEntry = projectWorkspace.registeredProjects.find(
+        (entry) => entry.projectId === projectId,
+      );
+      if (isActive) {
+        reloadStaleSeqRef.current += 1;
+        openNodeSeqRef.current += 1;
+        onCloseFileViewer?.();
+      }
+      const ok = await removeProject(projectId);
+      if (ok) {
+        if (isActive && electronicWorkspace.sourceMode === 'project') {
+          clearElectronicWorkspace();
+        }
+        if (remainingCount === 0) {
+          closeProjectTreePanels();
+        }
+        onInfoNotice(
+          t('projectTree.removeProjectDoneNotice', {
+            name: targetEntry?.name ?? projectName,
+          }),
+        );
+      }
+      return ok;
+    },
+    [
+      projectWorkspace.activeProjectId,
+      projectWorkspace.registeredProjects,
+      onCloseFileViewer,
+      removeProject,
+      electronicWorkspace.sourceMode,
+      clearElectronicWorkspace,
+      closeProjectTreePanels,
+      onInfoNotice,
+      t,
+      projectName,
+    ],
+  );
 
   const handleOpenProjectNode = useCallback(
     async (node: ProjectTreeNode, overrideFilePath?: string) => {
@@ -422,6 +535,62 @@ export function useProjectElectronicBridge({
       setMainView,
       t,
     ],
+  );
+
+  const handleOpenStructureNodeById = useCallback(
+    async (nodeId: string, overrideFilePath?: string) => {
+      const index = projectWorkspace.projectIndex;
+      if (!index) return;
+      const node = findProjectNodeById(index.rootNodes, nodeId);
+      if (!node) return;
+      await handleOpenProjectNode(node, overrideFilePath);
+    },
+    [projectWorkspace.projectIndex, handleOpenProjectNode],
+  );
+
+  const handleOpenStructureFileEntry = useCallback(
+    async (fileEntry: ProjectFileEntry): Promise<boolean> => {
+      const index = projectWorkspace.projectIndex;
+      if (!index) return false;
+      const lastSlash = fileEntry.relativePath.lastIndexOf('/');
+      const parentNodeId =
+        lastSlash >= 0 ? fileEntry.relativePath.slice(0, lastSlash) : '.';
+      let targetNode = findProjectNodeById(index.rootNodes, parentNodeId);
+      if (!targetNode || !targetNode.calculation) {
+        const findContaining = (
+          nodes: readonly ProjectTreeNode[],
+        ): ProjectTreeNode | null => {
+          for (const node of nodes) {
+            if (
+              node.calculation?.files.some(
+                (f) => f.relativePath === fileEntry.relativePath,
+              )
+            ) {
+              return node;
+            }
+            if (node.children.length > 0) {
+              const nested = findContaining(node.children);
+              if (nested) return nested;
+            }
+          }
+          return null;
+        };
+        targetNode = findContaining(index.rootNodes);
+      }
+      if (!targetNode) return false;
+      await handleOpenProjectNode(targetNode, fileEntry.relativePath);
+      return true;
+    },
+    [projectWorkspace.projectIndex, handleOpenProjectNode],
+  );
+
+  const handleSelectElectronicGroupById = useCallback(
+    (groupId: string) => {
+      const group = projectWorkspace.electronicGroups.find((g) => g.id === groupId);
+      if (!group) return;
+      handleSelectElectronicGroup(group);
+    },
+    [projectWorkspace.electronicGroups, handleSelectElectronicGroup],
   );
 
   const electronicGapSummary = useMemo<string | null>(() => {
@@ -527,7 +696,13 @@ export function useProjectElectronicBridge({
       handleResetGroupOverride,
       handleReloadStaleResource,
       handleClearProject,
+      handleSwitchProject,
+      handleClearProjectCache,
+      handleRemoveProject,
       handleOpenProjectNode,
+      handleOpenStructureNodeById,
+      handleOpenStructureFileEntry,
+      handleSelectElectronicGroupById,
       handleChangeMainView,
     }),
     [
@@ -548,7 +723,13 @@ export function useProjectElectronicBridge({
       handleResetGroupOverride,
       handleReloadStaleResource,
       handleClearProject,
+      handleSwitchProject,
+      handleClearProjectCache,
+      handleRemoveProject,
       handleOpenProjectNode,
+      handleOpenStructureNodeById,
+      handleOpenStructureFileEntry,
+      handleSelectElectronicGroupById,
       handleChangeMainView,
     ],
   );
