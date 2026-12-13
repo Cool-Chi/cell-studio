@@ -16,6 +16,7 @@ import {
   type LiveFolderSyncEvent,
   type PersistedProjectState,
   type ProjectStorageBackend,
+  type ProjectTreeNode,
   type VisibilityEventTargetLike,
   type WatcherClockLike,
 } from '../../src/project';
@@ -25,6 +26,7 @@ import {
   type UseProjectWorkspaceOptions,
   type UseProjectWorkspaceReturn,
 } from '../../src/hooks';
+import { collectDefaultExpandedIds } from '../../src/hooks/project/projectWorkspaceHelpers';
 import {
   useProjectElectronicBridge,
   type WorkspaceMainView,
@@ -1167,5 +1169,121 @@ describe('hooks/useProjectWorkspace resilience (DW-04 hydrate race, DW-05 stop()
     expect(infoNotices).toContain(failedNoticeText);
 
     await mounted.unmount();
+  });
+
+  it('expands only a single top-level root folder on fresh import while keeping all subfolders collapsed, and preserves saved expandedNodeIds on hydrate()', async () => {
+    const makeTreeNode = (id: string, children: ProjectTreeNode[] = []): ProjectTreeNode => ({
+      id,
+      name: id,
+      relativePath: id,
+      isCalculation: false,
+      calculation: null,
+      children,
+      descendantCalculationCount: 0,
+    });
+
+    // Pure helper contract: single root with children -> only depth-0 root id; otherwise []
+    expect(collectDefaultExpandedIds([])).toEqual([]);
+    expect(collectDefaultExpandedIds([makeTreeNode('single-leaf')])).toEqual([]);
+    expect(
+      collectDefaultExpandedIds([
+        makeTreeNode('root', [
+          makeTreeNode('root/subA', [makeTreeNode('root/subA/deep')]),
+          makeTreeNode('root/subB'),
+        ]),
+      ]),
+    ).toEqual(['root']);
+    expect(
+      collectDefaultExpandedIds([
+        makeTreeNode('MatA', [makeTreeNode('MatA/scf')]),
+        makeTreeNode('MatB', [makeTreeNode('MatB/relax')]),
+      ]),
+    ).toEqual([]);
+
+    // Hook integration 1: Multi-root fresh import (single outer project dir unwrapped -> [MatA, MatB]) -> all collapsed
+    const multiBackend = createMemoryProjectStorage();
+    const mountedMulti = await renderHook<UseProjectWorkspaceReturn, UseProjectWorkspaceOptions>(
+      (props) => useProjectWorkspace(props),
+      { initialProps: { storageOptions: { backend: multiBackend } } },
+    );
+    await act(async () => {
+      await flushMicrotasks(8);
+    });
+
+    const multiFiles = [
+      makeFakeBrowserFile('StudyProj/MatA/scf/POSCAR', POSCAR_OLD),
+      makeFakeBrowserFile('StudyProj/MatA/band/POSCAR', POSCAR_OLD),
+      makeFakeBrowserFile('StudyProj/MatB/relax/CONTCAR', POSCAR_NEW),
+    ];
+    await act(async () => {
+      const imported = await mountedMulti.result.current.importProjectFromFolder(multiFiles);
+      expect(imported).not.toBeNull();
+      expect(imported?.rootNodes).toHaveLength(2);
+      await flushMicrotasks(12);
+    });
+    expect(Array.from(mountedMulti.result.current.expandedNodeIds)).toEqual([]);
+    await mountedMulti.unmount();
+
+    // Hook integration 2: Single top-level root folder with nested subfolders -> only depth-0 root expanded
+    const singleRootBackend = createMemoryProjectStorage();
+    const mountedSingle = await renderHook<UseProjectWorkspaceReturn, UseProjectWorkspaceOptions>(
+      (props) => useProjectWorkspace(props),
+      { initialProps: { storageOptions: { backend: singleRootBackend } } },
+    );
+    await act(async () => {
+      await flushMicrotasks(8);
+    });
+
+    const singleRootFiles = [
+      makeFakeBrowserFile('SingleRootProj/POSCAR', POSCAR_OLD),
+      makeFakeBrowserFile('SingleRootProj/childA/POSCAR', POSCAR_OLD),
+      makeFakeBrowserFile('SingleRootProj/childA/deep/CONTCAR', POSCAR_NEW),
+      makeFakeBrowserFile('SingleRootProj/childB/POSCAR', POSCAR_NEW),
+    ];
+    await act(async () => {
+      const imported = await mountedSingle.result.current.importProjectFromFolder(singleRootFiles);
+      expect(imported).not.toBeNull();
+      expect(imported?.rootNodes).toHaveLength(1);
+      expect(imported?.rootNodes[0]?.children.length).toBeGreaterThan(0);
+      await flushMicrotasks(12);
+    });
+    const depth0RootId = mountedSingle.result.current.projectIndex!.rootNodes[0]!.id;
+    expect(Array.from(mountedSingle.result.current.expandedNodeIds)).toEqual([depth0RootId]);
+    await mountedSingle.unmount();
+
+    // Hook integration 3: Cold-start hydrate() restores manually saved expandedNodeIds verbatim
+    const hydrateBackend = createMemoryProjectStorage();
+    const savedIndex = scanProjectFiles(
+      [
+        { path: 'SavedProj/MatA/scf/POSCAR', size: POSCAR_OLD.length, lastModified: 1_710_000_000_000 },
+        { path: 'SavedProj/MatB/relax/CONTCAR', size: POSCAR_NEW.length, lastModified: 1_710_000_000_000 },
+      ],
+      { projectName: 'SavedProj', sourceType: 'folder' },
+    );
+    expect(savedIndex.rootNodes).toHaveLength(2);
+    await savePersistedProject(
+      {
+        index: savedIndex,
+        referenceNodeId: null,
+        expandedNodeIds: ['MatA', 'MatB'],
+        activeNodeId: null,
+      },
+      new Map([
+        ['MatA/scf/POSCAR', POSCAR_OLD],
+        ['MatB/relax/CONTCAR', POSCAR_NEW],
+      ]),
+      { backend: hydrateBackend },
+    );
+
+    const mountedHydrate = await renderHook<UseProjectWorkspaceReturn, UseProjectWorkspaceOptions>(
+      (props) => useProjectWorkspace(props),
+      { initialProps: { storageOptions: { backend: hydrateBackend } } },
+    );
+    await act(async () => {
+      await flushMicrotasks(12);
+    });
+    expect(mountedHydrate.result.current.projectIndex?.name).toBe('SavedProj');
+    expect(Array.from(mountedHydrate.result.current.expandedNodeIds)).toEqual(['MatA', 'MatB']);
+    await mountedHydrate.unmount();
   });
 });

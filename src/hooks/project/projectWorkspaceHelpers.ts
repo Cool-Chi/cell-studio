@@ -162,11 +162,10 @@ export function deriveFolderProjectName(
 }
 
 export function collectDefaultExpandedIds(nodes: readonly ProjectTreeNode[]): string[] {
-  const expanded: string[] = [];
-  for (const node of nodes) {
-    if (node.children.length > 0) expanded.push(node.id);
+  if (nodes.length === 1 && nodes[0]!.children.length > 0) {
+    return [nodes[0]!.id];
   }
-  return expanded;
+  return [];
 }
 
 export function collectAllExpandableIds(nodes: readonly ProjectTreeNode[]): string[] {
