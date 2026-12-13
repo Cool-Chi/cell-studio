@@ -30,6 +30,7 @@ import {
 } from '../../project';
 import {
   collectDefaultExpandedIds,
+  collectDefaultOverviewExpandedIds,
   collectFilesFromEntries,
   collectFilesFromList,
   createErrorImportProgress,
@@ -158,6 +159,9 @@ export function createProjectImportController(
 
     const finalWarnings = mergeWarnings(saved.warnings, saveExtraOptions?.extraWarning);
     const nextExpanded = new Set(defaultExpanded);
+    const defaultOverviewExpanded = new Set(
+      collectDefaultOverviewExpandedIds(saved.state.index),
+    );
 
     resetElectronicCacheGuard();
     refs.memoryTextCacheRef.current = new Map(extractedTexts);
@@ -165,6 +169,11 @@ export function createProjectImportController(
     refs.activeProjectIdRef.current = saved.state.index.id;
     refs.groupOverridesRef.current = {};
     refs.expandedNodeIdsRef.current = nextExpanded;
+    refs.overviewExpandedByProjectRef.current.set(
+      saved.state.index.id,
+      defaultOverviewExpanded,
+    );
+    refs.overviewExpandedFolderIdsRef.current = defaultOverviewExpanded;
     setters.setProjectIndex(saved.state.index);
     setters.setActiveProjectIdState(saved.state.index.id);
     setters.setGroupOverridesState({});
@@ -173,6 +182,7 @@ export function createProjectImportController(
     setters.setActiveNodeIdState(null);
     setters.setSelectedNodeIdsState(new Set());
     setters.setExpandedNodeIds(nextExpanded);
+    setters.setOverviewExpandedFolderIdsState(defaultOverviewExpanded);
     setters.setSearchQuery('');
     setters.setFilterMode('all');
     setters.setStorageMode(saved.storageMode);

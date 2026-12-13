@@ -297,6 +297,9 @@ export interface UseProjectWorkspaceReturn {
   readonly setNodeExpanded: (nodeId: string, expanded: boolean) => void;
   readonly expandAllNodes: () => void;
   readonly collapseAllNodes: () => void;
+  readonly overviewExpandedFolderIds: ReadonlySet<string>;
+  readonly toggleOverviewFolderExpanded: (folderId: string) => void;
+  readonly setOverviewFolderExpanded: (folderId: string, expanded: boolean) => void;
   readonly activeNodeId: string | null;
   readonly setActiveNodeId: (nodeId: string | null) => void;
   readonly selectedNodeIds: ReadonlySet<string>;
@@ -392,6 +395,8 @@ export interface ProjectWorkspaceRefs {
   readonly registeredProjectsRef: MutableBox<readonly ProjectRegistryEntry[]>;
   readonly groupOverridesRef: MutableBox<Readonly<Record<string, ElectronicGroupOverride>>>;
   readonly expandedNodeIdsRef: MutableBox<ReadonlySet<string>>;
+  readonly overviewExpandedFolderIdsRef: MutableBox<ReadonlySet<string>>;
+  readonly overviewExpandedByProjectRef: MutableBox<Map<string, ReadonlySet<string>>>;
   readonly isMountedRef: MutableBox<boolean>;
   readonly memoryTextCacheRef: MutableBox<Map<string, string>>;
   readonly folderFilesBySourcePathRef: MutableBox<Map<string, File>>;
@@ -434,6 +439,7 @@ export interface ProjectWorkspaceSetters {
   readonly setSearchQuery: StateSetter<string>;
   readonly setFilterMode: StateSetter<ProjectFilterMode>;
   readonly setExpandedNodeIds: StateSetter<ReadonlySet<string>>;
+  readonly setOverviewExpandedFolderIdsState: StateSetter<ReadonlySet<string>>;
   readonly setActiveNodeIdState: StateSetter<string | null>;
   readonly setSelectedNodeIdsState: StateSetter<ReadonlySet<string>>;
   readonly setProjectReferenceNodeIdState: StateSetter<string | null>;

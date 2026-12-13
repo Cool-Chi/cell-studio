@@ -325,19 +325,16 @@ describe('overviewTreeBuilder (headless overview hierarchy tree + Compact Folder
     expect(recompacted.map((n) => n.id)).toEqual(tree.rootNodes.map((n) => n.id));
     expect(recompacted.map((n) => n.name)).toEqual(tree.rootNodes.map((n) => n.name));
 
-    // Depth-0 initial expansion expands ONLY top-level root folders, keeping depth >= 1 collapsed
+    // Depth-0 initial expansion: multiple top-level folders (no single root wrapper) start all collapsed
     const initialExpanded = getInitialExpandedOverviewFolderIds(tree);
-    expect(initialExpanded).toEqual([
-      'folder::ForkRoot',
-      'folder::Lab/2D/TMD',
-      'folder::MixedDir',
-    ]);
-    expect(initialExpanded).not.toContain('folder::ForkRoot/BranchA');
-    expect(initialExpanded).not.toContain('folder::ForkRoot/BranchB/SubB');
-    expect(initialExpanded).not.toContain('folder::MixedDir/SubOnly/Deep');
+    expect(initialExpanded).toEqual([]);
+    expect(initialExpanded).not.toContain('folder::ForkRoot');
+    expect(initialExpanded).not.toContain('folder::Lab/2D/TMD');
+    expect(initialExpanded).not.toContain('folder::MixedDir');
 
-    // Depth-1 expansion includes direct child folders too
+    // Depth-1 expansion includes depth-0 and direct child folders
     const depth1Expanded = getInitialExpandedOverviewFolderIds(tree, 1);
+    expect(depth1Expanded).toContain('folder::ForkRoot');
     expect(depth1Expanded).toContain('folder::ForkRoot/BranchB/SubB');
     expect(depth1Expanded).toContain('folder::MixedDir/SubOnly/Deep');
   });
@@ -379,5 +376,53 @@ describe('overviewTreeBuilder (headless overview hierarchy tree + Compact Folder
 
     // Empty search + showAuxiliary: true returns original tree reference
     expect(filterOverviewTree(tree, { query: '   ', showAuxiliary: true })).toBe(tree);
+  });
+
+  it('expands only a single depth-0 root folder by default, keeping nested subfolders collapsed, and defaults to collapsed without a single root wrapper', () => {
+    // Case A: Single depth-0 root folder wrapper (e.g. ParentFolder with a top-level note/script
+    // and nested Sub1/Sub2/Sub3 subfolders) -> expands ONLY depth-0 ParentFolder, keeping Sub1/2/3 collapsed.
+    const singleRootIndex = scanProjectFiles(
+      [
+        { path: 'ParentFolder/README.txt', size: 64 },
+        { path: 'ParentFolder/Sub1/Mat1/POSCAR', size: 900 },
+        { path: 'ParentFolder/Sub2/Mat2/CONTCAR', size: 950 },
+        { path: 'ParentFolder/Sub3/Mat3/POSCAR', size: 920 },
+      ],
+      { projectName: 'ParentFolder', sourceType: 'folder' },
+    );
+    const singleRootTree = buildProjectOverviewTree(singleRootIndex);
+    expect(singleRootTree.rootNodes).toHaveLength(1);
+    expect(singleRootTree.rootNodes[0]?.kind).toBe('folder');
+    expect(singleRootTree.rootNodes[0]?.id).toBe('folder::ParentFolder');
+
+    const singleRootExpanded = getInitialExpandedOverviewFolderIds(singleRootTree);
+    expect(singleRootExpanded).toEqual(['folder::ParentFolder']);
+    expect(singleRootExpanded).not.toContain('folder::ParentFolder/Sub1');
+    expect(singleRootExpanded).not.toContain('folder::ParentFolder/Sub2');
+    expect(singleRootExpanded).not.toContain('folder::ParentFolder/Sub3');
+
+    // Case B: Unwrapped sibling subfolders at depth 0 (ParentFolder -> Sub1/Sub2/Sub3) -> all collapsed
+    const unwrappedSubfoldersIndex = scanProjectFiles(
+      [
+        { path: 'ParentFolder/Sub1/Mat1/POSCAR', size: 900 },
+        { path: 'ParentFolder/Sub2/Mat2/CONTCAR', size: 950 },
+        { path: 'ParentFolder/Sub3/Mat3/POSCAR', size: 920 },
+      ],
+      { projectName: 'ParentFolder', sourceType: 'folder' },
+    );
+    const unwrappedTree = buildProjectOverviewTree(unwrappedSubfoldersIndex);
+    expect(unwrappedTree.rootNodes.map((n) => n.name)).toEqual(['Sub1', 'Sub2', 'Sub3']);
+    expect(getInitialExpandedOverviewFolderIds(unwrappedTree)).toEqual([]);
+
+    // Case C: Root-level material alongside a top-level folder -> not a single root folder -> []
+    const mixedRootIndex = scanProjectFiles(
+      [
+        { path: 'ParentFolder/DirectMat/POSCAR', size: 900 },
+        { path: 'ParentFolder/Sub1/NestedMat/POSCAR', size: 950 },
+      ],
+      { projectName: 'ParentFolder', sourceType: 'folder' },
+    );
+    const mixedRootTree = buildProjectOverviewTree(mixedRootIndex);
+    expect(getInitialExpandedOverviewFolderIds(mixedRootTree)).toEqual([]);
   });
 });

@@ -4,12 +4,17 @@ import { detectImportFormat, parseCif, parseXyz, type IoWarning } from '../../io
 import {
   HandleStorageError,
   ZipReaderError,
+  applyManualGroupOverride,
+  buildElectronicGroups,
+  buildProjectOverviewTree,
+  getInitialExpandedOverviewFolderIds,
   isBlacklistedDirSegment,
   isContcarName,
   isPoscarName,
   isPotentiallyNonEmptyFile,
   normalizeArchivePath,
   type DirectoryScanProgress,
+  type ElectronicGroup,
   type ElectronicGroupOverride,
   type ProjectCacheWarningCode,
   type ProjectFileEntry,
@@ -166,6 +171,28 @@ export function collectDefaultExpandedIds(nodes: readonly ProjectTreeNode[]): st
     return [nodes[0]!.id];
   }
   return [];
+}
+
+export function buildEffectiveElectronicGroups(
+  index: ProjectIndex,
+  groupOverrides: Readonly<Record<string, ElectronicGroupOverride>>,
+): readonly ElectronicGroup[] {
+  const baseGroups = buildElectronicGroups(index);
+  const hasOverrides = Object.keys(groupOverrides).length > 0;
+  if (!hasOverrides) return baseGroups;
+  return baseGroups.map((group) => {
+    const override = groupOverrides[group.id];
+    return override ? applyManualGroupOverride(group, override, index) : group;
+  });
+}
+
+export function collectDefaultOverviewExpandedIds(
+  index: ProjectIndex,
+  groupOverrides: Readonly<Record<string, ElectronicGroupOverride>> = {},
+): string[] {
+  const groups = buildEffectiveElectronicGroups(index, groupOverrides);
+  const overviewTree = buildProjectOverviewTree(index, groups);
+  return getInitialExpandedOverviewFolderIds(overviewTree, 0);
 }
 
 export function collectAllExpandableIds(nodes: readonly ProjectTreeNode[]): string[] {

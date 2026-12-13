@@ -130,6 +130,9 @@ export interface ProjectOverviewTreeViewProps {
   readonly activeNodeId: string | null;
   readonly activeFilePath: string | null;
   readonly activeElectronicGroupId: string | null;
+  readonly expandedFolderIds?: ReadonlySet<string>;
+  readonly onToggleFolderExpanded?: (folderId: string) => void;
+  readonly onSetFolderExpanded?: (folderId: string, expanded: boolean) => void;
   readonly selectedNodeIds: ReadonlySet<string>;
   readonly projectReferenceNodeId: string | null;
   readonly isOverlayMode: boolean;
@@ -154,6 +157,9 @@ export const ProjectOverviewTreeView = memo(function ProjectOverviewTreeView({
   activeNodeId,
   activeFilePath,
   activeElectronicGroupId,
+  expandedFolderIds: expandedFolderIdsProp,
+  onToggleFolderExpanded: onToggleFolderExpandedProp,
+  onSetFolderExpanded: onSetFolderExpandedProp,
   selectedNodeIds,
   projectReferenceNodeId,
   isOverlayMode,
@@ -171,24 +177,30 @@ export const ProjectOverviewTreeView = memo(function ProjectOverviewTreeView({
   const [searchQuery, setSearchQuery] = useState('');
   const [showAuxiliary, setShowAuxiliary] = useState(false);
   const [focusedRowId, setFocusedRowId] = useState<string | null>(null);
-  const [expandedFolderIds, setExpandedFolderIds] = useState<ReadonlySet<string>>(
+  const [localExpandedFolderIds, setLocalExpandedFolderIds] = useState<ReadonlySet<string>>(
     () => new Set(getInitialExpandedOverviewFolderIds(overviewTree, 0)),
   );
+  const isControlledExpansion = expandedFolderIdsProp !== undefined;
+  const expandedFolderIds = isControlledExpansion
+    ? expandedFolderIdsProp
+    : localExpandedFolderIds;
   const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const prevProjectIdRef = useRef<string>(projectId);
 
-  // Reset expansion (depth 0 only), search, and auxiliary toggle when switching projects
+  // Reset search, auxiliary toggle, and uncontrolled expansion when switching projects
   useEffect(() => {
     if (prevProjectIdRef.current !== projectId) {
       prevProjectIdRef.current = projectId;
       setSearchQuery('');
       setShowAuxiliary(false);
       setFocusedRowId(null);
-      setExpandedFolderIds(
-        new Set(getInitialExpandedOverviewFolderIds(overviewTree, 0)),
-      );
+      if (!isControlledExpansion) {
+        setLocalExpandedFolderIds(
+          new Set(getInitialExpandedOverviewFolderIds(overviewTree, 0)),
+        );
+      }
     }
-  }, [projectId, overviewTree]);
+  }, [projectId, overviewTree, isControlledExpansion]);
 
   const effectiveShowAuxiliary =
     showAuxiliary || overviewTree.primaryMaterialCount === 0;
@@ -215,31 +227,45 @@ export const ProjectOverviewTreeView = memo(function ProjectOverviewTreeView({
     [filteredTree.rootNodes, expandedFolderIds, forceExpandAll],
   );
 
-  const toggleFolderExpanded = useCallback((folderId: string) => {
-    setExpandedFolderIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(folderId)) {
-        next.delete(folderId);
-      } else {
-        next.add(folderId);
+  const toggleFolderExpanded = useCallback(
+    (folderId: string) => {
+      if (onToggleFolderExpandedProp) {
+        onToggleFolderExpandedProp(folderId);
+        return;
       }
-      return next;
-    });
-  }, []);
+      setLocalExpandedFolderIds((prev) => {
+        const next = new Set(prev);
+        if (next.has(folderId)) {
+          next.delete(folderId);
+        } else {
+          next.add(folderId);
+        }
+        return next;
+      });
+    },
+    [onToggleFolderExpandedProp],
+  );
 
-  const setFolderExpanded = useCallback((folderId: string, expanded: boolean) => {
-    setExpandedFolderIds((prev) => {
-      const has = prev.has(folderId);
-      if (has === expanded) return prev;
-      const next = new Set(prev);
-      if (expanded) {
-        next.add(folderId);
-      } else {
-        next.delete(folderId);
+  const setFolderExpanded = useCallback(
+    (folderId: string, expanded: boolean) => {
+      if (onSetFolderExpandedProp) {
+        onSetFolderExpandedProp(folderId, expanded);
+        return;
       }
-      return next;
-    });
-  }, []);
+      setLocalExpandedFolderIds((prev) => {
+        const has = prev.has(folderId);
+        if (has === expanded) return prev;
+        const next = new Set(prev);
+        if (expanded) {
+          next.add(folderId);
+        } else {
+          next.delete(folderId);
+        }
+        return next;
+      });
+    },
+    [onSetFolderExpandedProp],
+  );
 
   const focusRowById = useCallback((rowId: string) => {
     setFocusedRowId(rowId);

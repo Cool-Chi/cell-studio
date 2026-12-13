@@ -56,6 +56,9 @@ export interface ProjectTreeDataSlice {
   readonly storageWarnings: readonly ProjectCacheWarningCode[];
   readonly activeNodeId: string | null;
   readonly activeFilePath: string | null;
+  readonly overviewExpandedFolderIds?: ReadonlySet<string>;
+  readonly onToggleOverviewFolderExpanded?: (folderId: string) => void;
+  readonly onSetOverviewFolderExpanded?: (folderId: string, expanded: boolean) => void;
   readonly selectedNodeIds: ReadonlySet<string>;
   readonly projectReferenceNodeId: string | null;
   readonly onToggleNodeSelected: (nodeId: string) => void;
@@ -130,6 +133,9 @@ export const ProjectTreeSidebar = memo(function ProjectTreeSidebar({
     storageWarnings,
     activeNodeId,
     activeFilePath,
+    overviewExpandedFolderIds,
+    onToggleOverviewFolderExpanded,
+    onSetOverviewFolderExpanded,
     selectedNodeIds,
     projectReferenceNodeId,
     onToggleNodeSelected,
@@ -376,6 +382,9 @@ export const ProjectTreeSidebar = memo(function ProjectTreeSidebar({
               activeNodeId={activeNodeId}
               activeFilePath={activeFilePath}
               activeElectronicGroupId={activeElectronicGroupId}
+              expandedFolderIds={overviewExpandedFolderIds}
+              onToggleFolderExpanded={onToggleOverviewFolderExpanded}
+              onSetFolderExpanded={onSetOverviewFolderExpanded}
               selectedNodeIds={selectedNodeIds}
               projectReferenceNodeId={projectReferenceNodeId}
               isOverlayMode={isOverlayMode}

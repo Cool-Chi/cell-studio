@@ -26,6 +26,7 @@ import {
 import {
   collectAllExpandableIds,
   collectDefaultExpandedIds,
+  collectDefaultOverviewExpandedIds,
   mergeGroupOverrideMap,
   mergeWarnings,
   removeGroupOverrideKey,
@@ -66,6 +67,8 @@ export interface ProjectTreeUiActions {
   readonly setNodeExpanded: (nodeId: string, expanded: boolean) => void;
   readonly expandAllNodes: () => void;
   readonly collapseAllNodes: () => void;
+  readonly toggleOverviewFolderExpanded: (folderId: string) => void;
+  readonly setOverviewFolderExpanded: (folderId: string, expanded: boolean) => void;
   readonly toggleNodeSelected: (nodeId: string) => void;
   readonly setSelectedNodeIds: (nodeIds: ReadonlySet<string>) => void;
   readonly selectNodesByFolderName: (folderName: string) => number;
@@ -134,6 +137,31 @@ export function createProjectTreeUiActions(
       setters.setExpandedNodeIds(next);
       persistUiPatch({ expandedNodeIds: [] });
     },
+    toggleOverviewFolderExpanded: (folderId) => {
+      const next = toggleSetMember(refs.overviewExpandedFolderIdsRef.current, folderId);
+      refs.overviewExpandedFolderIdsRef.current = next;
+      const activeId =
+        refs.activeProjectIdRef.current ?? refs.projectIndexRef.current?.id ?? null;
+      if (activeId) {
+        refs.overviewExpandedByProjectRef.current.set(activeId, next);
+      }
+      setters.setOverviewExpandedFolderIdsState(next);
+    },
+    setOverviewFolderExpanded: (folderId, expanded) => {
+      const next = setSetMember(
+        refs.overviewExpandedFolderIdsRef.current,
+        folderId,
+        expanded,
+      );
+      if (!next) return;
+      refs.overviewExpandedFolderIdsRef.current = next;
+      const activeId =
+        refs.activeProjectIdRef.current ?? refs.projectIndexRef.current?.id ?? null;
+      if (activeId) {
+        refs.overviewExpandedByProjectRef.current.set(activeId, next);
+      }
+      setters.setOverviewExpandedFolderIdsState(next);
+    },
     toggleNodeSelected: (nodeId) => {
       setters.setSelectedNodeIdsState((prev) => toggleSetMember(prev, nodeId));
     },
@@ -198,12 +226,14 @@ export function createProjectLifecycleController(
     refs.activeProjectIdRef.current = null;
     refs.groupOverridesRef.current = {};
     refs.expandedNodeIdsRef.current = emptyExpanded;
+    refs.overviewExpandedFolderIdsRef.current = emptyExpanded;
     setters.setProjectIndex(null);
     setters.setActiveProjectIdState(null);
     setters.setGroupOverridesState({});
     setters.setProjectReferenceNodeIdState(null);
     setters.setActiveNodeIdState(null);
     setters.setExpandedNodeIds(emptyExpanded);
+    setters.setOverviewExpandedFolderIdsState(emptyExpanded);
     setters.setStorageWarnings([]);
     setters.setImportProgress(IDLE_PROGRESS);
   };
@@ -214,14 +244,28 @@ export function createProjectLifecycleController(
   ): void => {
     const hydratedExpanded = new Set(state.expandedNodeIds);
     const hydratedOverrides = state.groupOverrides ?? {};
+    let nextOverviewExpanded = refs.overviewExpandedByProjectRef.current.get(
+      state.index.id,
+    );
+    if (!nextOverviewExpanded) {
+      nextOverviewExpanded = new Set(
+        collectDefaultOverviewExpandedIds(state.index, hydratedOverrides),
+      );
+      refs.overviewExpandedByProjectRef.current.set(
+        state.index.id,
+        nextOverviewExpanded,
+      );
+    }
     refs.projectIndexRef.current = state.index;
     refs.activeProjectIdRef.current = state.index.id;
     refs.expandedNodeIdsRef.current = hydratedExpanded;
+    refs.overviewExpandedFolderIdsRef.current = nextOverviewExpanded;
     refs.groupOverridesRef.current = hydratedOverrides;
     setters.setProjectIndex(state.index);
     setters.setActiveProjectIdState(state.index.id);
     setters.setProjectReferenceNodeIdState(state.referenceNodeId);
     setters.setExpandedNodeIds(hydratedExpanded);
+    setters.setOverviewExpandedFolderIdsState(nextOverviewExpanded);
     setters.setActiveNodeIdState(state.activeNodeId);
     setters.setGroupOverridesState(hydratedOverrides);
     setters.setImportProgress({
@@ -377,6 +421,23 @@ export function createProjectLifecycleController(
           );
           refs.expandedNodeIdsRef.current = nextExpanded;
           setters.setExpandedNodeIds(nextExpanded);
+          let nextOverviewExpanded = refs.overviewExpandedByProjectRef.current.get(
+            synced.nextIndex.id,
+          );
+          if (!nextOverviewExpanded) {
+            nextOverviewExpanded = new Set(
+              collectDefaultOverviewExpandedIds(
+                synced.nextIndex,
+                refs.groupOverridesRef.current,
+              ),
+            );
+            refs.overviewExpandedByProjectRef.current.set(
+              synced.nextIndex.id,
+              nextOverviewExpanded,
+            );
+          }
+          refs.overviewExpandedFolderIdsRef.current = nextOverviewExpanded;
+          setters.setOverviewExpandedFolderIdsState(nextOverviewExpanded);
           setters.setImportProgress({
             status: 'ready',
             processedFiles: 0,
@@ -443,6 +504,23 @@ export function createProjectLifecycleController(
               );
               refs.expandedNodeIdsRef.current = nextExpanded;
               setters.setExpandedNodeIds(nextExpanded);
+              let nextOverviewExpanded = refs.overviewExpandedByProjectRef.current.get(
+                synced.nextIndex.id,
+              );
+              if (!nextOverviewExpanded) {
+                nextOverviewExpanded = new Set(
+                  collectDefaultOverviewExpandedIds(
+                    synced.nextIndex,
+                    refs.groupOverridesRef.current,
+                  ),
+                );
+                refs.overviewExpandedByProjectRef.current.set(
+                  synced.nextIndex.id,
+                  nextOverviewExpanded,
+                );
+              }
+              refs.overviewExpandedFolderIdsRef.current = nextOverviewExpanded;
+              setters.setOverviewExpandedFolderIdsState(nextOverviewExpanded);
               setters.setImportProgress({
                 status: 'ready',
                 processedFiles: 0,
@@ -540,6 +618,7 @@ export function createProjectLifecycleController(
 
   const removeProject = async (targetProjectId: string): Promise<boolean> => {
     if (!targetProjectId) return false;
+    refs.overviewExpandedByProjectRef.current.delete(targetProjectId);
 
     const isRemovingActive =
       refs.activeProjectIdRef.current === targetProjectId ||
@@ -615,6 +694,7 @@ export function createProjectLifecycleController(
       return;
     }
     refs.importSeqRef.current += 1;
+    refs.overviewExpandedByProjectRef.current.clear();
     liveSync.stopActiveWatcher();
     resetToEmptyWorkspaceState();
     await clearPersistedProject(refs.storageOptionsRef.current);

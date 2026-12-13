@@ -1626,4 +1626,131 @@ describe('v1.2 Phase 1: Multi-project switching, isSameEntry handle deduplicatio
 
     await mounted.unmount();
   });
+
+  it('tracks overviewExpandedFolderIds in memory per project without IDB writes, preserves manual state across switches, and resets on fresh import or clear', async () => {
+    const memoryBackend = createMemoryProjectStorage();
+    let updateMetaCalls = 0;
+    const spiedBackend: ProjectStorageBackend = {
+      ...memoryBackend,
+      async updateMeta(state: PersistedProjectState): Promise<void> {
+        updateMetaCalls += 1;
+        return memoryBackend.updateMeta(state);
+      },
+    };
+
+    const mounted = await renderHook<UseProjectWorkspaceReturn, UseProjectWorkspaceOptions>(
+      (props) => useProjectWorkspace(props),
+      {
+        strictMode: true,
+        initialProps: { storageOptions: { backend: spiedBackend } },
+      },
+    );
+
+    await act(async () => {
+      await flushMicrotasks(8);
+    });
+
+    // 1. Import single-root Project A: only depth-0 folder ('folder::RootA') starts expanded
+    const projAFiles = [
+      makeFakeBrowserFile('RootA/README.txt', 'note'),
+      makeFakeBrowserFile('RootA/Sub1/Mat1/POSCAR', POSCAR_OLD),
+      makeFakeBrowserFile('RootA/Sub2/Mat2/CONTCAR', POSCAR_NEW),
+    ];
+    await act(async () => {
+      await mounted.result.current.importProjectFromFolder(projAFiles, 'RootA');
+      await flushMicrotasks(12);
+    });
+    const projAId = mounted.result.current.activeProjectId!;
+    expect(Array.from(mounted.result.current.overviewExpandedFolderIds)).toEqual([
+      'folder::RootA',
+    ]);
+
+    // 2. Toggle/set overview folders under StrictMode -> 0 IDB updateMeta writes
+    updateMetaCalls = 0;
+    await act(async () => {
+      mounted.result.current.toggleOverviewFolderExpanded('folder::RootA');
+      mounted.result.current.setOverviewFolderExpanded('folder::RootA/Sub1', true);
+      await flushMicrotasks(8);
+    });
+    expect(updateMetaCalls).toBe(0);
+    expect(Array.from(mounted.result.current.overviewExpandedFolderIds)).toEqual([
+      'folder::RootA/Sub1',
+    ]);
+
+    // 3. Import multi-root Project B (unwrapped sibling folders) -> starts all collapsed ([])
+    const projBFiles = [
+      makeFakeBrowserFile('WrapB/SubX/MatX/POSCAR', POSCAR_OLD),
+      makeFakeBrowserFile('WrapB/SubY/MatY/CONTCAR', POSCAR_NEW),
+    ];
+    await act(async () => {
+      await mounted.result.current.importProjectFromFolder(projBFiles, 'WrapB');
+      await flushMicrotasks(12);
+    });
+    const projBId = mounted.result.current.activeProjectId!;
+    expect(projBId).not.toBe(projAId);
+    expect(Array.from(mounted.result.current.overviewExpandedFolderIds)).toEqual([]);
+
+    // Manually expand SubX on Project B
+    await act(async () => {
+      mounted.result.current.setOverviewFolderExpanded('folder::SubX', true);
+      await flushMicrotasks(8);
+    });
+    expect(Array.from(mounted.result.current.overviewExpandedFolderIds)).toEqual([
+      'folder::SubX',
+    ]);
+
+    // 4. Switch back to Project A -> manual expansion state for Project A is intact
+    await act(async () => {
+      await mounted.result.current.switchProject(projAId);
+      await flushMicrotasks(12);
+    });
+    expect(Array.from(mounted.result.current.overviewExpandedFolderIds)).toEqual([
+      'folder::RootA/Sub1',
+    ]);
+
+    // 5. Switch to Project B and clear it -> Project B removed, falls back to Project A with intact state
+    await act(async () => {
+      await mounted.result.current.switchProject(projBId);
+      await flushMicrotasks(12);
+    });
+    expect(Array.from(mounted.result.current.overviewExpandedFolderIds)).toEqual([
+      'folder::SubX',
+    ]);
+
+    await act(async () => {
+      await mounted.result.current.clearProject();
+      await flushMicrotasks(12);
+    });
+    expect(mounted.result.current.activeProjectId).toBe(projAId);
+    expect(Array.from(mounted.result.current.overviewExpandedFolderIds)).toEqual([
+      'folder::RootA/Sub1',
+    ]);
+
+    // 6. Fresh import of a new folder project resets to that project's default expansion
+    const projAFreshFiles = [
+      makeFakeBrowserFile('RootA/README.txt', 'note'),
+      makeFakeBrowserFile('RootA/Sub1/Mat1/POSCAR', POSCAR_OLD),
+      makeFakeBrowserFile('RootA/Sub3/Mat3/POSCAR', POSCAR_NEW),
+    ];
+    await act(async () => {
+      await mounted.result.current.importProjectFromFolder(projAFreshFiles, 'RootA');
+      await flushMicrotasks(12);
+    });
+    expect(mounted.result.current.activeProjectId).not.toBe(projAId);
+    expect(Array.from(mounted.result.current.overviewExpandedFolderIds)).toEqual([
+      'folder::RootA',
+    ]);
+
+    // 7. Removing all projects resets overviewExpandedFolderIds to empty
+    await act(async () => {
+      await mounted.result.current.clearProject();
+      await flushMicrotasks(12);
+      await mounted.result.current.clearProject();
+      await flushMicrotasks(12);
+    });
+    expect(mounted.result.current.activeProjectId).toBeNull();
+    expect(Array.from(mounted.result.current.overviewExpandedFolderIds)).toEqual([]);
+
+    await mounted.unmount();
+  });
 });

@@ -799,14 +799,23 @@ function resolveOverviewNodesInput(
 
 /**
  * Return the initial set of expanded folder IDs for the Overview Tree.
- * By default (`maxDepth = 0`), expands ONLY top-level root folder nodes (depth 0)
- * while leaving all nested subfolders collapsed.
+ * By default (`maxDepth = 0`), expands ONLY a single top-level root folder (depth 0)
+ * while leaving all nested subfolders collapsed. If the top level is not wrapped
+ * by a single root folder (multiple top-level folders or root-level materials),
+ * returns `[]` so all folders start collapsed.
  */
 export function getInitialExpandedOverviewFolderIds(
   input: ProjectOverviewTree | readonly OverviewTreeNode[],
   maxDepth: number = 0,
 ): string[] {
   if (!Number.isFinite(maxDepth) || maxDepth < 0) return [];
+  const rootNodes = resolveOverviewNodesInput(input);
+  if (maxDepth === 0) {
+    if (rootNodes.length === 1 && rootNodes[0]!.kind === 'folder') {
+      return [rootNodes[0]!.id];
+    }
+    return [];
+  }
   const expanded: string[] = [];
   const walk = (nodes: readonly OverviewTreeNode[], depth: number): void => {
     if (depth > maxDepth) return;
@@ -819,7 +828,7 @@ export function getInitialExpandedOverviewFolderIds(
       }
     }
   };
-  walk(resolveOverviewNodesInput(input), 0);
+  walk(rootNodes, 0);
   return expanded;
 }
 

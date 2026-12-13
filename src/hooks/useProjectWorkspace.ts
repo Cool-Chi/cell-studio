@@ -3,8 +3,6 @@ import { useI18n } from '../i18n';
 import {
   DEFAULT_HANDLE_READ_CONCURRENCY,
   ProjectFolderWatcher,
-  applyManualGroupOverride,
-  buildElectronicGroups,
   buildProjectOverviewTree,
   computeProjectCacheQuotaSummary,
   createHandleConcurrencyLimiter,
@@ -43,6 +41,7 @@ import {
 } from './project/projectLifecycleFlow';
 import { createProjectLiveSyncController } from './project/projectLiveSync';
 import {
+  buildEffectiveElectronicGroups,
   createElectronicCacheGuard,
   markNodeEmptyContcarFallback,
 } from './project/projectWorkspaceHelpers';
@@ -194,6 +193,9 @@ export function useProjectWorkspace(
   const [expandedNodeIds, setExpandedNodeIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  const [overviewExpandedFolderIds, setOverviewExpandedFolderIdsState] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
   const [activeNodeId, setActiveNodeIdState] = useState<string | null>(null);
   const [selectedNodeIds, setSelectedNodeIdsState] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -216,6 +218,13 @@ export function useProjectWorkspace(
   groupOverridesRef.current = groupOverrides;
   const expandedNodeIdsRef = useRef<ReadonlySet<string>>(expandedNodeIds);
   expandedNodeIdsRef.current = expandedNodeIds;
+  const overviewExpandedFolderIdsRef = useRef<ReadonlySet<string>>(
+    overviewExpandedFolderIds,
+  );
+  overviewExpandedFolderIdsRef.current = overviewExpandedFolderIds;
+  const overviewExpandedByProjectRef = useRef<Map<string, ReadonlySet<string>>>(
+    new Map(),
+  );
   const isMountedRef = useRef<boolean>(true);
 
   const memoryTextCacheRef = useRef<Map<string, string>>(new Map());
@@ -296,6 +305,8 @@ export function useProjectWorkspace(
         registeredProjectsRef,
         groupOverridesRef,
         expandedNodeIdsRef,
+        overviewExpandedFolderIdsRef,
+        overviewExpandedByProjectRef,
         isMountedRef,
         memoryTextCacheRef,
         folderFilesBySourcePathRef,
@@ -332,6 +343,7 @@ export function useProjectWorkspace(
         setSearchQuery,
         setFilterMode,
         setExpandedNodeIds,
+        setOverviewExpandedFolderIdsState,
         setActiveNodeIdState,
         setSelectedNodeIdsState,
         setProjectReferenceNodeIdState,
@@ -377,13 +389,7 @@ export function useProjectWorkspace(
 
   const electronicGroups = useMemo<readonly ElectronicGroup[]>(() => {
     if (!projectIndex) return [];
-    const baseGroups = buildElectronicGroups(projectIndex);
-    const hasOverrides = Object.keys(groupOverrides).length > 0;
-    if (!hasOverrides) return baseGroups;
-    return baseGroups.map((group) => {
-      const override = groupOverrides[group.id];
-      return override ? applyManualGroupOverride(group, override, projectIndex) : group;
-    });
+    return buildEffectiveElectronicGroups(projectIndex, groupOverrides);
   }, [projectIndex, groupOverrides]);
 
   const overviewTree = useMemo<ProjectOverviewTree>(() => {
@@ -435,6 +441,9 @@ export function useProjectWorkspace(
       setNodeExpanded: controllers.uiActions.setNodeExpanded,
       expandAllNodes: controllers.uiActions.expandAllNodes,
       collapseAllNodes: controllers.uiActions.collapseAllNodes,
+      overviewExpandedFolderIds,
+      toggleOverviewFolderExpanded: controllers.uiActions.toggleOverviewFolderExpanded,
+      setOverviewFolderExpanded: controllers.uiActions.setOverviewFolderExpanded,
       activeNodeId,
       setActiveNodeId: controllers.uiActions.setActiveNodeId,
       selectedNodeIds,
@@ -489,6 +498,7 @@ export function useProjectWorkspace(
       searchQuery,
       filterMode,
       expandedNodeIds,
+      overviewExpandedFolderIds,
       activeNodeId,
       selectedNodeIds,
       projectReferenceNodeId,
