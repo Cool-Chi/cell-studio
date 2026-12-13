@@ -121,6 +121,18 @@ export default defineConfig({
           if (normalized.includes('/src/analysis/structure/')) {
             return 'structure-analysis';
           }
+          if (
+            normalized.includes('/src/analysis/electronic/') ||
+            normalized.includes('/src/hooks/electronic/')
+          ) {
+            return 'electronic-engine';
+          }
+          if (
+            normalized.includes('/src/hooks/project/') ||
+            normalized.includes('/src/components/project/')
+          ) {
+            return 'project-workspace';
+          }
           return undefined;
         },
       },
