@@ -1,9 +1,9 @@
 import { useMemo, useRef, useState } from 'react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { substituteAtoms } from '../../src/core';
 import { applyEdit } from '../../src/editor';
 import type { CameraSnapshotState } from '../../src/io';
-import { createMemoryProjectStorage } from '../../src/project';
+import { createMemoryProjectStorage, scanProjectFiles, savePersistedProject } from '../../src/project';
 import {
   STANDALONE_PROJECT_SESSION_KEY,
   countDirtyTabsForProject,
@@ -14,6 +14,7 @@ import {
   hasGlobalAnyDirtyTab,
   resolveProjectSessionKey,
   saveProjectSession,
+  selectNextFallbackProjectId,
   syncColorPaletteAcrossProjectSessions,
   syncThemeAcrossProjectSessions,
   updateTabSnapshot,
@@ -166,6 +167,51 @@ describe('hooks/project/projectWorkspaceSessions pure session manager', () => {
     const paletted = syncColorPaletteAcrossProjectSessions(themed, 'muted', 'proj-a');
     expect(paletted.get('proj-a')?.tabs3D.tabs[0]?.settings.colorPalette).toBe('cpk');
     expect(paletted.get('proj-b')?.tabs3D.tabs[0]?.settings.colorPalette).toBe('muted');
+  });
+
+  it('selectNextFallbackProjectId matches backend listProjects() deterministic tie-breaker order', async () => {
+    const backend = createMemoryProjectStorage();
+    const idxA = scanProjectFiles([{ path: 'A/POSCAR', size: POSCAR_A.length }], {
+      projectName: 'A',
+      sourceType: 'folder',
+      projectId: 'proj-b-tie',
+    });
+    const idxB = scanProjectFiles([{ path: 'B/POSCAR', size: POSCAR_B.length }], {
+      projectName: 'B',
+      sourceType: 'folder',
+      projectId: 'proj-a-tie',
+    });
+    const idxActive = scanProjectFiles([{ path: 'C/POSCAR', size: POSCAR_A.length }], {
+      projectName: 'C',
+      sourceType: 'folder',
+      projectId: 'proj-active',
+    });
+
+    await savePersistedProject(
+      { index: idxA, referenceNodeId: null, expandedNodeIds: [], activeNodeId: null },
+      new Map(),
+      { backend, now: () => 5_000 },
+    );
+    await savePersistedProject(
+      { index: idxB, referenceNodeId: null, expandedNodeIds: [], activeNodeId: null },
+      new Map(),
+      { backend, now: () => 5_000 },
+    );
+    await savePersistedProject(
+      { index: idxActive, referenceNodeId: null, expandedNodeIds: [], activeNodeId: null },
+      new Map(),
+      { backend, now: () => 9_000 },
+    );
+
+    const listed = (await backend.listProjects?.()) ?? [];
+    // Same lastOpenedAt & createdAt -> projectId asc ('proj-a-tie' before 'proj-b-tie')
+    expect(listed.map((entry) => entry.projectId)).toEqual([
+      'proj-active',
+      'proj-a-tie',
+      'proj-b-tie',
+    ]);
+    expect(selectNextFallbackProjectId(listed, 'proj-active')).toBe('proj-a-tie');
+    expect(selectNextFallbackProjectId([], 'proj-active')).toBeNull();
   });
 });
 
@@ -456,6 +502,174 @@ describe('hooks/useProjectElectronicBridge per-project session isolation, Q2 rem
     expect(mounted.result.current.projectWorkspace.activeProjectId).toBeNull();
     expect(mounted.result.current.mainView).toBe('3d');
     expect(mounted.result.current.editorSession.editor.isDirty).toBe(true);
+
+    await mounted.unmount();
+  });
+
+  it('evicts outgoing project RAM electronic hot cache on handleSwitchProject and handleClearProjectCache (Phase 5)', async () => {
+    const projectBackend = createMemoryProjectStorage();
+    const initialTab = createDefaultWorkspaceTab();
+    const NOOP = (): void => {};
+    const evictHotCacheSpy = vi.fn((projectId: string): readonly string[] => [projectId]);
+
+    const mounted = await renderHook(() => {
+      const [mainView, setMainView] = useState<WorkspaceMainView>('3d');
+      const [, setInfoNotice] = useState<string | null>(null);
+      const viewportRef = useRef<ViewportCanvasHandle | null>(null);
+      const modals = useWorkspaceModalControls();
+
+      const editorSession = useEditorSession({
+        initialEditor: initialTab.editor,
+        disableBeforeUnload: true,
+        onClearTransientViewport: NOOP,
+        onNewStructureViewportReset: NOOP,
+        onProjectArchiveViewportRestore: NOOP,
+        onLargeEditViewportGuard: NOOP,
+        onResetSymmetryForLoad: NOOP,
+        onCloseImportModal: modals.closeImport,
+        onOpenAddAtomWithFrac: modals.openAddAtomWithFrac,
+        onParseError: NOOP,
+        onOperationError: NOOP,
+        onInfoNotice: setInfoNotice,
+      });
+
+      const viewportState = useViewportSettings({
+        editor: editorSession.editor,
+        setEditor: editorSession.setEditor,
+        viewportRef,
+        onInfoNotice: setInfoNotice,
+      });
+
+      const symmetryState = useSymmetryState({
+        structure: editorSession.structure,
+        editorRef: editorSession.editorRef,
+        setEditor: editorSession.setEditor,
+        runEdit: editorSession.runEdit,
+        onClearLastPickedAtom: NOOP,
+        onStandardizeCameraReset: NOOP,
+        onOperationError: NOOP,
+      });
+
+      const workspaceTabs = useWorkspaceTabs({
+        initialTab,
+        viewportRef,
+        editor: editorSession.editor,
+        formula: editorSession.formula,
+        sourceLabel: editorSession.sourceLabel,
+        activeSampleId: editorSession.activeSampleId,
+        ioWarnings: editorSession.ioWarnings,
+        settings: viewportState.settings,
+        polyhedraAutoEnabled: viewportState.polyhedraAutoEnabled,
+        globalColorPalette: viewportState.globalColorPalette,
+        hasCustomColorPalette: viewportState.hasCustomColorPalette,
+        vectorField: viewportState.vectorField,
+        interactionMode: viewportState.interactionMode,
+        measurementKeys: viewportState.measurementKeys,
+        activeAxisPreset: viewportState.activeAxisPreset,
+        symprec: symmetryState.symprec,
+        symmetryAnalysis: symmetryState.symmetryAnalysis,
+        hydrateEditorSession: editorSession.hydrateEditorSession,
+        hydrateViewportSession: viewportState.hydrateViewportSession,
+        hydrateSymmetryState: symmetryState.hydrateSymmetryState,
+        parseTextToAction: editorSession.parseTextToAction,
+        requestLoadAction: editorSession.requestLoadAction,
+        onCloseImportModal: modals.closeImport,
+        onInfoNotice: setInfoNotice,
+        getTabLimitNotice: (max) => `Limit ${max}`,
+      });
+
+      const storageOpts = useMemo(() => ({ backend: projectBackend }), []);
+      const projectWorkspace = useProjectWorkspace({ storageOptions: storageOpts });
+
+      const electronicWorkspace = useElectronicWorkspace({
+        projectIndex: projectWorkspace.projectIndex,
+        readNodeFileText: projectWorkspace.readNodeFileText,
+        readProjectFileTailText: projectWorkspace.readProjectFileTailText,
+        openProjectFileStream: projectWorkspace.openProjectFileStream,
+        resolveEffectiveElementColor: viewportState.resolveEffectiveElementColor,
+        electronicGroups: projectWorkspace.electronicGroups,
+        groupOverrides: projectWorkspace.groupOverrides,
+        electronicCacheGuard: projectWorkspace.electronicCacheGuard,
+        plotPrefsStorage: null,
+      });
+
+      const spiedElectronicWorkspace = useMemo(
+        () => ({
+          ...electronicWorkspace,
+          evictHotCacheForProject: evictHotCacheSpy,
+        }),
+        [electronicWorkspace],
+      );
+
+      const bridge = useProjectElectronicBridge({
+        mainView,
+        setMainView,
+        projectWorkspace,
+        electronicWorkspace: spiedElectronicWorkspace,
+        activeTreeNodeId: projectWorkspace.activeNodeId,
+        activeTreeFilePath: null,
+        activeWorkspaceTabItem: null,
+        tabItems: workspaceTabs.tabItems,
+        tabsState: workspaceTabs.tabsState,
+        liveActive3DDirty: editorSession.editor.isDirty,
+        theme: viewportState.settings.theme,
+        globalColorPalette: viewportState.globalColorPalette,
+        handleSwitchTab: workspaceTabs.handleSwitchTab,
+        handleOpenProjectPinnedTab: workspaceTabs.handleOpenProjectPinnedTab,
+        captureWorkspaceTabsState: workspaceTabs.captureWorkspaceTabsState,
+        replaceWorkspaceTabsState: workspaceTabs.replaceWorkspaceTabsState,
+        pendingRemoveProject: modals.pendingRemoveProject,
+        onOpenPendingRemoveProject: modals.openPendingRemoveProject,
+        onClosePendingRemoveProject: modals.closePendingRemoveProject,
+        requestLoadAction: editorSession.requestLoadAction,
+        dismissInfoWarnings: editorSession.dismissInfoWarnings,
+        onCloseImportModal: modals.closeImport,
+        revealProjectTreePanel: NOOP,
+        closeProjectTreePanels: NOOP,
+        onOperationError: NOOP,
+        onInfoNotice: setInfoNotice,
+      });
+
+      return { projectWorkspace, bridge };
+    });
+
+    await act(async () => {
+      await flushMicrotasks(12);
+    });
+
+    await act(async () => {
+      await mounted.result.current.bridge.handleImportProjectFolder([
+        makeFolderFile('SwitchA/calcA/POSCAR', POSCAR_A),
+      ]);
+      await flushMicrotasks(12);
+    });
+    const projAId = mounted.result.current.projectWorkspace.activeProjectId!;
+
+    await act(async () => {
+      await mounted.result.current.bridge.handleImportProjectFolder([
+        makeFolderFile('SwitchB/calcB/POSCAR', POSCAR_B),
+      ]);
+      await flushMicrotasks(12);
+    });
+    const projBId = mounted.result.current.projectWorkspace.activeProjectId!;
+    evictHotCacheSpy.mockClear();
+
+    // Switching from B -> A must evict outgoing project B from RAM electronic hot cache
+    await act(async () => {
+      const ok = await mounted.result.current.bridge.handleSwitchProject(projAId);
+      expect(ok).toBe(true);
+      await flushMicrotasks(12);
+    });
+    expect(evictHotCacheSpy).toHaveBeenCalledWith(projBId);
+
+    // Clearing project A's cache must also evict project A from RAM hot cache
+    evictHotCacheSpy.mockClear();
+    await act(async () => {
+      const cleared = await mounted.result.current.bridge.handleClearProjectCache(projAId);
+      expect(cleared).toBe(true);
+      await flushMicrotasks(12);
+    });
+    expect(evictHotCacheSpy).toHaveBeenCalledWith(projAId);
 
     await mounted.unmount();
   });

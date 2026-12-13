@@ -145,6 +145,10 @@ export const ProjectConnectionBar = memo(function ProjectConnectionBar({
   const headerIconBtnClass = useTouchTargetSizing ? 'h-9! w-9!' : 'h-7! w-7!';
   const menuActionBtnClass = useTouchTargetSizing ? 'h-9 w-9' : 'h-8 w-8';
   const closeOverlayBtnClass = useTouchTargetSizing ? 'h-9! w-9!' : 'h-8! w-8!';
+  const confirmActionBtnClass = useTouchTargetSizing ? 'h-9! px-3!' : 'h-8! px-2.5!';
+  const reconnectActionBtnClass = useTouchTargetSizing
+    ? 'h-9! shrink-0 px-2.5!'
+    : 'h-7! shrink-0 px-2!';
 
   const sortedProjects = useMemo(
     () => sortRegisteredProjectsByLastOpened(registeredProjects),
@@ -299,7 +303,7 @@ export const ProjectConnectionBar = memo(function ProjectConnectionBar({
       {/* Sidebar Header with Multi-Project Dropdown Switcher */}
       <div
         ref={switcherContainerRef}
-        className="relative flex shrink-0 touch-none items-center justify-between gap-1.5 border-b border-[var(--color-border)] px-2.5 py-1.5"
+        className="relative flex shrink-0 items-center justify-between gap-1.5 border-b border-[var(--color-border)] px-2.5 py-1.5"
       >
         {hasSwitcher ? (
           <button
@@ -313,7 +317,7 @@ export const ProjectConnectionBar = memo(function ProjectConnectionBar({
               setMenuOpen((prev) => !prev);
               setConfirmRemoveId(null);
             }}
-            className="flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-md px-1.5 text-left transition-[background-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+            className="flex min-h-9 min-w-0 flex-1 touch-none items-center gap-2 rounded-md px-1.5 text-left transition-[background-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
           >
             <span
               title={activeStatusTitle}
@@ -360,10 +364,11 @@ export const ProjectConnectionBar = memo(function ProjectConnectionBar({
           <div
             role="menu"
             data-testid="project-switcher-menu"
+            data-no-drawer-swipe
             aria-label={t('projectTree.switcherMenuAria')}
             className="absolute left-2 right-2 top-full z-40 mt-1 overflow-hidden rounded-md border border-[var(--color-border-strong)] bg-[var(--color-surface)] shadow-xl"
           >
-            <div className="max-h-72 divide-y divide-[var(--color-border)] overflow-y-auto">
+            <div className="max-h-72 touch-pan-y overscroll-contain divide-y divide-[var(--color-border)] overflow-y-auto">
               {sortedProjects.map((entry) => {
                 const isActive =
                   entry.projectId === (activeProjectId ?? projectIndex?.id);
@@ -405,7 +410,7 @@ export const ProjectConnectionBar = memo(function ProjectConnectionBar({
                           variant="ghost"
                           size="sm"
                           onClick={() => setConfirmRemoveId(null)}
-                          className="h-8! px-2.5!"
+                          className={confirmActionBtnClass}
                         >
                           {t('common.cancel')}
                         </Button>
@@ -413,7 +418,7 @@ export const ProjectConnectionBar = memo(function ProjectConnectionBar({
                           variant="danger"
                           size="sm"
                           onClick={() => handleConfirmRemove(entry.projectId)}
-                          className="h-8! px-2.5!"
+                          className={confirmActionBtnClass}
                         >
                           {t('common.confirm')}
                         </Button>
@@ -433,9 +438,9 @@ export const ProjectConnectionBar = memo(function ProjectConnectionBar({
                       type="button"
                       role="menuitem"
                       onClick={() => handleSelectProject(entry.projectId)}
-                      className="flex min-h-9 min-w-0 flex-1 flex-col justify-center rounded px-1 py-0.5 text-left transition-[background-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+                      className="flex min-h-9 min-w-0 flex-1 flex-col justify-center overflow-hidden rounded px-1 py-0.5 text-left transition-[background-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
                     >
-                      <span className="flex items-center gap-1.5">
+                      <span className="flex w-full min-w-0 items-center gap-1.5">
                         <span
                           title={rowDotTitle}
                           aria-hidden="true"
@@ -458,10 +463,11 @@ export const ProjectConnectionBar = memo(function ProjectConnectionBar({
                           />
                         )}
                       </span>
-                      <span className="mt-0.5 flex items-center gap-1.5 pl-3.5 font-mono text-[length:var(--text-sm)] leading-[1.35] text-[var(--color-text-muted)] tabular-nums">
-                        <span>{sourceLabel}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{usageText}</span>
+                      <span
+                        title={`${sourceLabel} · ${usageText}`}
+                        className="mt-0.5 block w-full min-w-0 truncate pl-3.5 font-mono text-[length:var(--text-sm)] leading-[1.35] text-[var(--color-text-muted)] tabular-nums"
+                      >
+                        {sourceLabel} · {usageText}
                       </span>
                     </button>
 
@@ -622,7 +628,7 @@ export const ProjectConnectionBar = memo(function ProjectConnectionBar({
                     size="sm"
                     onClick={onReconnectHandle}
                     aria-label={t('projectTree.reconnectHandleAria')}
-                    className="h-7! shrink-0 px-2!"
+                    className={reconnectActionBtnClass}
                   >
                     {t('projectTree.reconnectHandle')}
                   </Button>

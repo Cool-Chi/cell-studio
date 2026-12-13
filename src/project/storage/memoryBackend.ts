@@ -250,7 +250,8 @@ export function createMemoryProjectStorage(): ProjectStorageBackend {
     async listProjects(): Promise<readonly ProjectRegistryEntry[]> {
       return Array.from(projectsMap.values()).sort((a, b) => {
         if (b.lastOpenedAt !== a.lastOpenedAt) return b.lastOpenedAt - a.lastOpenedAt;
-        return b.createdAt - a.createdAt;
+        if (b.createdAt !== a.createdAt) return b.createdAt - a.createdAt;
+        return a.projectId.localeCompare(b.projectId);
       });
     },
     async getProjectRegistryEntry(projectId: string): Promise<ProjectRegistryEntry | null> {

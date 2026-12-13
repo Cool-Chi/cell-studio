@@ -357,6 +357,13 @@ export const ProjectOverviewTreeView = memo(function ProjectOverviewTreeView({
   const treeRowHeightClass = useTouchTargetSizing ? 'min-h-10' : 'min-h-9';
   const controlBtnClass = useTouchTargetSizing ? 'h-9 w-9' : 'h-6 w-6';
   const chevronBtnClass = useTouchTargetSizing ? 'h-9 w-9' : 'h-6 w-5';
+  const searchInputSizeClass = useTouchTargetSizing ? 'h-9 pr-9' : 'h-8 pr-7';
+  const clearSearchBtnClass = useTouchTargetSizing
+    ? 'right-0 h-9 w-9'
+    : 'right-1.5 h-6 w-6';
+  const structureCandidateBtnClass = useTouchTargetSizing
+    ? 'min-h-9 px-2.5 py-1'
+    : 'px-2 py-0.5';
   const inactiveActionVisibilityClass = supportsHoverReveal
     ? 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
     : 'opacity-75 active:opacity-100';
@@ -383,14 +390,14 @@ export const ProjectOverviewTreeView = memo(function ProjectOverviewTreeView({
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder={t('projectTree.overviewSearchPlaceholder')}
             aria-label={t('projectTree.overviewSearchAria')}
-            className="h-8 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] pl-8 pr-7 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)] placeholder:text-[var(--color-text-muted)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
+            className={`${searchInputSizeClass} w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] pl-8 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)] placeholder:text-[var(--color-text-muted)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]`}
           />
           {searchQuery && (
             <button
               type="button"
               onClick={() => setSearchQuery('')}
               aria-label={t('projectTree.clearSearchAria')}
-              className="absolute right-1.5 inline-flex h-6 w-6 items-center justify-center rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+              className={`absolute ${clearSearchBtnClass} inline-flex items-center justify-center rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]`}
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
@@ -680,7 +687,7 @@ export const ProjectOverviewTreeView = memo(function ProjectOverviewTreeView({
                                 file: file.name,
                                 node: node.name,
                               })}
-                              className={`rounded border px-2 py-0.5 font-mono text-[length:var(--text-sm)] leading-[1.35] transition-[background-color,border-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] ${
+                              className={`rounded border ${structureCandidateBtnClass} font-mono text-[length:var(--text-sm)] leading-[1.35] transition-[background-color,border-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] ${
                                 isLoadedFile
                                   ? 'border-[var(--color-accent)] bg-[var(--color-accent-subtle)] font-semibold text-[var(--color-accent)]'
                                   : 'border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-muted)] hover:border-[var(--color-border-strong)] hover:text-[var(--color-text)]'

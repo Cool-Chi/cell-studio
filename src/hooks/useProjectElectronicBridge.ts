@@ -31,6 +31,7 @@ import {
   hasBackgroundDirtyTabs,
   resolveProjectSessionKey,
   saveProjectSession,
+  selectNextFallbackProjectId,
   syncColorPaletteAcrossProjectSessions,
   syncThemeAcrossProjectSessions,
   type PendingRemoveProjectInfo,
@@ -551,7 +552,8 @@ export function useProjectElectronicBridge({
 
   const handleSwitchProject = useCallback(
     async (projectId: string): Promise<boolean> => {
-      if (projectId === projectWorkspace.activeProjectId) return true;
+      const previousProjectId = projectWorkspace.activeProjectId;
+      if (projectId === previousProjectId) return true;
       const seq = ++projectSwitchSeqRef.current;
       reloadStaleSeqRef.current += 1;
       openNodeSeqRef.current += 1;
@@ -573,6 +575,11 @@ export function useProjectElectronicBridge({
         return false;
       }
 
+      // Release outgoing project's heavy RAM electronic hot cache while preserving IDB cache
+      if (previousProjectId && previousProjectId !== projectId) {
+        evictHotCacheForProject(previousProjectId);
+      }
+
       const switchNotice = t('projectTree.switchProjectNotice', {
         name: targetEntry?.name ?? projectId,
       });
@@ -588,6 +595,7 @@ export function useProjectElectronicBridge({
       onOperationError,
       captureActiveSession,
       switchProject,
+      evictHotCacheForProject,
       activateSessionForKey,
       t,
     ],
@@ -600,6 +608,7 @@ export function useProjectElectronicBridge({
       );
       const ok = await clearProjectCache(projectId);
       if (ok) {
+        evictHotCacheForProject(projectId);
         onInfoNotice(
           t('projectTree.clearCacheDoneNotice', {
             name: targetEntry?.name ?? projectName,
@@ -611,6 +620,7 @@ export function useProjectElectronicBridge({
     [
       projectWorkspace.registeredProjects,
       clearProjectCache,
+      evictHotCacheForProject,
       onInfoNotice,
       t,
       projectName,
@@ -620,10 +630,10 @@ export function useProjectElectronicBridge({
   const executeRemoveProject = useCallback(
     async (projectId: string, displayName: string): Promise<boolean> => {
       const isActive = projectId === projectWorkspace.activeProjectId;
-      const remainingEntries = projectWorkspace.registeredProjects
-        .filter((entry) => entry.projectId !== projectId)
-        .sort((a, b) => b.lastOpenedAt - a.lastOpenedAt);
-      const nextFallbackEntry = remainingEntries[0] ?? null;
+      const nextFallbackProjectId = selectNextFallbackProjectId(
+        projectWorkspace.registeredProjects,
+        projectId,
+      );
 
       if (isActive) {
         projectSwitchSeqRef.current += 1;
@@ -644,11 +654,11 @@ export function useProjectElectronicBridge({
       });
 
       if (isActive) {
-        const nextSessionKey = nextFallbackEntry
-          ? resolveProjectSessionKey(nextFallbackEntry.projectId)
+        const nextSessionKey = nextFallbackProjectId
+          ? resolveProjectSessionKey(nextFallbackProjectId)
           : STANDALONE_PROJECT_SESSION_KEY;
         activateSessionForKey(nextSessionKey, { infoNotice: removedNotice });
-        if (remainingEntries.length === 0) {
+        if (!nextFallbackProjectId) {
           closeProjectTreePanels();
         }
       } else {

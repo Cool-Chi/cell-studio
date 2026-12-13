@@ -61,18 +61,34 @@ export const ProjectFileViewerModal = memo(function ProjectFileViewerModal({
     void readProjectFilePreview(fileEntry, {
       mode: requestedMode,
       signal: controller.signal,
-    }).then((result) => {
-      if (controller.signal.aborted || result.status === 'aborted') {
-        return;
-      }
-      setPreview(result);
-      setIsLoading(false);
-    });
+    })
+      .then((result) => {
+        if (controller.signal.aborted || result.status === 'aborted') {
+          return;
+        }
+        setPreview(result);
+        setIsLoading(false);
+      })
+      .catch((err: unknown) => {
+        if (controller.signal.aborted) {
+          return;
+        }
+        const message =
+          err instanceof Error && err.message.trim().length > 0
+            ? err.message
+            : t('runtime.fileViewerReadFailed', { name: fileEntry.name });
+        setPreview({
+          status: 'error',
+          code: 'read-failed',
+          message,
+        });
+        setIsLoading(false);
+      });
 
     return () => {
       controller.abort();
     };
-  }, [open, fileEntry, requestedMode, reloadNonce, readProjectFilePreview]);
+  }, [open, fileEntry, requestedMode, reloadNonce, readProjectFilePreview, t]);
 
   const handleChangeSliceMode = useCallback((nextMode: 'head' | 'tail') => {
     setRequestedMode(nextMode);
@@ -108,6 +124,7 @@ export const ProjectFileViewerModal = memo(function ProjectFileViewerModal({
       onClose={onClose}
       title={fileEntry?.name ?? t('fileViewer.titleFallback')}
       size="xl"
+      isTextInput
       bodyClassName="flex flex-col overflow-hidden p-0!"
     >
       {fileEntry && (

@@ -409,6 +409,10 @@ export const ProjectTreeFileView = memo(function ProjectTreeFileView({
 
   const treeRowHeightClass = useTouchTargetSizing ? 'min-h-10' : 'min-h-8';
   const chevronBtnClass = useTouchTargetSizing ? 'h-9 w-9' : 'h-6 w-5';
+  const searchInputSizeClass = useTouchTargetSizing ? 'h-9 pr-9' : 'h-8 pr-7';
+  const clearSearchBtnClass = useTouchTargetSizing
+    ? 'right-0 h-9 w-9'
+    : 'right-1.5 h-6 w-6';
 
   return (
     <>
@@ -425,14 +429,14 @@ export const ProjectTreeFileView = memo(function ProjectTreeFileView({
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder={t('projectTree.filesSearchPlaceholder')}
             aria-label={t('projectTree.filesSearchAria')}
-            className="h-8 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] pl-8 pr-7 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)] placeholder:text-[var(--color-text-muted)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
+            className={`${searchInputSizeClass} w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] pl-8 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)] placeholder:text-[var(--color-text-muted)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]`}
           />
           {searchQuery && (
             <button
               type="button"
               onClick={() => setSearchQuery('')}
               aria-label={t('projectTree.clearSearchAria')}
-              className="absolute right-1.5 inline-flex h-6 w-6 items-center justify-center rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+              className={`absolute ${clearSearchBtnClass} inline-flex items-center justify-center rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]`}
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
             </button>

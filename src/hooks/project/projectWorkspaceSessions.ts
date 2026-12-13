@@ -92,12 +92,40 @@ export function deleteProjectSession(
   return next;
 }
 
-export function countDirtyTabsInSession(
+function countDirtyTabsInSession(
   session: ProjectWorkspaceSession | undefined,
   liveActive3DDirty?: boolean,
 ): number {
   if (!session) return 0;
   return countDirtyWorkspaceTabs(session.tabs3D, liveActive3DDirty);
+}
+
+/**
+ * Deterministically resolve the next active fallback project ID after removing
+ * `removedProjectId`, matching IndexedDB and memory backend `listProjects()` ordering
+ * (`lastOpenedAt` desc -> `createdAt` desc -> `projectId` asc).
+ */
+export function selectNextFallbackProjectId(
+  registeredProjects: readonly {
+    readonly projectId: string;
+    readonly lastOpenedAt: number;
+    readonly createdAt?: number;
+  }[],
+  removedProjectId: string,
+): string | null {
+  const remaining = registeredProjects
+    .filter((entry) => entry.projectId !== removedProjectId)
+    .sort((a, b) => {
+      if (b.lastOpenedAt !== a.lastOpenedAt) {
+        return b.lastOpenedAt - a.lastOpenedAt;
+      }
+      const createdDiff = (b.createdAt ?? 0) - (a.createdAt ?? 0);
+      if (createdDiff !== 0) {
+        return createdDiff;
+      }
+      return a.projectId.localeCompare(b.projectId);
+    });
+  return remaining[0]?.projectId ?? null;
 }
 
 /**

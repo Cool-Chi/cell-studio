@@ -770,7 +770,8 @@ export function createIndexedDbProjectStorage(factory?: IDBFactory): ProjectStor
       const entries = await runIdbRequest<ProjectRegistryEntry[]>(store.getAll());
       return entries.slice().sort((a, b) => {
         if (b.lastOpenedAt !== a.lastOpenedAt) return b.lastOpenedAt - a.lastOpenedAt;
-        return b.createdAt - a.createdAt;
+        if (b.createdAt !== a.createdAt) return b.createdAt - a.createdAt;
+        return a.projectId.localeCompare(b.projectId);
       });
     },
     async getProjectRegistryEntry(projectId: string): Promise<ProjectRegistryEntry | null> {

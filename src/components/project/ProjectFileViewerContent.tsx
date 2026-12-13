@@ -30,8 +30,8 @@ import type { ProjectFileEntry } from '../../project';
 import { Button, SegmentedControl, type SegmentedControlOption } from '../ui';
 
 export const FILE_VIEWER_LINE_HEIGHT_PX = 22;
-export const FILE_VIEWER_OVERSCAN_LINES = 30;
-export const FILE_VIEWER_MAX_SEARCH_MATCHES = 10_000;
+const FILE_VIEWER_OVERSCAN_LINES = 30;
+const FILE_VIEWER_MAX_SEARCH_MATCHES = 10_000;
 
 export interface VirtualLineWindow {
   readonly startIndex: number;
@@ -556,14 +556,14 @@ export const ProjectFileViewerContent = memo(function ProjectFileViewerContent({
               onKeyDown={handleSearchKeyDown}
               placeholder={t('fileViewer.searchPlaceholder')}
               aria-label={t('fileViewer.searchAria')}
-              className="h-9 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] pl-8 pr-8 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)] placeholder:text-[var(--color-text-muted)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
+              className="h-9 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] pl-8 pr-9 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)] placeholder:text-[var(--color-text-muted)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
                 aria-label={t('fileViewer.clearSearchAria')}
-                className="absolute right-1.5 inline-flex h-7 w-7 items-center justify-center rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+                className="absolute right-0 inline-flex h-9 w-9 items-center justify-center rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
               </button>

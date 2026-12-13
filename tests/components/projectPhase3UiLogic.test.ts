@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { createElement } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   filterOverviewTree,
   type OverviewMaterialNode,
@@ -8,7 +9,9 @@ import {
   type ProjectRawTreeNode,
   type ProjectRegistryEntry,
 } from '../../src/project';
+import { ProjectFileViewerModal } from '../../src/components/ProjectFileViewerModal';
 import {
+  ProjectConnectionBar,
   formatCacheUsageFraction,
   isFolderProjectSourceKind,
   sortRegisteredProjectsByLastOpened,
@@ -34,6 +37,14 @@ import {
   findSearchMatchesInLines,
   formatViewerByteSize,
 } from '../../src/components/project/ProjectFileViewerContent';
+import { EMPTY_CACHE_QUOTA_SUMMARY, IDLE_PROGRESS } from '../../src/hooks/project/projectWorkspaceTypes';
+import { flushMicrotasks } from '../helpers/deferred';
+import {
+  act,
+  installTestDomGlobals,
+  renderReactTree,
+  uninstallTestDomGlobals,
+} from '../helpers/reactHookHarness';
 
 describe('ProjectConnectionBar multi-project switcher helpers', () => {
   it('sorts registered projects by lastOpenedAt descending without mutating input', () => {
@@ -416,5 +427,187 @@ describe('ProjectFileViewerContent virtualization and search helpers', () => {
     expect(formatViewerByteSize(0)).toBe('0 B');
     expect(formatViewerByteSize(128 * 1024)).toBe('128 KB');
     expect(formatViewerByteSize(2 * 1024 * 1024)).toBe('2.00 MB');
+  });
+});
+
+interface FakeNodeLike {
+  readonly tagName?: string;
+  readonly childNodes?: readonly FakeNodeLike[];
+  readonly nodeValue?: string | null;
+  readonly textContent?: string;
+  readonly attributes?: ReadonlyMap<string, string>;
+}
+
+function getReactProps(node: FakeNodeLike): Record<string, unknown> | null {
+  const record = node as unknown as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if (key.startsWith('__reactProps$')) {
+      return (record[key] as Record<string, unknown>) ?? null;
+    }
+  }
+  return null;
+}
+
+function readAllText(root: FakeNodeLike): string {
+  const parts: string[] = [];
+  const walk = (node: FakeNodeLike): void => {
+    if (typeof node.nodeValue === 'string') {
+      parts.push(node.nodeValue);
+    } else if (
+      (!node.childNodes || node.childNodes.length === 0)
+      && typeof node.textContent === 'string'
+      && node.textContent.length > 0
+    ) {
+      parts.push(node.textContent);
+    }
+    for (const child of node.childNodes ?? []) {
+      walk(child);
+    }
+  };
+  walk(root);
+  return parts.join('');
+}
+
+function collectSubtreeClasses(root: FakeNodeLike): string {
+  const classes: string[] = [];
+  const walk = (node: FakeNodeLike): void => {
+    const attrClass = node.attributes?.get('class');
+    if (attrClass) classes.push(attrClass);
+    const props = getReactProps(node);
+    if (typeof props?.className === 'string') classes.push(props.className);
+    for (const child of node.childNodes ?? []) {
+      walk(child);
+    }
+  };
+  walk(root);
+  return classes.join(' ');
+}
+
+describe('Phase 5 cross-device modal and dropdown boundary guards', () => {
+  beforeEach(() => {
+    installTestDomGlobals();
+  });
+
+  afterEach(() => {
+    uninstallTestDomGlobals();
+  });
+
+  it('ProjectFileViewerModal recovers cleanly from rejected readProjectFilePreview instead of stalling in loading state', async () => {
+    const targetFile: ProjectFileEntry = {
+      id: 'calc/OUTCAR',
+      relativePath: 'calc/OUTCAR',
+      sourcePath: 'calc/OUTCAR',
+      name: 'OUTCAR',
+      role: 'other',
+      size: 4096,
+      cached: false,
+      isTextViewable: true,
+    };
+
+    const failingReader = vi.fn(async () => {
+      throw new Error('Disk handle disconnected');
+    });
+
+    const mounted = await renderReactTree(
+      createElement(ProjectFileViewerModal, {
+        open: true,
+        fileEntry: targetFile,
+        readProjectFilePreview: failingReader,
+        onReconnectHandle: vi.fn(async () => false),
+        onOpenStructureFileEntry: vi.fn(async () => false),
+        onClose: vi.fn(),
+      }),
+    );
+
+    await act(async () => {
+      await flushMicrotasks(12);
+    });
+
+    // ModalShell portals into document.body
+    const bodyText = readAllText(document.body as unknown as FakeNodeLike);
+    expect(bodyText).toContain('Disk handle disconnected');
+    expect(bodyText).not.toContain('Loading file preview');
+
+    await mounted.unmount();
+  });
+
+  it('ProjectConnectionBar marks dropdown with data-no-drawer-swipe, touch-pan-y, truncation, and >= 36px touch controls', async () => {
+    const projectEntry: ProjectRegistryEntry = {
+      projectId: 'proj-touch-1',
+      name: 'VeryLongPerovskiteSupercellProjectName',
+      sourceKind: 'directory-handle',
+      createdAt: 1000,
+      lastOpenedAt: 2000,
+      fileCount: 18,
+      nodeCount: 4,
+      cachedFileBytes: 12 * 1024 * 1024,
+      cachedElectronicBytes: 8 * 1024 * 1024,
+      hasPersistedHandle: true,
+      rootPathLabel: 'VeryLongPerovskiteSupercellProjectName',
+    };
+    const projectIndex: ProjectIndex = {
+      id: projectEntry.projectId,
+      name: projectEntry.name,
+      sourceType: 'folder',
+      importedAt: 1000,
+      calculationCount: 1,
+      ignoredLargeFileCount: 0,
+      commonSubfolderNames: [],
+      rootNodes: [],
+    };
+
+    const mounted = await renderReactTree(
+      createElement(ProjectConnectionBar, {
+        projectIndex,
+        registeredProjects: [projectEntry],
+        activeProjectId: projectEntry.projectId,
+        cacheQuotaSummary: EMPTY_CACHE_QUOTA_SUMMARY,
+        importProgress: IDLE_PROGRESS,
+        storageWarnings: [],
+        isOverlayMode: true,
+        useTouchTargetSizing: true,
+        canOpenFolder: true,
+        supportsDirectoryHandle: true,
+        mountedHandleKind: 'directory',
+        handlePermission: 'prompt',
+        syncEngineMode: 'foreground',
+        isSyncing: false,
+        syncProgress: null,
+        onOpenZipAction: vi.fn(),
+        onOpenFolderAction: vi.fn(),
+        onSwitchProject: vi.fn(),
+        onClearProjectCache: vi.fn(),
+        onRemoveProject: vi.fn(),
+        onClearProject: vi.fn(),
+        onCloseOverlay: vi.fn(),
+        onReconnectHandle: vi.fn(),
+      }),
+    );
+
+    // Reconnect button must use h-9! (>= 36px) under useTouchTargetSizing
+    const statusBar = mounted.container.querySelector('[data-testid="project-handle-status-bar"]');
+    const reconnectBtn = statusBar?.querySelector('button');
+    expect(reconnectBtn?.getAttribute('class') ?? '').toContain('h-9!');
+
+    // Open dropdown menu via React onClick handler on trigger button
+    const trigger = mounted.container.querySelector('[data-testid="project-switcher-trigger"]');
+    expect(trigger).not.toBeNull();
+    const triggerProps = getReactProps(trigger as unknown as FakeNodeLike);
+    expect(typeof triggerProps?.onClick).toBe('function');
+    await act(async () => {
+      (triggerProps!.onClick as () => void)();
+    });
+
+    const menu = mounted.container.querySelector('[data-testid="project-switcher-menu"]');
+    expect(menu).not.toBeNull();
+    expect(menu?.hasAttribute('data-no-drawer-swipe')).toBe(true);
+
+    // Scrollable list container must allow vertical touch scrolling and truncate metadata line
+    const menuClasses = collectSubtreeClasses(menu as unknown as FakeNodeLike);
+    expect(menuClasses).toContain('touch-pan-y');
+    expect(menuClasses).toContain('overscroll-contain');
+    expect(menuClasses).toContain('truncate');
+
+    await mounted.unmount();
   });
 });
