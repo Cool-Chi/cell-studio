@@ -2,29 +2,24 @@
 
 <div align="center">
 
-<img src="public/icons/app-icon-192x192.png" alt="CellStudio logo" width="96" height="96" />
+<img src="docs/images/logo-transparent-512x512.png" alt="CellStudio logo" width="96" height="96" />
 
 # CellStudio
 
-**專為 VASP 計算材料打造的純前端離線 PWA：3D 晶體結構檢視編輯 × 出版級能帶／DOS 繪圖工作站**
+**專為 VASP 計算材料打造的純前端離線 PWA：3D 晶體結構檢視編輯 × 出版級能帶／DOS 繪圖工作站**<br />
 *Client-side offline PWA for VASP computational materials: 3D crystal structure editor × publication-grade Band/DOS plotting workstation*
 
 <p>
-  <a href="https://cool-chi.github.io/cell-studio/">
-    <img src="https://img.shields.io/badge/Launch_Live_PWA-0B0D10?style=for-the-badge&logo=googlechrome&logoColor=3B82F6" alt="Launch Live PWA" />
-  </a>
-  <a href="#zh-tw">
-    <img src="https://img.shields.io/badge/繁體中文-說明文件-1D4ED8?style=for-the-badge" alt="繁體中文說明文件" />
-  </a>
-  <a href="#en">
-    <img src="https://img.shields.io/badge/English-Documentation-191F26?style=for-the-badge" alt="English Documentation" />
-  </a>
+  <a href="https://cool-chi.github.io/cell-studio/"><img src="https://img.shields.io/badge/Launch_Live_PWA-2563EB?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Launch Live PWA" /></a>
 </p>
 
 <p>
-  <a href="https://github.com/Cool-Chi/cell-studio/actions/workflows/deploy.yml">
-    <img src="https://img.shields.io/github/actions/workflow/status/Cool-Chi/cell-studio/deploy.yml?style=flat-square&label=Deploy%20PWA&logo=githubactions&logoColor=white" alt="Deploy PWA Status" />
-  </a>
+  <a href="#zh-tw"><img src="https://img.shields.io/badge/繁體中文-說明文件-0F766E?style=for-the-badge" alt="繁體中文說明文件" /></a>
+  <a href="#en"><img src="https://img.shields.io/badge/English-Documentation-475569?style=for-the-badge" alt="English Documentation" /></a>
+</p>
+
+<p>
+  <a href="https://github.com/Cool-Chi/cell-studio/actions/workflows/deploy.yml"><img src="https://img.shields.io/github/actions/workflow/status/Cool-Chi/cell-studio/deploy.yml?style=flat-square&label=Deploy%20PWA&logo=githubactions&logoColor=white" alt="Deploy PWA Status" /></a>
   <img src="https://img.shields.io/badge/Version-v1.1.0-1D4ED8?style=flat-square" alt="Version v1.1.0" />
   <img src="https://img.shields.io/badge/TypeScript-5.7-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript 5.7" />
   <img src="https://img.shields.io/badge/React-19-149ECA?style=flat-square&logo=react&logoColor=white" alt="React 19" />
@@ -73,29 +68,15 @@ CellStudio 為 VASP 計算材料工作流消除「本機桌機軟體才能檢視
 > [!TIP]
 > 直接前往 **[Live PWA (GitHub Pages)](https://cool-chi.github.io/cell-studio/)** 即可安裝離線應用程式；所有檔案皆僅於瀏覽器本機端處理，不會上傳至任何遠端伺服器。
 
-<!-- TODO: 補上實際截圖／GIF 後將下方預留版位替換為 docs/images/ 等真實相對路徑圖片 -->
 <div align="center">
-<table>
-  <tr>
-    <td colspan="2" align="center">
-      <strong>主視覺預覽（待補上實機截圖）</strong><br />
-      <!-- TODO: 截圖主題 1 — 3D 晶體結構編輯與多面體著色視窗（展示多晶體分頁、配位多面體、化學鍵規則與 Inspector 面板） -->
-      <sub>🖼️ 3D 晶體結構編輯與配位多面體著色視窗（含化學鍵引擎、對稱性分析與即時座標編輯）</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <strong>出版級電子結構聯圖（待補上截圖）</strong><br />
-      <!-- TODO: 截圖主題 2A — 出版級 Band Structure + DOS 聯圖（含懸停準星與 2.5x 向量放大鏡軌道讀數） -->
-      <sub>📈 Band Structure + DOS 共 Y 軸聯圖（含懸停準星與 2.5x 向量放大鏡）</sub>
-    </td>
-    <td width="50%" align="center">
-      <strong>平板／行動端響應式介面（待補上截圖）</strong><br />
-      <!-- TODO: 截圖主題 2B — 行動端三段磁吸底部抽屜或平板觸控筆操作畫面 -->
-      <sub>📱 雙軸自適應排版（平板觸控筆精細操作與行動端磁吸底部抽屜）</sub>
-    </td>
-  </tr>
-</table>
+  <p>
+    <img src="docs/images/preview-3d.png.jpeg" alt="CellStudio 3D Crystal Structure Editor" width="920" /><br />
+    <sub><strong>3D 晶體結構工作區</strong>：左側專案樹自動略過 171 個巨型二進位檔並辨識 57 組計算（<code>Cs<sub>8</sub>Pb<sub>6</sub>Sn<sub>2</sub>Br<sub>24</sub></code>），搭配 VESTA 配色、晶胞邊界配體補齊、相機軸向預設與底部即時編輯列。</sub>
+  </p>
+  <p>
+    <img src="docs/images/preview-band-dos.png.jpeg" alt="CellStudio Band Structure and DOS Workstation" width="920" /><br />
+    <sub><strong>出版級能帶結構與 DOS 雙視圖</strong>：原生 SVG 繪製 <code>PROCAR</code> 元素漸層著色能帶與共 Y 軸 DOS 聯圖，自動標註直接帶隙 <code>E<sub>g</sub> = 1.440 eV</code>、對齊 SCF 費米能階，並支援懸停讀數與 <code>2.5×</code> 局部放大鏡。</sub>
+  </p>
 </div>
 
 <p align="right"><a href="#top">↑ 回到頂部</a></p>
@@ -251,29 +232,15 @@ CellStudio removes the constant context switch between standalone desktop crysta
 > [!TIP]
 > Launch the hosted **[Live PWA (GitHub Pages)](https://cool-chi.github.io/cell-studio/)** directly in your browser for offline installation. All VASP structures and electronic data stay strictly on your local device.
 
-<!-- TODO: Replace the placeholder slots below with relative screenshot/GIF paths (e.g. docs/images/...) once captured -->
 <div align="center">
-<table>
-  <tr>
-    <td colspan="2" align="center">
-      <strong>Hero Preview (Screenshot TODO)</strong><br />
-      <!-- TODO: Screenshot 1 — 3D crystal structure editor & polyhedral shading viewport showing pinned tabs, bond rules, and Inspector -->
-      <sub>🖼️ 3D Crystal Structure Editor & Polyhedral Shading Viewport (Hybrid Bonding, Symmetry, & Live Inspector)</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <strong>Publication Band + DOS Plot (Screenshot TODO)</strong><br />
-      <!-- TODO: Screenshot 2A — Linked Band Structure + DOS SVG plot with hover crosshair and 2.5x orbital magnifier loupe -->
-      <sub>📈 Linked Band Structure & DOS SVG Workstation (Hover Crosshair & 2.5x Orbital Loupe)</sub>
-    </td>
-    <td width="50%" align="center">
-      <strong>Tablet & Mobile Ergonomics (Screenshot TODO)</strong><br />
-      <!-- TODO: Screenshot 2B — Mobile 3-stage magnetic bottom sheet or tablet stylus interaction workflow -->
-      <sub>📱 Dual-Axis Responsive Layout (Tablet Stylus Precision & Mobile Magnetic Bottom Sheet)</sub>
-    </td>
-  </tr>
-</table>
+  <p>
+    <img src="docs/images/preview-3d.png.jpeg" alt="CellStudio 3D Crystal Structure Editor" width="920" /><br />
+    <sub><strong>3D Crystal Structure Workspace</strong>: Project tree auto-skips 171 large binaries while grouping 57 calculation folders (<code>Cs<sub>8</sub>Pb<sub>6</sub>Sn<sub>2</sub>Br<sub>24</sub></code>), paired with VESTA colors, Boundary Mode 2 ligands, axis camera presets, and live editing bar.</sub>
+  </p>
+  <p>
+    <img src="docs/images/preview-band-dos.png.jpeg" alt="CellStudio Band Structure and DOS Workstation" width="920" /><br />
+    <sub><strong>Publication-Grade Band &amp; DOS Dual View</strong>: Native SVG renders element-projected <code>PROCAR</code> Colorline bands alongside a linked DOS panel, auto-annotating the direct gap (<code>E<sub>g</sub> = 1.440 eV</code>), SCF Fermi alignment, hover readouts, and a <code>2.5×</code> magnifier loupe.</sub>
+  </p>
 </div>
 
 <p align="right"><a href="#top">↑ Back to Top</a></p>
