@@ -1,15 +1,15 @@
 # PROJECT_STATE.md: CellStudio
 
 - **專案名稱**：CellStudio（Repo：`cell-studio`）
-- **目前版本**：`v1.0.1`（`v1.0.1` 收尾微調、回歸測試、基準文檔與三處版號常數已全數對齊 `1.0.1`）
-- **當前階段**：`v1.0.1` 正式封版發布
-- **最後更新**：2026-12-10
+- **目前版本**：`v1.0.1`（程式碼版號常數維持 `1.0.1`；`v1.0.*` 程式碼健檢、除錯與模組化重構 Phase 1A–6B 已全數完成，最終封版版號同步由本地端執行）
+- **當前階段**：`v1.0.*` 健檢重構 Phase 1A–6B 完成，等待本地端最終封版發佈
+- **最後更新**：2026-12-12
 
 ---
 
 ## 1. 已定案之技術與架構決策
-- **跨平台架構**：純前端 Web App + PWA（TypeScript + Vite + React 19 + Three.js + Tailwind CSS v4 + `vite-plugin-pwa`），並已建立 `src/platform/` 跨平台 I/O 抽象層以預留未來桌面封裝（如 Tauri）之替換邊界。
-- **分層隔離**：`src/core/`、`src/viewer/`、`src/editor/`、`src/io/`、`src/analysis/`、`src/platform/`（僅 `webPlatform.ts` 接觸 Web 宿主 API）與 `src/project/` 核心模組零 React/Three.js/DOM/Node/WASM 依賴；`src/hooks/` 嚴格零匯入 `src/components/`；所有 `@spglib/moyo-wasm` 呼叫隔離於 `src/symmetry/` 並採動態按需載入；`src/motion/` 僅透過 DOM `ref` 操作合成層屬性且零 React re-render。
+- **跨平台架構**：純前端 Web App + PWA（TypeScript + Vite + React 19 + Three.js + Tailwind CSS v4 + `vite-plugin-pwa`），透過 `src/platform/`（`handleTypes.ts`、`handleErrors.ts`、`types.ts`、`webTypes.ts`、`webPlatform.ts`、`index.ts`）統一收斂全站剪貼簿、Blob 下載、檔案／目錄句柄挑選器與 `PlatformStorage`（`PLATFORM_STORAGE_ADAPTER`），預留未來桌面封裝（如 Tauri）之替換邊界。
+- **分層隔離與零循環依賴**：`src/core/`、`src/viewer/`、`src/editor/`、`src/io/`、`src/analysis/`、`src/platform/`（僅 `webPlatform.ts` 接觸 Web 宿主 API，零反向匯入 `src/project/`）與 `src/project/` 純無頭模組零 React/Three.js/DOM/Node/WASM 依賴；`src/hooks/` 嚴格零匯入 `src/components/`，其下 `project/`、`electronic/`、`viewport/`、`analysis/` 20 支控制器子模組嚴格零 React 依賴；全專案維持 0 執行期循環依賴與 0 型別循環依賴；所有 `@spglib/moyo-wasm` 呼叫隔離於 `src/symmetry/` 並採動態按需載入；`src/motion/` 僅透過 DOM `ref` 操作合成層屬性且零 React re-render。
 - **數學慣例**：全面採用 VASP 列向量慣例（$\mathbf{r} = \mathbf{f}\mathbf{A}$），非正交晶胞一律以自適應 MIC（$\ge 27$ 影像）搜尋，定量分析層獨立採用動態格層 Periodic Image Shell Search（含 `MAX_ANALYSIS_SHELL_HALF_WIDTH = 24` 病態晶胞防護）。
 - **對稱性引擎**：整合 `@spglib/moyo-wasm` v0.22.3（`moyo_wasm_bg.wasm` 由 PWA Workbox 預快取以支援完全離線運作）。
 
@@ -22,14 +22,14 @@
 | 里程碑 | 版本 | 歸檔規格書 | 核心交付摘要 | 測試規模 |
 |---|---|---|---|---|
 | **M1** | `v0.1.0` | `docs/archive/M1_SPEC.md` | 無頭核心引擎：`core/`（VASP 4/5 解析與 LF 匯出、自適應 MIC、操作與 $3\times 3$ 擴胞） | 4 檔 / 75 案例 |
-| **M2** | `v0.2.0` | `docs/archive/M2_SPEC.md` | 跨平台 3D 檢視器＋PWA：`CrystalViewport`、`AxisGizmo`、Cell List 成鍵與量測 | — |
-| **M3** | `v0.3.0` | `docs/archive/M3_SPEC.md` | 圖形化互動編輯器：50 步不可變 Undo/Redo、批次選取、SD 旗標、Export/POTCAR 警告 | — |
+| **M2** | `v0.2.0` | `docs/archive/M2_SPEC.md` | 跨平台 3D 檢視器＋PWA：`CrystalViewport`、`AxisGizmo`、Cell List 成鍵與量測 | - |
+| **M3** | `v0.3.0` | `docs/archive/M3_SPEC.md` | 圖形化互動編輯器：50 步不可變 Undo/Redo、批次選取、SD 旗標、Export/POTCAR 警告 | - |
 | **M4** | `v0.4.0` | `docs/archive/M4_SPEC.md` | 配位多面體（3D 凸包＋雙通道透明）、`@spglib/moyo-wasm` 對稱性分析與 4K PNG 出圖 | 14 檔 / 140 案例 |
 | **M5** | `v0.5.0` | `docs/archive/M5_SPEC.md` | 多格式互通（CIF 1.1 / XYZ / `.cellstudio.json`）與相機狀態序列化 | 18 檔 / 161 案例 |
 | **M6** | `v0.6.0` | `docs/archive/M6_SPEC.md` | `(hkl)` 密勒晶面、`(hkl)` 表面切層（對齊 $+z$）與 3D 向量場圖層 | 21 檔 / 179 案例 |
 | **M7** | `v0.7.0` | `docs/archive/M7_SPEC.md` | 前端設計系統（Porcelain/Obsidian Token、原語元件）、Hooks 拆解與 GitHub Pages 子路徑 PWA | 21 檔 / 179 案例 |
-| **i18n & Docs** | `v0.8.0` | — | 零依賴 `en` / `zh-TW` 雙語字典、4 份基準文檔體系與 `AGENTS.md` 路由表 | 22 檔 / 186 案例 |
-| **M8** | `v0.9.0` | `docs/archive/M8_SPEC.md` | 行動裝置體驗與多晶體分頁工作區（共用單一 WebGL Context、三段抽屜與觸控拾取） | — |
+| **i18n & Docs** | `v0.8.0` | - | 零依賴 `en` / `zh-TW` 雙語字典、4 份基準文檔體系與 `AGENTS.md` 路由表 | 22 檔 / 186 案例 |
+| **M8** | `v0.9.0` | `docs/archive/M8_SPEC.md` | 行動裝置體驗與多晶體分頁工作區（共用單一 WebGL Context、三段抽屜與觸控拾取） | - |
 | **M8.5** | `v0.9.7` | `docs/archive/M8_5_SPEC.md` | 零 Re-render 物理微動效層（`src/motion/`：阻尼彈簧、液態指示條、圓形主題擴散、磁吸抽屜） | 27 檔 / 235 案例 |
 | **M9** | `v0.10.x` | `docs/archive/M9_SPEC.md` | 定量晶體結構分析（$a_{\text{pc}}$、Shannon $t/\mu$、$D/\sigma^2/\phi$）、12 分頁上限與批次基準總表 | 31 檔 / 255 案例 |
 | **M9.5** | `v0.10.x` | `docs/archive/M9_5_SPEC.md` | 視覺渲染升級（4 著色風格、描邊、景深霧）、三套色盤與三層元素配色、多面體優先模式 | 34 檔 / 277 案例 |
@@ -39,10 +39,10 @@
 | **M10.5–10.5.2** | `v0.11.5–11.6` | `docs/archive/M10_5_SPEC.md` | 階段語意電子群組、原生句柄持久化與 `handle-lazy`、IndexedDB v2 二進位快取、雙引擎動態同步 | 49 檔 / 406 案例 |
 | **M10.7** | `v0.12.4` | `docs/archive/M10_7_SPEC.md` | 雙視圖統一、Zen 模式、`2.5x` 向量放大鏡、左滑關閉抽屜手勢、分層 `ErrorBoundary` 與 i18n Phase 3 | 51 檔 / 438 案例 |
 | **M10.8** | `v0.13.0` | `docs/archive/M10_8_SPEC.md` | 雙軸 `DeviceProfile`（桌面／平板／觸控筆／行動四態面板）、`>= 36px` 觸控熱區與多指自癒 | 55 檔 / 473 案例 |
-| **M10.8.1** | `v0.13.1` | — | 固定側欄平滑滑動、`[-8, +8]` eV 能量視窗、真實串流進度與原生句柄 Write-Through 電子快取秒開 | 55 檔 / 481 案例 |
-| **M10.8.2** | `v0.13.2` | — | 單一雙向智慧 `[3D \| Band & DOS]` 切換、單擊直接開固定分頁、頂列原地進度條與 DOS 軸預設 `120` | 55 檔 / 485 案例 |
-| **M10.8.3** | `v0.13.2` | — | 多面體樣式自動啟用／收回、PWA `prompt` 更新檢測、全域色盤跨分頁選擇性同步與通知自動淡出 | 57 檔 / 503 案例 |
-| **M10.8.4** | `v0.13.3` | — | 分離 `CONTCAR` 首次載入與切分頁資訊提示閘門、移除電子面板冗餘群組下拉與回退版號對齊 | 57 檔 / 507 案例 |
+| **M10.8.1** | `v0.13.1` | - | 固定側欄平滑滑動、`[-8, +8]` eV 能量視窗、真實串流進度與原生句柄 Write-Through 電子快取秒開 | 55 檔 / 481 案例 |
+| **M10.8.2** | `v0.13.2` | - | 單一雙向智慧 `[3D \| Band & DOS]` 切換、單擊直接開固定分頁、頂列原地進度條與 DOS 軸預設 `120` | 55 檔 / 485 案例 |
+| **M10.8.3** | `v0.13.2` | - | 多面體樣式自動啟用／收回、PWA `prompt` 更新檢測、全域色盤跨分頁選擇性同步與通知自動淡出 | 57 檔 / 503 案例 |
+| **M10.8.4** | `v0.13.3` | - | 分離 `CONTCAR` 首次載入與切分頁資訊提示閘門、移除電子面板冗餘群組下拉與回退版號對齊 | 57 檔 / 507 案例 |
 
 ### v1.0.0 系統強化：跨平台抽象、非同步一致性、動態分包、模組拆解與高價值測試（v1.0.0 Hardening Phase 1 / Phase 2 / Phase 3）`[已完成 · v1.0.0]`
 - 規格書：`docs/archive/V1_0_HARDENING_SPEC.md`（稽核帳本：`docs/archive/V1_AUDIT_LEDGER.md`）
@@ -60,6 +60,17 @@
   - `tests/hooks/electronicWorkspaceConcurrency.test.ts`（並於 `useElectronicWorkspace.ts` / `useProjectElectronicBridge.ts` 補上 `ignoreStoredOverride: true` 防止同幀過期 `groupOverridesRef` 回套）：補齊 DW-06 `handleSetGroupOverride` 合併既有另端覆寫與 `handleResetGroupOverride` 還原之完整 Hook 級回歸測試
 - [x] **基準文檔與版號同步**：更新 `docs/DECISIONS.md`（ADR-60 補註回退版號已隨 `v1.0.x` 發行版號對齊；ADR-64 補註三組輔助 Hook 與解構回呼穩定化；ADR-65 補註 `reconnectHandle()` 競態與 `ignoreStoredOverride` 同幀防護）與 `PROJECT_STATE.md`，並同步 `package.json`、`vite.config.ts`（`__APP_VERSION__`）與 `src/hooks/appVersionController.ts`（`FALLBACK_APP_VERSION`）版號至 `1.0.1`
 - [x] `npm run check`（`tsc --noEmit && vitest run && vite build`）預設 `/` 與 `VITE_BASE_PATH=/cell-studio/` 雙路徑 100% 通過（**63 個測試檔、545 項測試**全數通過，設計系統 6 項靜態掃描 0 違規）
+
+### `v1.0.*` 程式碼健檢、除錯與模組化重構（Phase 1A–6B）`[已完成 · 待本地端最終封版]`
+- 歸檔審計報告：`docs/archive/PHASE0_AUDIT_REPORT.md`（Phase 0 唯讀盤點基準）、`docs/archive/PRE_PHASE6_AUDIT_REPORT.md`（Pre-Phase 6 總檢核與戰前測繪）
+- [x] **Phase 1A / 1B（依賴解環、跨平台收斂與死碼清除）**：新增純型別契約 `src/platform/handleTypes.ts` 與葉節點錯誤守衛 `src/platform/handleErrors.ts`，徹底消除 `src/platform/` ↔ `src/project/` 4 檔型別循環（全專案 0 執行期循環、0 型別循環）；實作 `PlatformStorage` 並將 `useViewportSettings`、`useElectronicWorkspace` 與 `I18nContext` 全面收斂經 `src/platform/`；抽出 `src/io/formatHelpers.ts` 與 `src/motion/pointerCapture.ts` 消除重複邏輯；移除 Phase 0 盤點之 11 項死碼、廢棄元件桶檔、元件層舊過渡轉匯出檔與廢棄空佔位元件
+- [x] **Phase 2A / 2B（StrictMode 修復、非同步防線與底層解析防呆）**：修復 `ViewportCanvas.tsx` React 19 StrictMode 相機快照遺失（`consumedCameraForTokenRef`）；補齊全域拖放、`useSymmetryState`、`useStructureAnalysis` 外部基準 `useEffect` cleanup、`useProjectElectronicBridge` 重載、`ImportModal`、`VectorOverlaySection`、`ElectronicExportModal` 與 `appVersionController`（`inFlightCheckPromise` 去重與全路徑 `disposed` 守衛）非同步競態防線；清除 React `setState` updater 內 IndexedDB／`localStorage`／通知副作用；強化 `idbConnection.ts` `onversionchange`/`onclose` 斷線自癒、`handleStorage.ts` `PERMISSION_DENIED` 分類、`zipReader.ts`（`MAX_ZIP_INFLATE_BYTES = 256 MB`）、`eigenvalParser.ts`（`MAX_EIGENVAL_ENTRIES = 5_000_000`）、`procarParser.ts`（`MAX_PROCAR_*` 上限）與 `doscarParser.ts` 截斷檢核；新增共用 `src/hooks/useCopyFeedback.ts` 與 3 支新回歸測試檔（`phase2aComponentGuards`、`phase2aHookGuards`、`useCopyFeedback`）
+- [x] **Phase 3A / 3B（i18n 領域拆解、電子繪圖幾何與面板元件模組化）**：將 `src/i18n/{en,zh-TW}.ts` 拆為 `locales/{en,zh-TW}/` 各 7 支領域子字典（`common`、`viewer`、`analysis`、`electronic`、`project`、`modals`、`runtime`）並維持門面聚合；將 `src/analysis/electronic/plotLayout.ts`（3722 行）拆為 `plot/` 8 支無頭子模組（門面收斂至 315 行）；將 `ElectronicPlotCanvas.tsx`（1709 行）拆為 `useElectronicPlotLayout.ts` 與 `layers/` 5 支子圖層（主元件收斂至 401 行）；將 `AnalysisPanel.tsx`（1434 行）拆為 `analysis/` 5 個 `React.memo` 區段子元件＋`AnalysisSectionPrimitives.tsx`＋`analysisFormatters.ts`（主元件收斂至 322 行）
+- [x] **Phase 4A / 4B（`src/project/` 四大子系統拆解）**：將 `projectStorage.ts`（1716 行）、`liveFolderSync.ts`（1268 行）、`electronicGrouping.ts`（1539 行）與 `projectScanner.ts`（1113 行）拆分為 `storage/`（6 檔）、`sync/`（4 檔）、`grouping/`（5 檔）與 `scanner/`（3 檔），原頂層檔保留為向後相容純門面，明確區隔純無頭模組與 IDB／FS 宿主邊界
+- [x] **Phase 5A / 5B / 5C（四大核心 Hook 零 React 控制器重構）**：將 `useProjectWorkspace.ts`（2652 行）、`useElectronicWorkspace.ts`（2650 行）、`useViewportSettings.ts`（1305 行）與 `useStructureAnalysis.ts`（1139 行）重構為 `src/hooks/{project,electronic,viewport,analysis}/` 共 20 支嚴格零 React 子模組＋Refs/Setters `runtimeCtx`＋單次 `useMemo` 穩定控制器架構（4 支頂層 Hook 全數收斂至 334–396 行）
+- [x] **Phase 5.5（Pre-Phase 6 審計收斂與橋接競態補強）**：移除電子元件目錄 0 引用孤兒桶檔與未使用轉匯出；於 `src/platform/index.ts` 匯出單一 `PLATFORM_STORAGE_ADAPTER` 並統一檔名分類引用；修復 `useProjectElectronicBridge.ts` 切視圖 `openNodeSeqRef` 防晚到結構拉回 3D 與重連 `onSuperseded` 抑制 DW-04 誤報通知；`BatchAnalysisModal` 重開時同步清空 `copyError`
+- [x] **Phase 6A / 6B（`CrystalViewport` 無環拆解與 4 份基準文檔全面同步歸檔）**：將 `src/renderer/CrystalViewport.ts`（1963 行）拆解為 470 行協調器＋8 支無環 `Viewport*.ts` 子模組（新增 `ViewportCameraController`、`ViewportSceneMeshes`、`ViewportSceneVisuals`、`ViewportMeasurementOverlay`、`ViewportRenderLoop`，與既有 `ViewportPicking`、`ViewportMaterials`、`ViewportSnapshotExporter` 協作），確立 `applyLightingRig` 初始化時序防護、零 GC Scratch 池與軟體 WebGL `fenceSync` 於 `handleContextLost()`／`dispose()` 釋放契約；同步 4 份基準文檔（`ARCHITECTURE.md`、`COMPONENTS.md`、`DECISIONS.md` 增補 `ADR-67`–`ADR-69`、`PROJECT_STATE.md`）並將兩份審計報告歸檔至 `docs/archive/`
+- [x] **實測驗證規模**：`src/` 共 **259 檔**、`tests/` 共 **88 檔**（`vitest run` 實測 **66 個測試檔、585 項測試**全數通過）
 
 ---
 
@@ -88,46 +99,46 @@ cell-studio/
 │   ├── DECISIONS.md
 │   ├── DESIGN_SYSTEM.md
 │   ├── PLAYBOOKS.md
-│   └── archive/    (M1_SPEC.md~M10_8_SPEC.md, V1_0_HARDENING_SPEC.md, V1_AUDIT_LEDGER.md 歷史規格與稽核封存)
+│   └── archive/    (M1_SPEC.md~M10_8_SPEC.md, V1_0_HARDENING_SPEC.md, V1_AUDIT_LEDGER.md, PHASE0_AUDIT_REPORT.md, PRE_PHASE6_AUDIT_REPORT.md)
 ├── public/
 │   └── icons/ (app-icon-192x192.png, app-icon-512x512.png, app-icon-maskable-512x512.png)
-├── src/
+├── src/            (259 files)
 │   ├── App.tsx
 │   ├── index.css
 │   ├── main.tsx
 │   ├── vite-env.d.ts
-│   ├── analysis/   (M9 定量結構分析 structure/ 含 MAX_ANALYSIS_SHELL_HALF_WIDTH=24 + M10/M10.8.1 無頭 VASP 電子結構解析與 SVG 繪圖幾何 electronic/)
-│   ├── core/       (M1 無頭核心引擎，唯讀穩定)
-│   ├── editor/     (M3/M6 純 TS 編輯狀態、Undo/Redo、批次選取、輔助與 Slab Builder)
-│   ├── hooks/      (M7–v1.0.1 7 大核心＋3 大輔助參照穩定 Hooks、deviceProfile/useDeviceProfile、appVersionController/useAppVersionCheck、warningBannerLogic、useWorkspaceChromeLayout、useWorkspaceModalControls、useProjectElectronicBridge、workspaceTabs 與雙視圖隔離快捷鍵；零匯入 src/components/)
-│   ├── i18n/       (零依賴 en / zh-TW 雙語字典與 I18nProvider)
-│   ├── io/         (M5/M6/M9.5/M9.9 純 TS 多格式 CIF/XYZ/.cellstudio.json 互通與專案存檔)
-│   ├── motion/     (M8.5/M10.7/M10.8 無頭物理彈簧引擎、雙軸捲動讓步 useTactilePress、液態切換、圓形主題擴散、IME 定錨、底部磁吸抽屜與左右雙向覆蓋抽屜滑動關閉 useSwipeDismissDrawer)
-│   ├── platform/   (v1.0.0 跨平台 I/O 抽象層：types, webTypes, webPlatform，零 React/Three/WASM 依賴)
-│   ├── project/    (M9.7–v1.0.0 惰性串流 ZIP、階段語意電子群組與雙向配對、原生句柄持久化與並發限流、雙引擎動態資料夾同步與 stop() 嚴格中止、無頭專案掃描器與 IndexedDB v2 二進位快取)
-│   ├── symmetry/   (M4/v1.0.0 @spglib/moyo-wasm 隔離適配、動態 WASM 載入與對稱操作)
-│   ├── viewer/     (M2–M9.9 純 TS 三層混合鍵結引擎、Boundary Mode 2 補齊、三套色盤、多面體優先篩選、3D 凸包、配位多面體、(hkl) 晶面與向量場)
-│   ├── renderer/   (M2–v1.0.0 CrystalViewport 協調器＋ViewportMaterials、ViewportSnapshotExporter、ViewportPicking、PolyhedraLayer、LatticePlaneLayer、VectorFieldLayer、renderingMath 與 AxisGizmo)
-│   └── components/ (M2–v1.0.1 跨平台響應式 React UI：RightPanelShell、React.memo WorkspaceBannerStack 與 WorkspaceModalsHost（10 個 React.lazy Modals）、useWorkspacePanelSlices、AppHeader、ErrorBoundary、React.memo InspectorPanel（5 Slices）與 ProjectTreeSidebar（4 Slices＋project/*）、electronic/（含 sections/*、ElectronicCanvasTopBar、ElectronicEmptyState、usePlotMobileFlip、usePlotPointerLoupe）、MathFormulaView、BondRulesSection、ElementColorSection、AnalysisPanel、BatchAnalysisModal 與 ui/ 原語含 DualRangeSlider)
-└── tests/
-    ├── analysis/   (10 test files, 60 tests: structure 3 files/15 tests + electronic 6 files/40 tests + physicsBoundaries 1 file/5 tests)
-    ├── components/ (3 test files, 26 tests: appHeaderLayout, electronicPlotInteraction, warningBannerLogic)
-    ├── core/       (4 test files, 75 tests, 11 fixtures)
-    ├── editor/     (4 test files, 28 tests)
-    ├── helpers/    (zero-dependency test utilities: deferred.ts, reactHookHarness.ts)
-    ├── hooks/      (10 test files, 82 tests: appVersionController, deviceProfile, electronicColors, electronicWorkspaceConcurrency, projectWorkspaceResilience, useElectronicWorkspacePrefs, useStructureAnalysis, useViewportSettings, workspaceMemoAndTabs, workspaceTabs)
-    ├── i18n/       (1 test file, 7 tests)
+│   ├── analysis/   (26 files: structure/ 9 檔含 MAX_ANALYSIS_SHELL_HALF_WIDTH=24 + electronic/ 16 檔含 plot/ 8 支無頭 SVG 繪圖子模組與 OOM/截斷防呆 + index.ts)
+│   ├── core/       (8 files: M1 無頭核心引擎，唯讀穩定)
+│   ├── editor/     (6 files: 純 TS 編輯狀態、Undo/Redo、批次選取、輔助與 Slab Builder)
+│   ├── hooks/      (39 files: 7 大核心＋3 大輔助參照穩定 Hooks、四大零 React 控制器子目錄 project/ 6 檔・electronic/ 6 檔・viewport/ 4 檔・analysis/ 4 檔、deviceProfile/useDeviceProfile、appVersionController/useAppVersionCheck、warningBannerLogic、useCopyFeedback、workspaceTabs 與雙視圖隔離快捷鍵；零匯入 src/components/)
+│   ├── i18n/       (19 files: locales/{en,zh-TW}/ 各 7 支領域子字典＋en/zh-TW 門面、I18nContext（經 src/platform/ 儲存）、types 與 index)
+│   ├── io/         (10 files: 純 TS 多格式 CIF/XYZ/.cellstudio.json 互通、專案存檔與 formatHelpers.ts)
+│   ├── motion/     (12 files: 零 Re-render 物理彈簧、pointerCapture.ts、雙軸捲動讓步 useTactilePress、液態切換、圓形主題擴散、IME 定錨、底部磁吸抽屜與雙向 useSwipeDismissDrawer)
+│   ├── platform/   (6 files: handleTypes, handleErrors, types, webTypes, webPlatform, index 含 PlatformStorage / PLATFORM_STORAGE_ADAPTER；零反向依賴 src/project/，全專案 0 循環依賴)
+│   ├── project/    (28 files: storage/ 6 檔＋sync/ 4 檔＋grouping/ 5 檔＋scanner/ 3 檔＋對應相容門面、zipReader（256 MB 保護）、handleStorage、electronicPairing、electronicCacheCodec、types 與 index)
+│   ├── symmetry/   (4 files: @spglib/moyo-wasm 唯一隔離適配、動態 WASM 載入與對稱操作)
+│   ├── viewer/     (13 files: 純 TS 三層混合鍵結引擎、Boundary Mode 2 補齊、三套色盤、多面體優先篩選、3D 凸包、配位多面體、(hkl) 晶面與向量場)
+│   ├── renderer/   (15 files: CrystalViewport 協調器＋8 支無環 Viewport*.ts 子模組（CameraController, SceneMeshes, SceneVisuals, MeasurementOverlay, Picking, RenderLoop, Materials, SnapshotExporter）、三大圖層（Polyhedra, LatticePlane, VectorField）、renderingMath 與 AxisGizmo)
+│   └── components/ (69 files: RightPanelShell、React.memo WorkspaceBannerStack 與 WorkspaceModalsHost（10 個 React.lazy Modals）、useWorkspacePanelSlices、AppHeader、ErrorBoundary、React.memo InspectorPanel（5 Slices）與 ProjectTreeSidebar（4 Slices＋project/ 3 檔）、analysis/ 7 檔（5 區段＋Primitives＋analysisFormatters）、electronic/ 18 檔（含 useElectronicPlotLayout、layers/ 5 檔、sections/ 4 檔）、ui/ 8 檔含 DualRangeSlider；已移除廢棄桶檔與過渡檔)
+└── tests/          (88 files: 66 test files / 585 tests + 3 helpers + 19 fixtures)
+    ├── analysis/   (10 test files, 65 tests: structure 3 files/15 tests + electronic 6 files/45 tests + physicsBoundaries 1 file/5 tests)
+    ├── components/ (4 test files, 31 tests: appHeaderLayout, electronicPlotInteraction, phase2aComponentGuards, warningBannerLogic)
+    ├── core/       (4 test files, 75 tests, 1 helper, 11 fixtures)
+    ├── editor/     (4 test files, 28 tests: helpers, history, selection, slabBuilder)
+    ├── helpers/    (2 utility files: deferred.ts, reactHookHarness.ts)
+    ├── hooks/      (12 test files, 103 tests: appVersionController, deviceProfile, electronicColors, electronicWorkspaceConcurrency, phase2aHookGuards, projectWorkspaceResilience, useCopyFeedback, useElectronicWorkspacePrefs, useStructureAnalysis, useViewportSettings, workspaceMemoAndTabs, workspaceTabs)
+    ├── i18n/       (1 test file, 8 tests)
     ├── io/         (4 test files, 25 tests, 8 fixtures)
-    ├── motion/     (4 test files, 48 tests: spring, phase2, phase3, useSwipeDismissDrawer)
-    ├── platform/   (1 test file, 8 tests: webPlatform)
-    ├── project/    (8 test files, 78 tests: zipReader, projectScanner, projectStorage, electronicPairing, electronicGrouping, electronicCacheCodec, liveFolderSync, handleStorage)
-    ├── renderer/   (3 test files, 28 tests: AxisGizmo, renderingMath, crystalViewportPointer)
-    ├── symmetry/   (2 test files, 6 tests)
-    └── viewer/     (9 test files, 74 tests: bondDetection, sceneBuilder, polyhedra, cpkPalette, convexHull3d, latticePlane, vectorField, measurement, cameraMath)
+    ├── motion/     (4 test files, 48 tests: phase2, phase3, spring, useSwipeDismissDrawer)
+    ├── platform/   (1 test file, 9 tests: webPlatform)
+    ├── project/    (8 test files, 82 tests: electronicCacheCodec, electronicGrouping, electronicPairing, handleStorage, liveFolderSync, projectScanner, projectStorage, zipReader)
+    ├── renderer/   (3 test files, 31 tests: axisGizmo, crystalViewportPointer, renderingMath)
+    ├── symmetry/   (2 test files, 6 tests: moyoAdapter, operations)
+    └── viewer/     (9 test files, 74 tests: bondDetection, cameraMath, convexHull3d, cpkPalette, latticePlane, measurement, polyhedra, sceneBuilder, vectorField)
 ```
 
 ---
 
 ## 4. 下一步行動（Next Actions）
-1. 驗證 GitHub Pages（`/cell-studio/`）部署之 `v1.0.1` 正式版 PWA 更新流程與跨裝置實機體驗。
-2. 後續功能迭代以 `v1.0.1` 基準文檔與 `src/platform/` 邊界為起點，必要時規劃桌面原生封裝（如 Tauri）。
+1. **本地端收尾封版**：於本地端同步 `package.json`、`vite.config.ts`（`__APP_VERSION__`）與 `src/hooks/appVersionController.ts`（`FALLBACK_APP_VERSION`）最終發行版號（並視需要套用 `PRE_PHASE6_AUDIT_REPORT.md` 建議之 `manualChunks` 細化分包），執行預設 `/` 與 `VITE_BASE_PATH=/cell-studio/` 雙路徑 `npm run check`、6 項設計系統靜態掃描與 PWA 預快取稽核後打標發佈至 `origin`。
+2. **後續維護與跨平台演進**：以 Phase 1A–6B 建立之無環分層架構（`src/platform/`、`src/hooks/{project,electronic,viewport,analysis}/`、`src/project/{storage,sync,grouping,scanner}/`、`src/renderer/Viewport*.ts`）與 `ADR-01`–`ADR-69` 為基準推進後續迭代，必要時以 `src/platform/` 邊界無縫接入桌面原生封裝（如 Tauri）。
