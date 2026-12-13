@@ -76,6 +76,7 @@ export interface AppHeaderLayoutFlags {
   readonly showInlineInspectorToggle: boolean;
   readonly useShortElectronicLabel: boolean;
   readonly showImportLabel: boolean;
+  readonly showExportLabel: boolean;
 }
 
 /**
@@ -93,14 +94,15 @@ export function resolveAppHeaderLayout(
     showLeftContext: isWide,
     showInlineInteractionMode: !isCompact,
     showInteractionModeLabels: isWide,
-    showInlineSnapshot: isWide,
+    showInlineSnapshot: true,
     showInlineUtilities: isWide,
     showMoreMenu: !isWide,
     showInteractionModeInMore: isCompact,
     showInlineInspectorToggle:
       inspectorMode === 'docked' || inspectorMode === 'overlay-drawer',
     useShortElectronicLabel: isCompact,
-    showImportLabel: !isCompact,
+    showImportLabel: isWide,
+    showExportLabel: isWide,
   };
 }
 
@@ -301,7 +303,7 @@ export function AppHeader({
     <header
       data-header-tier={headerTier}
       className={`relative z-40 flex h-13 shrink-0 items-center justify-between border-b border-[var(--color-border)] bg-[var(--color-surface)] ${
-        headerTier === 'compact' ? 'gap-1.5 px-2' : 'gap-2.5 px-3 lg:px-4'
+        headerTier === 'compact' ? 'gap-1 px-2' : 'gap-2.5 px-3 lg:px-4'
       }`}
     >
       {/* Left: Project Tree toggle + Brand wordmark + wide-only typographic context (flex-1 min-w-0 prevents right-side overflow) */}
@@ -400,12 +402,14 @@ export function AppHeader({
           ))}
       </div>
 
-      {/* Center: 3D-only interaction mode (Inspect / Measure) + wide Snapshot (keeps right cluster horizontally locked) */}
+      {/* Center: 3D-only interaction mode (Inspect / Measure) + always-inline Snapshot (keeps right cluster horizontally locked) */}
       {mainView === '3d' &&
         (layout.showInlineInteractionMode || layout.showInlineSnapshot) && (
           <div
             data-testid="header-center-3d-tools"
-            className="flex shrink-0 items-center gap-2"
+            className={`flex shrink-0 items-center ${
+              headerTier === 'compact' ? 'gap-1' : 'gap-2'
+            }`}
           >
             {layout.showInlineInteractionMode && (
               <SegmentedControl
@@ -422,18 +426,26 @@ export function AppHeader({
               <Button
                 variant="secondary"
                 size="sm"
+                iconOnly={headerTier !== 'wide'}
                 onClick={onOpenSnapshot}
                 aria-label={t('header.snapshotAria')}
                 title={t('header.snapshotAria')}
                 data-testid="header-snapshot-btn"
                 className={
-                  useTouchTargetSizing
-                    ? 'h-9! w-9! px-0! xl:w-auto! xl:px-3!'
-                    : 'w-8! px-0! xl:w-auto! xl:px-3!'
+                  headerTier === 'wide'
+                    ? useTouchTargetSizing
+                      ? 'h-9! w-9! px-0! xl:w-auto! xl:px-3!'
+                      : 'w-8! px-0! xl:w-auto! xl:px-3!'
+                    : `${iconButtonSizeClass} px-0!`
                 }
               >
-                <Camera className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span className="hidden xl:inline">{t('header.snapshot')}</span>
+                <Camera
+                  className={headerTier === 'wide' ? 'h-3.5 w-3.5 shrink-0' : 'h-4 w-4 shrink-0'}
+                  aria-hidden="true"
+                />
+                {headerTier === 'wide' && (
+                  <span className="hidden xl:inline">{t('header.snapshot')}</span>
+                )}
               </Button>
             )}
           </div>
@@ -481,25 +493,25 @@ export function AppHeader({
         <Button
           variant="primary"
           size="sm"
+          iconOnly={!layout.showExportLabel}
           disabled={exportDisabled}
           onClick={onOpenExport}
           aria-label={exportAriaLabel}
           title={exportAriaLabel}
           data-testid="header-export-btn"
           className={
-            useTouchTargetSizing
-              ? layout.showImportLabel
+            layout.showExportLabel
+              ? useTouchTargetSizing
                 ? 'h-9! min-w-9! px-3!'
-                : 'h-9! min-w-9! px-2.5!'
-              : layout.showImportLabel
-                ? 'px-3!'
-                : 'h-8! min-w-8! px-2.5!'
+                : 'px-3!'
+              : `${iconButtonSizeClass} px-0!`
           }
         >
-          {layout.showImportLabel && (
-            <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          )}
-          <span>{t('header.export')}</span>
+          <Download
+            className={layout.showExportLabel ? 'h-3.5 w-3.5 shrink-0' : 'h-4 w-4 shrink-0'}
+            aria-hidden="true"
+          />
+          {layout.showExportLabel && <span>{t('header.export')}</span>}
         </Button>
 
         {layout.showInlineUtilities && (
@@ -633,24 +645,6 @@ export function AppHeader({
                         ? t('header.inspect')
                         : t('header.measure')}
                     </span>
-                  </button>
-                )}
-
-                {mainView === '3d' && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setMoreMenuOpen(false);
-                      onOpenSnapshot();
-                    }}
-                    className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[length:var(--text-body)] font-medium leading-[1.4] text-[var(--color-text)] transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]"
-                  >
-                    <Camera
-                      className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]"
-                      aria-hidden="true"
-                    />
-                    <span>{t('header.snapshot')}</span>
                   </button>
                 )}
 

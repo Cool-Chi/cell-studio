@@ -1,13 +1,22 @@
-import { describe, expect, it } from 'vitest';
+import { createElement } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  AppHeader,
   formatLeafGroupName,
   formatLeafStructureFolder,
   resolveAppHeaderLayout,
+  type AppHeaderProps,
 } from '../../src/components/AppHeader';
 import {
   resolveDeviceProfile,
   type DeviceEnvironmentSignals,
 } from '../../src/hooks/deviceProfile';
+import {
+  act,
+  installTestDomGlobals,
+  renderReactTree,
+  uninstallTestDomGlobals,
+} from '../helpers/reactHookHarness';
 
 function makeSignals(
   overrides: Partial<DeviceEnvironmentSignals> = {},
@@ -27,8 +36,109 @@ function makeSignals(
   };
 }
 
+interface FakeNodeLike {
+  readonly tagName?: string;
+  readonly childNodes?: readonly FakeNodeLike[];
+  readonly nodeValue?: string | null;
+  readonly textContent?: string;
+  readonly getAttribute?: (name: string) => string | null;
+}
+
+function getReactProps(node: FakeNodeLike): Record<string, unknown> | null {
+  const record = node as unknown as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if (key.startsWith('__reactProps$')) {
+      return (record[key] as Record<string, unknown>) ?? null;
+    }
+  }
+  return null;
+}
+
+function collectElements(
+  root: FakeNodeLike,
+  predicate: (node: FakeNodeLike, props: Record<string, unknown> | null) => boolean,
+): Array<{ readonly node: FakeNodeLike; readonly props: Record<string, unknown> | null }> {
+  const found: Array<{ readonly node: FakeNodeLike; readonly props: Record<string, unknown> | null }> = [];
+  const walk = (node: FakeNodeLike) => {
+    const props = getReactProps(node);
+    if (predicate(node, props)) {
+      found.push({ node, props });
+    }
+    for (const child of node.childNodes ?? []) {
+      walk(child);
+    }
+  };
+  walk(root);
+  return found;
+}
+
+function findByTestId(
+  root: FakeNodeLike,
+  testId: string,
+): { readonly node: FakeNodeLike; readonly props: Record<string, unknown> | null } | null {
+  return (
+    collectElements(
+      root,
+      (node, props) =>
+        props?.['data-testid'] === testId || node.getAttribute?.('data-testid') === testId,
+    )[0] ?? null
+  );
+}
+
+function readAllText(root: FakeNodeLike): string {
+  const parts: string[] = [];
+  const walk = (node: FakeNodeLike) => {
+    if (typeof node.nodeValue === 'string') {
+      parts.push(node.nodeValue);
+    } else if (
+      (!node.childNodes || node.childNodes.length === 0) &&
+      typeof node.textContent === 'string' &&
+      node.textContent.length > 0
+    ) {
+      parts.push(node.textContent);
+    }
+    for (const child of node.childNodes ?? []) {
+      walk(child);
+    }
+  };
+  walk(root);
+  return parts.join('').trim();
+}
+
+function makeBaseHeaderProps(overrides: Partial<AppHeaderProps> = {}): AppHeaderProps {
+  return {
+    formula: 'CsPbBr3',
+    sourceLabel: 'CsPbBr3 (Cubic Perovskite)',
+    isDirty: false,
+    mainView: '3d',
+    electronicGroupName: 'CsPbBr3',
+    electronicGapSummary: '2.10 eV',
+    hasElectronicData: true,
+    zenMode: false,
+    interactionMode: 'inspect',
+    theme: 'dark',
+    headerTier: 'wide',
+    inspectorMode: 'docked',
+    useTouchTargetSizing: false,
+    inspectorOpen: true,
+    projectTreeOpen: false,
+    hasActiveProject: true,
+    onChangeMainView: vi.fn(),
+    onToggleMode: vi.fn(),
+    onToggleProjectTree: vi.fn(),
+    onToggleZenMode: vi.fn(),
+    onOpenShortcuts: vi.fn(),
+    onOpenImport: vi.fn(),
+    onOpenSnapshot: vi.fn(),
+    onOpenExport: vi.fn(),
+    onToggleTheme: vi.fn(),
+    onToggleInspector: vi.fn(),
+    ...overrides,
+  };
+}
+
 describe('resolveAppHeaderLayout', () => {
-  it('allocates compact header without right-panel toggle for phone portrait bottom-sheet', () => {
+  it('allocates compact header with always-inline 3D snapshot and icon-only import/export for phone portrait bottom-sheet', () => {
     const profile = resolveDeviceProfile(
       makeSignals({
         viewportWidth: 390,
@@ -50,17 +160,18 @@ describe('resolveAppHeaderLayout', () => {
       showLeftContext: false,
       showInlineInteractionMode: false,
       showInteractionModeLabels: false,
-      showInlineSnapshot: false,
+      showInlineSnapshot: true,
       showInlineUtilities: false,
       showMoreMenu: true,
       showInteractionModeInMore: true,
       showInlineInspectorToggle: false,
       useShortElectronicLabel: true,
       showImportLabel: false,
+      showExportLabel: false,
     });
   });
 
-  it('allocates compact header without inspector toggle for phone compact landscape', () => {
+  it('allocates medium header without inspector toggle for phone compact landscape', () => {
     const profile = resolveDeviceProfile(
       makeSignals({
         viewportWidth: 844,
@@ -82,6 +193,9 @@ describe('resolveAppHeaderLayout', () => {
     expect(flags.showMoreMenu).toBe(true);
     expect(flags.showInlineInteractionMode).toBe(true);
     expect(flags.showInteractionModeInMore).toBe(false);
+    expect(flags.showInlineSnapshot).toBe(true);
+    expect(flags.showImportLabel).toBe(false);
+    expect(flags.showExportLabel).toBe(false);
   });
 
   it('keeps right-panel toggle visible on narrow desktop (600x900) overlay-drawer', () => {
@@ -100,9 +214,12 @@ describe('resolveAppHeaderLayout', () => {
     expect(flags.showMoreMenu).toBe(true);
     expect(flags.showInteractionModeInMore).toBe(true);
     expect(flags.showLeftContext).toBe(false);
+    expect(flags.showInlineSnapshot).toBe(true);
+    expect(flags.showImportLabel).toBe(false);
+    expect(flags.showExportLabel).toBe(false);
   });
 
-  it('uses medium header without inspector toggle and avoids duplicate Inspect/Measure in More on Xiaomi Pad 7 portrait (712x1068)', () => {
+  it('uses medium header with inline snapshot and icon-only import/export on Xiaomi Pad 7 portrait (712x1068)', () => {
     const profile = resolveDeviceProfile(
       makeSignals({
         viewportWidth: 712,
@@ -124,13 +241,14 @@ describe('resolveAppHeaderLayout', () => {
       showLeftContext: false,
       showInlineInteractionMode: true,
       showInteractionModeLabels: false,
-      showInlineSnapshot: false,
+      showInlineSnapshot: true,
       showInlineUtilities: false,
       showMoreMenu: true,
       showInteractionModeInMore: false,
       showInlineInspectorToggle: false,
       useShortElectronicLabel: false,
-      showImportLabel: true,
+      showImportLabel: false,
+      showExportLabel: false,
     });
   });
 
@@ -150,17 +268,18 @@ describe('resolveAppHeaderLayout', () => {
       showLeftContext: false,
       showInlineInteractionMode: true,
       showInteractionModeLabels: false,
-      showInlineSnapshot: false,
+      showInlineSnapshot: true,
       showInlineUtilities: false,
       showMoreMenu: true,
       showInteractionModeInMore: false,
       showInlineInspectorToggle: true,
       useShortElectronicLabel: false,
-      showImportLabel: true,
+      showImportLabel: false,
+      showExportLabel: false,
     });
   });
 
-  it('shows full wide inline controls and docked inspector toggle on Xiaomi Pad 7 landscape (1068x712) and desktop (1280x800)', () => {
+  it('shows full wide inline controls, labels, and docked inspector toggle on Xiaomi Pad 7 landscape (1068x712) and desktop (1280x800)', () => {
     const tabletLandscape = resolveDeviceProfile(
       makeSignals({
         viewportWidth: 1068,
@@ -197,7 +316,117 @@ describe('resolveAppHeaderLayout', () => {
         showInlineInspectorToggle: true,
         useShortElectronicLabel: false,
         showImportLabel: true,
+        showExportLabel: true,
       });
+    }
+  });
+});
+
+describe('AppHeader rendered DOM contracts across headerTier and dual mainView', () => {
+  beforeEach(() => {
+    installTestDomGlobals();
+  });
+
+  afterEach(() => {
+    uninstallTestDomGlobals();
+  });
+
+  it('keeps Snapshot inline inside center 3D tools across all tiers, hides it in Band & DOS, and never duplicates it in More', async () => {
+    const tiers: Array<{
+      readonly headerTier: AppHeaderProps['headerTier'];
+      readonly inspectorMode: AppHeaderProps['inspectorMode'];
+      readonly touch: boolean;
+    }> = [
+      { headerTier: 'compact', inspectorMode: 'bottom-sheet', touch: true },
+      { headerTier: 'medium', inspectorMode: 'bottom-sheet', touch: true },
+      { headerTier: 'wide', inspectorMode: 'docked', touch: false },
+    ];
+
+    for (const cfg of tiers) {
+      const mounted = await renderReactTree(
+        createElement(
+          AppHeader,
+          makeBaseHeaderProps({
+            headerTier: cfg.headerTier,
+            inspectorMode: cfg.inspectorMode,
+            useTouchTargetSizing: cfg.touch,
+            mainView: '3d',
+          }),
+        ),
+      );
+
+      // 3D view: Snapshot is always inside header-center-3d-tools (left of view switcher & right actions)
+      const center3d = findByTestId(mounted.container, 'header-center-3d-tools');
+      const rightActions = findByTestId(mounted.container, 'header-right-actions');
+      expect(center3d).not.toBeNull();
+      expect(rightActions).not.toBeNull();
+
+      const snapshotInCenter = findByTestId(center3d!.node, 'header-snapshot-btn');
+      const snapshotInRight = findByTestId(rightActions!.node, 'header-snapshot-btn');
+      expect(snapshotInCenter).not.toBeNull();
+      expect(snapshotInRight).toBeNull();
+      expect(snapshotInCenter!.props?.['aria-label']).toBeTruthy();
+      expect(snapshotInCenter!.props?.title).toBeTruthy();
+
+      // Verify Import & Export icon-only in compact/medium vs labeled in wide
+      const importBtn = findByTestId(mounted.container, 'header-import-btn');
+      const exportBtn = findByTestId(mounted.container, 'header-export-btn');
+      expect(importBtn).not.toBeNull();
+      expect(exportBtn).not.toBeNull();
+      expect(importBtn!.props?.['aria-label']).toBeTruthy();
+      expect(importBtn!.props?.title).toBeTruthy();
+      expect(exportBtn!.props?.['aria-label']).toBeTruthy();
+      expect(exportBtn!.props?.title).toBeTruthy();
+
+      const exportClass = String(exportBtn!.props?.className ?? '');
+      expect(exportClass).toContain('bg-[var(--color-accent)]');
+
+      if (cfg.headerTier === 'wide') {
+        expect(readAllText(importBtn!.node)).toBe('Import');
+        expect(readAllText(exportBtn!.node)).toBe('Export');
+      } else {
+        expect(readAllText(importBtn!.node)).toBe('');
+        expect(readAllText(exportBtn!.node)).toBe('');
+        expect(readAllText(snapshotInCenter!.node)).toBe('');
+        // Touch-sized icon buttons maintain >= 36px (h-9! min-w-9! w-9!)
+        if (cfg.touch) {
+          expect(String(importBtn!.props?.className ?? '')).toContain('h-9! min-w-9! w-9!');
+          expect(exportClass).toContain('h-9! min-w-9! w-9!');
+          expect(String(snapshotInCenter!.props?.className ?? '')).toContain('h-9! min-w-9! w-9!');
+        }
+
+        // Open More menu and assert Snapshot is NOT duplicated inside it
+        const moreBtn = findByTestId(mounted.container, 'header-more-btn');
+        expect(moreBtn).not.toBeNull();
+        const onClickMore = moreBtn!.props?.onClick as ((e: unknown) => void) | undefined;
+        await act(async () => {
+          onClickMore?.({ preventDefault: vi.fn(), stopPropagation: vi.fn() });
+        });
+        const menuItems = collectElements(
+          mounted.container,
+          (_, props) => props?.role === 'menuitem',
+        );
+        const menuLabels = menuItems.map((item) => readAllText(item.node));
+        expect(menuLabels.some((label) => /snapshot/i.test(label))).toBe(false);
+      }
+
+      // Switch to Band & DOS (electronic): Snapshot & center 3D tools must hide cleanly (ADR-45 & ADR-57)
+      await mounted.rerender(
+        createElement(
+          AppHeader,
+          makeBaseHeaderProps({
+            headerTier: cfg.headerTier,
+            inspectorMode: cfg.inspectorMode,
+            useTouchTargetSizing: cfg.touch,
+            mainView: 'electronic',
+          }),
+        ),
+      );
+      expect(findByTestId(mounted.container, 'header-center-3d-tools')).toBeNull();
+      expect(findByTestId(mounted.container, 'header-snapshot-btn')).toBeNull();
+      expect(findByTestId(mounted.container, 'header-right-actions')).not.toBeNull();
+
+      await mounted.unmount();
     }
   });
 });
