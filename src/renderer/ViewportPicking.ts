@@ -1,8 +1,11 @@
 /**
- * Stateless pointer self-healing, 3D raycast deduplication, and 10px touch
- * proximity assist helpers for `CrystalViewport`.
+ * Pointer self-healing, tap-vs-drag gesture guard, 3D raycast deduplication,
+ * and 10px touch proximity assist for `CrystalViewport`.
  *
- * Zero React or GPU resource ownership.
+ * Ownership contract:
+ * - `ViewportPointerController` owns pointer/blur listeners, active pointer tracking,
+ *   and pre-allocated picking scratch objects (zero GC).
+ * - Zero React or GPU resource ownership.
  */
 import * as THREE from 'three';
 import type { HitCandidate, RenderAtomInstance } from '../viewer';
@@ -154,4 +157,165 @@ export function collectAtomRaycastCandidates(
 
   candidates.sort((a, b) => a.cameraDistance - b.cameraDistance);
   return candidates;
+}
+
+export interface ViewportPointerControllerHost {
+  readonly domElement: HTMLElement;
+  readonly getAtomMesh: () => THREE.InstancedMesh | null;
+  readonly getAtoms: () => readonly RenderAtomInstance[] | null;
+  readonly getActiveCamera: () => THREE.PerspectiveCamera | THREE.OrthographicCamera;
+  readonly getPerspCamera: () => THREE.PerspectiveCamera;
+  readonly getOrthoCamera: () => THREE.OrthographicCamera;
+  readonly getEffectiveVisibleHeight: (totalHeight: number) => number;
+  readonly onPick: (candidates: readonly HitCandidate[], point: PickScreenPoint) => void;
+}
+
+export class ViewportPointerController {
+  private readonly host: ViewportPointerControllerHost;
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly pointerNdc = new THREE.Vector2();
+  private readonly scratchVecA = new THREE.Vector3();
+  private readonly scratchVecB = new THREE.Vector3();
+
+  private pointerDownPos: { x: number; y: number; pointerId: number } | null = null;
+  private readonly activePointerIds = new Set<number>();
+  private gestureHadMultiTouch = false;
+
+  constructor(host: ViewportPointerControllerHost) {
+    this.host = host;
+    const dom = host.domElement;
+    dom.addEventListener('pointerdown', this.handlePointerDown);
+    dom.addEventListener('pointerup', this.handlePointerUp);
+    dom.addEventListener('pointercancel', this.handlePointerCancel);
+    if (typeof window !== 'undefined') {
+      window.addEventListener('blur', this.handleWindowBlur);
+    }
+  }
+
+  public clearPointerState(): void {
+    this.activePointerIds.clear();
+    this.gestureHadMultiTouch = false;
+    this.pointerDownPos = null;
+  }
+
+  public dispose(): void {
+    const dom = this.host.domElement;
+    dom.removeEventListener('pointerdown', this.handlePointerDown);
+    dom.removeEventListener('pointerup', this.handlePointerUp);
+    dom.removeEventListener('pointercancel', this.handlePointerCancel);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('blur', this.handleWindowBlur);
+    }
+    this.clearPointerState();
+  }
+
+  private readonly handleWindowBlur = (): void => {
+    this.clearPointerState();
+  };
+
+  private readonly handlePointerDown = (event: PointerEvent): void => {
+    if (event.button !== 0 && event.pointerType === 'mouse') return;
+
+    if (reconcilePrimaryPointerDown(this.activePointerIds, event.pointerId, event.isPrimary)) {
+      this.gestureHadMultiTouch = false;
+    }
+
+    this.activePointerIds.add(event.pointerId);
+    if (this.activePointerIds.size >= 2) {
+      this.gestureHadMultiTouch = true;
+      this.pointerDownPos = null;
+      return;
+    }
+
+    if (this.gestureHadMultiTouch) {
+      this.pointerDownPos = null;
+      return;
+    }
+
+    this.pointerDownPos = {
+      x: event.clientX,
+      y: event.clientY,
+      pointerId: event.pointerId,
+    };
+  };
+
+  private readonly handlePointerCancel = (event: PointerEvent): void => {
+    this.activePointerIds.delete(event.pointerId);
+    if (this.activePointerIds.size === 0) {
+      this.gestureHadMultiTouch = false;
+    }
+    this.pointerDownPos = null;
+  };
+
+  private readonly handlePointerUp = (event: PointerEvent): void => {
+    this.activePointerIds.delete(event.pointerId);
+    const hadMultiTouch = this.gestureHadMultiTouch;
+    if (this.activePointerIds.size === 0) {
+      this.gestureHadMultiTouch = false;
+    }
+
+    const down = this.pointerDownPos;
+    this.pointerDownPos = null;
+    if (hadMultiTouch || !down || down.pointerId !== event.pointerId) return;
+
+    const tapThreshold =
+      event.pointerType === 'touch' ? TOUCH_TAP_THRESHOLD_PX : MOUSE_TAP_THRESHOLD_PX;
+    const travel = Math.hypot(event.clientX - down.x, event.clientY - down.y);
+    if (travel > tapThreshold) return;
+
+    const rect = this.host.domElement.getBoundingClientRect();
+    const localX = event.clientX - rect.left;
+    const localY = event.clientY - rect.top;
+    const point: PickScreenPoint = {
+      clientX: event.clientX,
+      clientY: event.clientY,
+      localX,
+      localY,
+      shiftKey: event.shiftKey,
+      ctrlKey: event.ctrlKey,
+      metaKey: event.metaKey,
+    };
+
+    const atomMesh = this.host.getAtomMesh();
+    const atoms = this.host.getAtoms();
+    if (!atomMesh || !atoms || rect.width <= 0 || rect.height <= 0) {
+      this.host.onPick([], point);
+      return;
+    }
+
+    const activeCamera = this.host.getActiveCamera();
+    const candidates = collectAtomRaycastCandidates(
+      this.raycaster,
+      atomMesh,
+      atoms,
+      localX,
+      localY,
+      rect.width,
+      rect.height,
+      activeCamera,
+      this.pointerNdc,
+    );
+
+    // Touch-only proximity assist when exact 3D raycast misses small/distant atoms
+    if (candidates.length === 0 && event.pointerType === 'touch') {
+      const assist = findTouchAssistCandidate({
+        atoms,
+        localX,
+        localY,
+        rectWidth: rect.width,
+        rectHeight: rect.height,
+        effectiveVisibleHeight: this.host.getEffectiveVisibleHeight(rect.height),
+        activeCamera,
+        perspCamera: this.host.getPerspCamera(),
+        orthoCamera: this.host.getOrthoCamera(),
+        scratchVecA: this.scratchVecA,
+        scratchVecB: this.scratchVecB,
+      });
+      if (assist) {
+        candidates.push(assist);
+      }
+    }
+
+    this.host.onPick(candidates, point);
+  };
 }
