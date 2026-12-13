@@ -163,4 +163,8 @@ export const enElectronic = {
   'electronic.overrideGroupSameMaterial': 'Same material container',
   'electronic.overrideGroupOtherProject': 'Other project calculations',
   'electronic.overrideReset': 'Reset auto pairing',
+  'electronic.tabLimitReachedNotice': 'Maximum {max} electronic structure tabs are open. Close an idle tab first to open another dataset.',
+  'electronic.coldStandaloneEvictedNotice': 'This standalone electronic dataset is no longer cached locally. Drop or select the files again to reload it.',
+  'electronic.tabStatusLoading': 'Loading electronic dataset',
+  'electronic.tabStatusError': 'Failed to load electronic dataset',
 } as const;

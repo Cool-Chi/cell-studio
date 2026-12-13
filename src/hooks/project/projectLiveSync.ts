@@ -135,6 +135,10 @@ export function createProjectLiveSyncController(
         refs.pathMutationEpochMapRef.current.set(normalized, mutationEpoch);
         refs.dirtyInvalidatedPathsRef.current.add(normalized);
       }
+      refs.onProjectPathsInvalidatedRef.current?.(
+        activeProjectId ?? null,
+        changedPathsForCache,
+      );
       void invalidateElectronicCacheByPaths(changedPathsForCache, scopedStorageOpts)
         .then((invalidated) => {
           if (invalidated.length > 0) {

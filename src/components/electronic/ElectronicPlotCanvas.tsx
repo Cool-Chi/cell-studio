@@ -165,10 +165,16 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     evaluateCrosshairAt,
   } = useElectronicPlotLayout({ workspace, theme });
 
-  // Clear stale crosshair whenever underlying dataset or layout mode changes
+  // Clear stale crosshair whenever active electronic tab, dataset, or layout mode changes
   useEffect(() => {
     setCrosshair(null);
-  }, [workspace.groupId, workspace.bandData, workspace.dosData, layout?.resolvedLayout]);
+  }, [
+    workspace.activeElectronicTabId,
+    workspace.groupId,
+    workspace.bandData,
+    workspace.dosData,
+    layout?.resolvedLayout,
+  ]);
 
   const {
     plotStageHostRef,

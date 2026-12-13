@@ -129,6 +129,12 @@ export function useProjectWorkspace(
   );
   watcherOptionsRef.current = options?.watcherOptions;
 
+  const onProjectPathsInvalidatedRef = useRef(options?.onProjectPathsInvalidated);
+  onProjectPathsInvalidatedRef.current = options?.onProjectPathsInvalidated;
+
+  const onProjectCacheClearedRef = useRef(options?.onProjectCacheCleared);
+  onProjectCacheClearedRef.current = options?.onProjectCacheCleared;
+
   const watchContextRef = useRef<ActiveResourceWatchContext>({
     activeView: options?.activeView,
     structureFilePath: options?.activeStructureFilePath ?? null,
@@ -303,6 +309,8 @@ export function useProjectWorkspace(
         cacheMutationEpochRef,
         pathMutationEpochMapRef,
         dirtyInvalidatedPathsRef,
+        onProjectPathsInvalidatedRef,
+        onProjectCacheClearedRef,
       },
       setters: {
         setProjectIndex,

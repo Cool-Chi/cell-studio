@@ -70,6 +70,12 @@ export const zhTWCommon = {
   'tabs.duplicateTabTitle': '將目前結構與視角複製至新分頁',
   'tabs.limitReachedShort': '已達上限 {max} 個分頁',
   'tabs.limitReachedNotice': '工作區已開啟上限 {max} 個分頁，請先關閉閒置分頁再新增或複製結構。',
+  'tabs.electronicBarAria': '已開啟的電子結構分頁',
+  'tabs.electronicListAria': '電子結構分頁清單',
+  'tabs.electronicEmptyHint': '尚無已開啟的電子結構分頁 · 點選群組或按 + 匯入檔案',
+  'tabs.newElectronicTabAria': '於新分頁匯入 VASP 電子結構檔案',
+  'tabs.newElectronicTabTitle': '於新分頁匯入 VASP 電子結構檔案',
+  'tabs.electronicLimitReachedShort': '已達上限 {max} 個電子結構分頁',
 
   // Drag Overlay
   'dragOverlay.title': '放開以載入 POSCAR、CONTCAR、CIF、XYZ 或 .cellstudio.json',

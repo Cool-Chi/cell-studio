@@ -3,6 +3,7 @@ import {
   resolveElectronicBundle,
   resolveElectronicBundleForGroup,
   type ElectronicGroup,
+  type ElectronicGroupOverride,
   type ResolvedElectronicBundle,
 } from '../../project';
 import { formatChemicalFormula } from '../useEditorSession';
@@ -21,27 +22,38 @@ import {
   writeThroughGuardedElectronicCache,
 } from './electronicLoadHelpers';
 import {
-  resolvePlotSettingsForGroupSwitch,
+  resolvePlotSettingsForTabSwitch,
   syncProjectionChannelsList,
 } from './electronicPlotPrefs';
+import { parseElectronicStash, readBundleFilesIntoStash } from './electronicStashParser';
 import {
-  parseElectronicStash,
-  readBundleFilesIntoStash,
-} from './electronicStashParser';
+  closeElectronicTab,
+  formatElectronicLeafTitle,
+  getActiveElectronicTab,
+  openElectronicGroupTab,
+  updateElectronicTab,
+} from './electronicTabs';
 import {
+  EMPTY_ELECTRONIC_COLOR_OVERRIDES,
   EMPTY_RAW_FERMI_INPUTS,
   IDLE_PROGRESS,
+  MAX_ELECTRONIC_TABS,
+  STANDALONE_ELECTRONIC_CACHE_PROJECT_ID,
+  type ActiveProjectTarget,
   type CommitElectronicPayloadParams,
   type ElectronicGroupLoaderController,
   type ElectronicGroupTransition,
+  type ElectronicHotCacheEntry,
   type ElectronicSessionMeta,
+  type ElectronicTab,
+  type ElectronicTabsState,
   type ElectronicWorkspaceRuntimeContext,
 } from './electronicWorkspaceTypes';
 
 /**
- * Pure TypeScript controller factory for project electronic group loading,
- * Cache-First / Write-Through orchestration (DW-03), stale-request abort /
- * rollback (DW-02), and manual override loading (DW-06).
+ * Pure TypeScript controller factory for multi-tab project electronic group loading,
+ * 4-slot RAM LRU hot cache + IndexedDB Cache-First / Write-Through orchestration (DW-03),
+ * stale-request abort / rollback (DW-02), and manual override loading (DW-06).
  */
 export function createElectronicGroupLoaderController(
   ctx: ElectronicWorkspaceRuntimeContext,
@@ -51,18 +63,35 @@ export function createElectronicGroupLoaderController(
   const isRequestStale = (reqSeq: number, signal: AbortSignal): boolean =>
     reqSeq !== refs.requestSeqRef.current || signal.aborted;
 
-  const syncChannelsForSpecies = (speciesNames: readonly string[]): void => {
-    if (speciesNames.length === 0) {
-      setters.setChannelsState([]);
-      return;
-    }
-    setters.setChannelsState((prev) => syncProjectionChannelsList(prev, speciesNames));
+  const commitTabsState = (next: ElectronicTabsState): void => {
+    refs.tabsStateRef.current = next;
+    setters.setTabsState(next);
+  };
+
+  const syncActiveHotEntryMetadata = (): void => {
+    const activeLoadedId = refs.activeLoadedTabIdRef.current;
+    if (!activeLoadedId) return;
+    const existing = refs.hotCacheRef.current.peek(activeLoadedId);
+    if (!existing) return;
+    refs.hotCacheRef.current.set(activeLoadedId, {
+      ...existing,
+      stash: refs.stashRef.current,
+      channelsState: refs.channelsStateRef.current,
+      colorOverrides: refs.colorOverridesRef.current,
+    });
   };
 
   const clearLoadedPayloadForError = (): void => {
     refs.stashRef.current = createEmptyStash();
     refs.loadedGroupIdRef.current = null;
+    refs.activeLoadedTabIdRef.current = null;
     refs.committedSessionSnapshotRef.current = null;
+    refs.bandDataRef.current = null;
+    refs.projectedBandRef.current = null;
+    refs.dosDataRef.current = null;
+    refs.rawFermiInputsRef.current = EMPTY_RAW_FERMI_INPUTS;
+    refs.structureFormulaRef.current = null;
+    refs.channelsStateRef.current = [];
     setters.setBandData(null);
     setters.setProjectedBand(null);
     setters.setDosData(null);
@@ -72,7 +101,105 @@ export function createElectronicGroupLoaderController(
     setters.setLoadedFromBinaryCache(false);
   };
 
+  const hydrateHotCacheEntry = (
+    tab: ElectronicTab,
+    entry: ElectronicHotCacheEntry,
+  ): void => {
+    const isSameTab = refs.activeLoadedTabIdRef.current === tab.id;
+    const speciesNames = extractSpeciesForChannels(entry.projectedBand, entry.dosData);
+    const nextChannels =
+      entry.channelsState.length > 0
+        ? entry.channelsState
+        : speciesNames.length > 0
+          ? syncProjectionChannelsList([], speciesNames)
+          : [];
+
+    refs.stashRef.current = entry.stash;
+    refs.activeLoadedTabIdRef.current = tab.id;
+    refs.previousCommittedTabIdRef.current = tab.id;
+    refs.loadedGroupIdRef.current = tab.groupId;
+    refs.activeProjectTargetRef.current = tab.projectTarget;
+    refs.bandDataRef.current = entry.bandData;
+    refs.projectedBandRef.current = entry.projectedBand;
+    refs.dosDataRef.current = entry.dosData;
+    refs.rawFermiInputsRef.current = entry.rawFermiInputs;
+    refs.structureFormulaRef.current = entry.structureFormula ?? tab.structureFormula;
+    refs.channelsStateRef.current = nextChannels;
+    refs.colorOverridesRef.current = entry.colorOverrides;
+    refs.statusRef.current = tab.status === 'error' ? 'error' : 'ready';
+
+    refs.committedSessionSnapshotRef.current = {
+      tabId: tab.id,
+      projectId: tab.projectId,
+      sourceMode: tab.sourceMode,
+      groupId: tab.groupId,
+      groupName: tab.fullPath,
+      activeGroup: tab.activeGroup,
+      activeBundle: tab.activeBundle,
+      activeProjectTarget: tab.projectTarget,
+      cacheKey: tab.cacheKey,
+      sourcePaths: tab.sourcePaths,
+      groupOverride: tab.groupOverride,
+      loadedFromBinaryCache: true,
+      needsHandleReconnect: tab.needsHandleReconnect,
+      loadedFiles: tab.loadedFiles,
+      uncachedFiles: tab.uncachedFiles,
+      warningMessages: tab.warningMessages,
+    };
+
+    setters.setSourceMode(tab.sourceMode);
+    setters.setGroupId(tab.groupId);
+    setters.setGroupName(tab.fullPath);
+    setters.setActiveGroup(tab.activeGroup);
+    setters.setActiveBundle(tab.activeBundle);
+    setters.setStructureFormula(entry.structureFormula ?? tab.structureFormula);
+    setters.setLoadedFromBinaryCache(true);
+    setters.setNeedsHandleReconnect(tab.needsHandleReconnect);
+    setters.setLoadedFiles(tab.loadedFiles);
+    setters.setUncachedFiles(tab.uncachedFiles);
+    setters.setWarningMessages(tab.warningMessages);
+    setters.setErrorMessage(tab.errorMessage);
+    setters.setProgress(IDLE_PROGRESS);
+    setters.setStatus(tab.status === 'error' ? 'error' : 'ready');
+    setters.setBandData(entry.bandData);
+    setters.setProjectedBand(entry.projectedBand);
+    setters.setDosData(entry.dosData);
+    setters.setRawFermiInputs(entry.rawFermiInputs);
+    setters.setFermiMode(tab.fermiOverride.mode);
+    setters.setManualEFermi(tab.fermiOverride.manualEFermi);
+    setters.setChannelsState(nextChannels);
+    setters.setColorOverrides(entry.colorOverrides);
+
+    const nextPlotSettings = resolvePlotSettingsForTabSwitch(
+      refs.plotSettingsRef.current,
+      isSameTab,
+    );
+    refs.plotSettingsRef.current = nextPlotSettings;
+    setters.setPlotSettings(nextPlotSettings);
+  };
+
   const commitReadyPayload = (p: CommitElectronicPayloadParams): void => {
+    const targetTabId =
+      p.targetTabId ?? p.sessionMeta?.tabId ?? refs.tabsStateRef.current.activeTabId;
+    const speciesNames = extractSpeciesForChannels(p.projected, p.dos);
+    const nextChannels =
+      speciesNames.length === 0
+        ? []
+        : syncProjectionChannelsList(refs.channelsStateRef.current, speciesNames);
+    const nextColorOverrides =
+      speciesNames.length === 0
+        ? EMPTY_ELECTRONIC_COLOR_OVERRIDES
+        : refs.colorOverridesRef.current;
+
+    refs.bandDataRef.current = p.band;
+    refs.projectedBandRef.current = p.projected;
+    refs.dosDataRef.current = p.dos;
+    refs.rawFermiInputsRef.current = p.rawFermiInputs;
+    refs.structureFormulaRef.current = p.structureFormula;
+    refs.channelsStateRef.current = nextChannels;
+    refs.colorOverridesRef.current = nextColorOverrides;
+    refs.statusRef.current = 'ready';
+
     setters.setRawFermiInputs(p.rawFermiInputs);
     setters.setLoadedFromBinaryCache(p.loadedFromBinaryCache);
     setters.setNeedsHandleReconnect(p.needsHandleReconnect);
@@ -86,7 +213,10 @@ export function createElectronicGroupLoaderController(
     setters.setErrorMessage(null);
     setters.setProgress(IDLE_PROGRESS);
     setters.setStatus('ready');
+    setters.setChannelsState(nextChannels);
+
     refs.loadedGroupIdRef.current = p.nextGroupId;
+
     if (p.sessionMeta) {
       refs.committedSessionSnapshotRef.current = {
         ...p.sessionMeta,
@@ -97,19 +227,101 @@ export function createElectronicGroupLoaderController(
         warningMessages: p.warnings,
       };
     }
-    const nextPlotSettings = resolvePlotSettingsForGroupSwitch(
+
+    if (targetTabId) {
+      const existingTab = refs.tabsStateRef.current.tabs.find((t) => t.id === targetTabId);
+      if (existingTab) {
+        const nextFullPath = p.sessionMeta?.groupName ?? existingTab.fullPath;
+        const nextSourcePaths = p.sessionMeta?.sourcePaths ?? existingTab.sourcePaths;
+        const nextCacheKey =
+          p.sessionMeta?.cacheKey !== undefined
+            ? p.sessionMeta.cacheKey
+            : existingTab.cacheKey;
+        const nextSourceMode =
+          p.sessionMeta && p.sessionMeta.sourceMode !== 'none'
+            ? p.sessionMeta.sourceMode
+            : existingTab.sourceMode;
+
+        const nextTabsState = updateElectronicTab(refs.tabsStateRef.current, targetTabId, {
+          sourceMode: nextSourceMode,
+          projectId:
+            p.sessionMeta?.projectId !== undefined
+              ? p.sessionMeta.projectId
+              : existingTab.projectId,
+          groupId:
+            p.sessionMeta?.groupId !== undefined
+              ? p.sessionMeta.groupId
+              : existingTab.groupId,
+          projectTarget:
+            p.sessionMeta?.activeProjectTarget !== undefined
+              ? p.sessionMeta.activeProjectTarget
+              : existingTab.projectTarget,
+          title: formatElectronicLeafTitle(nextFullPath, existingTab.title),
+          fullPath: nextFullPath,
+          structureFormula: p.structureFormula,
+          sourcePaths: nextSourcePaths,
+          cacheKey: nextCacheKey,
+          groupOverride:
+            p.sessionMeta?.groupOverride !== undefined
+              ? p.sessionMeta.groupOverride
+              : existingTab.groupOverride,
+          status: 'ready',
+          loadedFromBinaryCache: p.loadedFromBinaryCache,
+          needsHandleReconnect: p.needsHandleReconnect,
+          loadedFiles: p.loadedFiles,
+          uncachedFiles: p.uncachedFiles,
+          warningMessages: p.warnings,
+          errorMessage: null,
+          activeGroup:
+            p.sessionMeta?.activeGroup !== undefined
+              ? p.sessionMeta.activeGroup
+              : existingTab.activeGroup,
+          activeBundle:
+            p.sessionMeta?.activeBundle !== undefined
+              ? p.sessionMeta.activeBundle
+              : existingTab.activeBundle,
+        });
+        commitTabsState(nextTabsState);
+
+        refs.hotCacheRef.current.set(targetTabId, {
+          tabId: targetTabId,
+          projectId:
+            p.sessionMeta?.projectId !== undefined
+              ? p.sessionMeta.projectId
+              : existingTab.projectId,
+          groupId:
+            p.sessionMeta?.groupId !== undefined
+              ? p.sessionMeta.groupId
+              : existingTab.groupId,
+          cacheKey: nextCacheKey,
+          sourcePaths: nextSourcePaths,
+          bandData: p.band,
+          projectedBand: p.projected,
+          dosData: p.dos,
+          rawFermiInputs: p.rawFermiInputs,
+          structureFormula: p.structureFormula,
+          stash: refs.stashRef.current,
+          channelsState: nextChannels,
+          colorOverrides: nextColorOverrides,
+        });
+        refs.activeLoadedTabIdRef.current = targetTabId;
+        refs.previousCommittedTabIdRef.current = targetTabId;
+      }
+    }
+
+    const nextPlotSettings = resolvePlotSettingsForTabSwitch(
       refs.plotSettingsRef.current,
       p.isSameGroup,
     );
     refs.plotSettingsRef.current = nextPlotSettings;
     setters.setPlotSettings(nextPlotSettings);
-    syncChannelsForSpecies(extractSpeciesForChannels(p.projected, p.dos));
   };
 
   const restoreCommittedSessionSnapshot = (): boolean => {
     const committed = refs.committedSessionSnapshotRef.current;
     if ((refs.bandDataRef.current !== null || refs.dosDataRef.current !== null) && committed) {
       refs.activeProjectTargetRef.current = committed.activeProjectTarget;
+      refs.statusRef.current = 'ready';
       setters.setSourceMode(committed.sourceMode);
       setters.setGroupId(committed.groupId);
       setters.setGroupName(committed.groupName);
@@ -121,6 +333,21 @@ export function createElectronicGroupLoaderController(
       setters.setUncachedFiles(committed.uncachedFiles);
       setters.setWarningMessages(committed.warningMessages);
       setters.setStatus('ready');
+      if (committed.tabId) {
+        const exists = refs.tabsStateRef.current.tabs.some((t) => t.id === committed.tabId);
+        if (exists) {
+          const restoredTabs = updateElectronicTab(
+            {
+              ...refs.tabsStateRef.current,
+              activeTabId: committed.tabId,
+            },
+            committed.tabId,
+            { status: 'ready', errorMessage: null },
+          );
+          commitTabsState(restoredTabs);
+          refs.activeLoadedTabIdRef.current = committed.tabId;
+        }
+      }
       return true;
     }
     return false;
@@ -131,6 +358,7 @@ export function createElectronicGroupLoaderController(
     errorMsg: string | null,
   ): void => {
     refs.activeProjectTargetRef.current = null;
+    refs.statusRef.current = nextStatus;
     setters.setSourceMode('none');
     setters.setGroupId(null);
     setters.setGroupName(null);
@@ -181,22 +409,41 @@ export function createElectronicGroupLoaderController(
 
     const { band: nextBand, projected: nextProjected, dos: nextDos, loaded, uncached, warnings } =
       parsed;
+    const targetTabId =
+      groupTransition.targetTabId ??
+      groupTransition.sessionMeta?.tabId ??
+      refs.tabsStateRef.current.activeTabId;
 
     if (nextBand === null && nextDos === null) {
       const promptReconnectNeeded =
         refs.handlePermissionRef.current === 'prompt' && uncached.length > 0;
+      const errMsg = promptReconnectNeeded
+        ? null
+        : (warnings[0] ?? refs.tRef.current('runtime.electronicNoReadableData'));
       clearLoadedPayloadForError();
+      refs.statusRef.current = 'error';
       setters.setLoadedFiles(loaded);
       setters.setUncachedFiles(uncached);
       setters.setWarningMessages(warnings);
       setters.setNeedsHandleReconnect(promptReconnectNeeded);
       setters.setProgress(IDLE_PROGRESS);
       setters.setStatus('error');
-      setters.setErrorMessage(
-        promptReconnectNeeded
-          ? null
-          : (warnings[0] ?? refs.tRef.current('runtime.electronicNoReadableData')),
-      );
+      setters.setErrorMessage(errMsg);
+
+      if (targetTabId) {
+        refs.hotCacheRef.current.delete(targetTabId);
+        commitTabsState(
+          updateElectronicTab(refs.tabsStateRef.current, targetTabId, {
+            status: 'error',
+            loadedFiles: loaded,
+            uncachedFiles: uncached,
+            warningMessages: warnings,
+            needsHandleReconnect: promptReconnectNeeded,
+            loadedFromBinaryCache: false,
+            errorMessage: errMsg,
+          }),
+        );
+      }
       return false;
     }
 
@@ -206,6 +453,7 @@ export function createElectronicGroupLoaderController(
       refs.handlePermissionRef.current === 'prompt' && uncached.length > 0;
 
     commitReadyPayload({
+      targetTabId,
       band: nextBand,
       projected: nextProjected,
       dos: nextDos,
@@ -221,7 +469,10 @@ export function createElectronicGroupLoaderController(
       sessionMeta: groupTransition.sessionMeta,
     });
 
-    const activeProjectId = refs.projectIndexRef.current?.id;
+    const activeProjectId =
+      groupTransition.cacheProjectId !== undefined
+        ? groupTransition.cacheProjectId
+        : (refs.projectIndexRef.current?.id ?? null);
     const scopedCacheOptions = activeProjectId
       ? { ...refs.electronicCacheOptionsRef.current, projectId: activeProjectId }
       : refs.electronicCacheOptionsRef.current;
@@ -231,7 +482,10 @@ export function createElectronicGroupLoaderController(
       promptPartialUncached,
       cacheSourcePaths: groupTransition.cacheSourcePaths ?? [],
       cacheWriteStartEpoch: groupTransition.cacheWriteStartEpoch ?? 0,
-      guard: refs.electronicCacheGuardRef.current,
+      guard:
+        activeProjectId === STANDALONE_ELECTRONIC_CACHE_PROJECT_ID
+          ? undefined
+          : refs.electronicCacheGuardRef.current,
       cacheOptions: scopedCacheOptions,
       band: nextBand,
       projected: nextProjected,
@@ -247,12 +501,26 @@ export function createElectronicGroupLoaderController(
     bundle: ResolvedElectronicBundle,
     matchedGroup: ElectronicGroup | null,
     bypassCache: boolean,
+    targetTabId: string | null,
+    targetOverride: ElectronicGroupOverride | null = null,
   ): Promise<boolean> => {
     refs.abortControllerRef.current?.abort();
     const controller = new AbortController();
     refs.abortControllerRef.current = controller;
     const reqSeq = ++refs.requestSeqRef.current;
 
+    const currentProjectId = refs.projectIndexRef.current?.id ?? null;
+    const usesStableHandleKey =
+      refs.isHandleMountedRef.current ||
+      refs.mountedHandleKindRef.current !== null ||
+      refs.handlePermissionRef.current === 'prompt';
+    const cacheKey = computeBundleCacheKey(bundle, {
+      projectId: currentProjectId,
+      stablePathsOnly: usesStableHandleKey,
+    });
+    const cacheSourcePaths = collectBundleSourcePaths(bundle);
+
+    refs.statusRef.current = 'loading';
     setters.setStatus('loading');
     setters.setSourceMode('project');
     setters.setGroupId(bundle.groupId);
@@ -273,23 +541,32 @@ export function createElectronicGroupLoaderController(
       percent: null,
     });
 
-    const usesStableHandleKey =
-      refs.isHandleMountedRef.current ||
-      refs.mountedHandleKindRef.current !== null ||
-      refs.handlePermissionRef.current === 'prompt';
-    const currentProjectId = refs.projectIndexRef.current?.id ?? null;
-    const cacheKey = computeBundleCacheKey(bundle, {
-      projectId: currentProjectId,
-      stablePathsOnly: usesStableHandleKey,
-    });
-    const cacheSourcePaths = collectBundleSourcePaths(bundle);
+    if (targetTabId) {
+      commitTabsState(
+        updateElectronicTab(refs.tabsStateRef.current, targetTabId, {
+          status: 'loading',
+          cacheKey,
+          sourcePaths: cacheSourcePaths,
+          activeGroup: matchedGroup,
+          activeBundle: bundle,
+          groupOverride: targetOverride,
+          errorMessage: null,
+        }),
+      );
+    }
+
     const pendingSessionMeta: ElectronicSessionMeta = {
+      tabId: targetTabId,
+      projectId: currentProjectId,
       sourceMode: 'project',
       groupId: bundle.groupId,
       groupName: bundle.groupName,
       activeGroup: matchedGroup,
       activeBundle: bundle,
       activeProjectTarget: refs.activeProjectTargetRef.current,
+      cacheKey,
+      sourcePaths: cacheSourcePaths,
+      groupOverride: targetOverride,
     };
 
     const scopedReadCacheOptions = currentProjectId
@@ -335,6 +612,7 @@ export function createElectronicGroupLoaderController(
         refs.loadedGroupIdRef.current !== null &&
         refs.loadedGroupIdRef.current === bundle.groupId;
       commitReadyPayload({
+        targetTabId,
         band: cachedData.band,
         projected: cachedData.projected,
         dos: cachedData.dos,
@@ -382,11 +660,297 @@ export function createElectronicGroupLoaderController(
       {
         isSameGroup,
         nextGroupId: bundle.groupId,
+        targetTabId,
         cacheSourcePaths,
         cacheWriteStartEpoch: diskReadStartEpoch,
+        cacheProjectId: currentProjectId,
         sessionMeta: pendingSessionMeta,
       },
     );
+  };
+
+  const openAndLoadProjectBundle = async (
+    bundle: ResolvedElectronicBundle,
+    matchedGroup: ElectronicGroup | null,
+    projectTarget: ActiveProjectTarget,
+    bypassCache: boolean,
+    targetOverride: ElectronicGroupOverride | null,
+  ): Promise<boolean> => {
+    const currentProjectId = refs.projectIndexRef.current?.id ?? null;
+    const usesStableHandleKey =
+      refs.isHandleMountedRef.current ||
+      refs.mountedHandleKindRef.current !== null ||
+      refs.handlePermissionRef.current === 'prompt';
+    const cacheKey = computeBundleCacheKey(bundle, {
+      projectId: currentProjectId,
+      stablePathsOnly: usesStableHandleKey,
+    });
+    const sourcePaths = collectBundleSourcePaths(bundle);
+
+    syncActiveHotEntryMetadata();
+
+    const openResult = openElectronicGroupTab(refs.tabsStateRef.current, {
+      projectId: currentProjectId,
+      groupId: bundle.groupId,
+      projectTarget,
+      fullPath: bundle.groupName,
+      sourcePaths,
+      cacheKey,
+      groupOverride: targetOverride,
+      activeGroup: matchedGroup,
+      activeBundle: bundle,
+    });
+
+    if (!openResult.ok) {
+      refs.onInfoNoticeRef.current?.(
+        refs.tRef.current('electronic.tabLimitReachedNotice', {
+          max: MAX_ELECTRONIC_TABS,
+        }),
+      );
+      return false;
+    }
+
+    commitTabsState(openResult.state);
+    refs.activeProjectTargetRef.current = projectTarget;
+    setters.setFermiMode(openResult.tab.fermiOverride.mode);
+    setters.setManualEFermi(openResult.tab.fermiOverride.manualEFermi);
+
+    const hasDirtyInvalidated =
+      sourcePaths.length > 0 &&
+      (refs.electronicCacheGuardRef.current?.hasDirtyInvalidatedPath(sourcePaths) ?? false);
+    if (hasDirtyInvalidated) {
+      refs.hotCacheRef.current.delete(openResult.tab.id);
+    }
+
+    if (
+      openResult.outcome === 'switched-existing' &&
+      !bypassCache &&
+      !hasDirtyInvalidated &&
+      openResult.tab.status === 'ready'
+    ) {
+      const hotEntry = refs.hotCacheRef.current.get(openResult.tab.id);
+      if (hotEntry) {
+        refs.requestSeqRef.current += 1;
+        refs.abortControllerRef.current?.abort();
+        refs.abortControllerRef.current = null;
+        hydrateHotCacheEntry(openResult.tab, hotEntry);
+        return true;
+      }
+    }
+
+    return await loadResolvedProjectBundle(
+      bundle,
+      matchedGroup,
+      bypassCache,
+      openResult.tab.id,
+      targetOverride,
+    );
+  };
+
+  const hydrateTabById: ElectronicGroupLoaderController['hydrateTabById'] = async (
+    tabId,
+    options,
+  ) => {
+    const tab = refs.tabsStateRef.current.tabs.find((t) => t.id === tabId);
+    if (!tab) return false;
+
+    const bypassCache = Boolean(options?.bypassCache);
+    const hasDirtyInvalidated =
+      tab.sourceMode === 'project' &&
+      tab.sourcePaths.length > 0 &&
+      (refs.electronicCacheGuardRef.current?.hasDirtyInvalidatedPath(tab.sourcePaths) ?? false);
+    if (hasDirtyInvalidated) {
+      refs.hotCacheRef.current.delete(tab.id);
+    }
+
+    if (!bypassCache && !hasDirtyInvalidated) {
+      const hot = refs.hotCacheRef.current.get(tab.id);
+      if (hot) {
+        refs.requestSeqRef.current += 1;
+        refs.abortControllerRef.current?.abort();
+        refs.abortControllerRef.current = null;
+        hydrateHotCacheEntry(tab, hot);
+        return true;
+      }
+    }
+
+    setters.setFermiMode(tab.fermiOverride.mode);
+    setters.setManualEFermi(tab.fermiOverride.manualEFermi);
+
+    // Cold project tab: transparent Cache-First IDB rehydration or disk fallback
+    if (tab.sourceMode === 'project') {
+      const index = refs.projectIndexRef.current;
+      let matchedGroup: ElectronicGroup | null = null;
+      let bundle: ResolvedElectronicBundle | null = null;
+
+      if (index) {
+        const target = tab.projectTarget;
+        if (target?.kind === 'group') {
+          matchedGroup =
+            refs.effectiveGroupsRef.current.find((g) => g.id === target.groupId) ??
+            null;
+          if (matchedGroup) {
+            bundle = resolveElectronicBundleForGroup(index, matchedGroup);
+          }
+        }
+        if (!bundle && tab.groupId) {
+          matchedGroup =
+            refs.effectiveGroupsRef.current.find((g) => g.id === tab.groupId) ?? matchedGroup;
+          if (matchedGroup) {
+            bundle = resolveElectronicBundleForGroup(index, matchedGroup);
+          }
+        }
+        if (!bundle && tab.projectTarget?.kind === 'node') {
+          bundle = resolveElectronicBundle(index, tab.projectTarget.nodeId);
+        }
+        if (!bundle && tab.groupId) {
+          bundle = resolveElectronicBundle(index, tab.groupId);
+        }
+      }
+
+      if (!bundle) {
+        bundle = tab.activeBundle;
+        matchedGroup = matchedGroup ?? tab.activeGroup;
+      }
+
+      if (bundle) {
+        refs.activeProjectTargetRef.current = tab.projectTarget;
+        return await loadResolvedProjectBundle(
+          bundle,
+          matchedGroup,
+          bypassCache,
+          tab.id,
+          tab.groupOverride,
+        );
+      }
+
+      const errMsg = refs.tRef.current('runtime.electronicGroupNotFound');
+      clearLoadedPayloadForError();
+      refs.statusRef.current = 'error';
+      setters.setSourceMode('project');
+      setters.setGroupId(tab.groupId);
+      setters.setGroupName(tab.fullPath);
+      setters.setStatus('error');
+      setters.setErrorMessage(errMsg);
+      commitTabsState(
+        updateElectronicTab(refs.tabsStateRef.current, tab.id, {
+          status: 'error',
+          errorMessage: errMsg,
+        }),
+      );
+      return false;
+    }
+
+    // Cold standalone tab: transparent Cache-First rehydration from IndexedDB `electronic_cache`
+    refs.abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    refs.abortControllerRef.current = controller;
+    const reqSeq = ++refs.requestSeqRef.current;
+
+    refs.statusRef.current = 'loading';
+    setters.setStatus('loading');
+    setters.setSourceMode('standalone');
+    setters.setGroupId(null);
+    setters.setGroupName(tab.fullPath);
+    setters.setActiveGroup(null);
+    setters.setActiveBundle(null);
+    setters.setErrorMessage(null);
+    setters.setProgress({
+      active: true,
+      phase: 'reading',
+      fileName: tab.title,
+      bytesRead: 0,
+      totalBytes: null,
+      percent: null,
+    });
+
+    const standaloneCacheKey = tab.cacheKey ?? '';
+    const cacheResult = await tryReadGuardedElectronicCache({
+      cacheKey: standaloneCacheKey,
+      bypassCache,
+      cacheSourcePaths: [],
+      guard: undefined,
+      cacheOptions: {
+        ...refs.electronicCacheOptionsRef.current,
+        projectId: STANDALONE_ELECTRONIC_CACHE_PROJECT_ID,
+      },
+      isStale: () => isRequestStale(reqSeq, controller.signal),
+    });
+    if (cacheResult.status === 'aborted') return false;
+
+    if (cacheResult.status === 'hit' && cacheResult.data) {
+      const cachedData = cacheResult.data;
+      const rawFermiInputs = {
+        siblingDoscar: null,
+        siblingOutcar: null,
+        localDoscar:
+          cachedData.fermi?.source === 'local-doscar' && cachedData.fermi.eFermi !== null
+            ? {
+                eFermi: cachedData.fermi.eFermi,
+                label: cachedData.fermi.sourceLabel ?? 'DOSCAR',
+              }
+            : cachedData.dos
+              ? { eFermi: cachedData.dos.eFermi, label: 'DOSCAR' }
+              : null,
+        localOutcar:
+          cachedData.fermi?.source === 'local-outcar' && cachedData.fermi.eFermi !== null
+            ? {
+                eFermi: cachedData.fermi.eFermi,
+                label: cachedData.fermi.sourceLabel ?? 'OUTCAR',
+              }
+            : null,
+      };
+      refs.stashRef.current = createEmptyStash();
+      commitReadyPayload({
+        targetTabId: tab.id,
+        band: cachedData.band,
+        projected: cachedData.projected,
+        dos: cachedData.dos,
+        rawFermiInputs,
+        structureFormula: cachedData.structureFormula ?? tab.structureFormula,
+        loadedFromBinaryCache: true,
+        needsHandleReconnect: false,
+        loadedFiles: tab.loadedFiles,
+        uncachedFiles: tab.uncachedFiles,
+        warnings: collectDosWarnings(cachedData.dos, refs.tRef.current),
+        isSameGroup: false,
+        nextGroupId: null,
+        sessionMeta: {
+          tabId: tab.id,
+          projectId: null,
+          sourceMode: 'standalone',
+          groupId: null,
+          groupName: tab.fullPath,
+          activeGroup: null,
+          activeBundle: null,
+          activeProjectTarget: null,
+          cacheKey: tab.cacheKey,
+          sourcePaths: tab.sourcePaths,
+        },
+      });
+      return true;
+    }
+
+    // Evicted from both RAM hot cache and IndexedDB (or IDB unavailable)
+    const evictedMsg = refs.tRef.current('electronic.coldStandaloneEvictedNotice');
+    clearLoadedPayloadForError();
+    refs.statusRef.current = 'error';
+    setters.setSourceMode('standalone');
+    setters.setGroupId(null);
+    setters.setGroupName(tab.fullPath);
+    setters.setLoadedFiles(tab.loadedFiles);
+    setters.setUncachedFiles([]);
+    setters.setWarningMessages([]);
+    setters.setProgress(IDLE_PROGRESS);
+    setters.setStatus('error');
+    setters.setErrorMessage(evictedMsg);
+    commitTabsState(
+      updateElectronicTab(refs.tabsStateRef.current, tab.id, {
+        status: 'error',
+        errorMessage: evictedMsg,
+      }),
+    );
+    return false;
   };
 
   const loadElectronicFromGroup: ElectronicGroupLoaderController['loadElectronicFromGroup'] =
@@ -398,13 +962,16 @@ export function createElectronicGroupLoaderController(
       }
 
       let targetGroup: ElectronicGroup | null = null;
+      let resolvedOverride: ElectronicGroupOverride | null = null;
       if (typeof groupOrId === 'string') {
         targetGroup =
           refs.effectiveGroupsRef.current.find((g) => g.id === groupOrId) ?? null;
+        resolvedOverride = refs.groupOverridesRef.current?.[groupOrId] ?? null;
       } else {
         const override = loadOptions?.ignoreStoredOverride
           ? undefined
           : refs.groupOverridesRef.current?.[groupOrId.id];
+        resolvedOverride = override ?? null;
         targetGroup =
           override && !groupOrId.hasManualOverride
             ? applyManualGroupOverride(groupOrId, override, index)
@@ -422,11 +989,12 @@ export function createElectronicGroupLoaderController(
         return false;
       }
 
-      refs.activeProjectTargetRef.current = { kind: 'group', groupId: targetGroup.id };
-      return await loadResolvedProjectBundle(
+      return await openAndLoadProjectBundle(
         bundle,
         targetGroup,
+        { kind: 'group', groupId: targetGroup.id },
         Boolean(loadOptions?.bypassCache),
+        resolvedOverride,
       );
     };
 
@@ -445,11 +1013,13 @@ export function createElectronicGroupLoaderController(
       if (matchedGroup) {
         const groupBundle = resolveElectronicBundleForGroup(index, matchedGroup);
         if (groupBundle && (groupBundle.hasBand || groupBundle.hasDos)) {
-          refs.activeProjectTargetRef.current = {
-            kind: 'group',
-            groupId: matchedGroup.id,
-          };
-          return await loadResolvedProjectBundle(groupBundle, matchedGroup, false);
+          return await openAndLoadProjectBundle(
+            groupBundle,
+            matchedGroup,
+            { kind: 'group', groupId: matchedGroup.id },
+            false,
+            refs.groupOverridesRef.current?.[matchedGroup.id] ?? null,
+          );
         }
       }
 
@@ -459,15 +1029,25 @@ export function createElectronicGroupLoaderController(
         return false;
       }
 
-      refs.activeProjectTargetRef.current = { kind: 'node', nodeId };
-      return await loadResolvedProjectBundle(bundle, null, false);
+      return await openAndLoadProjectBundle(
+        bundle,
+        null,
+        { kind: 'node', nodeId },
+        false,
+        null,
+      );
     };
 
   const reloadActiveElectronic: ElectronicGroupLoaderController['reloadActiveElectronic'] =
     async () => {
       const index = refs.projectIndexRef.current;
-      const target = refs.activeProjectTargetRef.current;
+      const activeTab = getActiveElectronicTab(refs.tabsStateRef.current);
+      const target = activeTab?.projectTarget ?? refs.activeProjectTargetRef.current;
       if (!index || !target) return false;
+
+      if (activeTab) {
+        refs.hotCacheRef.current.delete(activeTab.id);
+      }
 
       if (target.kind === 'group') {
         const refreshedGroup =
@@ -480,7 +1060,13 @@ export function createElectronicGroupLoaderController(
       const fallbackNodeId = target.kind === 'node' ? target.nodeId : target.groupId;
       const bundle = resolveElectronicBundle(index, fallbackNodeId);
       if (!bundle || (!bundle.hasBand && !bundle.hasDos)) return false;
-      return await loadResolvedProjectBundle(bundle, null, true);
+      return await openAndLoadProjectBundle(
+        bundle,
+        null,
+        { kind: 'node', nodeId: fallbackNodeId },
+        true,
+        null,
+      );
     };
 
   const cancelElectronicLoad: ElectronicGroupLoaderController['cancelElectronicLoad'] = () => {
@@ -490,11 +1076,53 @@ export function createElectronicGroupLoaderController(
     setters.setProgress(IDLE_PROGRESS);
     setters.setErrorMessage(null);
 
+    const activeTab = getActiveElectronicTab(refs.tabsStateRef.current);
+    const isUncommittedLoadingTab =
+      activeTab !== null &&
+      activeTab.status === 'loading' &&
+      !refs.hotCacheRef.current.has(activeTab.id) &&
+      activeTab.loadedFiles.length === 0 &&
+      refs.activeLoadedTabIdRef.current !== activeTab.id;
+
+    if (isUncommittedLoadingTab && activeTab) {
+      const closed = closeElectronicTab(refs.tabsStateRef.current, activeTab.id);
+      const prevCommittedId = refs.previousCommittedTabIdRef.current;
+      const fallbackTab =
+        (prevCommittedId
+          ? closed.state.tabs.find((t) => t.id === prevCommittedId)
+          : null) ??
+        (closed.state.activeTabId
+          ? closed.state.tabs.find((t) => t.id === closed.state.activeTabId)
+          : null);
+
+      if (fallbackTab) {
+        const nextTabsState: ElectronicTabsState = {
+          tabs: closed.state.tabs,
+          activeTabId: fallbackTab.id,
+        };
+        commitTabsState(nextTabsState);
+        const hot = refs.hotCacheRef.current.get(fallbackTab.id);
+        if (hot) {
+          hydrateHotCacheEntry(fallbackTab, hot);
+          return;
+        }
+        if (restoreCommittedSessionSnapshot()) return;
+      } else {
+        commitTabsState(closed.state);
+        clearLoadedPayloadForError();
+        resetEmptySessionMetadata('idle', null);
+        return;
+      }
+    }
+
     if (restoreCommittedSessionSnapshot()) return;
     resetEmptySessionMetadata('idle', null);
   };
 
   return {
+    syncActiveHotEntryMetadata,
+    hydrateHotCacheEntry,
+    hydrateTabById,
     restoreCommittedSessionSnapshot,
     rebuildFromStash,
     loadElectronicFromGroup,

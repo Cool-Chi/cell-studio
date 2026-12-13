@@ -702,6 +702,21 @@ export function hasAnyDirtyTab(
   return false;
 }
 
+export function countDirtyWorkspaceTabs(
+  state: WorkspaceTabsState,
+  liveActiveDirty?: boolean,
+): number {
+  let count = 0;
+  for (const tab of state.tabs) {
+    if (tab.id === state.activeTabId && liveActiveDirty !== undefined) {
+      if (liveActiveDirty) count += 1;
+      continue;
+    }
+    if (tab.editor.isDirty) count += 1;
+  }
+  return count;
+}
+
 /**
  * Returns `true` when `tab` is the untouched startup default sample tab (`CsPbBr3`).
  */

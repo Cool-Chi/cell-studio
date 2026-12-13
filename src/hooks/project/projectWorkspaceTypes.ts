@@ -229,6 +229,13 @@ export interface UseProjectWorkspaceOptions {
   readonly pickerHost?: FileSystemPickerHost | null;
   /** Optional watcher overrides for deterministic testing. */
   readonly watcherOptions?: ProjectWatcherInjectionOptions;
+  /** Invoked synchronously when liveFolderSync detects modified/removed paths (for RAM hot cache invalidation). */
+  readonly onProjectPathsInvalidated?: (
+    projectId: string | null,
+    changedPaths: readonly string[],
+  ) => void;
+  /** Invoked when a project's binary/file cache is cleared or the project is removed. */
+  readonly onProjectCacheCleared?: (projectId: string) => void;
 }
 
 export interface ElectronicCacheGuard {
@@ -398,6 +405,10 @@ export interface ProjectWorkspaceRefs {
   readonly cacheMutationEpochRef: MutableBox<number>;
   readonly pathMutationEpochMapRef: MutableBox<Map<string, number>>;
   readonly dirtyInvalidatedPathsRef: MutableBox<Set<string>>;
+  readonly onProjectPathsInvalidatedRef: MutableBox<
+    ((projectId: string | null, changedPaths: readonly string[]) => void) | undefined
+  >;
+  readonly onProjectCacheClearedRef: MutableBox<((projectId: string) => void) | undefined>;
 }
 
 /** Strictly useState setter container (all setters have permanent identity in React). */

@@ -348,6 +348,8 @@ function createTestRefs(options?: {
     cacheMutationEpochRef: { current: 0 },
     pathMutationEpochMapRef: { current: new Map<string, number>() },
     dirtyInvalidatedPathsRef: { current: new Set<string>() },
+    onProjectPathsInvalidatedRef: { current: undefined },
+    onProjectCacheClearedRef: { current: undefined },
   };
 }
 

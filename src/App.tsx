@@ -24,6 +24,7 @@ import type { ProjectFileEntry } from './project';
 import type { SnapshotOptions } from './renderer';
 import {
   LARGE_STRUCTURE_ATOM_THRESHOLD,
+  MAX_ELECTRONIC_TABS,
   MAX_WORKSPACE_TABS,
   createDefaultWorkspaceTab,
   loadGlobalColorPalette,
@@ -126,6 +127,7 @@ export function App() {
 
   const [isAnalysisTabActive, setIsAnalysisTabActive] = useState<boolean>(false);
   const [electronicCanvasEntered, setElectronicCanvasEntered] = useState<boolean>(false);
+  const [hasBackgroundDirtyTabs, setHasBackgroundDirtyTabs] = useState<boolean>(false);
   const modals = useWorkspaceModalControls();
 
   const viewportRef = useRef<ViewportCanvasHandle | null>(null);
@@ -135,6 +137,10 @@ export function App() {
   const windowDropProjectEntriesRef = useRef<
     (entries: readonly FileSystemEntryLike[]) => void
   >(NOOP);
+  const invalidateElectronicHotCacheRef = useRef<
+    (projectId: string | null, changedPaths: readonly string[]) => void
+  >(NOOP);
+  const evictElectronicHotCacheRef = useRef<(projectId: string) => void>(NOOP);
 
   const sessionBridgeRef = useRef<SessionBridgeHandlers>({
     setSettings: NOOP,
@@ -362,6 +368,7 @@ export function App() {
     onCloseImportModal: modals.closeImport,
     onInfoNotice: setInfoNotice,
     getTabLimitNotice,
+    hasBackgroundDirtyTabs,
   });
 
   const activeWorkspaceTabItem =
@@ -375,6 +382,17 @@ export function App() {
     readonly label: string | null;
   }>({ paths: [], label: null });
 
+  const handleProjectPathsInvalidated = useCallback(
+    (projectId: string | null, changedPaths: readonly string[]) => {
+      invalidateElectronicHotCacheRef.current(projectId, changedPaths);
+    },
+    [],
+  );
+
+  const handleProjectCacheCleared = useCallback((projectId: string) => {
+    evictElectronicHotCacheRef.current(projectId);
+  }, []);
+
   const projectWorkspace = useProjectWorkspace({
     xyzVacuumPadding: editorSession.xyzVacuumPadding,
     activeView: mainView === 'electronic' ? 'electronic' : 'structure',
@@ -382,6 +400,8 @@ export function App() {
     activeStructureLabel: activeStructureWatchLabel,
     activeElectronicSourcePaths: electronicWatchContext.paths,
     activeElectronicLabel: electronicWatchContext.label,
+    onProjectPathsInvalidated: handleProjectPathsInvalidated,
+    onProjectCacheCleared: handleProjectCacheCleared,
   });
 
   const electronicWorkspace = useElectronicWorkspace({
@@ -396,7 +416,11 @@ export function App() {
     isHandleMounted: projectWorkspace.isHandleMounted,
     mountedHandleKind: projectWorkspace.mountedHandleKind,
     handlePermission: projectWorkspace.handlePermission,
+    onInfoNotice: setInfoNotice,
   });
+
+  invalidateElectronicHotCacheRef.current = electronicWorkspace.invalidateHotCacheByPaths;
+  evictElectronicHotCacheRef.current = electronicWorkspace.evictHotCacheForProject;
 
   useEffect(() => {
     setElectronicWatchContext({
@@ -431,8 +455,18 @@ export function App() {
     activeTreeFilePath,
     activeWorkspaceTabItem,
     tabItems: workspaceTabs.tabItems,
+    tabsState: workspaceTabs.tabsState,
+    liveActive3DDirty: editorSession.editor.isDirty,
+    theme: viewportState.settings.theme,
+    globalColorPalette: viewportState.globalColorPalette,
     handleSwitchTab: workspaceTabs.handleSwitchTab,
     handleOpenProjectPinnedTab: workspaceTabs.handleOpenProjectPinnedTab,
+    captureWorkspaceTabsState: workspaceTabs.captureWorkspaceTabsState,
+    replaceWorkspaceTabsState: workspaceTabs.replaceWorkspaceTabsState,
+    pendingRemoveProject: modals.pendingRemoveProject,
+    onOpenPendingRemoveProject: modals.openPendingRemoveProject,
+    onClosePendingRemoveProject: modals.closePendingRemoveProject,
+    onBackgroundDirtyChange: setHasBackgroundDirtyTabs,
     requestLoadAction: editorSession.requestLoadAction,
     dismissInfoWarnings: editorSession.dismissInfoWarnings,
     onCloseImportModal: modals.closeImport,
@@ -529,6 +563,7 @@ export function App() {
   };
 
   const { handleSyncTheme, handleSyncColorPalette, allowNextUnloadOnce } = workspaceTabs;
+  const { syncThemeAcrossSessions, syncColorPaletteAcrossSessions } = bridge;
 
   const handleUpdateSettingsWithThemeSync = useCallback(
     (patch: Partial<ViewerSettings>) => {
@@ -537,6 +572,7 @@ export function App() {
         const { syncedGlobally } = handleSetColorPalette(colorPalette);
         if (syncedGlobally) {
           handleSyncColorPalette(colorPalette);
+          syncColorPaletteAcrossSessions(colorPalette);
         }
         if (Object.keys(restPatch).length > 0) {
           handleUpdateSettings(restPatch);
@@ -546,13 +582,16 @@ export function App() {
       }
       if (patch.theme !== undefined) {
         handleSyncTheme(patch.theme);
+        syncThemeAcrossSessions(patch.theme);
       }
     },
     [
       handleSetColorPalette,
       handleSyncColorPalette,
+      syncColorPaletteAcrossSessions,
       handleUpdateSettings,
       handleSyncTheme,
+      syncThemeAcrossSessions,
     ],
   );
 
@@ -614,6 +653,29 @@ export function App() {
     modals.openImportWithTarget(workspaceTabs.canAddTab ? 'new-tab' : 'replace');
   }, [modals.openImportWithTarget, workspaceTabs.canAddTab]);
 
+  const {
+    switchElectronicTab,
+    loadStandaloneElectronicFiles,
+  } = electronicWorkspace;
+
+  const handleSelectElectronicTab = useCallback(
+    (tabId: string) => {
+      void switchElectronicTab(tabId);
+    },
+    [switchElectronicTab],
+  );
+
+  const handleAddElectronicFiles = useCallback(
+    (files: FileList | readonly File[]) => {
+      void loadStandaloneElectronicFiles(files, { forceNewTab: true });
+    },
+    [loadStandaloneElectronicFiles],
+  );
+
+  const handleElectronicTabLimitReached = useCallback(() => {
+    setInfoNotice(t('electronic.tabLimitReachedNotice', { max: MAX_ELECTRONIC_TABS }));
+  }, [setInfoNotice, t]);
+
   const handleDismissDisambiguation = useCallback(
     () => setDisambiguation(null),
     [setDisambiguation],
@@ -629,6 +691,8 @@ export function App() {
 
   const anyModalOpen =
     modals.hasAnyPrimaryModalOpen ||
+    modals.pendingUpdateConfirm ||
+    modals.pendingRemoveProject !== null ||
     (chrome.isProjectTreeOverlay && chrome.overlayProjectTreeOpen) ||
     (chrome.isInspectorOverlay && chrome.overlayInspectorOpen) ||
     editorSession.pendingLoad !== null ||
@@ -791,9 +855,10 @@ export function App() {
         onToggleInspector={chrome.handleToggleInspector}
       />
 
-      {/* Multi-Crystal Workspace Tab Bar (3D view, hidden during Zen presentation mode) */}
-      {mainView === '3d' && !chrome.zenMode && (
+      {/* Unified Workspace Tab Bar (permanently mounted in both 3D and Band & DOS views; hidden in Zen mode) */}
+      {!chrome.zenMode && (
         <WorkspaceTabBar
+          viewMode={mainView}
           tabs={workspaceTabs.tabItems}
           maxTabs={MAX_WORKSPACE_TABS}
           canAddTab={workspaceTabs.canAddTab}
@@ -801,6 +866,13 @@ export function App() {
           onCloseTab={workspaceTabs.handleRequestCloseTab}
           onNewTab={handleOpenImportNewTab}
           onDuplicateTab={workspaceTabs.handleDuplicateActiveTab}
+          electronicTabs={electronicWorkspace.electronicTabs}
+          maxElectronicTabs={MAX_ELECTRONIC_TABS}
+          canAddElectronicTab={electronicWorkspace.canAddElectronicTab}
+          onSelectElectronicTab={handleSelectElectronicTab}
+          onCloseElectronicTab={electronicWorkspace.closeElectronicTab}
+          onAddElectronicFiles={handleAddElectronicFiles}
+          onElectronicTabLimitReached={handleElectronicTabLimitReached}
           useTouchTargetSizing={deviceProfile.useTouchTargetSizing}
         />
       )}
@@ -982,7 +1054,7 @@ export function App() {
             >
               <ErrorBoundary
                 scopeLabel={t('errorBoundary.scopeElectronicPlot')}
-                resetKey={`${electronicWorkspace.groupId ?? 'standalone'}:${electronicWorkspace.status}`}
+                resetKey={`${electronicWorkspace.activeElectronicTabId ?? 'none'}:${electronicWorkspace.groupId ?? 'standalone'}:${electronicWorkspace.status}`}
               >
                 <Suspense fallback={null}>
                   <ElectronicPlotCanvas
@@ -1032,7 +1104,7 @@ export function App() {
         {!chrome.zenMode && (
           <ErrorBoundary
             scopeLabel={t('errorBoundary.scopeInspector')}
-            resetKey={`${mainView}:${workspaceTabs.activeTabId}:${electronicWorkspace.groupId ?? ''}`}
+            resetKey={`${mainView}:${workspaceTabs.activeTabId}:${electronicWorkspace.activeElectronicTabId ?? ''}:${electronicWorkspace.groupId ?? ''}`}
             className={chrome.rightPanelBoundaryClassName}
           >
             {mainView === '3d' ? (

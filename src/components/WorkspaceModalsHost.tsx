@@ -13,6 +13,7 @@ import {
   type FolderImportInput,
   type PendingCloseTabInfo,
   type PendingLoadAction,
+  type PendingRemoveProjectInfo,
   type UseAppVersionCheckResult,
   type UseEditorSessionReturn,
   type UseElectronicWorkspaceReturn,
@@ -87,6 +88,8 @@ export interface WorkspaceModalProjectHandlers {
   readonly handleOpenStructureFileEntry: (
     fileEntry: ProjectFileEntry,
   ) => Promise<boolean>;
+  readonly handleConfirmRemoveProject: () => void;
+  readonly handleCancelRemoveProject: () => void;
 }
 
 export interface WorkspaceModalsHostProps {
@@ -159,6 +162,7 @@ export const WorkspaceModalsHost = memo(function WorkspaceModalsHost({
     closeFileViewer: onCloseFileViewer,
     pendingUpdateConfirm,
     closePendingUpdateConfirm: onCancelPendingUpdate,
+    pendingRemoveProject,
   } = modals;
 
   // Preserve lazily mounted modals for 150ms exit transitions while keeping closed chunks unloaded
@@ -197,6 +201,15 @@ export const WorkspaceModalsHost = memo(function WorkspaceModalsHost({
     lastPendingCloseTabRef.current = pendingCloseTab;
   }
   const displayedPendingCloseTab = pendingCloseTab ?? lastPendingCloseTabRef.current;
+
+  const lastPendingRemoveProjectRef = useRef<PendingRemoveProjectInfo | null>(
+    pendingRemoveProject,
+  );
+  if (pendingRemoveProject !== null) {
+    lastPendingRemoveProjectRef.current = pendingRemoveProject;
+  }
+  const displayedPendingRemoveProject =
+    pendingRemoveProject ?? lastPendingRemoveProjectRef.current;
 
   const handleApplyBatchSelection = useCallback(
     (nextIds: ReadonlySet<string>) => {
@@ -519,6 +532,47 @@ export const WorkspaceModalsHost = memo(function WorkspaceModalsHost({
             {t('appUpdate.unsavedConfirmBody')}
           </p>
         </div>
+      </ModalShell>
+
+      {/* Remove Project with Unsaved 3D Tabs Confirmation Modal (Q2) */}
+      <ModalShell
+        open={pendingRemoveProject !== null}
+        onClose={projectHandlers.handleCancelRemoveProject}
+        title={t('projectTree.removeDirtyProjectTitle')}
+        size="sm"
+        secondaryActions={
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={projectHandlers.handleCancelRemoveProject}
+          >
+            {t('common.cancel')}
+          </Button>
+        }
+        primaryAction={
+          <Button
+            variant="danger"
+            size="sm"
+            onClick={projectHandlers.handleConfirmRemoveProject}
+          >
+            {t('projectTree.discardAndRemove')}
+          </Button>
+        }
+      >
+        {displayedPendingRemoveProject && (
+          <div className="flex items-start gap-3">
+            <AlertTriangle
+              className="mt-0.5 h-5 w-5 shrink-0 text-[var(--color-warning)]"
+              aria-hidden="true"
+            />
+            <p className="text-[length:var(--text-body)] leading-[1.5] text-[var(--color-text-muted)]">
+              {t('projectTree.removeDirtyProjectBody', {
+                name: displayedPendingRemoveProject.projectName,
+                count: displayedPendingRemoveProject.dirtyTabCount,
+              })}
+            </p>
+          </div>
+        )}
       </ModalShell>
     </>
   );

@@ -533,6 +533,7 @@ export function createProjectLifecycleController(
       }
     }
 
+    refs.onProjectCacheClearedRef.current?.(targetProjectId);
     await refreshRegistryAndQuota(() => !refs.isMountedRef.current);
     return result.cleared;
   };
@@ -546,6 +547,9 @@ export function createProjectLifecycleController(
 
     if (!isRemovingActive) {
       const result = await removePersistedProject(targetProjectId, refs.storageOptionsRef.current);
+      if (result.removed) {
+        refs.onProjectCacheClearedRef.current?.(targetProjectId);
+      }
       await refreshRegistryAndQuota(() => !refs.isMountedRef.current);
       return result.removed;
     }
@@ -557,6 +561,9 @@ export function createProjectLifecycleController(
     resetToEmptyWorkspaceState();
 
     const result = await removePersistedProject(targetProjectId, refs.storageOptionsRef.current);
+    if (result.removed) {
+      refs.onProjectCacheClearedRef.current?.(targetProjectId);
+    }
     if (isStale()) return false;
 
     await refreshRegistryAndQuota(isStale);

@@ -68,6 +68,12 @@ export const enCommon = {
   'tabs.duplicateTabTitle': 'Duplicate current structure and view into a new tab',
   'tabs.limitReachedShort': 'Maximum {max} tabs open',
   'tabs.limitReachedNotice': 'Maximum {max} workspace tabs are open. Close an idle tab first to open or duplicate another structure.',
+  'tabs.electronicBarAria': 'Open electronic structure tabs',
+  'tabs.electronicListAria': 'Electronic structure tabs',
+  'tabs.electronicEmptyHint': 'No open electronic tabs · Select a group or click +',
+  'tabs.newElectronicTabAria': 'Open VASP electronic files in a new tab',
+  'tabs.newElectronicTabTitle': 'Open VASP electronic files in a new tab',
+  'tabs.electronicLimitReachedShort': 'Maximum {max} electronic tabs open',
 
   // Drag Overlay
   'dragOverlay.title': 'Drop POSCAR, CONTCAR, CIF, XYZ, or .cellstudio.json',

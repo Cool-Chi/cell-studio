@@ -165,4 +165,8 @@ export const zhTWElectronic = {
   'electronic.overrideGroupSameMaterial': '同材料容器',
   'electronic.overrideGroupOtherProject': '其他專案計算',
   'electronic.overrideReset': '恢復自動配對',
+  'electronic.tabLimitReachedNotice': '電子結構分頁已達上限 {max} 個，請先關閉閒置分頁再開啟其他資料集。',
+  'electronic.coldStandaloneEvictedNotice': '此獨立散檔電子結構已超出本機快取保留範圍，請重新拖放或選取原始檔案以載入。',
+  'electronic.tabStatusLoading': '正在載入電子結構資料',
+  'electronic.tabStatusError': '電子結構資料載入失敗',
 } as const satisfies Record<keyof typeof enElectronic, string>;

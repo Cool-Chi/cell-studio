@@ -3,6 +3,7 @@ import {
   useEffect,
   useMemo,
   useRef,
+  useState,
   type Dispatch,
   type SetStateAction,
 } from 'react';
@@ -20,13 +21,29 @@ import {
   type ProjectIndex,
   type ProjectTreeNode,
 } from '../project';
+import type { ColorPaletteId, ThemeMode } from '../viewer';
 import { useI18n } from '../i18n';
+import {
+  STANDALONE_PROJECT_SESSION_KEY,
+  countDirtyTabsForProject,
+  createFreshProjectSession,
+  deleteProjectSession,
+  hasBackgroundDirtyTabs,
+  resolveProjectSessionKey,
+  saveProjectSession,
+  syncColorPaletteAcrossProjectSessions,
+  syncThemeAcrossProjectSessions,
+  type PendingRemoveProjectInfo,
+  type ProjectWorkspaceSession,
+  type WorkspaceMainView,
+} from './project/projectWorkspaceSessions';
 import type { PendingLoadAction } from './useEditorSession';
 import type { UseElectronicWorkspaceReturn } from './useElectronicWorkspace';
 import type { FolderImportInput, UseProjectWorkspaceReturn } from './useProjectWorkspace';
 import type { OpenProjectTabPayload, WorkspaceTabDisplayItem } from './useWorkspaceTabs';
+import type { WorkspaceTabsState } from './workspaceTabs';
 
-export type WorkspaceMainView = '3d' | 'electronic';
+export type { WorkspaceMainView };
 
 export interface UseProjectElectronicBridgeOptions {
   readonly mainView: WorkspaceMainView;
@@ -37,8 +54,24 @@ export interface UseProjectElectronicBridgeOptions {
   readonly activeTreeFilePath: string | null;
   readonly activeWorkspaceTabItem: WorkspaceTabDisplayItem | null;
   readonly tabItems: readonly WorkspaceTabDisplayItem[];
+  readonly tabsState: WorkspaceTabsState;
+  readonly liveActive3DDirty: boolean;
+  readonly theme: ThemeMode;
+  readonly globalColorPalette: ColorPaletteId;
   readonly handleSwitchTab: (tabId: string) => void;
   readonly handleOpenProjectPinnedTab: (payload: OpenProjectTabPayload) => boolean;
+  readonly captureWorkspaceTabsState: () => WorkspaceTabsState;
+  readonly replaceWorkspaceTabsState: (
+    nextState: WorkspaceTabsState,
+    options?: {
+      readonly isFreshLoad?: boolean;
+      readonly infoNotice?: string | null;
+    },
+  ) => void;
+  readonly pendingRemoveProject: PendingRemoveProjectInfo | null;
+  readonly onOpenPendingRemoveProject: (info: PendingRemoveProjectInfo) => void;
+  readonly onClosePendingRemoveProject: () => void;
+  readonly onBackgroundDirtyChange?: (dirty: boolean) => void;
   readonly requestLoadAction: (action: PendingLoadAction) => void;
   readonly dismissInfoWarnings: () => void;
   readonly onCloseImportModal: () => void;
@@ -58,8 +91,18 @@ export function useProjectElectronicBridge({
   activeTreeFilePath,
   activeWorkspaceTabItem,
   tabItems,
+  tabsState,
+  liveActive3DDirty,
+  theme,
+  globalColorPalette,
   handleSwitchTab,
   handleOpenProjectPinnedTab,
+  captureWorkspaceTabsState,
+  replaceWorkspaceTabsState,
+  pendingRemoveProject,
+  onOpenPendingRemoveProject,
+  onClosePendingRemoveProject,
+  onBackgroundDirtyChange,
   requestLoadAction,
   dismissInfoWarnings,
   onCloseImportModal,
@@ -95,19 +138,128 @@ export function useProjectElectronicBridge({
     reloadActiveElectronic,
     loadElectronicFromProjectNode,
     loadElectronicFromGroup,
-    clearElectronicWorkspace,
+    switchElectronicTab,
+    ensureActiveTabHydrated,
+    captureTabsState: captureElectronicTabsState,
+    restoreTabsState: restoreElectronicTabsState,
+    evictHotCacheForProject,
   } = electronicWorkspace;
 
   const reloadStaleSeqRef = useRef<number>(0);
   const openNodeSeqRef = useRef<number>(0);
+  const projectSwitchSeqRef = useRef<number>(0);
+
   const activeTabIdRef = useRef<string | null>(activeWorkspaceTabItem?.id ?? null);
   activeTabIdRef.current = activeWorkspaceTabItem?.id ?? null;
+
+  const mainViewRef = useRef<WorkspaceMainView>(mainView);
+  mainViewRef.current = mainView;
+
+  const tabsStateRef = useRef<WorkspaceTabsState>(tabsState);
+  tabsStateRef.current = tabsState;
+
+  const liveActive3DDirtyRef = useRef<boolean>(liveActive3DDirty);
+  liveActive3DDirtyRef.current = liveActive3DDirty;
+
+  const themeRef = useRef<ThemeMode>(theme);
+  themeRef.current = theme;
+
+  const globalColorPaletteRef = useRef<ColorPaletteId>(globalColorPalette);
+  globalColorPaletteRef.current = globalColorPalette;
+
+  const pendingRemoveProjectRef = useRef<PendingRemoveProjectInfo | null>(pendingRemoveProject);
+  pendingRemoveProjectRef.current = pendingRemoveProject;
+
+  /** Per-project in-memory workspace snapshots (keyed by projectId or '__standalone__'). */
+  const sessionsMapRef = useRef<Map<string, ProjectWorkspaceSession>>(new Map());
+  const activeSessionKeyRef = useRef<string>(STANDALONE_PROJECT_SESSION_KEY);
+  const [sessionRevision, setSessionRevision] = useState<number>(0);
 
   useEffect(() => {
     return () => {
       reloadStaleSeqRef.current += 1;
       openNodeSeqRef.current += 1;
+      projectSwitchSeqRef.current += 1;
     };
+  }, []);
+
+  // Bind initial hydrated project ID to the active session slot without disturbing live tabs.
+  useEffect(() => {
+    if (projectWorkspace.isHydrating) return;
+    if (
+      projectWorkspace.activeProjectId &&
+      sessionsMapRef.current.size === 0 &&
+      activeSessionKeyRef.current === STANDALONE_PROJECT_SESSION_KEY
+    ) {
+      activeSessionKeyRef.current = resolveProjectSessionKey(projectWorkspace.activeProjectId);
+    }
+  }, [projectWorkspace.isHydrating, projectWorkspace.activeProjectId]);
+
+  // Synchronize cross-project background dirty status to App/useWorkspaceTabs beforeunload guard (ADR-66).
+  useEffect(() => {
+    const backgroundDirty = hasBackgroundDirtyTabs(
+      sessionsMapRef.current,
+      activeSessionKeyRef.current,
+    );
+    onBackgroundDirtyChange?.(backgroundDirty);
+  }, [sessionRevision, onBackgroundDirtyChange]);
+
+  const captureActiveSession = useCallback(
+    (projectKey: string): ProjectWorkspaceSession => ({
+      projectKey: resolveProjectSessionKey(projectKey),
+      tabs3D: captureWorkspaceTabsState(),
+      tabsElectronic: captureElectronicTabsState(),
+      activeCanvasView: mainViewRef.current,
+    }),
+    [captureWorkspaceTabsState, captureElectronicTabsState],
+  );
+
+  const activateSessionForKey = useCallback(
+    (
+      targetKey: string,
+      options?: {
+        readonly infoNotice?: string | null;
+      },
+    ) => {
+      const resolvedKey = resolveProjectSessionKey(targetKey);
+      const existing = sessionsMapRef.current.get(resolvedKey);
+      const nextSession =
+        existing ??
+        createFreshProjectSession(resolvedKey, {
+          theme: themeRef.current,
+          colorPalette: globalColorPaletteRef.current,
+        });
+
+      activeSessionKeyRef.current = resolvedKey;
+      replaceWorkspaceTabsState(nextSession.tabs3D, {
+        isFreshLoad: false,
+      });
+      if (options?.infoNotice) {
+        onInfoNotice(options.infoNotice);
+      }
+      restoreElectronicTabsState(nextSession.tabsElectronic, {
+        autoHydrateActive: nextSession.activeCanvasView === 'electronic',
+      });
+      setMainView(nextSession.activeCanvasView);
+      setSessionRevision((prev) => prev + 1);
+    },
+    [replaceWorkspaceTabsState, onInfoNotice, restoreElectronicTabsState, setMainView],
+  );
+
+  const syncThemeAcrossSessions = useCallback((nextTheme: ThemeMode) => {
+    sessionsMapRef.current = syncThemeAcrossProjectSessions(
+      sessionsMapRef.current,
+      nextTheme,
+      activeSessionKeyRef.current,
+    );
+  }, []);
+
+  const syncColorPaletteAcrossSessions = useCallback((nextPalette: ColorPaletteId) => {
+    sessionsMapRef.current = syncColorPaletteAcrossProjectSessions(
+      sessionsMapRef.current,
+      nextPalette,
+      activeSessionKeyRef.current,
+    );
   }, []);
 
   const finalizeProjectImport = useCallback(
@@ -115,17 +267,34 @@ export function useProjectElectronicBridge({
       if (!index) return false;
       onCloseImportModal();
       revealProjectTreePanel();
-      onInfoNotice(
+
+      const importNotice =
         index.calculationCount > 0
           ? t('projectTree.importedNotice', {
               name: index.name,
               count: index.calculationCount,
             })
-          : t('importModal.projectNoCalculations'),
-      );
+          : t('importModal.projectNoCalculations');
+
+      const outgoingKey = activeSessionKeyRef.current;
+      const nextKey = resolveProjectSessionKey(index.id);
+      if (nextKey !== outgoingKey) {
+        const outgoingSnapshot = captureActiveSession(outgoingKey);
+        sessionsMapRef.current = saveProjectSession(sessionsMapRef.current, outgoingSnapshot);
+        activateSessionForKey(nextKey, { infoNotice: importNotice });
+      } else {
+        onInfoNotice(importNotice);
+      }
       return true;
     },
-    [onCloseImportModal, revealProjectTreePanel, onInfoNotice, t],
+    [
+      onCloseImportModal,
+      revealProjectTreePanel,
+      t,
+      captureActiveSession,
+      activateSessionForKey,
+      onInfoNotice,
+    ],
   );
 
   const handleImportProjectZip = useCallback(
@@ -380,55 +549,46 @@ export function useProjectElectronicBridge({
     t,
   ]);
 
-  const handleClearProject = useCallback(() => {
-    reloadStaleSeqRef.current += 1;
-    openNodeSeqRef.current += 1;
-    onCloseFileViewer?.();
-    void clearProject();
-    if (electronicWorkspace.sourceMode === 'project') {
-      clearElectronicWorkspace();
-    }
-    closeProjectTreePanels();
-  }, [
-    onCloseFileViewer,
-    clearProject,
-    electronicWorkspace.sourceMode,
-    clearElectronicWorkspace,
-    closeProjectTreePanels,
-  ]);
-
   const handleSwitchProject = useCallback(
     async (projectId: string): Promise<boolean> => {
       if (projectId === projectWorkspace.activeProjectId) return true;
+      const seq = ++projectSwitchSeqRef.current;
       reloadStaleSeqRef.current += 1;
       openNodeSeqRef.current += 1;
       onCloseFileViewer?.();
       onOperationError(null);
+
+      // Save outgoing project snapshot (including live camera, 3D tabs, electronic tabs, and active view)
+      const outgoingKey = activeSessionKeyRef.current;
+      const outgoingSnapshot = captureActiveSession(outgoingKey);
+      sessionsMapRef.current = saveProjectSession(sessionsMapRef.current, outgoingSnapshot);
+
       const targetEntry = projectWorkspace.registeredProjects.find(
         (entry) => entry.projectId === projectId,
       );
       const ok = await switchProject(projectId);
-      if (ok) {
-        if (electronicWorkspace.sourceMode === 'project') {
-          clearElectronicWorkspace();
-        }
-        onInfoNotice(
-          t('projectTree.switchProjectNotice', {
-            name: targetEntry?.name ?? projectId,
-          }),
-        );
+      if (seq !== projectSwitchSeqRef.current) return false;
+      if (!ok) {
+        setSessionRevision((prev) => prev + 1);
+        return false;
       }
-      return ok;
+
+      const switchNotice = t('projectTree.switchProjectNotice', {
+        name: targetEntry?.name ?? projectId,
+      });
+      activateSessionForKey(resolveProjectSessionKey(projectId), {
+        infoNotice: switchNotice,
+      });
+      return true;
     },
     [
       projectWorkspace.activeProjectId,
       projectWorkspace.registeredProjects,
       onCloseFileViewer,
       onOperationError,
+      captureActiveSession,
       switchProject,
-      electronicWorkspace.sourceMode,
-      clearElectronicWorkspace,
-      onInfoNotice,
+      activateSessionForKey,
       t,
     ],
   );
@@ -457,49 +617,126 @@ export function useProjectElectronicBridge({
     ],
   );
 
-  const handleRemoveProject = useCallback(
-    async (projectId: string): Promise<boolean> => {
+  const executeRemoveProject = useCallback(
+    async (projectId: string, displayName: string): Promise<boolean> => {
       const isActive = projectId === projectWorkspace.activeProjectId;
-      const remainingCount = projectWorkspace.registeredProjects.filter(
-        (entry) => entry.projectId !== projectId,
-      ).length;
-      const targetEntry = projectWorkspace.registeredProjects.find(
-        (entry) => entry.projectId === projectId,
-      );
+      const remainingEntries = projectWorkspace.registeredProjects
+        .filter((entry) => entry.projectId !== projectId)
+        .sort((a, b) => b.lastOpenedAt - a.lastOpenedAt);
+      const nextFallbackEntry = remainingEntries[0] ?? null;
+
       if (isActive) {
+        projectSwitchSeqRef.current += 1;
         reloadStaleSeqRef.current += 1;
         openNodeSeqRef.current += 1;
         onCloseFileViewer?.();
       }
+
       const ok = await removeProject(projectId);
-      if (ok) {
-        if (isActive && electronicWorkspace.sourceMode === 'project') {
-          clearElectronicWorkspace();
-        }
-        if (remainingCount === 0) {
+      if (!ok) return false;
+
+      // Drop removed project's workspace snapshot and RAM electronic hot cache
+      sessionsMapRef.current = deleteProjectSession(sessionsMapRef.current, projectId);
+      evictHotCacheForProject(projectId);
+
+      const removedNotice = t('projectTree.removeProjectDoneNotice', {
+        name: displayName,
+      });
+
+      if (isActive) {
+        const nextSessionKey = nextFallbackEntry
+          ? resolveProjectSessionKey(nextFallbackEntry.projectId)
+          : STANDALONE_PROJECT_SESSION_KEY;
+        activateSessionForKey(nextSessionKey, { infoNotice: removedNotice });
+        if (remainingEntries.length === 0) {
           closeProjectTreePanels();
         }
-        onInfoNotice(
-          t('projectTree.removeProjectDoneNotice', {
-            name: targetEntry?.name ?? projectName,
-          }),
-        );
+      } else {
+        setSessionRevision((prev) => prev + 1);
+        onInfoNotice(removedNotice);
       }
-      return ok;
+      return true;
     },
     [
       projectWorkspace.activeProjectId,
       projectWorkspace.registeredProjects,
       onCloseFileViewer,
       removeProject,
-      electronicWorkspace.sourceMode,
-      clearElectronicWorkspace,
+      evictHotCacheForProject,
+      activateSessionForKey,
       closeProjectTreePanels,
       onInfoNotice,
       t,
-      projectName,
     ],
   );
+
+  const handleRemoveProject = useCallback(
+    async (projectId: string): Promise<boolean> => {
+      const targetEntry = projectWorkspace.registeredProjects.find(
+        (entry) => entry.projectId === projectId,
+      );
+      const displayName =
+        targetEntry?.name ??
+        (projectId === projectWorkspace.activeProjectId ? projectName : projectId);
+
+      const dirtyTabCount = countDirtyTabsForProject(
+        sessionsMapRef.current,
+        projectId,
+        activeSessionKeyRef.current,
+        tabsStateRef.current,
+        liveActive3DDirtyRef.current,
+      );
+      if (dirtyTabCount > 0) {
+        onOpenPendingRemoveProject({
+          projectId,
+          projectName: displayName,
+          dirtyTabCount,
+        });
+        return false;
+      }
+
+      return executeRemoveProject(projectId, displayName);
+    },
+    [
+      projectWorkspace.registeredProjects,
+      projectWorkspace.activeProjectId,
+      projectName,
+      onOpenPendingRemoveProject,
+      executeRemoveProject,
+    ],
+  );
+
+  const handleConfirmRemoveProject = useCallback(() => {
+    const pending = pendingRemoveProjectRef.current;
+    if (!pending) return;
+    onClosePendingRemoveProject();
+    void executeRemoveProject(pending.projectId, pending.projectName);
+  }, [onClosePendingRemoveProject, executeRemoveProject]);
+
+  const handleCancelRemoveProject = useCallback(() => {
+    onClosePendingRemoveProject();
+  }, [onClosePendingRemoveProject]);
+
+  const handleClearProject = useCallback(() => {
+    const activeId =
+      projectWorkspace.activeProjectId ?? projectWorkspace.projectIndex?.id ?? null;
+    if (activeId) {
+      void handleRemoveProject(activeId);
+      return;
+    }
+    reloadStaleSeqRef.current += 1;
+    openNodeSeqRef.current += 1;
+    onCloseFileViewer?.();
+    void clearProject();
+    closeProjectTreePanels();
+  }, [
+    projectWorkspace.activeProjectId,
+    projectWorkspace.projectIndex?.id,
+    handleRemoveProject,
+    onCloseFileViewer,
+    clearProject,
+    closeProjectTreePanels,
+  ]);
 
   const handleOpenProjectNode = useCallback(
     async (node: ProjectTreeNode, overrideFilePath?: string) => {
@@ -614,20 +851,31 @@ export function useProjectElectronicBridge({
       if (nextView === 'electronic') {
         dismissInfoWarnings();
         setMainView('electronic');
-        if (!index) return;
+        if (!index) {
+          void ensureActiveTabHydrated();
+          return;
+        }
         const matchedGroup = findElectronicGroupForStructureNode(
           projectWorkspace.electronicGroups,
           index,
           activeTreeNodeId,
         );
-        if (!matchedGroup) return;
-        const currentGroupId =
-          electronicWorkspace.activeGroup?.id ?? electronicWorkspace.groupId;
-        if (
-          matchedGroup.id === currentGroupId &&
-          (electronicWorkspace.status === 'ready' ||
-            electronicWorkspace.status === 'loading')
-        ) {
+        if (!matchedGroup) {
+          void ensureActiveTabHydrated();
+          return;
+        }
+        const existingTab = electronicWorkspace.electronicTabs.find(
+          (tab) =>
+            tab.sourceMode === 'project' &&
+            tab.projectId === index.id &&
+            tab.groupId === matchedGroup.id,
+        );
+        if (existingTab) {
+          if (existingTab.id !== electronicWorkspace.activeElectronicTabId) {
+            void switchElectronicTab(existingTab.id);
+          } else {
+            void ensureActiveTabHydrated();
+          }
           return;
         }
         clearStaleActiveResourceForTarget('electronic');
@@ -667,9 +915,12 @@ export function useProjectElectronicBridge({
       projectWorkspace.electronicGroups,
       clearStaleActiveResourceForTarget,
       activeTreeNodeId,
+      electronicWorkspace.electronicTabs,
+      electronicWorkspace.activeElectronicTabId,
       electronicWorkspace.activeGroup,
       electronicWorkspace.groupId,
-      electronicWorkspace.status,
+      switchElectronicTab,
+      ensureActiveTabHydrated,
       loadElectronicFromGroup,
       tabItems,
       handleSwitchTab,
@@ -681,6 +932,8 @@ export function useProjectElectronicBridge({
     () => ({
       electronicGapSummary,
       activeElectronicNodeIds,
+      syncThemeAcrossSessions,
+      syncColorPaletteAcrossSessions,
       handleImportProjectZip,
       handleImportProjectFolder,
       handleImportProjectDirectoryHandle,
@@ -699,6 +952,8 @@ export function useProjectElectronicBridge({
       handleSwitchProject,
       handleClearProjectCache,
       handleRemoveProject,
+      handleConfirmRemoveProject,
+      handleCancelRemoveProject,
       handleOpenProjectNode,
       handleOpenStructureNodeById,
       handleOpenStructureFileEntry,
@@ -708,6 +963,8 @@ export function useProjectElectronicBridge({
     [
       electronicGapSummary,
       activeElectronicNodeIds,
+      syncThemeAcrossSessions,
+      syncColorPaletteAcrossSessions,
       handleImportProjectZip,
       handleImportProjectFolder,
       handleImportProjectDirectoryHandle,
@@ -726,6 +983,8 @@ export function useProjectElectronicBridge({
       handleSwitchProject,
       handleClearProjectCache,
       handleRemoveProject,
+      handleConfirmRemoveProject,
+      handleCancelRemoveProject,
       handleOpenProjectNode,
       handleOpenStructureNodeById,
       handleOpenStructureFileEntry,

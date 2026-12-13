@@ -21,6 +21,8 @@ import {
   type WatcherClockLike,
 } from '../../src/project';
 import {
+  createEmptyElectronicTabsState,
+  createInitialWorkspaceTabsState,
   useProjectWorkspace,
   type UseElectronicWorkspaceReturn,
   type UseProjectWorkspaceOptions,
@@ -1009,12 +1011,20 @@ describe('hooks/useProjectWorkspace resilience (DW-04 hydrate race, DW-05 stop()
       bandGap: null,
       status: 'idle' as const,
       sourceMode: 'none' as const,
+      electronicTabs: [],
+      activeElectronicTabId: null,
       reloadActiveElectronic: vi.fn(),
       loadElectronicFromProjectNode: vi.fn(),
       loadElectronicFromGroup: vi.fn(),
+      switchElectronicTab: vi.fn(),
+      ensureActiveTabHydrated: vi.fn(),
+      captureTabsState: () => createEmptyElectronicTabsState(),
+      restoreTabsState: vi.fn(),
+      evictHotCacheForProject: vi.fn(),
       clearElectronicWorkspace: vi.fn(),
     } as unknown as UseElectronicWorkspaceReturn;
 
+    const dummyTabsState = createInitialWorkspaceTabsState();
     const mounted = await renderHook(() => {
       const [mainView, setMainView] = useState<WorkspaceMainView>('3d');
       const projectWorkspace = useProjectWorkspace({
@@ -1035,8 +1045,17 @@ describe('hooks/useProjectWorkspace resilience (DW-04 hydrate race, DW-05 stop()
         activeTreeFilePath: null,
         activeWorkspaceTabItem: null,
         tabItems: [],
+        tabsState: dummyTabsState,
+        liveActive3DDirty: false,
+        theme: 'dark',
+        globalColorPalette: 'cpk',
         handleSwitchTab: vi.fn(),
         handleOpenProjectPinnedTab: vi.fn(() => true),
+        captureWorkspaceTabsState: () => dummyTabsState,
+        replaceWorkspaceTabsState: vi.fn(),
+        pendingRemoveProject: null,
+        onOpenPendingRemoveProject: vi.fn(),
+        onClosePendingRemoveProject: vi.fn(),
         requestLoadAction: vi.fn(),
         dismissInfoWarnings: vi.fn(),
         onCloseImportModal: vi.fn(),
