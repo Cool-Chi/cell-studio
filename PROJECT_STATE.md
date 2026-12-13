@@ -1,8 +1,8 @@
 # PROJECT_STATE.md: CellStudio
 
 - **專案名稱**：CellStudio（Repo：`cell-studio`）
-- **目前版本**：`v1.0.8`（`v1.0.*` 程式碼健檢、除錯與模組化重構 Phase 1A–6B 已全數完成）
-- **當前階段**：`v1.0.8` 已封版（Phase 1A–6B 全部完成並同步基準文檔與審計歸檔）
+- **目前版本**：`v1.0.9`（`v1.0.*` 程式碼健檢、除錯、模組化重構與自動化守門已全數完成）
+- **當前階段**：`v1.0.9` 已封版（含 `ExportModal` 按需序列化、`verify-guards.mjs` 與 `tests/renderer/` 單元測試補齊）
 - **最後更新**：2026-12-13
 
 ---
@@ -70,7 +70,7 @@
 - [x] **Phase 5A / 5B / 5C（四大核心 Hook 零 React 控制器重構）**：將 `useProjectWorkspace.ts`（2652 行）、`useElectronicWorkspace.ts`（2650 行）、`useViewportSettings.ts`（1305 行）與 `useStructureAnalysis.ts`（1139 行）重構為 `src/hooks/{project,electronic,viewport,analysis}/` 共 20 支嚴格零 React 子模組＋Refs/Setters `runtimeCtx`＋單次 `useMemo` 穩定控制器架構（4 支頂層 Hook 全數收斂至 334–396 行）
 - [x] **Phase 5.5（Pre-Phase 6 審計收斂與橋接競態補強）**：移除電子元件目錄 0 引用孤兒桶檔與未使用轉匯出；於 `src/platform/index.ts` 匯出單一 `PLATFORM_STORAGE_ADAPTER` 並統一檔名分類引用；修復 `useProjectElectronicBridge.ts` 切視圖 `openNodeSeqRef` 防晚到結構拉回 3D 與重連 `onSuperseded` 抑制 DW-04 誤報通知；`BatchAnalysisModal` 重開時同步清空 `copyError`
 - [x] **Phase 6A / 6B（`CrystalViewport` 無環拆解與 4 份基準文檔全面同步歸檔）**：將 `src/renderer/CrystalViewport.ts`（1963 行）拆解為 470 行協調器＋8 支無環 `Viewport*.ts` 子模組（新增 `ViewportCameraController`、`ViewportSceneMeshes`、`ViewportSceneVisuals`、`ViewportMeasurementOverlay`、`ViewportRenderLoop`，與既有 `ViewportPicking`、`ViewportMaterials`、`ViewportSnapshotExporter` 協作），確立 `applyLightingRig` 初始化時序防護、零 GC Scratch 池與軟體 WebGL `fenceSync` 於 `handleContextLost()`／`dispose()` 釋放契約；同步 4 份基準文檔（`ARCHITECTURE.md`、`COMPONENTS.md`、`DECISIONS.md` 增補 `ADR-67`–`ADR-69`、`PROJECT_STATE.md`）並將兩份審計報告歸檔至 `docs/archive/`
-- [x] **實測驗證規模**：`src/` 共 **259 檔**、`tests/` 共 **88 檔**（`vitest run` 實測 **66 個測試檔、585 項測試**全數通過）
+- [x] **實測驗證規模**：`src/` 共 **259 檔**、`tests/` 共 **94 檔**（`vitest run` 實測 **72 個測試檔、617 項測試**全數通過）
 
 ---
 
@@ -120,9 +120,9 @@ cell-studio/
 │   ├── viewer/     (13 files: 純 TS 三層混合鍵結引擎、Boundary Mode 2 補齊、三套色盤、多面體優先篩選、3D 凸包、配位多面體、(hkl) 晶面與向量場)
 │   ├── renderer/   (15 files: CrystalViewport 協調器＋8 支無環 Viewport*.ts 子模組（CameraController, SceneMeshes, SceneVisuals, MeasurementOverlay, Picking, RenderLoop, Materials, SnapshotExporter）、三大圖層（Polyhedra, LatticePlane, VectorField）、renderingMath 與 AxisGizmo)
 │   └── components/ (69 files: RightPanelShell、React.memo WorkspaceBannerStack 與 WorkspaceModalsHost（10 個 React.lazy Modals）、useWorkspacePanelSlices、AppHeader、ErrorBoundary、React.memo InspectorPanel（5 Slices）與 ProjectTreeSidebar（4 Slices＋project/ 3 檔）、analysis/ 7 檔（5 區段＋Primitives＋analysisFormatters）、electronic/ 18 檔（含 useElectronicPlotLayout、layers/ 5 檔、sections/ 4 檔）、ui/ 8 檔含 DualRangeSlider；已移除廢棄桶檔與過渡檔)
-└── tests/          (88 files: 66 test files / 585 tests + 3 helpers + 19 fixtures)
+└── tests/          (94 files: 72 test files / 617 tests + 3 helpers + 19 fixtures)
     ├── analysis/   (10 test files, 65 tests: structure 3 files/15 tests + electronic 6 files/45 tests + physicsBoundaries 1 file/5 tests)
-    ├── components/ (4 test files, 31 tests: appHeaderLayout, electronicPlotInteraction, phase2aComponentGuards, warningBannerLogic)
+    ├── components/ (5 test files, 35 tests: appHeaderLayout, electronicPlotInteraction, exportModal, phase2aComponentGuards, warningBannerLogic)
     ├── core/       (4 test files, 75 tests, 1 helper, 11 fixtures)
     ├── editor/     (4 test files, 28 tests: helpers, history, selection, slabBuilder)
     ├── helpers/    (2 utility files: deferred.ts, reactHookHarness.ts)
@@ -132,7 +132,7 @@ cell-studio/
     ├── motion/     (4 test files, 48 tests: phase2, phase3, spring, useSwipeDismissDrawer)
     ├── platform/   (1 test file, 9 tests: webPlatform)
     ├── project/    (8 test files, 82 tests: electronicCacheCodec, electronicGrouping, electronicPairing, handleStorage, liveFolderSync, projectScanner, projectStorage, zipReader)
-    ├── renderer/   (3 test files, 31 tests: axisGizmo, crystalViewportPointer, renderingMath)
+    ├── renderer/   (8 test files, 59 tests: axisGizmo, crystalViewportPointer, renderingMath, viewportCameraController, viewportMaterialsAndSnapshot, viewportPicking, viewportRenderLoop, viewportSceneMeshes)
     ├── symmetry/   (2 test files, 6 tests: moyoAdapter, operations)
     └── viewer/     (9 test files, 74 tests: bondDetection, cameraMath, convexHull3d, cpkPalette, latticePlane, measurement, polyhedra, sceneBuilder, vectorField)
 ```
