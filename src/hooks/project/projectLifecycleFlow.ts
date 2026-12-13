@@ -29,6 +29,7 @@ import {
   IDLE_PROGRESS,
   type ProjectLiveSyncController,
   type ProjectWorkspaceRuntimeContext,
+  type ReconnectHandleOptions,
 } from './projectWorkspaceTypes';
 
 interface MountRestoredHandleOptions {
@@ -42,7 +43,7 @@ interface MountRestoredHandleOptions {
 
 export interface ProjectLifecycleController {
   readonly hydrateProject: (isCancelled: () => boolean) => Promise<void>;
-  readonly reconnectHandle: () => Promise<boolean>;
+  readonly reconnectHandle: (options?: ReconnectHandleOptions) => Promise<boolean>;
   readonly clearProject: () => Promise<void>;
 }
 
@@ -338,7 +339,9 @@ export function createProjectLifecycleController(
     }
   };
 
-  const reconnectHandle = async (): Promise<boolean> => {
+  const reconnectHandle = async (
+    options?: ReconnectHandleOptions,
+  ): Promise<boolean> => {
     const record = refs.persistedHandleRecordRef.current;
     if (!record) return false;
 
@@ -348,17 +351,24 @@ export function createProjectLifecycleController(
       refs.persistedHandleRecordRef.current !== record;
 
     const nextPermission = await requestHandlePermission(record.handle);
-    if (isStale()) return false;
+    if (isStale()) {
+      options?.onSuperseded?.();
+      return false;
+    }
     setters.setHandlePermission(nextPermission);
     if (nextPermission !== 'granted') return false;
 
-    return await mountRestoredHandle({
+    const mounted = await mountRestoredHandle({
       record,
       baselineIndex: refs.projectIndexRef.current,
       isStale,
       wrapMissingIndexZipSyncWithSpinner: true,
       clearErrorProgressOnZipSuccess: true,
     });
+    if (!mounted && isStale()) {
+      options?.onSuperseded?.();
+    }
+    return mounted;
   };
 
   const clearProject = async (): Promise<void> => {

@@ -10,7 +10,6 @@ export {
   classifyCalculationStage,
   classifyStageName,
   extractStageVariantSuffix,
-  type StageFileEvidence,
 } from './grouping/stageClassifier';
 
 export { applyManualGroupOverride } from './grouping/groupAssembly';

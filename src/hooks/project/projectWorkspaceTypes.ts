@@ -177,6 +177,10 @@ export interface ElectronicCacheGuard {
   ) => void;
 }
 
+export interface ReconnectHandleOptions {
+  readonly onSuperseded?: () => void;
+}
+
 export interface UseProjectWorkspaceReturn {
   readonly projectIndex: ProjectIndex | null;
   readonly filteredRootNodes: readonly ProjectTreeNode[];
@@ -205,7 +209,7 @@ export interface UseProjectWorkspaceReturn {
   readonly dismissStaleActiveResource: () => void;
   readonly clearStaleActiveResourceForTarget: (target: StaleActiveResourceTarget) => void;
   readonly syncNow: () => Promise<LiveFolderSyncEvent | null>;
-  readonly reconnectHandle: () => Promise<boolean>;
+  readonly reconnectHandle: (options?: ReconnectHandleOptions) => Promise<boolean>;
   readonly searchQuery: string;
   readonly setSearchQuery: (query: string) => void;
   readonly filterMode: ProjectFilterMode;

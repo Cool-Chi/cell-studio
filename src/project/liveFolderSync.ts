@@ -9,9 +9,7 @@
  */
 export type {
   FileSystemChangeRecordLike,
-  FileSystemChangeType,
   FileSystemObserverCallbackLike,
-  FileSystemObserverConstructorLike,
   FileSystemObserverHostLike,
   FileSystemObserverInstanceLike,
   FocusEventTargetLike,

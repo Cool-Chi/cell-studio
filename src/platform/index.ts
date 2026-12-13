@@ -4,7 +4,7 @@
  * Architecture invariant:
  * - Zero React, Three.js, `src/project/`, `src/components/`, `src/hooks/`, Node.js, or WASM imports.
  */
-import type { PlatformBridge, PlatformDownloadOptions } from './types';
+import type { PlatformBridge, PlatformDownloadOptions, PlatformStorage } from './types';
 import {
   createWebPlatformBridge,
   DEFAULT_DOWNLOAD_REVOKE_DELAY_MS,
@@ -150,3 +150,12 @@ export function setStorageItem(key: string, value: string): boolean {
 export function removeStorageItem(key: string): boolean {
   return getPlatformBridge().storage.removeItem(key);
 }
+
+/**
+ * Storage adapter delegating dynamically to the active `PlatformBridge` singleton.
+ */
+export const PLATFORM_STORAGE_ADAPTER: PlatformStorage = {
+  getItem: (key) => getStorageItem(key),
+  setItem: (key, value) => setStorageItem(key, value),
+  removeItem: (key) => removeStorageItem(key),
+};

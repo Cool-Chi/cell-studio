@@ -7,6 +7,7 @@ import {
   findProjectNodeById,
   scanProjectFiles,
   type ElectronicCacheRecord,
+  type ElectronicGroup,
   type ProjectFileEntry,
   type ProjectIndex,
   type ProjectStorageBackend,
@@ -30,6 +31,7 @@ import {
   createDeferred,
   flushMicrotasks,
   type ControlledByteStream,
+  type Deferred,
 } from '../helpers/deferred';
 import {
   act,
@@ -1091,6 +1093,196 @@ describe('hooks/useElectronicWorkspace concurrency, DW-02 cancellation, and DW-0
     expect(requestLoadAction).not.toHaveBeenCalled();
     expect(clearStaleActiveResourceForTarget).not.toHaveBeenCalled();
     expect(onOperationError).not.toHaveBeenCalled();
+
+    await mounted.unmount();
+  });
+
+  it('prevents slow handleOpenProjectNode completion from snapping back to 3D after switching to electronic view (P1-1)', async () => {
+    type DeferredLoadResult = {
+      readonly ok: true;
+      readonly structure: ReturnType<typeof Object>;
+      readonly fileEntry: { readonly relativePath: string };
+      readonly ioWarnings: readonly [];
+    };
+
+    const pendingLoads: Deferred<DeferredLoadResult>[] = [];
+    const loadNodeStructure = vi.fn(() => {
+      const deferred = createDeferred<DeferredLoadResult>();
+      pendingLoads.push(deferred);
+      return deferred.promise;
+    });
+    const handleOpenProjectPinnedTab = vi.fn(() => true);
+    const setActiveNodeId = vi.fn();
+    const loadElectronicFromProjectNode = vi.fn(async () => {});
+    const loadElectronicFromGroup = vi.fn(async () => {});
+
+    const structureNode = {
+      id: 'MatA/relax',
+      name: 'relax',
+      relativePath: 'MatA/relax',
+      kind: 'calculation',
+      children: [],
+    } as unknown as ProjectTreeNode;
+    const electronicNode = {
+      id: 'MatA/band',
+      name: 'band',
+      relativePath: 'MatA/band',
+      kind: 'calculation',
+      children: [],
+    } as unknown as ProjectTreeNode;
+    const electronicGroup = {
+      id: 'group-MatA',
+      displayName: 'MatA',
+      materialPath: 'MatA',
+      bandNodeId: 'MatA/band',
+      dosNodeId: null,
+      scfNodeId: null,
+      structureNodeId: 'MatA/relax',
+      hasBand: true,
+      hasDos: false,
+      hasProjectedBand: false,
+      hasPdos: false,
+      isSpinPolarized: false,
+    } as unknown as ElectronicGroup;
+
+    const mockProjectWorkspace = {
+      projectIndex: null,
+      electronicGroups: [electronicGroup],
+      groupOverrides: {},
+      staleActiveResource: null,
+      activeNodeId: null,
+      importProjectFromZip: vi.fn(),
+      importProjectFromFolder: vi.fn(),
+      importProjectFromDirectoryHandle: vi.fn(),
+      importProjectFromZipHandle: vi.fn(),
+      pickAndImportDirectoryHandle: vi.fn(),
+      pickAndImportZipHandle: vi.fn(),
+      reconnectHandle: vi.fn(),
+      syncNow: vi.fn(),
+      clearStaleActiveResourceForTarget: vi.fn(),
+      setGroupOverride: vi.fn(),
+      resetGroupOverride: vi.fn(),
+      loadNodeStructure,
+      clearProject: vi.fn(),
+      setActiveNodeId,
+    } as unknown as ReturnType<typeof useProjectWorkspace>;
+
+    const mockElectronicWorkspace = {
+      activeGroup: null,
+      activeBundle: null,
+      groupId: null,
+      bandGap: null,
+      status: 'idle' as const,
+      sourceMode: 'none' as const,
+      reloadActiveElectronic: vi.fn(),
+      loadElectronicFromProjectNode,
+      loadElectronicFromGroup,
+      clearElectronicWorkspace: vi.fn(),
+    } as unknown as UseElectronicWorkspaceReturn;
+
+    const mounted = await renderHook(() => {
+      const [mainView, setMainView] = useState<WorkspaceMainView>('3d');
+      const bridge = useProjectElectronicBridge({
+        mainView,
+        setMainView,
+        projectWorkspace: mockProjectWorkspace,
+        electronicWorkspace: mockElectronicWorkspace,
+        activeTreeNodeId: null,
+        activeTreeFilePath: null,
+        activeWorkspaceTabItem: null,
+        tabItems: [],
+        handleSwitchTab: vi.fn(),
+        handleOpenProjectPinnedTab,
+        requestLoadAction: vi.fn(),
+        dismissInfoWarnings: vi.fn(),
+        onCloseImportModal: vi.fn(),
+        revealProjectTreePanel: vi.fn(),
+        closeProjectTreePanels: vi.fn(),
+        onOperationError: vi.fn(),
+        onInfoNotice: vi.fn(),
+      });
+      return { mainView, setMainView, bridge };
+    });
+
+    const resolveLateLoad = async (deferred: Deferred<DeferredLoadResult>, path: string) => {
+      await act(async () => {
+        deferred.resolve({
+          ok: true,
+          structure: {},
+          fileEntry: { relativePath: path },
+          ioWarnings: [],
+        });
+        await flushMicrotasks(8);
+      });
+    };
+
+    // Case 1: Slow structure load interrupted by handleChangeMainView('electronic')
+    let openPromise1!: Promise<void>;
+    await act(async () => {
+      openPromise1 = mounted.result.current.bridge.handleOpenProjectNode(structureNode);
+      await flushMicrotasks(4);
+    });
+    expect(pendingLoads).toHaveLength(1);
+
+    await act(async () => {
+      mounted.result.current.bridge.handleChangeMainView('electronic');
+      await flushMicrotasks(4);
+    });
+    expect(mounted.result.current.mainView).toBe('electronic');
+
+    await resolveLateLoad(pendingLoads[0]!, 'MatA/relax/CONTCAR');
+    await openPromise1;
+    expect(mounted.result.current.mainView).toBe('electronic');
+    expect(handleOpenProjectPinnedTab).not.toHaveBeenCalled();
+    expect(setActiveNodeId).not.toHaveBeenCalled();
+
+    // Reset to 3D for Case 2: interrupted by handlePlotElectronicNode
+    await act(async () => {
+      mounted.result.current.setMainView('3d');
+      await flushMicrotasks(4);
+    });
+    let openPromise2!: Promise<void>;
+    await act(async () => {
+      openPromise2 = mounted.result.current.bridge.handleOpenProjectNode(structureNode);
+      await flushMicrotasks(4);
+    });
+    expect(pendingLoads).toHaveLength(2);
+
+    await act(async () => {
+      mounted.result.current.bridge.handlePlotElectronicNode(electronicNode);
+      await flushMicrotasks(4);
+    });
+    expect(mounted.result.current.mainView).toBe('electronic');
+    expect(loadElectronicFromProjectNode).toHaveBeenCalledWith('MatA/band');
+
+    await resolveLateLoad(pendingLoads[1]!, 'MatA/relax/CONTCAR');
+    await openPromise2;
+    expect(mounted.result.current.mainView).toBe('electronic');
+    expect(handleOpenProjectPinnedTab).not.toHaveBeenCalled();
+
+    // Reset to 3D for Case 3: interrupted by handleSelectElectronicGroup
+    await act(async () => {
+      mounted.result.current.setMainView('3d');
+      await flushMicrotasks(4);
+    });
+    let openPromise3!: Promise<void>;
+    await act(async () => {
+      openPromise3 = mounted.result.current.bridge.handleOpenProjectNode(structureNode);
+      await flushMicrotasks(4);
+    });
+    expect(pendingLoads).toHaveLength(3);
+
+    await act(async () => {
+      mounted.result.current.bridge.handleSelectElectronicGroup(electronicGroup);
+      await flushMicrotasks(4);
+    });
+    expect(mounted.result.current.mainView).toBe('electronic');
+    expect(loadElectronicFromGroup).toHaveBeenCalledWith(electronicGroup);
+
+    await resolveLateLoad(pendingLoads[2]!, 'MatA/relax/CONTCAR');
+    await openPromise3;
+    expect(mounted.result.current.mainView).toBe('electronic');
+    expect(handleOpenProjectPinnedTab).not.toHaveBeenCalled();
 
     await mounted.unmount();
   });

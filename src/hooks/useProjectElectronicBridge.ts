@@ -91,6 +91,18 @@ export function useProjectElectronicBridge({
     clearElectronicWorkspace,
   } = electronicWorkspace;
 
+  const reloadStaleSeqRef = useRef<number>(0);
+  const openNodeSeqRef = useRef<number>(0);
+  const activeTabIdRef = useRef<string | null>(activeWorkspaceTabItem?.id ?? null);
+  activeTabIdRef.current = activeWorkspaceTabItem?.id ?? null;
+
+  useEffect(() => {
+    return () => {
+      reloadStaleSeqRef.current += 1;
+      openNodeSeqRef.current += 1;
+    };
+  }, []);
+
   const finalizeProjectImport = useCallback(
     (index: ProjectIndex | null): boolean => {
       if (!index) return false;
@@ -160,14 +172,19 @@ export function useProjectElectronicBridge({
   const projectName = projectWorkspace.projectIndex?.name ?? '';
 
   const handleReconnectHandle = useCallback(async (): Promise<boolean> => {
-    const ok = await reconnectProjectHandle();
+    let superseded = false;
+    const ok = await reconnectProjectHandle({
+      onSuperseded: () => {
+        superseded = true;
+      },
+    });
     if (ok) {
       onInfoNotice(
         t('projectTree.reconnectSuccessNotice', {
           name: projectName,
         }),
       );
-    } else {
+    } else if (!superseded) {
       onInfoNotice(t('projectTree.reconnectFailedNotice'));
     }
     return ok;
@@ -214,6 +231,7 @@ export function useProjectElectronicBridge({
 
   const handlePlotElectronicNode = useCallback(
     (node: ProjectTreeNode) => {
+      openNodeSeqRef.current += 1;
       dismissInfoWarnings();
       setMainView('electronic');
       clearStaleActiveResourceForTarget('electronic');
@@ -229,6 +247,7 @@ export function useProjectElectronicBridge({
 
   const handleSelectElectronicGroup = useCallback(
     (group: ElectronicGroup) => {
+      openNodeSeqRef.current += 1;
       dismissInfoWarnings();
       setMainView('electronic');
       clearStaleActiveResourceForTarget('electronic');
@@ -297,18 +316,6 @@ export function useProjectElectronicBridge({
       loadElectronicFromGroup,
     ],
   );
-
-  const reloadStaleSeqRef = useRef<number>(0);
-  const openNodeSeqRef = useRef<number>(0);
-  const activeTabIdRef = useRef<string | null>(activeWorkspaceTabItem?.id ?? null);
-  activeTabIdRef.current = activeWorkspaceTabItem?.id ?? null;
-
-  useEffect(() => {
-    return () => {
-      reloadStaleSeqRef.current += 1;
-      openNodeSeqRef.current += 1;
-    };
-  }, []);
 
   const handleReloadStaleResource = useCallback(async () => {
     const stale = projectWorkspace.staleActiveResource;
@@ -429,6 +436,9 @@ export function useProjectElectronicBridge({
 
   const handleChangeMainView = useCallback(
     (nextView: WorkspaceMainView) => {
+      if (nextView === 'electronic') {
+        openNodeSeqRef.current += 1;
+      }
       if (nextView === mainView) return;
       const index = projectWorkspace.projectIndex;
 

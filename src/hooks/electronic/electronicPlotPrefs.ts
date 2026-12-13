@@ -5,12 +5,7 @@ import type {
   DosData,
   PlotAspectRatioPreset,
 } from '../../analysis/electronic';
-import {
-  getStorageItem,
-  removeStorageItem,
-  setStorageItem,
-  type PlatformStorage,
-} from '../../platform';
+import { PLATFORM_STORAGE_ADAPTER } from '../../platform';
 import type { StorageLike } from '../useViewportSettings';
 import {
   DEFAULT_ELECTRONIC_PLOT_SETTINGS,
@@ -33,12 +28,6 @@ const FALLBACK_CHANNEL_PALETTE = [
   '#7C3AED',
   '#0891B2',
 ] as const;
-
-export const PLATFORM_STORAGE_ADAPTER: PlatformStorage = {
-  getItem: (key) => getStorageItem(key),
-  setItem: (key, value) => setStorageItem(key, value),
-  removeItem: (key) => removeStorageItem(key),
-};
 
 export function resolveElectronicPrefsStorage(
   override: StorageLike | null | undefined,

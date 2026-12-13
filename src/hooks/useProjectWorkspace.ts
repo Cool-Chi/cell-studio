@@ -61,7 +61,6 @@ export type {
   LoadNodeStructureResult,
   OpenProjectFileStreamResult,
   ProjectImportProgress,
-  ProjectImportStatus,
   ProjectWatcherInjectionOptions,
   ReadNodeFileTextResult,
   UseProjectWorkspaceOptions,

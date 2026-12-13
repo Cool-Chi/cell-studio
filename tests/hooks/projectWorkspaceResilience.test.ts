@@ -1,4 +1,6 @@
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { translate } from '../../src/i18n';
 import {
   ProjectFolderWatcher,
   createMemoryProjectStorage,
@@ -19,9 +21,14 @@ import {
 } from '../../src/project';
 import {
   useProjectWorkspace,
+  type UseElectronicWorkspaceReturn,
   type UseProjectWorkspaceOptions,
   type UseProjectWorkspaceReturn,
 } from '../../src/hooks';
+import {
+  useProjectElectronicBridge,
+  type WorkspaceMainView,
+} from '../../src/hooks/useProjectElectronicBridge';
 import { createDeferred, flushMicrotasks, type Deferred } from '../helpers/deferred';
 import {
   act,
@@ -972,5 +979,193 @@ describe('hooks/useProjectWorkspace resilience (DW-04 hydrate race, DW-05 stop()
     expect(mountedRevoked.result.current.importProgress.status).not.toBe('error');
     expect(mountedRevoked.result.current.projectIndex?.name).toBe('RevokedProj');
     await mountedRevoked.unmount();
+  });
+
+  it('suppresses reconnectFailedNotice when reconnectHandle is superseded by DW-04 import or clearProject, while showing it on genuine failure (P1-2)', async () => {
+    const backend = createMemoryProjectStorage();
+    const clock = new FakeClock();
+    const winTarget = new FakeEventTarget();
+    const docTarget = new FakeEventTarget();
+
+    const infoNotices: (string | null)[] = [];
+    const onInfoNotice = vi.fn((next: string | null | ((prev: string | null) => string | null)) => {
+      const resolved = typeof next === 'function' ? next(infoNotices[infoNotices.length - 1] ?? null) : next;
+      infoNotices.push(resolved);
+    });
+
+    const mockElectronicWorkspace = {
+      activeGroup: null,
+      activeBundle: null,
+      groupId: null,
+      bandGap: null,
+      status: 'idle' as const,
+      sourceMode: 'none' as const,
+      reloadActiveElectronic: vi.fn(),
+      loadElectronicFromProjectNode: vi.fn(),
+      loadElectronicFromGroup: vi.fn(),
+      clearElectronicWorkspace: vi.fn(),
+    } as unknown as UseElectronicWorkspaceReturn;
+
+    const mounted = await renderHook(() => {
+      const [mainView, setMainView] = useState<WorkspaceMainView>('3d');
+      const projectWorkspace = useProjectWorkspace({
+        storageOptions: { backend },
+        watcherOptions: {
+          clock,
+          windowTarget: winTarget,
+          documentTarget: docTarget,
+          observerHost: null,
+        },
+      });
+      const bridge = useProjectElectronicBridge({
+        mainView,
+        setMainView,
+        projectWorkspace,
+        electronicWorkspace: mockElectronicWorkspace,
+        activeTreeNodeId: null,
+        activeTreeFilePath: null,
+        activeWorkspaceTabItem: null,
+        tabItems: [],
+        handleSwitchTab: vi.fn(),
+        handleOpenProjectPinnedTab: vi.fn(() => true),
+        requestLoadAction: vi.fn(),
+        dismissInfoWarnings: vi.fn(),
+        onCloseImportModal: vi.fn(),
+        revealProjectTreePanel: vi.fn(),
+        closeProjectTreePanels: vi.fn(),
+        onOperationError: vi.fn(),
+        onInfoNotice,
+      });
+      return { projectWorkspace, bridge };
+    });
+
+    await act(async () => {
+      await flushMicrotasks(12);
+    });
+
+    const failedNoticeText = translate('en', 'projectTree.reconnectFailedNotice');
+
+    // Case 1: reconnectHandle superseded by concurrent new project import (DW-04)
+    const oldDir = createVirtualDirHandle('OldNoticeProj', {
+      'scf/POSCAR': { content: POSCAR_OLD, lastModified: 1_710_000_000_000 },
+    });
+    await act(async () => {
+      const imported = await mounted.result.current.bridge.handleImportProjectDirectoryHandle(
+        oldDir.handle,
+      );
+      expect(imported).toBe(true);
+      await flushMicrotasks(12);
+    });
+
+    oldDir.setPermission('prompt');
+    await act(async () => {
+      await mounted.result.current.projectWorkspace.syncNow();
+      await flushMicrotasks(12);
+    });
+    expect(mounted.result.current.projectWorkspace.handlePermission).toBe('prompt');
+
+    const importRaceGate = createDeferred<FileSystemPermissionState>();
+    oldDir.setRequestPermissionGate(importRaceGate);
+
+    infoNotices.length = 0;
+    let supersededByImportPromise!: Promise<boolean>;
+    await act(async () => {
+      supersededByImportPromise = mounted.result.current.bridge.handleReconnectHandle();
+      await flushMicrotasks(6);
+    });
+
+    const freshFiles = [makeFakeBrowserFile('FreshNoticeProj/relax/CONTCAR', POSCAR_NEW)];
+    await act(async () => {
+      const freshOk = await mounted.result.current.bridge.handleImportProjectFolder(freshFiles);
+      expect(freshOk).toBe(true);
+      await flushMicrotasks(12);
+    });
+    const freshImportNotice = infoNotices[infoNotices.length - 1];
+    expect(freshImportNotice).toContain('FreshNoticeProj');
+
+    await act(async () => {
+      importRaceGate.resolve('granted');
+      await flushMicrotasks(12);
+    });
+    expect(await supersededByImportPromise).toBe(false);
+    expect(infoNotices).not.toContain(failedNoticeText);
+    expect(infoNotices[infoNotices.length - 1]).toBe(freshImportNotice);
+
+    // Case 2: reconnectHandle superseded by concurrent clearProject() (DW-04)
+    const secondDir = createVirtualDirHandle('ClearNoticeProj', {
+      'scf/POSCAR': { content: POSCAR_NEW, lastModified: 1_715_000_000_000 },
+    });
+    await act(async () => {
+      const imported = await mounted.result.current.bridge.handleImportProjectDirectoryHandle(
+        secondDir.handle,
+      );
+      expect(imported).toBe(true);
+      await flushMicrotasks(12);
+    });
+
+    secondDir.setPermission('prompt');
+    await act(async () => {
+      await mounted.result.current.projectWorkspace.syncNow();
+      await flushMicrotasks(12);
+    });
+
+    const clearRaceGate = createDeferred<FileSystemPermissionState>();
+    secondDir.setRequestPermissionGate(clearRaceGate);
+
+    infoNotices.length = 0;
+    let supersededByClearPromise!: Promise<boolean>;
+    await act(async () => {
+      supersededByClearPromise = mounted.result.current.bridge.handleReconnectHandle();
+      await flushMicrotasks(6);
+    });
+
+    await act(async () => {
+      mounted.result.current.bridge.handleClearProject();
+      await flushMicrotasks(12);
+    });
+
+    await act(async () => {
+      clearRaceGate.resolve('granted');
+      await flushMicrotasks(12);
+    });
+    expect(await supersededByClearPromise).toBe(false);
+    expect(infoNotices).not.toContain(failedNoticeText);
+
+    // Case 3: Genuine permission denial MUST still emit reconnectFailedNotice
+    const deniedDir = createVirtualDirHandle('DeniedNoticeProj', {
+      'scf/POSCAR': { content: POSCAR_OLD, lastModified: 1_718_000_000_000 },
+    });
+    await act(async () => {
+      const imported = await mounted.result.current.bridge.handleImportProjectDirectoryHandle(
+        deniedDir.handle,
+      );
+      expect(imported).toBe(true);
+      await flushMicrotasks(12);
+    });
+
+    deniedDir.setPermission('prompt');
+    await act(async () => {
+      await mounted.result.current.projectWorkspace.syncNow();
+      await flushMicrotasks(12);
+    });
+
+    const deniedGate = createDeferred<FileSystemPermissionState>();
+    deniedDir.setRequestPermissionGate(deniedGate);
+
+    infoNotices.length = 0;
+    let deniedPromise!: Promise<boolean>;
+    await act(async () => {
+      deniedPromise = mounted.result.current.bridge.handleReconnectHandle();
+      await flushMicrotasks(6);
+    });
+    await act(async () => {
+      deniedGate.resolve('denied');
+      await flushMicrotasks(12);
+    });
+
+    expect(await deniedPromise).toBe(false);
+    expect(infoNotices).toContain(failedNoticeText);
+
+    await mounted.unmount();
   });
 });

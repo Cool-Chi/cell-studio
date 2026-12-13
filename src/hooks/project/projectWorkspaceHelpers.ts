@@ -5,6 +5,8 @@ import {
   HandleStorageError,
   ZipReaderError,
   isBlacklistedDirSegment,
+  isContcarName,
+  isPoscarName,
   isPotentiallyNonEmptyFile,
   normalizeArchivePath,
   type DirectoryScanProgress,
@@ -198,32 +200,6 @@ export function parseStructureFromText(
   return { structure: parsePoscar(content), ioWarnings: [] };
 }
 
-export function isContcarFileName(fileName: string): boolean {
-  const lower = fileName.trim().toLowerCase();
-  return (
-    lower === 'contcar' ||
-    lower.startsWith('contcar_') ||
-    lower.startsWith('contcar.') ||
-    lower.startsWith('contcar-') ||
-    lower.endsWith('_contcar') ||
-    lower.endsWith('-contcar') ||
-    lower.endsWith('.contcar')
-  );
-}
-
-export function isPoscarFileName(fileName: string): boolean {
-  const lower = fileName.trim().toLowerCase();
-  return (
-    lower === 'poscar' ||
-    lower.startsWith('poscar_') ||
-    lower.startsWith('poscar.') ||
-    lower.startsWith('poscar-') ||
-    lower.endsWith('_poscar') ||
-    lower.endsWith('-poscar') ||
-    lower.endsWith('.poscar')
-  );
-}
-
 export function findFallbackPoscarEntry(
   node: ProjectTreeNode,
   emptyContcarPath: string,
@@ -233,7 +209,7 @@ export function findFallbackPoscarEntry(
   const candidates = structureFiles.filter(
     (entry) =>
       entry.relativePath !== emptyContcarPath &&
-      isPoscarFileName(entry.name) &&
+      isPoscarName(entry.name) &&
       isPotentiallyNonEmptyFile(entry),
   );
   if (candidates.length === 0) return null;
@@ -276,7 +252,7 @@ export function markNodeEmptyContcarFallback(
       const nextFiles = node.calculation.files.map(patchFileEntry);
       const nextStructureFiles = node.calculation.structureFiles.map(patchFileEntry);
       const hasRemainingContcar = nextStructureFiles.some(
-        (entry) => isContcarFileName(entry.name) && isPotentiallyNonEmptyFile(entry),
+        (entry) => isContcarName(entry.name) && isPotentiallyNonEmptyFile(entry),
       );
 
       mutated = true;

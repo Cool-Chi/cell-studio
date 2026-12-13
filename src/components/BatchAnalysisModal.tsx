@@ -160,6 +160,7 @@ export function BatchAnalysisModal({
       setSourceMode(resolvedInitialSource);
       setLocalProjectRefNodeId(projectReferenceNodeId);
       setBatchCutoffMode(initialCutoffMode);
+      setCopyError(null);
     }
     prevOpenRef.current = open;
   }, [open, resolvedInitialSource, projectReferenceNodeId, initialCutoffMode]);

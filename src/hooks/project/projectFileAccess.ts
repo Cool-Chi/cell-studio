@@ -5,6 +5,7 @@ import {
   extractZipEntryTailText,
   extractZipEntryText,
   findProjectNodeById,
+  isContcarName,
   isHandlePermissionError,
   loadCachedProjectFile,
   openHandleFileStreamWithMeta,
@@ -17,7 +18,6 @@ import {
 } from '../../project';
 import {
   findFallbackPoscarEntry,
-  isContcarFileName,
   markNodeEmptyContcarFallback,
   parseStructureFromText,
   stripUtf8Bom,
@@ -430,7 +430,7 @@ export function createProjectFileAccessController(
     // Deferred 0-byte CONTCAR fallback: transparently fall back to sibling POSCAR when CONTCAR is empty.
     if (
       !overrideFilePath &&
-      isContcarFileName(readResult.fileEntry.name) &&
+      isContcarName(readResult.fileEntry.name) &&
       readResult.text.trim().length === 0
     ) {
       const fallbackPoscar = findFallbackPoscarEntry(

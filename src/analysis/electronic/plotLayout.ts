@@ -34,14 +34,14 @@ import type {
 } from './plot/types';
 
 export type {
-  AxisBreakStatusReason, BandCrosshairHit, BandProjectionStyle,
-  CrosshairOrbitalContribution, DosCrosshairHit, DosOrientation,
+  AxisBreakStatusReason, BandProjectionStyle,
+  CrosshairOrbitalContribution, DosOrientation,
   ElectronicPlotDataCache, ElectronicPlotOptions, EnergySliderTrackMode,
   EnergySliderTrackResult, MagnifierViewBoxResult, MobilePlotStageMetricsInput,
   MobilePlotStageMetricsResult, MobilePlotStageTransform, PlotAspectRatioPreset,
   PlotAxisBreakLayout, PlotAxisBreakMark, PlotAxisTick, PlotBandCurve,
   PlotBandPanelLayout, PlotBatchedPath, PlotColorlineSegment, PlotCrosshairHit,
-  PlotDosPanelLayout, PlotDosSeriesLayout, PlotExtremumMarker, PlotFatbandRibbon,
+  PlotDosPanelLayout, PlotDosSeriesLayout, PlotFatbandRibbon,
   PlotFontSizes, PlotGapAnnotation, PlotKTick, PlotLayoutMode, PlotLayoutResult,
   PlotLegendItem, PlotLineStyle, PlotProjectionChannel, PlotRect, PlotThemeColors,
   PlotThemeMode, PreparedSmearedPdosEntry, ResolvedPlotLayoutMode, SpinDisplayFilter,

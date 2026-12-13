@@ -19,7 +19,6 @@ export {
   PROJECT_CACHE_HANDLES_STORE,
   PROJECT_CACHE_META_KEY,
   PROJECT_CACHE_META_STORE,
-  type CachePlanTier,
   type CacheSingleProjectFileResult,
   type CachedProjectFileRecord,
   type CachedProjectFileSummary,

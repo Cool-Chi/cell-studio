@@ -1,10 +1,5 @@
 import { normalizeElementSymbol } from '../../core';
-import {
-  getStorageItem,
-  removeStorageItem,
-  setStorageItem,
-  type PlatformStorage,
-} from '../../platform';
+import { PLATFORM_STORAGE_ADAPTER } from '../../platform';
 import {
   VALID_COLOR_PALETTES,
   normalizeElementOverrides,
@@ -17,12 +12,6 @@ import {
   type ElementColorMutationResult,
   type StorageLike,
 } from './viewportSettingsTypes';
-
-const PLATFORM_STORAGE_ADAPTER: PlatformStorage = {
-  getItem: (key) => getStorageItem(key),
-  setItem: (key, value) => setStorageItem(key, value),
-  removeItem: (key) => removeStorageItem(key),
-};
 
 export function loadGlobalElementColors(
   storage: StorageLike | null = PLATFORM_STORAGE_ADAPTER,

@@ -2,7 +2,6 @@ export { en } from './en';
 export { zhTW } from './zh-TW';
 export {
   I18nProvider,
-  LOCALE_STORAGE_KEY,
   detectInitialLocale,
   interpolate,
   isSupportedLocale,
