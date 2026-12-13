@@ -7,8 +7,11 @@
  * single-responsibility submodules under `./scanner/`.
  */
 export {
+  classifyProjectFileCategory,
+  classifyProjectFileMetadata,
   classifyVaspFileRole,
   detectKpointsLineModeHeader,
+  getPreferredTextPreviewMode,
   isBlacklistedDirSegment,
   isContcarName,
   isIgnoredLargeVaspFile,
@@ -16,7 +19,9 @@ export {
   isKnownEmptyFile,
   isPoscarName,
   isPotentiallyNonEmptyFile,
+  isTextViewableFileName,
   stripZipExtension,
+  type ProjectFileMetadataClassification,
 } from './scanner/fileClassifier';
 
 export {
@@ -24,6 +29,7 @@ export {
   collectCalculationNodesByFolderName,
   filterProjectTree,
   findProjectNodeById,
+  findRawTreeNodeById,
   scanProjectFiles,
 } from './scanner/treeBuilder';
 

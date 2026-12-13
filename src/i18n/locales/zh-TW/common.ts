@@ -3,6 +3,7 @@ import type { enCommon } from '../en/common';
 export const zhTWCommon = {
   // Common
   'common.cancel': '取消',
+  'common.confirm': '確認',
   'common.close': '關閉',
   'common.clear': '清除',
   'common.copied': '已複製',
@@ -69,6 +70,12 @@ export const zhTWCommon = {
   'tabs.duplicateTabTitle': '將目前結構與視角複製至新分頁',
   'tabs.limitReachedShort': '已達上限 {max} 個分頁',
   'tabs.limitReachedNotice': '工作區已開啟上限 {max} 個分頁，請先關閉閒置分頁再新增或複製結構。',
+  'tabs.electronicBarAria': '已開啟的電子結構分頁',
+  'tabs.electronicListAria': '電子結構分頁清單',
+  'tabs.electronicEmptyHint': '尚無已開啟的電子結構分頁 · 點選群組或按 + 匯入檔案',
+  'tabs.newElectronicTabAria': '於新分頁匯入 VASP 電子結構檔案',
+  'tabs.newElectronicTabTitle': '於新分頁匯入 VASP 電子結構檔案',
+  'tabs.electronicLimitReachedShort': '已達上限 {max} 個電子結構分頁',
 
   // Drag Overlay
   'dragOverlay.title': '放開以載入 POSCAR、CONTCAR、CIF、XYZ 或 .cellstudio.json',
@@ -85,6 +92,7 @@ export const zhTWCommon = {
   'errorBoundary.scopeViewport3d': '3D 結構視口',
   'errorBoundary.scopeElectronicPlot': '能帶與 DOS 畫布',
   'errorBoundary.scopeInspector': '屬性與控制面板',
+  'errorBoundary.scopeFileViewer': '檔案檢視器',
 
   // Shortcuts & Gestures Modal
   'shortcutsModal.title': '快捷鍵與手勢速查',

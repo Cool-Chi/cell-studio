@@ -190,7 +190,14 @@ export function createProjectFileAccessController(
   ctx: ProjectWorkspaceRuntimeContext,
   liveSync: Pick<ProjectLiveSyncController, 'handlePermissionDowngradeToPrompt'>,
 ): ProjectFileAccessController {
-  const { refs, setters } = ctx;
+  const { refs, setters, refreshRegistryAndQuota } = ctx;
+
+  const getScopedStorageOptions = () => {
+    const activeId = refs.activeProjectIdRef.current ?? refs.projectIndexRef.current?.id;
+    return activeId
+      ? { ...refs.storageOptionsRef.current, projectId: activeId }
+      : refs.storageOptionsRef.current;
+  };
 
   // Bounded handle read with unified permission-downgrade fallthrough vs hard read-failed error
   const tryHandleAccess = async <TResult>(
@@ -240,13 +247,19 @@ export function createProjectFileAccessController(
       refs.watcherRef.current?.recordKnownFileStat(fileEntry.relativePath, size, lastModified);
       refs.memoryTextCacheRef.current.set(fileEntry.relativePath, text);
       if (fileEntry.role === 'structure') {
-        void cacheSingleProjectFile(fileEntry.relativePath, text, refs.storageOptionsRef.current).catch(() => {});
+        void cacheSingleProjectFile(fileEntry.relativePath, text, getScopedStorageOptions())
+          .then((res) => {
+            if (res.cached) {
+              void refreshRegistryAndQuota(() => !refs.isMountedRef.current);
+            }
+          })
+          .catch(() => {});
       }
       return { ok: true, text, node, fileEntry: resolveObservedEntryStat(fileEntry, size, lastModified, false) };
     }
 
     // 3. IndexedDB persistent cache hit
-    const fromDb = await loadCachedProjectFile(fileEntry.relativePath, refs.storageOptionsRef.current);
+    const fromDb = await loadCachedProjectFile(fileEntry.relativePath, getScopedStorageOptions());
     if (fromDb !== null) {
       refs.memoryTextCacheRef.current.set(fileEntry.relativePath, fromDb);
       return { ok: true, text: fromDb, node, fileEntry };
@@ -331,7 +344,7 @@ export function createProjectFileAccessController(
     }
 
     // 5. Fallback to IndexedDB cache if present
-    const fromDb = await loadCachedProjectFile(fileEntry.relativePath, refs.storageOptionsRef.current);
+    const fromDb = await loadCachedProjectFile(fileEntry.relativePath, getScopedStorageOptions());
     if (fromDb !== null) return { ok: true, text: sliceTailText(fromDb, tailBytes), node, fileEntry };
 
     return makeUncachedFailure(refs, fileEntry.relativePath, true);
@@ -404,7 +417,7 @@ export function createProjectFileAccessController(
     // 4. Cached text fallback (in-memory or IndexedDB)
     const cachedText =
       refs.memoryTextCacheRef.current.get(fileEntry.relativePath) ??
-      (await loadCachedProjectFile(fileEntry.relativePath, refs.storageOptionsRef.current));
+      (await loadCachedProjectFile(fileEntry.relativePath, getScopedStorageOptions()));
     if (cachedText !== null) {
       const encoded = new TextEncoder().encode(cachedText);
       const singleChunkStream: AsyncIterable<Uint8Array> = (async function* () {
@@ -457,7 +470,7 @@ export function createProjectFileAccessController(
               refs.watcherRef.current?.updateBaseline(patchedIndex);
               void updatePersistedProjectUiState(
                 { index: patchedIndex },
-                refs.storageOptionsRef.current,
+                getScopedStorageOptions(),
               ).catch(() => {});
               const patchedNode = findProjectNodeById(patchedIndex.rootNodes, nodeId);
               if (patchedNode) activeRead = { ...fallbackRead, node: patchedNode };

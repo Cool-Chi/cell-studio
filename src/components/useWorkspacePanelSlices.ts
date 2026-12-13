@@ -11,7 +11,7 @@ import type {
   WorkspaceTabAnalysisSource,
 } from '../hooks';
 import type { SheetAnchorMetrics } from '../motion';
-import type { ElectronicGroup, ProjectTreeNode } from '../project';
+import type { ProjectFileEntry } from '../project';
 import type { MainCanvasView } from './AppHeader';
 import type {
   InspectorAnalysisSlice,
@@ -29,16 +29,17 @@ import type {
 import type { MobileSheetSnap } from './RightPanelShell';
 
 export interface WorkspacePanelBridgeHandlers {
-  readonly activeElectronicNodeIds: ReadonlySet<string>;
-  readonly handleOpenProjectNode: (
-    node: ProjectTreeNode,
+  readonly handleOpenStructureNodeById: (
+    nodeId: string,
     overrideFilePath?: string,
   ) => Promise<void>;
+  readonly handleSelectElectronicGroupById: (groupId: string) => void;
   readonly handleImportProjectZip: (file: File) => Promise<boolean>;
   readonly handleImportProjectFolder: (files: FileList) => Promise<boolean>;
+  readonly handleSwitchProject: (projectId: string) => Promise<boolean>;
+  readonly handleClearProjectCache: (projectId: string) => Promise<boolean>;
+  readonly handleRemoveProject: (projectId: string) => Promise<boolean>;
   readonly handleClearProject: () => void;
-  readonly handlePlotElectronicNode: (node: ProjectTreeNode) => void;
-  readonly handleSelectElectronicGroup: (group: ElectronicGroup) => void;
   readonly handleSyncNow: () => Promise<void>;
   readonly handleReconnectHandle: () => Promise<boolean>;
   readonly handlePickProjectDirectoryHandle: () => Promise<boolean>;
@@ -83,6 +84,8 @@ export interface UseWorkspacePanelSlicesOptions {
   readonly onAnalysisTabActiveChange: (active: boolean) => void;
   readonly onOpenBatchAnalysisFromSidebar: () => void;
   readonly onOpenBatchAnalysisFromAnalysis: () => void;
+  readonly onOpenFileViewer: (file: ProjectFileEntry) => void;
+  readonly onBinaryFileNotice: (file: ProjectFileEntry) => void;
 }
 
 export function useWorkspacePanelSlices({
@@ -106,41 +109,30 @@ export function useWorkspacePanelSlices({
   onAnalysisTabActiveChange,
   onOpenBatchAnalysisFromSidebar,
   onOpenBatchAnalysisFromAnalysis,
+  onOpenFileViewer,
+  onBinaryFileNotice,
 }: UseWorkspacePanelSlicesOptions) {
-  const { selectNodesByFolderName } = projectWorkspace;
   const { handleStandardizeCell } = symmetryState;
   const {
-    handleOpenProjectNode,
+    handleOpenStructureNodeById,
+    handleSelectElectronicGroupById,
     handleImportProjectZip,
     handleImportProjectFolder,
+    handleSwitchProject,
+    handleClearProjectCache,
+    handleRemoveProject,
     handleClearProject,
-    handlePlotElectronicNode,
-    handleSelectElectronicGroup,
     handleSyncNow,
     handleReconnectHandle,
     handlePickProjectDirectoryHandle,
     handlePickProjectZipHandle,
   } = bridge;
 
-  const handleSelectNodesByFolderNameFromTree = useCallback(
-    (name: string) => {
-      selectNodesByFolderName(name);
+  const handleOpenStructureByNodeIdFromTree = useCallback(
+    (nodeId: string, overrideFilePath?: string) => {
+      void handleOpenStructureNodeById(nodeId, overrideFilePath);
     },
-    [selectNodesByFolderName],
-  );
-
-  const handleOpenProjectNodePinnedFromTree = useCallback(
-    (node: ProjectTreeNode) => {
-      void handleOpenProjectNode(node);
-    },
-    [handleOpenProjectNode],
-  );
-
-  const handleOpenProjectNodeFileFromTree = useCallback(
-    (node: ProjectTreeNode, filePath: string) => {
-      void handleOpenProjectNode(node, filePath);
-    },
-    [handleOpenProjectNode],
+    [handleOpenStructureNodeById],
   );
 
   const handleImportProjectZipFromTree = useCallback(
@@ -155,6 +147,27 @@ export function useWorkspacePanelSlices({
       void handleImportProjectFolder(files);
     },
     [handleImportProjectFolder],
+  );
+
+  const handleSwitchProjectFromTree = useCallback(
+    (projectId: string) => {
+      void handleSwitchProject(projectId);
+    },
+    [handleSwitchProject],
+  );
+
+  const handleClearProjectCacheFromTree = useCallback(
+    (projectId: string) => {
+      void handleClearProjectCache(projectId);
+    },
+    [handleClearProjectCache],
+  );
+
+  const handleRemoveProjectFromTree = useCallback(
+    (projectId: string) => {
+      void handleRemoveProject(projectId);
+    },
+    [handleRemoveProject],
   );
 
   const handleSyncNowFromTree = useCallback(() => {
@@ -202,55 +215,53 @@ export function useWorkspacePanelSlices({
   const projectTreeDataSlice = useMemo<ProjectTreeDataSlice>(
     () => ({
       projectIndex: projectWorkspace.projectIndex,
-      filteredRootNodes: projectWorkspace.filteredRootNodes,
+      registeredProjects: projectWorkspace.registeredProjects,
+      activeProjectId: projectWorkspace.activeProjectId,
+      cacheQuotaSummary: projectWorkspace.cacheQuotaSummary,
+      overviewTree: projectWorkspace.overviewTree,
       importProgress: projectWorkspace.importProgress,
       storageWarnings: projectWorkspace.storageWarnings,
-      searchQuery: projectWorkspace.searchQuery,
-      filterMode: projectWorkspace.filterMode,
-      expandedNodeIds: projectWorkspace.expandedNodeIds,
       activeNodeId: activeTreeNodeId,
       activeFilePath: activeTreeFilePath,
       selectedNodeIds: projectWorkspace.selectedNodeIds,
       projectReferenceNodeId: projectWorkspace.projectReferenceNodeId,
-      onChangeSearchQuery: projectWorkspace.setSearchQuery,
-      onChangeFilterMode: projectWorkspace.setFilterMode,
-      onToggleNodeExpanded: projectWorkspace.toggleNodeExpanded,
-      onSetNodeExpanded: projectWorkspace.setNodeExpanded,
       onToggleNodeSelected: projectWorkspace.toggleNodeSelected,
-      onSelectNodesByFolderName: handleSelectNodesByFolderNameFromTree,
       onClearNodeSelection: projectWorkspace.clearNodeSelection,
       onSetReferenceNodeId: projectWorkspace.setProjectReferenceNodeId,
-      onOpenNodePinned: handleOpenProjectNodePinnedFromTree,
-      onOpenNodeStructureFile: handleOpenProjectNodeFileFromTree,
+      onOpenStructureByNodeId: handleOpenStructureByNodeIdFromTree,
+      onOpenFileViewer,
+      onBinaryFileNotice,
       onImportZipFile: handleImportProjectZipFromTree,
       onImportFolderFiles: handleImportProjectFolderFromTree,
+      onSwitchProject: handleSwitchProjectFromTree,
+      onClearProjectCache: handleClearProjectCacheFromTree,
+      onRemoveProject: handleRemoveProjectFromTree,
       onClearProject: handleClearProject,
       onOpenBatchAnalysis: onOpenBatchAnalysisFromSidebar,
     }),
     [
       projectWorkspace.projectIndex,
-      projectWorkspace.filteredRootNodes,
+      projectWorkspace.registeredProjects,
+      projectWorkspace.activeProjectId,
+      projectWorkspace.cacheQuotaSummary,
+      projectWorkspace.overviewTree,
       projectWorkspace.importProgress,
       projectWorkspace.storageWarnings,
-      projectWorkspace.searchQuery,
-      projectWorkspace.filterMode,
-      projectWorkspace.expandedNodeIds,
       activeTreeNodeId,
       activeTreeFilePath,
       projectWorkspace.selectedNodeIds,
       projectWorkspace.projectReferenceNodeId,
-      projectWorkspace.setSearchQuery,
-      projectWorkspace.setFilterMode,
-      projectWorkspace.toggleNodeExpanded,
-      projectWorkspace.setNodeExpanded,
       projectWorkspace.toggleNodeSelected,
-      handleSelectNodesByFolderNameFromTree,
       projectWorkspace.clearNodeSelection,
       projectWorkspace.setProjectReferenceNodeId,
-      handleOpenProjectNodePinnedFromTree,
-      handleOpenProjectNodeFileFromTree,
+      handleOpenStructureByNodeIdFromTree,
+      onOpenFileViewer,
+      onBinaryFileNotice,
       handleImportProjectZipFromTree,
       handleImportProjectFolderFromTree,
+      handleSwitchProjectFromTree,
+      handleClearProjectCacheFromTree,
+      handleRemoveProjectFromTree,
       handleClearProject,
       onOpenBatchAnalysisFromSidebar,
     ],
@@ -258,19 +269,10 @@ export function useWorkspacePanelSlices({
 
   const projectTreeElectronicSlice = useMemo<ProjectTreeElectronicSlice>(
     () => ({
-      electronicGroups: projectWorkspace.electronicGroups,
       activeElectronicGroupId: electronicWorkspace.groupId,
-      activeElectronicNodeIds: bridge.activeElectronicNodeIds,
-      onPlotElectronicNode: handlePlotElectronicNode,
-      onSelectElectronicGroup: handleSelectElectronicGroup,
+      onSelectElectronicGroupById: handleSelectElectronicGroupById,
     }),
-    [
-      projectWorkspace.electronicGroups,
-      electronicWorkspace.groupId,
-      bridge.activeElectronicNodeIds,
-      handlePlotElectronicNode,
-      handleSelectElectronicGroup,
-    ],
+    [electronicWorkspace.groupId, handleSelectElectronicGroupById],
   );
 
   const projectTreeLiveSyncSlice = useMemo<ProjectTreeLiveSyncSlice>(

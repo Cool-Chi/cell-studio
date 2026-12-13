@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { substituteAtoms } from '../../src/core';
 import { createEditorState } from '../../src/editor';
 import {
+  MAX_ELECTRONIC_TABS,
   MAX_WORKSPACE_TABS,
   createAppVersionController,
   createDefaultWorkspaceTab,
@@ -51,6 +52,7 @@ import {
   WorkspaceModalsHost,
   type WorkspaceModalsHostProps,
 } from '../../src/components/WorkspaceModalsHost';
+import { WorkspaceTabBar } from '../../src/components/WorkspaceTabBar';
 import { flushMicrotasks } from '../helpers/deferred';
 import {
   React,
@@ -167,13 +169,14 @@ describe('hooks/workspaceMemoAndTabs (A3-03 memo stability, DW-06 dirty ref sync
     });
 
     const staticBridge: WorkspacePanelBridgeHandlers = {
-      activeElectronicNodeIds: new Set<string>(),
-      handleOpenProjectNode: async () => {},
+      handleOpenStructureNodeById: async () => {},
+      handleSelectElectronicGroupById: NOOP,
       handleImportProjectZip: async () => false,
       handleImportProjectFolder: async () => false,
+      handleSwitchProject: async () => false,
+      handleClearProjectCache: async () => false,
+      handleRemoveProject: async () => false,
       handleClearProject: NOOP,
-      handlePlotElectronicNode: NOOP,
-      handleSelectElectronicGroup: NOOP,
       handleSyncNow: async () => {},
       handleReconnectHandle: async () => false,
       handlePickProjectDirectoryHandle: async () => false,
@@ -318,6 +321,8 @@ describe('hooks/workspaceMemoAndTabs (A3-03 memo stability, DW-06 dirty ref sync
         onAnalysisTabActiveChange: NOOP,
         onOpenBatchAnalysisFromSidebar: NOOP,
         onOpenBatchAnalysisFromAnalysis: NOOP,
+        onOpenFileViewer: NOOP,
+        onBinaryFileNotice: NOOP,
       });
 
       latestSnapshot = {
@@ -377,7 +382,7 @@ describe('hooks/workspaceMemoAndTabs (A3-03 memo stability, DW-06 dirty ref sync
 
     // Scoped state update in projectWorkspace must NOT re-render unrelated Inspector slices or other Hooks
     await act(async () => {
-      latestSnapshot.projectWorkspace.setSearchQuery('relax');
+      latestSnapshot.projectWorkspace.toggleNodeSelected('calc/relax');
     });
     expect(renderCounts.project).toBe(countsBefore.project + 1);
     expect(renderCounts.projectTreeDataSlice).toBe(countsBefore.projectTreeDataSlice + 1);
@@ -585,8 +590,17 @@ describe('hooks/workspaceMemoAndTabs (A3-03 memo stability, DW-06 dirty ref sync
         activeTreeFilePath,
         activeWorkspaceTabItem,
         tabItems: workspaceTabs.tabItems,
+        tabsState: workspaceTabs.tabsState,
+        liveActive3DDirty: editorSession.editor.isDirty,
+        theme: viewportState.settings.theme,
+        globalColorPalette: viewportState.globalColorPalette,
         handleSwitchTab: workspaceTabs.handleSwitchTab,
         handleOpenProjectPinnedTab: workspaceTabs.handleOpenProjectPinnedTab,
+        captureWorkspaceTabsState: workspaceTabs.captureWorkspaceTabsState,
+        replaceWorkspaceTabsState: workspaceTabs.replaceWorkspaceTabsState,
+        pendingRemoveProject: modals.pendingRemoveProject,
+        onOpenPendingRemoveProject: modals.openPendingRemoveProject,
+        onClosePendingRemoveProject: modals.closePendingRemoveProject,
         requestLoadAction: editorSession.requestLoadAction,
         dismissInfoWarnings: editorSession.dismissInfoWarnings,
         onCloseImportModal: modals.closeImport,
@@ -1011,5 +1025,98 @@ describe('hooks/workspaceMemoAndTabs (A3-03 memo stability, DW-06 dirty ref sync
 
     versionController.dispose();
     await mounted.unmount();
+  });
+
+  it('renders unified WorkspaceTabBar in electronic mode with Q1 single + button, zero accept attribute, single-tab close button, and 0-tab empty hint', async () => {
+    const sample3DTabs = [
+      {
+        id: 'tab-3d-1',
+        formula: 'CsPbBr3',
+        sourceLabel: 'CsPbBr3',
+        isDirty: false,
+        isActive: true,
+      },
+    ];
+
+    // 1. 0 electronic tabs -> subtle empty hint + single trailing '+' button + zero accept attribute
+    const emptyTree = await renderReactTree(
+      React.createElement(WorkspaceTabBar, {
+        viewMode: 'electronic',
+        tabs: sample3DTabs,
+        maxTabs: MAX_WORKSPACE_TABS,
+        canAddTab: true,
+        onSelectTab: NOOP,
+        onCloseTab: NOOP,
+        onNewTab: NOOP,
+        onDuplicateTab: NOOP,
+        electronicTabs: [],
+        maxElectronicTabs: MAX_ELECTRONIC_TABS,
+        canAddElectronicTab: true,
+        onSelectElectronicTab: NOOP,
+        onCloseElectronicTab: NOOP,
+        onAddElectronicFiles: NOOP,
+      }),
+    );
+
+    const navEmpty = emptyTree.container.querySelector('[data-testid="workspace-tab-bar"]');
+    expect(navEmpty?.getAttribute('data-view-mode')).toBe('electronic');
+    expect(
+      emptyTree.container.querySelector('[data-testid="electronic-tab-empty-hint"]'),
+    ).not.toBeNull();
+    expect(
+      emptyTree.container.querySelector('[data-testid="electronic-tab-add-button"]'),
+    ).not.toBeNull();
+    // Q1: Duplicate button is hidden in electronic mode (only 1 trailing action button)
+    const buttonsInEmpty = emptyTree.container.querySelectorAll('button');
+    expect(buttonsInEmpty).toHaveLength(1);
+    const fileInput = emptyTree.container.querySelector(
+      '[data-testid="electronic-tab-file-input"]',
+    ) as HTMLInputElement | null;
+    expect(fileInput).not.toBeNull();
+    expect(fileInput?.type).toBe('file');
+    expect(fileInput?.hasAttribute('accept')).toBe(false);
+    expect(fileInput?.accept).toBeUndefined();
+    await emptyTree.unmount();
+
+    // 2. Single electronic tab still displays close 'X' button so user can cleanly close back to empty state
+    const singleTree = await renderReactTree(
+      React.createElement(WorkspaceTabBar, {
+        viewMode: 'electronic',
+        tabs: sample3DTabs,
+        maxTabs: MAX_WORKSPACE_TABS,
+        canAddTab: true,
+        onSelectTab: NOOP,
+        onCloseTab: NOOP,
+        onNewTab: NOOP,
+        onDuplicateTab: NOOP,
+        electronicTabs: [
+          {
+            id: 'etab-1',
+            sourceMode: 'project',
+            projectId: 'proj-1',
+            groupId: 'matA',
+            title: 'matA',
+            fullPath: 'series/matA',
+            structureFormula: 'CsPbBr3',
+            status: 'ready',
+            isActive: true,
+          },
+        ],
+        maxElectronicTabs: MAX_ELECTRONIC_TABS,
+        canAddElectronicTab: true,
+        onSelectElectronicTab: NOOP,
+        onCloseElectronicTab: NOOP,
+        onAddElectronicFiles: NOOP,
+      }),
+    );
+
+    const tabEl = singleTree.container.querySelector('[data-testid="electronic-tab-etab-1"]');
+    expect(tabEl).not.toBeNull();
+    // Tab itself has 2 buttons: tab selector + close 'X' button
+    expect(tabEl?.querySelectorAll('button')).toHaveLength(2);
+    expect(
+      singleTree.container.querySelector('[data-testid="electronic-tab-empty-hint"]'),
+    ).toBeNull();
+    await singleTree.unmount();
   });
 });

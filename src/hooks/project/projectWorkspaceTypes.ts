@@ -1,39 +1,44 @@
 import type { StructureState } from '../../core';
 import type { TranslateFn } from '../../i18n';
 import type { IoWarning } from '../../io';
-import type {
-  ActiveResourceWatchContext,
-  DirectoryScanProgress,
-  ElectronicGroup,
-  ElectronicGroupOverride,
-  FileSystemDirectoryHandleLike,
-  FileSystemFileHandleLike,
-  FileSystemFileLike,
-  FileSystemObserverHostLike,
-  FileSystemPickerHost,
-  FocusEventTargetLike,
-  HandleFileSource,
-  HandlePermissionState,
-  LiveFolderSource,
-  LiveFolderSyncEvent,
-  LiveSyncEngineMode,
-  PersistedHandleKind,
-  PersistedProjectHandleRecord,
-  ProjectCacheWarningCode,
-  ProjectFileEntry,
-  ProjectFilterMode,
-  ProjectFolderWatcher,
-  ProjectIndex,
-  ProjectStorageMode,
-  ProjectStorageOptions,
-  ProjectTreeNode,
-  StaleActiveResource,
-  StaleActiveResourceTarget,
-  VisibilityEventTargetLike,
-  WatcherClockLike,
-  ZipEntryRecord,
-  ZipFileSignature,
-  createHandleConcurrencyLimiter,
+import {
+  MAX_ELECTRONIC_CACHE_TOTAL_BYTES,
+  MAX_PROJECT_CACHE_BYTES,
+  type ActiveResourceWatchContext,
+  type DirectoryScanProgress,
+  type ElectronicGroup,
+  type ElectronicGroupOverride,
+  type FileSystemDirectoryHandleLike,
+  type FileSystemFileHandleLike,
+  type FileSystemFileLike,
+  type FileSystemObserverHostLike,
+  type FileSystemPickerHost,
+  type FocusEventTargetLike,
+  type HandleFileSource,
+  type HandlePermissionState,
+  type LiveFolderSource,
+  type LiveFolderSyncEvent,
+  type LiveSyncEngineMode,
+  type PersistedHandleKind,
+  type PersistedProjectHandleRecord,
+  type ProjectCacheQuotaSummary,
+  type ProjectCacheWarningCode,
+  type ProjectFileEntry,
+  type ProjectFilterMode,
+  type ProjectFolderWatcher,
+  type ProjectIndex,
+  type ProjectOverviewTree,
+  type ProjectRegistryEntry,
+  type ProjectStorageMode,
+  type ProjectStorageOptions,
+  type ProjectTreeNode,
+  type StaleActiveResource,
+  type StaleActiveResourceTarget,
+  type VisibilityEventTargetLike,
+  type WatcherClockLike,
+  type ZipEntryRecord,
+  type ZipFileSignature,
+  type createHandleConcurrencyLimiter,
 } from '../../project';
 
 export const CACHE_EXTRACTION_BATCH_SIZE = 16;
@@ -57,6 +62,18 @@ export const IDLE_PROGRESS: ProjectImportProgress = {
   totalFiles: 0,
   errorMessage: null,
   warnings: [],
+};
+
+export const EMPTY_CACHE_QUOTA_SUMMARY: ProjectCacheQuotaSummary = {
+  projectCount: 0,
+  usedFileBytes: 0,
+  effectiveFileBudgetBytes: MAX_PROJECT_CACHE_BYTES,
+  usedElectronicBytes: 0,
+  effectiveElectronicBudgetBytes: MAX_ELECTRONIC_CACHE_TOTAL_BYTES,
+  totalUsedBytes: 0,
+  totalEffectiveBudgetBytes: MAX_PROJECT_CACHE_BYTES + MAX_ELECTRONIC_CACHE_TOTAL_BYTES,
+  browserUsageBytes: null,
+  browserQuotaBytes: null,
 };
 
 /**
@@ -121,6 +138,56 @@ export type OpenProjectFileStreamResult =
       readonly message: string;
     };
 
+export type ProjectFilePreviewMode = 'full' | 'head' | 'tail';
+export type ProjectFilePreviewRequestMode = 'auto' | 'head' | 'tail';
+export type ProjectFilePreviewSourceKind =
+  | 'handle'
+  | 'memory'
+  | 'session-folder'
+  | 'session-zip'
+  | 'idb-cache';
+
+export interface ReadProjectFilePreviewOptions {
+  readonly mode?: ProjectFilePreviewRequestMode;
+  readonly signal?: AbortSignal;
+  /** Optional custom thresholds for deterministic unit tests. */
+  readonly fullLimitBytes?: number;
+  readonly headBytes?: number;
+  readonly tailBytes?: number;
+}
+
+export type ProjectFilePreviewErrorCode =
+  | 'no-project'
+  | 'uncached'
+  | 'read-failed';
+
+export type ProjectFilePreviewResult =
+  | {
+      readonly status: 'ok';
+      readonly text: string;
+      readonly totalBytes: number;
+      readonly sizeKnown: boolean;
+      readonly lastModified?: number;
+      readonly mode: ProjectFilePreviewMode;
+      readonly isTruncated: boolean;
+      readonly displayedBytes: number;
+      readonly trimmedStartLine: boolean;
+      readonly trimmedEndLine: boolean;
+      readonly sourceKind: ProjectFilePreviewSourceKind;
+    }
+  | {
+      readonly status: 'permission-required';
+      readonly message: string;
+    }
+  | {
+      readonly status: 'aborted';
+    }
+  | {
+      readonly status: 'error';
+      readonly code: ProjectFilePreviewErrorCode;
+      readonly message: string;
+    };
+
 export type LoadNodeStructureResult =
   | {
       readonly ok: true;
@@ -162,6 +229,13 @@ export interface UseProjectWorkspaceOptions {
   readonly pickerHost?: FileSystemPickerHost | null;
   /** Optional watcher overrides for deterministic testing. */
   readonly watcherOptions?: ProjectWatcherInjectionOptions;
+  /** Invoked synchronously when liveFolderSync detects modified/removed paths (for RAM hot cache invalidation). */
+  readonly onProjectPathsInvalidated?: (
+    projectId: string | null,
+    changedPaths: readonly string[],
+  ) => void;
+  /** Invoked when a project's binary/file cache is cleared or the project is removed. */
+  readonly onProjectCacheCleared?: (projectId: string) => void;
 }
 
 export interface ElectronicCacheGuard {
@@ -183,7 +257,11 @@ export interface ReconnectHandleOptions {
 
 export interface UseProjectWorkspaceReturn {
   readonly projectIndex: ProjectIndex | null;
+  readonly registeredProjects: readonly ProjectRegistryEntry[];
+  readonly activeProjectId: string | null;
+  readonly cacheQuotaSummary: ProjectCacheQuotaSummary;
   readonly filteredRootNodes: readonly ProjectTreeNode[];
+  readonly overviewTree: ProjectOverviewTree;
   readonly electronicGroups: readonly ElectronicGroup[];
   readonly electronicCacheGuard: ElectronicCacheGuard;
   readonly groupOverrides: Readonly<Record<string, ElectronicGroupOverride>>;
@@ -242,6 +320,9 @@ export interface UseProjectWorkspaceReturn {
   ) => Promise<ProjectIndex | null>;
   readonly pickAndImportDirectoryHandle: () => Promise<ProjectIndex | null>;
   readonly pickAndImportZipHandle: () => Promise<ProjectIndex | null>;
+  readonly switchProject: (projectId: string) => Promise<boolean>;
+  readonly clearProjectCache: (projectId: string) => Promise<boolean>;
+  readonly removeProject: (projectId: string) => Promise<boolean>;
   readonly clearProject: () => Promise<void>;
   readonly readNodeFileText: (
     nodeId: string,
@@ -256,6 +337,10 @@ export interface UseProjectWorkspaceReturn {
     nodeId: string,
     fileRelativePath: string,
   ) => Promise<OpenProjectFileStreamResult>;
+  readonly readProjectFilePreview: (
+    fileEntry: ProjectFileEntry,
+    options?: ReadProjectFilePreviewOptions,
+  ) => Promise<ProjectFilePreviewResult>;
   readonly loadNodeStructure: (
     nodeId: string,
     overrideFilePath?: string,
@@ -303,6 +388,8 @@ export interface ProjectWorkspaceRefs {
   readonly watcherOptionsRef: MutableBox<ProjectWatcherInjectionOptions | undefined>;
   readonly watchContextRef: MutableBox<ActiveResourceWatchContext>;
   readonly projectIndexRef: MutableBox<ProjectIndex | null>;
+  readonly activeProjectIdRef: MutableBox<string | null>;
+  readonly registeredProjectsRef: MutableBox<readonly ProjectRegistryEntry[]>;
   readonly groupOverridesRef: MutableBox<Readonly<Record<string, ElectronicGroupOverride>>>;
   readonly expandedNodeIdsRef: MutableBox<ReadonlySet<string>>;
   readonly isMountedRef: MutableBox<boolean>;
@@ -311,17 +398,25 @@ export interface ProjectWorkspaceRefs {
   readonly activeZipSessionRef: MutableBox<ActiveZipSession | null>;
   readonly persistedHandleRecordRef: MutableBox<PersistedProjectHandleRecord | null>;
   readonly activeHandleSourceRef: MutableBox<HandleFileSource | null>;
+  readonly handlePermissionRef: MutableBox<HandlePermissionState>;
   readonly handleReadLimiterRef: MutableBox<HandleConcurrencyLimiter>;
   readonly watcherRef: MutableBox<ProjectFolderWatcher | null>;
   readonly importSeqRef: MutableBox<number>;
   readonly cacheMutationEpochRef: MutableBox<number>;
   readonly pathMutationEpochMapRef: MutableBox<Map<string, number>>;
   readonly dirtyInvalidatedPathsRef: MutableBox<Set<string>>;
+  readonly onProjectPathsInvalidatedRef: MutableBox<
+    ((projectId: string | null, changedPaths: readonly string[]) => void) | undefined
+  >;
+  readonly onProjectCacheClearedRef: MutableBox<((projectId: string) => void) | undefined>;
 }
 
 /** Strictly useState setter container (all setters have permanent identity in React). */
 export interface ProjectWorkspaceSetters {
   readonly setProjectIndex: StateSetter<ProjectIndex | null>;
+  readonly setRegisteredProjects: StateSetter<readonly ProjectRegistryEntry[]>;
+  readonly setActiveProjectIdState: StateSetter<string | null>;
+  readonly setCacheQuotaSummary: StateSetter<ProjectCacheQuotaSummary>;
   readonly setGroupOverridesState: StateSetter<
     Readonly<Record<string, ElectronicGroupOverride>>
   >;
@@ -349,6 +444,9 @@ export interface ProjectWorkspaceRuntimeContext {
   readonly setters: ProjectWorkspaceSetters;
   readonly resetElectronicCacheGuard: () => void;
   readonly persistUiPatch: (patch: ProjectUiPersistPatch) => void;
+  readonly refreshRegistryAndQuota: (
+    isStale?: () => boolean,
+  ) => Promise<readonly ProjectRegistryEntry[]>;
 }
 
 export interface ProjectLiveSyncController {

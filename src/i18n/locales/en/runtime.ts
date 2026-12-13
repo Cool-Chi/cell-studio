@@ -86,4 +86,7 @@ export const enRuntime = {
   'runtime.electronicSkippedFile': 'Skipped unrecognized file "{name}".',
   'runtime.electronicNoFermiInOutcar': 'No E-fermi line found in tail of "{name}".',
   'runtime.electronicNoRecognizedFiles': 'No recognized VASP electronic files (EIGENVAL, PROCAR, DOSCAR, KPOINTS, POSCAR, OUTCAR) were selected.',
+  'runtime.fileViewerReadFailed': 'Failed to read file "{name}".',
+  'runtime.fileViewerUncached': 'File "{path}" is not cached locally. Re-import or reconnect the project to preview it.',
+  'runtime.fileViewerPermissionRequired': 'Local disk permission is required to read "{name}".',
 } as const;

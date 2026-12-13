@@ -9,7 +9,7 @@ const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
 export default defineConfig({
   base,
   define: {
-    __APP_VERSION__: JSON.stringify('1.1.4'),
+    __APP_VERSION__: JSON.stringify('1.2.0'),
   },
   plugins: [
     react(),
@@ -129,7 +129,8 @@ export default defineConfig({
           }
           if (
             normalized.includes('/src/hooks/project/') ||
-            normalized.includes('/src/components/project/')
+            (normalized.includes('/src/components/project/') &&
+              !normalized.includes('/src/components/project/ProjectFileViewerContent'))
           ) {
             return 'project-workspace';
           }

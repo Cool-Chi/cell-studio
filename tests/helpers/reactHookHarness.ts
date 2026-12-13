@@ -198,6 +198,10 @@ class FakeElement extends FakeNode {
     return this.attributes.get(name) ?? null;
   }
 
+  hasAttribute(name: string): boolean {
+    return this.attributes.has(name);
+  }
+
   contains(target: FakeNode | null): boolean {
     let cursor = target;
     while (cursor) {
@@ -220,12 +224,41 @@ class FakeElement extends FakeNode {
     return { x: 0, y: 0, left: 0, top: 0, right: 100, bottom: 32, width: 100, height: 32 };
   }
 
-  querySelector(_selector: string): FakeElement | null {
-    return null;
+  private matchesSimpleSelector(selector: string): boolean {
+    const trimmed = selector.trim();
+    const attrMatch = /^\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\]$/.exec(trimmed);
+    if (attrMatch) {
+      const attrName = attrMatch[1]!;
+      const expectedValue = attrMatch[2];
+      if (expectedValue === undefined) {
+        return this.attributes.has(attrName);
+      }
+      return this.attributes.get(attrName) === expectedValue;
+    }
+    if (/^[a-zA-Z][a-zA-Z0-9-]*$/.test(trimmed)) {
+      return this.tagName === trimmed.toUpperCase();
+    }
+    return false;
   }
 
-  querySelectorAll(_selector: string): FakeElement[] {
-    return [];
+  querySelector(selector: string): FakeElement | null {
+    return this.querySelectorAll(selector)[0] ?? null;
+  }
+
+  querySelectorAll(selector: string): FakeElement[] {
+    const out: FakeElement[] = [];
+    const walk = (node: FakeNode): void => {
+      for (const child of node.childNodes) {
+        if (child instanceof FakeElement) {
+          if (child.matchesSimpleSelector(selector)) {
+            out.push(child);
+          }
+          walk(child);
+        }
+      }
+    };
+    walk(this);
+    return out;
   }
 
   value = '';

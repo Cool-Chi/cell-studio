@@ -21,6 +21,8 @@ import {
   type WatcherClockLike,
 } from '../../src/project';
 import {
+  createEmptyElectronicTabsState,
+  createInitialWorkspaceTabsState,
   useProjectWorkspace,
   type UseElectronicWorkspaceReturn,
   type UseProjectWorkspaceOptions,
@@ -167,12 +169,16 @@ function createVirtualDirHandle(
     }
   };
 
-  const buildDir = (prefix: string, name: string, isRoot: boolean): FileSystemDirectoryHandleLike => ({
-    kind: 'directory',
-    name,
-    async queryPermission() {
-      return permission;
-    },
+  const buildDir = (prefix: string, name: string, isRoot: boolean): FileSystemDirectoryHandleLike => {
+    const dirObj: FileSystemDirectoryHandleLike = {
+      kind: 'directory',
+      name,
+      async isSameEntry(other: FileSystemHandleLike) {
+        return other === dirObj;
+      },
+      async queryPermission() {
+        return permission;
+      },
     async requestPermission() {
       if (requestPermissionGate) {
         const next = await requestPermissionGate.promise;
@@ -247,7 +253,9 @@ function createVirtualDirHandle(
         }
       }
     },
-  });
+    };
+    return dirObj;
+  };
 
   return {
     handle: buildDir('', rootName, true),
@@ -628,7 +636,8 @@ describe('hooks/useProjectWorkspace resilience (DW-04 hydrate race, DW-05 stop()
       await mounted.result.current.clearProject();
       await flushMicrotasks(12);
     });
-    expect(mounted.result.current.projectIndex).toBeNull();
+    // Under v1.2 Q2, clearProject() removes SecondHandleProj and falls back to FreshImportProj
+    expect(mounted.result.current.projectIndex?.name).toBe('FreshImportProj');
     expect(mounted.result.current.handlePermission).toBe('none');
 
     await act(async () => {
@@ -637,7 +646,7 @@ describe('hooks/useProjectWorkspace resilience (DW-04 hydrate race, DW-05 stop()
     });
 
     expect(await clearRaceReconnectPromise).toBe(false);
-    expect(mounted.result.current.projectIndex).toBeNull();
+    expect(mounted.result.current.projectIndex?.name).toBe('FreshImportProj');
     expect(mounted.result.current.handlePermission).toBe('none');
     expect(mounted.result.current.isHandleMounted).toBe(false);
 
@@ -1002,12 +1011,20 @@ describe('hooks/useProjectWorkspace resilience (DW-04 hydrate race, DW-05 stop()
       bandGap: null,
       status: 'idle' as const,
       sourceMode: 'none' as const,
+      electronicTabs: [],
+      activeElectronicTabId: null,
       reloadActiveElectronic: vi.fn(),
       loadElectronicFromProjectNode: vi.fn(),
       loadElectronicFromGroup: vi.fn(),
+      switchElectronicTab: vi.fn(),
+      ensureActiveTabHydrated: vi.fn(),
+      captureTabsState: () => createEmptyElectronicTabsState(),
+      restoreTabsState: vi.fn(),
+      evictHotCacheForProject: vi.fn(),
       clearElectronicWorkspace: vi.fn(),
     } as unknown as UseElectronicWorkspaceReturn;
 
+    const dummyTabsState = createInitialWorkspaceTabsState();
     const mounted = await renderHook(() => {
       const [mainView, setMainView] = useState<WorkspaceMainView>('3d');
       const projectWorkspace = useProjectWorkspace({
@@ -1028,8 +1045,17 @@ describe('hooks/useProjectWorkspace resilience (DW-04 hydrate race, DW-05 stop()
         activeTreeFilePath: null,
         activeWorkspaceTabItem: null,
         tabItems: [],
+        tabsState: dummyTabsState,
+        liveActive3DDirty: false,
+        theme: 'dark',
+        globalColorPalette: 'cpk',
         handleSwitchTab: vi.fn(),
         handleOpenProjectPinnedTab: vi.fn(() => true),
+        captureWorkspaceTabsState: () => dummyTabsState,
+        replaceWorkspaceTabsState: vi.fn(),
+        pendingRemoveProject: null,
+        onOpenPendingRemoveProject: vi.fn(),
+        onClosePendingRemoveProject: vi.fn(),
         requestLoadAction: vi.fn(),
         dismissInfoWarnings: vi.fn(),
         onCloseImportModal: vi.fn(),
@@ -1285,5 +1311,319 @@ describe('hooks/useProjectWorkspace resilience (DW-04 hydrate race, DW-05 stop()
     expect(mountedHydrate.result.current.projectIndex?.name).toBe('SavedProj');
     expect(Array.from(mountedHydrate.result.current.expandedNodeIds)).toEqual(['MatA', 'MatB']);
     await mountedHydrate.unmount();
+  });
+});
+
+describe('v1.2 Phase 1: Multi-project switching, isSameEntry handle deduplication, cache clear, and project removal', () => {
+  beforeEach(() => {
+    installTestDomGlobals();
+  });
+
+  afterEach(() => {
+    uninstallTestDomGlobals();
+  });
+
+  it('deduplicates directory handles via isSameEntry() while creating independent projects for distinct handles or folder uploads (Q1)', async () => {
+    const memoryBackend = createMemoryProjectStorage();
+    const clock = new FakeClock();
+    const winTarget = new FakeEventTarget();
+    const docTarget = new FakeEventTarget();
+
+    const dirA = createVirtualDirHandle('PerovskiteA', {
+      'relax/CONTCAR': { content: POSCAR_OLD, lastModified: 1_710_000_000_000 },
+    });
+    const dirB = createVirtualDirHandle('PerovskiteB', {
+      'relax/CONTCAR': { content: POSCAR_NEW, lastModified: 1_710_000_000_000 },
+    });
+
+    const mounted = await renderHook<UseProjectWorkspaceReturn, UseProjectWorkspaceOptions>(
+      (props) => useProjectWorkspace(props),
+      {
+        initialProps: {
+          storageOptions: { backend: memoryBackend },
+          watcherOptions: {
+            clock,
+            windowTarget: winTarget,
+            documentTarget: docTarget,
+            observerHost: null,
+          },
+        },
+      },
+    );
+
+    await act(async () => {
+      await flushMicrotasks(8);
+    });
+
+    // Mount dirA first time
+    await act(async () => {
+      await mounted.result.current.importProjectFromDirectoryHandle(dirA.handle);
+      await flushMicrotasks(12);
+    });
+    const firstIdA = mounted.result.current.activeProjectId;
+    expect(firstIdA).toBeTruthy();
+    expect(mounted.result.current.registeredProjects).toHaveLength(1);
+    const originalCreatedAtA = mounted.result.current.registeredProjects[0]!.createdAt;
+
+    // Mount dirB -> distinct handle creates second registered project
+    await act(async () => {
+      await mounted.result.current.importProjectFromDirectoryHandle(dirB.handle);
+      await flushMicrotasks(12);
+    });
+    const idB = mounted.result.current.activeProjectId;
+    expect(idB).toBeTruthy();
+    expect(idB).not.toBe(firstIdA);
+    expect(mounted.result.current.registeredProjects).toHaveLength(2);
+
+    // Remount dirA -> isSameEntry() matches existing dirA, reuses firstIdA and preserves createdAt
+    await act(async () => {
+      await mounted.result.current.importProjectFromDirectoryHandle(dirA.handle);
+      await flushMicrotasks(12);
+    });
+    expect(mounted.result.current.activeProjectId).toBe(firstIdA);
+    expect(mounted.result.current.registeredProjects).toHaveLength(2);
+    const updatedA = mounted.result.current.registeredProjects.find(
+      (p) => p.projectId === firstIdA,
+    );
+    expect(updatedA?.createdAt).toBe(originalCreatedAtA);
+
+    // Folder upload (non-handle source) always creates a new independent projectId
+    const folderFiles = [makeFakeBrowserFile('PerovskiteA/relax/CONTCAR', POSCAR_OLD)];
+    await act(async () => {
+      await mounted.result.current.importProjectFromFolder(folderFiles, 'PerovskiteA');
+      await flushMicrotasks(12);
+    });
+    expect(mounted.result.current.registeredProjects).toHaveLength(3);
+    expect(mounted.result.current.activeProjectId).not.toBe(firstIdA);
+    expect(mounted.result.current.activeProjectId).not.toBe(idB);
+
+    await mounted.unmount();
+  });
+
+  it('switches projects instantly from cache without full rescan (ADR-56), stops previous watcher (DW-05), and auto-mounts or marks reconnect in background (Q3)', async () => {
+    const memoryBackend = createMemoryProjectStorage();
+    const clock = new FakeClock();
+    const winTarget = new FakeEventTarget();
+    const docTarget = new FakeEventTarget();
+
+    const dirGranted = createVirtualDirHandle('GrantedDir', {
+      'relax/CONTCAR': { content: POSCAR_OLD, lastModified: 1_710_000_000_000 },
+    });
+    const dirPrompt = createVirtualDirHandle('PromptDir', {
+      'relax/CONTCAR': { content: POSCAR_NEW, lastModified: 1_710_000_000_000 },
+    });
+
+    const stopSpy = vi.spyOn(ProjectFolderWatcher.prototype, 'stop');
+    try {
+      const mounted = await renderHook<UseProjectWorkspaceReturn, UseProjectWorkspaceOptions>(
+        (props) => useProjectWorkspace(props),
+        {
+          initialProps: {
+            storageOptions: { backend: memoryBackend },
+            watcherOptions: {
+              clock,
+              windowTarget: winTarget,
+              documentTarget: docTarget,
+              observerHost: null,
+            },
+          },
+        },
+      );
+      await act(async () => {
+        await flushMicrotasks(8);
+      });
+
+      // Import dirGranted then dirPrompt
+      await act(async () => {
+        await mounted.result.current.importProjectFromDirectoryHandle(dirGranted.handle);
+        await flushMicrotasks(12);
+      });
+      const grantedId = mounted.result.current.activeProjectId!;
+      const scansAfterGrantedImport = dirGranted.getScanStartCount();
+
+      await act(async () => {
+        await mounted.result.current.importProjectFromDirectoryHandle(dirPrompt.handle);
+        await flushMicrotasks(12);
+      });
+      const promptId = mounted.result.current.activeProjectId!;
+
+      // Revoke permission on dirPrompt to simulate cold-handle prompt state
+      dirPrompt.setPermission('prompt');
+
+      // Switch back to grantedId: previous watcher must be stopped, cached tree opens instantly with 0 full rescans,
+      // and background queryPermission('granted') auto-mounts live watcher.
+      const stopsBeforeSwitch = stopSpy.mock.calls.length;
+      await act(async () => {
+        const ok = await mounted.result.current.switchProject(grantedId);
+        expect(ok).toBe(true);
+        await flushMicrotasks(16);
+      });
+      expect(stopSpy.mock.calls.length).toBeGreaterThan(stopsBeforeSwitch);
+      expect(mounted.result.current.activeProjectId).toBe(grantedId);
+      expect(mounted.result.current.projectIndex?.name).toBe('GrantedDir');
+      expect(mounted.result.current.handlePermission).toBe('granted');
+      expect(mounted.result.current.isHandleMounted).toBe(true);
+      // ADR-56: No extra full directory scan during cached switch
+      expect(dirGranted.getScanStartCount()).toBe(scansAfterGrantedImport);
+
+      // Switch to promptId: opens cached tree and marks handlePermission='prompt' (needs reconnect)
+      await act(async () => {
+        const ok = await mounted.result.current.switchProject(promptId);
+        expect(ok).toBe(true);
+        await flushMicrotasks(16);
+      });
+      expect(mounted.result.current.activeProjectId).toBe(promptId);
+      expect(mounted.result.current.projectIndex?.name).toBe('PromptDir');
+      expect(mounted.result.current.handlePermission).toBe('prompt');
+      expect(mounted.result.current.isHandleMounted).toBe(false);
+
+      await mounted.unmount();
+    } finally {
+      stopSpy.mockRestore();
+    }
+  });
+
+  it('discards stale concurrent switchProject completions via importSeqRef guard (DW-04)', async () => {
+    const memoryBackend = createMemoryProjectStorage();
+    const indexA = scanProjectFiles([{ path: 'ProjA/relax/CONTCAR', size: POSCAR_OLD.length }], {
+      projectName: 'ProjA',
+      sourceType: 'folder',
+    });
+    const indexB = scanProjectFiles([{ path: 'ProjB/relax/CONTCAR', size: POSCAR_NEW.length }], {
+      projectName: 'ProjB',
+      sourceType: 'folder',
+    });
+    await savePersistedProject(
+      { index: indexA, referenceNodeId: null, expandedNodeIds: [], activeNodeId: null },
+      new Map([['relax/CONTCAR', POSCAR_OLD]]),
+      { backend: memoryBackend, now: () => 1_000 },
+    );
+    await savePersistedProject(
+      { index: indexB, referenceNodeId: null, expandedNodeIds: [], activeNodeId: null },
+      new Map([['relax/CONTCAR', POSCAR_NEW]]),
+      { backend: memoryBackend, now: () => 2_000 },
+    );
+
+    const slowGateA = createDeferred<void>();
+    let gateArmed = false;
+    const spiedBackend: ProjectStorageBackend = {
+      ...memoryBackend,
+      async loadMeta(projectId?: string) {
+        if (gateArmed && projectId === indexA.id) {
+          await slowGateA.promise;
+        }
+        return memoryBackend.loadMeta(projectId);
+      },
+    };
+
+    const mounted = await renderHook<UseProjectWorkspaceReturn, UseProjectWorkspaceOptions>(
+      (props) => useProjectWorkspace(props),
+      { initialProps: { storageOptions: { backend: spiedBackend } } },
+    );
+    await act(async () => {
+      await flushMicrotasks(12);
+    });
+    expect(mounted.result.current.activeProjectId).toBe(indexB.id);
+
+    // Start slow switch to A, then immediately supersede with switch to B
+    gateArmed = true;
+    let switchAPromise!: Promise<boolean>;
+    let switchBResult = false;
+    await act(async () => {
+      switchAPromise = mounted.result.current.switchProject(indexA.id);
+      switchBResult = await mounted.result.current.switchProject(indexB.id);
+      await flushMicrotasks(8);
+    });
+    expect(switchBResult).toBe(true);
+    expect(mounted.result.current.activeProjectId).toBe(indexB.id);
+
+    // Resolve slow switch A -> must be discarded and leave B active
+    let switchAResult = true;
+    await act(async () => {
+      slowGateA.resolve();
+      switchAResult = await switchAPromise;
+      await flushMicrotasks(12);
+    });
+    expect(switchAResult).toBe(false);
+    expect(mounted.result.current.activeProjectId).toBe(indexB.id);
+    expect(mounted.result.current.projectIndex?.name).toBe('ProjB');
+
+    await mounted.unmount();
+  });
+
+  it('supports clearProjectCache while preserving registry/handle and falls back on removeProject / clearProject (Q2)', async () => {
+    const memoryBackend = createMemoryProjectStorage();
+    const indexA = scanProjectFiles([{ path: 'Alpha/relax/CONTCAR', size: POSCAR_OLD.length }], {
+      projectName: 'Alpha',
+      sourceType: 'folder',
+    });
+    const indexB = scanProjectFiles([{ path: 'Beta/relax/CONTCAR', size: POSCAR_NEW.length }], {
+      projectName: 'Beta',
+      sourceType: 'folder',
+    });
+
+    await savePersistedProject(
+      { index: indexA, referenceNodeId: null, expandedNodeIds: [], activeNodeId: null },
+      new Map([['relax/CONTCAR', POSCAR_OLD]]),
+      { backend: memoryBackend, now: () => 1_000 },
+    );
+    await savePersistedProject(
+      { index: indexB, referenceNodeId: null, expandedNodeIds: [], activeNodeId: null },
+      new Map([['relax/CONTCAR', POSCAR_NEW]]),
+      { backend: memoryBackend, now: () => 2_000 },
+    );
+
+    const mounted = await renderHook<UseProjectWorkspaceReturn, UseProjectWorkspaceOptions>(
+      (props) => useProjectWorkspace(props),
+      { initialProps: { storageOptions: { backend: memoryBackend } } },
+    );
+    await act(async () => {
+      await flushMicrotasks(12);
+    });
+
+    expect(mounted.result.current.activeProjectId).toBe(indexB.id);
+    expect(mounted.result.current.registeredProjects).toHaveLength(2);
+    expect(mounted.result.current.cacheQuotaSummary.usedFileBytes).toBeGreaterThan(0);
+
+    // Clear cache only for active project Beta
+    await act(async () => {
+      const ok = await mounted.result.current.clearProjectCache(indexB.id);
+      expect(ok).toBe(true);
+      await flushMicrotasks(12);
+    });
+    expect(mounted.result.current.activeProjectId).toBe(indexB.id);
+    expect(mounted.result.current.registeredProjects).toHaveLength(2);
+    const betaEntry = mounted.result.current.registeredProjects.find(
+      (p) => p.projectId === indexB.id,
+    );
+    expect(betaEntry?.cachedFileBytes).toBe(0);
+    expect(
+      await loadCachedProjectFile('relax/CONTCAR', { backend: memoryBackend, projectId: indexB.id }),
+    ).toBeNull();
+    // Cached flag on active tree updated to false
+    expect(
+      mounted.result.current.projectIndex?.rootNodes[0]?.calculation?.files[0]?.cached,
+    ).toBe(false);
+
+    // clearProject() aliases removeProject(activeProjectId) and automatically falls back to Alpha (Q2)
+    await act(async () => {
+      await mounted.result.current.clearProject();
+      await flushMicrotasks(16);
+    });
+    expect(mounted.result.current.activeProjectId).toBe(indexA.id);
+    expect(mounted.result.current.projectIndex?.name).toBe('Alpha');
+    expect(mounted.result.current.registeredProjects).toHaveLength(1);
+
+    // Removing the last project resets cleanly to empty workspace state
+    await act(async () => {
+      const removed = await mounted.result.current.removeProject(indexA.id);
+      expect(removed).toBe(true);
+      await flushMicrotasks(12);
+    });
+    expect(mounted.result.current.activeProjectId).toBeNull();
+    expect(mounted.result.current.projectIndex).toBeNull();
+    expect(mounted.result.current.registeredProjects).toHaveLength(0);
+
+    await mounted.unmount();
   });
 });

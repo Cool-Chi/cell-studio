@@ -5,8 +5,11 @@ import {
   ProjectFolderWatcher,
   applyManualGroupOverride,
   buildElectronicGroups,
+  buildProjectOverviewTree,
+  computeProjectCacheQuotaSummary,
   createHandleConcurrencyLimiter,
   filterProjectTree,
+  listRegisteredProjects,
   supportsDirectoryHandlePicker,
   supportsFileHandlePicker,
   updatePersistedProjectUiState,
@@ -20,15 +23,19 @@ import {
   type LiveSyncEngineMode,
   type PersistedHandleKind,
   type PersistedProjectHandleRecord,
+  type ProjectCacheQuotaSummary,
   type ProjectCacheWarningCode,
   type ProjectFilterMode,
   type ProjectIndex,
+  type ProjectOverviewTree,
+  type ProjectRegistryEntry,
   type ProjectStorageMode,
   type ProjectStorageOptions,
   type ProjectTreeNode,
   type StaleActiveResource,
 } from '../project';
 import { createProjectFileAccessController } from './project/projectFileAccess';
+import { createProjectFileReaderController } from './project/projectFileReader';
 import { createProjectImportController } from './project/projectImportFlow';
 import {
   createProjectLifecycleController,
@@ -41,6 +48,7 @@ import {
 } from './project/projectWorkspaceHelpers';
 import {
   DEFAULT_XYZ_VACUUM_PADDING,
+  EMPTY_CACHE_QUOTA_SUMMARY,
   IDLE_PROGRESS,
   type ActiveZipSession,
   type ElectronicCacheGuard,
@@ -53,6 +61,19 @@ import {
 } from './project/projectWorkspaceTypes';
 
 export { markNodeEmptyContcarFallback };
+export {
+  FILE_VIEWER_FULL_LIMIT_BYTES,
+  FILE_VIEWER_HEAD_BYTES,
+  FILE_VIEWER_TAIL_BYTES,
+  resolveDefaultPreviewMode,
+  trimPreviewSliceLines,
+  type ProjectFilePreviewErrorCode,
+  type ProjectFilePreviewMode,
+  type ProjectFilePreviewRequestMode,
+  type ProjectFilePreviewResult,
+  type ProjectFilePreviewSourceKind,
+  type ReadProjectFilePreviewOptions,
+} from './project/projectFileReader';
 export type {
   ElectronicCacheGuard,
   FileSystemEntryLike,
@@ -66,6 +87,13 @@ export type {
   UseProjectWorkspaceOptions,
   UseProjectWorkspaceReturn,
 } from './project/projectWorkspaceTypes';
+
+const EMPTY_OVERVIEW_TREE: ProjectOverviewTree = {
+  rootNodes: [],
+  totalMaterialCount: 0,
+  primaryMaterialCount: 0,
+  auxiliaryMaterialCount: 0,
+};
 
 /**
  * Manages the active VASP project file tree, native File System Access handle
@@ -101,6 +129,12 @@ export function useProjectWorkspace(
   );
   watcherOptionsRef.current = options?.watcherOptions;
 
+  const onProjectPathsInvalidatedRef = useRef(options?.onProjectPathsInvalidated);
+  onProjectPathsInvalidatedRef.current = options?.onProjectPathsInvalidated;
+
+  const onProjectCacheClearedRef = useRef(options?.onProjectCacheCleared);
+  onProjectCacheClearedRef.current = options?.onProjectCacheCleared;
+
   const watchContextRef = useRef<ActiveResourceWatchContext>({
     activeView: options?.activeView,
     structureFilePath: options?.activeStructureFilePath ?? null,
@@ -126,6 +160,13 @@ export function useProjectWorkspace(
   );
 
   const [projectIndex, setProjectIndex] = useState<ProjectIndex | null>(null);
+  const [registeredProjects, setRegisteredProjects] = useState<
+    readonly ProjectRegistryEntry[]
+  >([]);
+  const [activeProjectId, setActiveProjectIdState] = useState<string | null>(null);
+  const [cacheQuotaSummary, setCacheQuotaSummary] = useState<ProjectCacheQuotaSummary>(
+    EMPTY_CACHE_QUOTA_SUMMARY,
+  );
   const [groupOverrides, setGroupOverridesState] = useState<
     Readonly<Record<string, ElectronicGroupOverride>>
   >({});
@@ -163,6 +204,12 @@ export function useProjectWorkspace(
 
   const projectIndexRef = useRef<ProjectIndex | null>(projectIndex);
   projectIndexRef.current = projectIndex;
+  const activeProjectIdRef = useRef<string | null>(activeProjectId);
+  activeProjectIdRef.current = activeProjectId;
+  const registeredProjectsRef = useRef<readonly ProjectRegistryEntry[]>(
+    registeredProjects,
+  );
+  registeredProjectsRef.current = registeredProjects;
   const groupOverridesRef = useRef<Readonly<Record<string, ElectronicGroupOverride>>>(
     groupOverrides,
   );
@@ -176,6 +223,8 @@ export function useProjectWorkspace(
   const activeZipSessionRef = useRef<ActiveZipSession | null>(null);
   const persistedHandleRecordRef = useRef<PersistedProjectHandleRecord | null>(null);
   const activeHandleSourceRef = useRef<HandleFileSource | null>(null);
+  const handlePermissionRef = useRef<HandlePermissionState>(handlePermission);
+  handlePermissionRef.current = handlePermission;
   const handleReadLimiterRef = useRef(
     createHandleConcurrencyLimiter(DEFAULT_HANDLE_READ_CONCURRENCY),
   );
@@ -192,9 +241,35 @@ export function useProjectWorkspace(
   }, []);
 
   const persistUiPatch = useCallback((patch: ProjectUiPersistPatch) => {
-    if (!projectIndexRef.current) return;
-    void updatePersistedProjectUiState(patch, storageOptionsRef.current).catch(() => {});
+    const activeProject = projectIndexRef.current;
+    if (!activeProject) return;
+    const projectId = activeProjectIdRef.current ?? activeProject.id;
+    void updatePersistedProjectUiState(patch, {
+      ...storageOptionsRef.current,
+      projectId,
+    }).catch(() => {});
   }, []);
+
+  const refreshRegistryAndQuota = useCallback(
+    async (isStale?: () => boolean): Promise<readonly ProjectRegistryEntry[]> => {
+      try {
+        const [listed, quota] = await Promise.all([
+          listRegisteredProjects(storageOptionsRef.current),
+          computeProjectCacheQuotaSummary(storageOptionsRef.current),
+        ]);
+        if (!isMountedRef.current || isStale?.()) {
+          return registeredProjectsRef.current;
+        }
+        registeredProjectsRef.current = listed.projects;
+        setRegisteredProjects(listed.projects);
+        setCacheQuotaSummary(quota);
+        return listed.projects;
+      } catch {
+        return registeredProjectsRef.current;
+      }
+    },
+    [],
+  );
 
   const electronicCacheGuard = useMemo<ElectronicCacheGuard>(
     () =>
@@ -217,6 +292,8 @@ export function useProjectWorkspace(
         watcherOptionsRef,
         watchContextRef,
         projectIndexRef,
+        activeProjectIdRef,
+        registeredProjectsRef,
         groupOverridesRef,
         expandedNodeIdsRef,
         isMountedRef,
@@ -225,15 +302,21 @@ export function useProjectWorkspace(
         activeZipSessionRef,
         persistedHandleRecordRef,
         activeHandleSourceRef,
+        handlePermissionRef,
         handleReadLimiterRef,
         watcherRef,
         importSeqRef,
         cacheMutationEpochRef,
         pathMutationEpochMapRef,
         dirtyInvalidatedPathsRef,
+        onProjectPathsInvalidatedRef,
+        onProjectCacheClearedRef,
       },
       setters: {
         setProjectIndex,
+        setRegisteredProjects,
+        setActiveProjectIdState,
+        setCacheQuotaSummary,
         setGroupOverridesState,
         setIsHydrating,
         setImportProgress,
@@ -255,16 +338,18 @@ export function useProjectWorkspace(
       },
       resetElectronicCacheGuard,
       persistUiPatch,
+      refreshRegistryAndQuota,
     };
 
     const liveSync = createProjectLiveSyncController(runtimeCtx);
     const fileAccess = createProjectFileAccessController(runtimeCtx, liveSync);
+    const fileReader = createProjectFileReaderController(runtimeCtx, liveSync);
     const lifecycle = createProjectLifecycleController(runtimeCtx, liveSync);
     const importFlow = createProjectImportController(runtimeCtx, liveSync);
     const uiActions = createProjectTreeUiActions(runtimeCtx);
 
-    return { liveSync, fileAccess, lifecycle, importFlow, uiActions };
-  }, [persistUiPatch, resetElectronicCacheGuard]);
+    return { liveSync, fileAccess, fileReader, lifecycle, importFlow, uiActions };
+  }, [persistUiPatch, refreshRegistryAndQuota, resetElectronicCacheGuard]);
 
   // Stop live watcher cleanly on unmount
   useEffect(() => {
@@ -301,13 +386,22 @@ export function useProjectWorkspace(
     });
   }, [projectIndex, groupOverrides]);
 
+  const overviewTree = useMemo<ProjectOverviewTree>(() => {
+    if (!projectIndex) return EMPTY_OVERVIEW_TREE;
+    return buildProjectOverviewTree(projectIndex, electronicGroups);
+  }, [projectIndex, electronicGroups]);
+
   const isHandleMounted =
     mountedHandleKind !== null && handlePermission === 'granted';
 
   return useMemo(
     () => ({
       projectIndex,
+      registeredProjects,
+      activeProjectId,
+      cacheQuotaSummary,
       filteredRootNodes,
+      overviewTree,
       electronicGroups,
       electronicCacheGuard,
       groupOverrides,
@@ -357,15 +451,23 @@ export function useProjectWorkspace(
       importProjectFromZipHandle: controllers.importFlow.importProjectFromZipHandle,
       pickAndImportDirectoryHandle: controllers.importFlow.pickAndImportDirectoryHandle,
       pickAndImportZipHandle: controllers.importFlow.pickAndImportZipHandle,
+      switchProject: controllers.lifecycle.switchProject,
+      clearProjectCache: controllers.lifecycle.clearProjectCache,
+      removeProject: controllers.lifecycle.removeProject,
       clearProject: controllers.lifecycle.clearProject,
       readNodeFileText: controllers.fileAccess.readNodeFileText,
       readProjectFileTailText: controllers.fileAccess.readProjectFileTailText,
       openProjectFileStream: controllers.fileAccess.openProjectFileStream,
+      readProjectFilePreview: controllers.fileReader.readProjectFilePreview,
       loadNodeStructure: controllers.fileAccess.loadNodeStructure,
     }),
     [
       projectIndex,
+      registeredProjects,
+      activeProjectId,
+      cacheQuotaSummary,
       filteredRootNodes,
+      overviewTree,
       electronicGroups,
       electronicCacheGuard,
       groupOverrides,

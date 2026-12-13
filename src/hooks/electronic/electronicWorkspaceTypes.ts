@@ -34,8 +34,18 @@ export const OUTCAR_TAIL_BYTES = 256 * 1024;
 export const STANDALONE_FILE_CHUNK_BYTES = 256 * 1024;
 export const ELECTRONIC_PLOT_PREFS_STORAGE_KEY = 'cellstudio-electronic-plot-prefs-v1';
 
+/** Maximum number of pinned electronic structure tabs per project workspace (v1.2 Phase 4). */
+export const MAX_ELECTRONIC_TABS = 12;
+
+/** Maximum number of full parsed electronic payloads kept warm in JS Heap LRU pool. */
+export const MAX_ELECTRONIC_HOT_CACHE = 4;
+
+/** Project scope key used for standalone electronic binary cache entries in IndexedDB. */
+export const STANDALONE_ELECTRONIC_CACHE_PROJECT_ID = '__standalone__';
+
 export type ElectronicWorkspaceStatus = 'idle' | 'loading' | 'ready' | 'error';
 export type ElectronicSourceMode = 'none' | 'project' | 'standalone';
+export type ElectronicTabSourceMode = Exclude<ElectronicSourceMode, 'none'>;
 export type ElectronicFermiMode = 'auto' | 'vbm' | 'manual';
 export type ElectronicFileRoleKey =
   | 'eigenval'
@@ -154,109 +164,67 @@ export interface PersistedElectronicPlotPrefs {
   readonly lockEnergyWindow: boolean;
 }
 
-export interface UseElectronicWorkspaceOptions {
-  readonly projectIndex: ProjectIndex | null;
-  readonly readNodeFileText: (
-    nodeId: string,
-    overrideFilePath?: string,
-  ) => Promise<ReadNodeFileTextResult>;
-  readonly readProjectFileTailText: (
-    nodeId: string,
-    fileRelativePath: string,
-    tailBytes?: number,
-  ) => Promise<ReadNodeFileTextResult>;
-  readonly openProjectFileStream: (
-    nodeId: string,
-    fileRelativePath: string,
-  ) => Promise<OpenProjectFileStreamResult>;
-  /** M9.5 live element color resolver (`resolveEffectiveElementColor`). */
-  readonly resolveEffectiveElementColor: (symbol: string) => string;
-  /** Optional stage-semantic electronic groups from `useProjectWorkspace`. */
-  readonly electronicGroups?: readonly ElectronicGroup[];
-  /** Optional manual group pairing overrides from `useProjectWorkspace`. */
-  readonly groupOverrides?: Readonly<Record<string, ElectronicGroupOverride>>;
-  /** Optional synchronous mutation-epoch guard from `useProjectWorkspace` for cache coherence. */
-  readonly electronicCacheGuard?: ElectronicCacheGuard;
-  /**
-   * When `true`, the active project is backed by a live File System Access handle.
-   * Electronic bundles still use Write-Through + Cache-First `electronic_cache` with
-   * stable group-path keys (invalidated via `liveFolderSync` diffs).
-   */
-  readonly isHandleMounted?: boolean;
-  /** Active persisted native handle kind (`'directory' | 'zip-file' | null`), even while permission is `'prompt'`. */
-  readonly mountedHandleKind?: PersistedHandleKind | null;
-  /** Current File System Access handle permission state (`'granted' | 'prompt' | 'denied' | 'none'`). */
-  readonly handlePermission?: HandlePermissionState;
-  /** Optional IndexedDB binary cache options (primarily for deterministic testing). */
-  readonly electronicCacheOptions?: ElectronicCacheOptions;
-  /** Optional storage override for persisted plot style preferences (primarily for testing). */
-  readonly plotPrefsStorage?: StorageLike | null;
+export interface ElectronicTabFermiOverride {
+  readonly mode: ElectronicFermiMode;
+  readonly manualEFermi: number | null;
 }
 
-export interface UseElectronicWorkspaceReturn {
-  readonly status: ElectronicWorkspaceStatus;
-  readonly sourceMode: ElectronicSourceMode;
+export const DEFAULT_ELECTRONIC_TAB_FERMI_OVERRIDE: ElectronicTabFermiOverride = {
+  mode: 'auto',
+  manualEFermi: null,
+};
+
+export type ActiveProjectTarget =
+  | { readonly kind: 'group'; readonly groupId: string }
+  | { readonly kind: 'node'; readonly nodeId: string };
+
+/**
+ * Lightweight immutable metadata record for a pinned electronic structure tab.
+ * Heavy parsed typed-array payloads live separately in the 4-entry RAM LRU hot cache pool
+ * and IndexedDB `electronic_cache` to prevent OOM across up to 12 open tabs.
+ */
+export interface ElectronicTab {
+  readonly id: string;
+  readonly sourceMode: ElectronicTabSourceMode;
+  readonly projectId: string | null;
   readonly groupId: string | null;
-  readonly groupName: string | null;
+  readonly projectTarget: ActiveProjectTarget | null;
+  /** Compact leaf label rendered inside WorkspaceTabBar. */
+  readonly title: string;
+  /** Full path / display label shown in tooltips and ElectronicCanvasTopBar. */
+  readonly fullPath: string;
   readonly structureFormula: string | null;
-  readonly activeGroup: ElectronicGroup | null;
-  readonly activeBundle: ResolvedElectronicBundle | null;
-  readonly activeSourcePaths: readonly string[];
+  readonly sourcePaths: readonly string[];
+  /** IndexedDB `electronic_cache` key for transparent cold-tab Cache-First rehydration. */
+  readonly cacheKey: string | null;
+  readonly groupOverride: ElectronicGroupOverride | null;
+  readonly fermiOverride: ElectronicTabFermiOverride;
+  readonly status: ElectronicWorkspaceStatus;
   readonly loadedFromBinaryCache: boolean;
   readonly needsHandleReconnect: boolean;
   readonly loadedFiles: readonly ElectronicLoadedFileItem[];
   readonly uncachedFiles: readonly ElectronicLoadedFileItem[];
-  readonly progress: ElectronicParseProgress;
-  readonly errorMessage: string | null;
   readonly warningMessages: readonly string[];
-  readonly bandData: BandStructureData | null;
-  readonly projectedBand: ProjectedBandData | null;
-  readonly dosData: DosData | null;
-  readonly bandGap: BandGapResult | null;
-  readonly fermiMode: ElectronicFermiMode;
-  readonly setFermiMode: (mode: ElectronicFermiMode) => void;
-  readonly manualEFermi: number | null;
-  readonly setManualEFermi: (value: number | null) => void;
-  readonly resolvedFermi: ResolvedFermiResult;
-  readonly availableSpecies: readonly string[];
-  readonly availableOrbitals: readonly string[];
-  readonly projectionChannels: readonly ResolvedElectronicProjectionChannel[];
-  readonly loadElectronicFromProjectNode: (nodeId: string) => Promise<boolean>;
-  readonly loadElectronicFromGroup: (
-    groupOrId: ElectronicGroup | string,
-    options?: {
-      readonly bypassCache?: boolean;
-      readonly ignoreStoredOverride?: boolean;
-    },
-  ) => Promise<boolean>;
-  readonly reloadActiveElectronic: () => Promise<boolean>;
-  readonly loadStandaloneElectronicFiles: (
-    files: FileList | readonly File[],
-    options?: { readonly replace?: boolean },
-  ) => Promise<boolean>;
-  readonly cancelElectronicLoad: () => void;
-  readonly clearElectronicWorkspace: () => void;
-  readonly toggleProjectionChannel: (channelId: string) => void;
-  readonly addProjectionChannel: (
-    species: string,
-    orbital: string,
-    customColor?: string | null,
-  ) => void;
-  readonly removeProjectionChannel: (channelId: string) => void;
-  readonly setProjectionChannelColor: (
-    channelId: string,
-    color: string | null,
-  ) => void;
-  readonly resetProjectionChannelColors: () => void;
-  readonly applyProjectionPreset: (preset: 'by-element' | 'by-shell') => void;
-  readonly plotSettings: ElectronicPlotSettings;
-  readonly updatePlotSettings: (patch: Partial<ElectronicPlotSettings>) => void;
-  readonly cycleGapMarkerPair: () => void;
-  readonly resetPlotSettings: () => void;
-  readonly previewContainerSize: { readonly width: number; readonly height: number } | null;
-  readonly setPreviewContainerSize: (
-    size: { readonly width: number; readonly height: number } | null,
-  ) => void;
+  readonly errorMessage: string | null;
+  readonly activeGroup: ElectronicGroup | null;
+  readonly activeBundle: ResolvedElectronicBundle | null;
+}
+
+export interface ElectronicTabsState {
+  readonly tabs: readonly ElectronicTab[];
+  readonly activeTabId: string | null;
+}
+
+export interface ElectronicTabDisplayItem {
+  readonly id: string;
+  readonly title: string;
+  readonly fullPath: string;
+  readonly structureFormula: string | null;
+  readonly sourceMode: ElectronicTabSourceMode;
+  readonly status: ElectronicWorkspaceStatus;
+  readonly isActive: boolean;
+  readonly projectId: string | null;
+  readonly groupId: string | null;
 }
 
 export interface RawFermiCandidate {
@@ -300,6 +268,177 @@ export interface ElectronicRawStash {
   procarContextKey: string | null;
 }
 
+export interface ElectronicHotCacheEntry {
+  readonly tabId: string;
+  readonly projectId: string | null;
+  readonly groupId: string | null;
+  readonly cacheKey: string | null;
+  readonly sourcePaths: readonly string[];
+  readonly bandData: BandStructureData | null;
+  readonly projectedBand: ProjectedBandData | null;
+  readonly dosData: DosData | null;
+  readonly rawFermiInputs: RawFermiInputs;
+  readonly structureFormula: string | null;
+  readonly stash: ElectronicRawStash;
+  readonly channelsState: readonly ElectronicProjectionChannel[];
+  readonly colorOverrides: ElectronicColorOverrides;
+}
+
+export interface ElectronicHotCachePool {
+  readonly maxSize: number;
+  readonly size: () => number;
+  readonly has: (tabId: string) => boolean;
+  readonly keys: () => readonly string[];
+  readonly get: (tabId: string) => ElectronicHotCacheEntry | null;
+  readonly peek: (tabId: string) => ElectronicHotCacheEntry | null;
+  readonly set: (
+    tabId: string,
+    entry: ElectronicHotCacheEntry,
+  ) => readonly ElectronicHotCacheEntry[];
+  readonly delete: (tabId: string) => boolean;
+  readonly invalidateByPaths: (
+    projectId: string | null,
+    changedPaths: readonly string[],
+  ) => readonly string[];
+  readonly evictByProject: (projectId: string) => readonly string[];
+  readonly clear: () => void;
+}
+
+export interface UseElectronicWorkspaceOptions {
+  readonly projectIndex: ProjectIndex | null;
+  readonly readNodeFileText: (
+    nodeId: string,
+    overrideFilePath?: string,
+  ) => Promise<ReadNodeFileTextResult>;
+  readonly readProjectFileTailText: (
+    nodeId: string,
+    fileRelativePath: string,
+    tailBytes?: number,
+  ) => Promise<ReadNodeFileTextResult>;
+  readonly openProjectFileStream: (
+    nodeId: string,
+    fileRelativePath: string,
+  ) => Promise<OpenProjectFileStreamResult>;
+  /** M9.5 live element color resolver (`resolveEffectiveElementColor`). */
+  readonly resolveEffectiveElementColor: (symbol: string) => string;
+  /** Optional stage-semantic electronic groups from `useProjectWorkspace`. */
+  readonly electronicGroups?: readonly ElectronicGroup[];
+  /** Optional manual group pairing overrides from `useProjectWorkspace`. */
+  readonly groupOverrides?: Readonly<Record<string, ElectronicGroupOverride>>;
+  /** Optional synchronous mutation-epoch guard from `useProjectWorkspace` for cache coherence. */
+  readonly electronicCacheGuard?: ElectronicCacheGuard;
+  /**
+   * When `true`, the active project is backed by a live File System Access handle.
+   * Electronic bundles still use Write-Through + Cache-First `electronic_cache` with
+   * stable group-path keys (invalidated via `liveFolderSync` diffs).
+   */
+  readonly isHandleMounted?: boolean;
+  /** Active persisted native handle kind (`'directory' | 'zip-file' | null`), even while permission is `'prompt'`. */
+  readonly mountedHandleKind?: PersistedHandleKind | null;
+  /** Current File System Access handle permission state (`'granted' | 'prompt' | 'denied' | 'none'`). */
+  readonly handlePermission?: HandlePermissionState;
+  /** Optional IndexedDB binary cache options (primarily for deterministic testing). */
+  readonly electronicCacheOptions?: ElectronicCacheOptions;
+  /** Optional storage override for persisted plot style preferences (primarily for testing). */
+  readonly plotPrefsStorage?: StorageLike | null;
+  /** Optional non-blocking notice handler (e.g. 12 electronic tab limit). */
+  readonly onInfoNotice?: (message: string) => void;
+}
+
+export interface LoadStandaloneElectronicOptions {
+  readonly replace?: boolean;
+  /** When true (Q1 tab bar '+' button), always opens a new standalone electronic tab. */
+  readonly forceNewTab?: boolean;
+}
+
+export interface RestoreElectronicTabsOptions {
+  /** When true (e.g. target project session was on 'electronic' view), rehydrates cold active tab. */
+  readonly autoHydrateActive?: boolean;
+}
+
+export interface UseElectronicWorkspaceReturn {
+  readonly status: ElectronicWorkspaceStatus;
+  readonly sourceMode: ElectronicSourceMode;
+  readonly groupId: string | null;
+  readonly groupName: string | null;
+  readonly structureFormula: string | null;
+  readonly activeGroup: ElectronicGroup | null;
+  readonly activeBundle: ResolvedElectronicBundle | null;
+  readonly activeSourcePaths: readonly string[];
+  readonly loadedFromBinaryCache: boolean;
+  readonly needsHandleReconnect: boolean;
+  readonly loadedFiles: readonly ElectronicLoadedFileItem[];
+  readonly uncachedFiles: readonly ElectronicLoadedFileItem[];
+  readonly progress: ElectronicParseProgress;
+  readonly errorMessage: string | null;
+  readonly warningMessages: readonly string[];
+  readonly bandData: BandStructureData | null;
+  readonly projectedBand: ProjectedBandData | null;
+  readonly dosData: DosData | null;
+  readonly bandGap: BandGapResult | null;
+  readonly fermiMode: ElectronicFermiMode;
+  readonly setFermiMode: (mode: ElectronicFermiMode) => void;
+  readonly manualEFermi: number | null;
+  readonly setManualEFermi: (value: number | null) => void;
+  readonly resolvedFermi: ResolvedFermiResult;
+  readonly availableSpecies: readonly string[];
+  readonly availableOrbitals: readonly string[];
+  readonly projectionChannels: readonly ResolvedElectronicProjectionChannel[];
+  /** Pinned electronic tabs for WorkspaceTabBar (max 12). */
+  readonly electronicTabs: readonly ElectronicTabDisplayItem[];
+  readonly activeElectronicTabId: string | null;
+  readonly canAddElectronicTab: boolean;
+  readonly switchElectronicTab: (tabId: string) => Promise<boolean>;
+  readonly closeElectronicTab: (tabId: string) => void;
+  readonly ensureActiveTabHydrated: () => Promise<boolean>;
+  readonly captureTabsState: () => ElectronicTabsState;
+  readonly restoreTabsState: (
+    nextState: ElectronicTabsState,
+    options?: RestoreElectronicTabsOptions,
+  ) => void;
+  readonly invalidateHotCacheByPaths: (
+    projectId: string | null,
+    changedPaths: readonly string[],
+  ) => readonly string[];
+  readonly evictHotCacheForProject: (projectId: string) => readonly string[];
+  readonly loadElectronicFromProjectNode: (nodeId: string) => Promise<boolean>;
+  readonly loadElectronicFromGroup: (
+    groupOrId: ElectronicGroup | string,
+    options?: {
+      readonly bypassCache?: boolean;
+      readonly ignoreStoredOverride?: boolean;
+    },
+  ) => Promise<boolean>;
+  readonly reloadActiveElectronic: () => Promise<boolean>;
+  readonly loadStandaloneElectronicFiles: (
+    files: FileList | readonly File[],
+    options?: LoadStandaloneElectronicOptions,
+  ) => Promise<boolean>;
+  readonly cancelElectronicLoad: () => void;
+  readonly clearElectronicWorkspace: () => void;
+  readonly toggleProjectionChannel: (channelId: string) => void;
+  readonly addProjectionChannel: (
+    species: string,
+    orbital: string,
+    customColor?: string | null,
+  ) => void;
+  readonly removeProjectionChannel: (channelId: string) => void;
+  readonly setProjectionChannelColor: (
+    channelId: string,
+    color: string | null,
+  ) => void;
+  readonly resetProjectionChannelColors: () => void;
+  readonly applyProjectionPreset: (preset: 'by-element' | 'by-shell') => void;
+  readonly plotSettings: ElectronicPlotSettings;
+  readonly updatePlotSettings: (patch: Partial<ElectronicPlotSettings>) => void;
+  readonly cycleGapMarkerPair: () => void;
+  readonly resetPlotSettings: () => void;
+  readonly previewContainerSize: { readonly width: number; readonly height: number } | null;
+  readonly setPreviewContainerSize: (
+    size: { readonly width: number; readonly height: number } | null,
+  ) => void;
+}
+
 export const IDLE_PROGRESS: ElectronicParseProgress = {
   active: false,
   phase: 'pairing',
@@ -316,17 +455,18 @@ export const EMPTY_FERMI: ResolvedFermiResult = {
   nonScfWarning: false,
 };
 
-export type ActiveProjectTarget =
-  | { readonly kind: 'group'; readonly groupId: string }
-  | { readonly kind: 'node'; readonly nodeId: string };
-
 export interface ElectronicSessionMeta {
+  readonly tabId: string | null;
+  readonly projectId: string | null;
   readonly sourceMode: ElectronicSourceMode;
   readonly groupId: string | null;
   readonly groupName: string | null;
   readonly activeGroup: ElectronicGroup | null;
   readonly activeBundle: ResolvedElectronicBundle | null;
   readonly activeProjectTarget: ActiveProjectTarget | null;
+  readonly cacheKey?: string | null;
+  readonly sourcePaths?: readonly string[];
+  readonly groupOverride?: ElectronicGroupOverride | null;
 }
 
 export interface CommittedSessionSnapshot extends ElectronicSessionMeta {
@@ -340,8 +480,10 @@ export interface CommittedSessionSnapshot extends ElectronicSessionMeta {
 export interface ElectronicGroupTransition {
   readonly isSameGroup: boolean;
   readonly nextGroupId: string | null;
+  readonly targetTabId?: string | null;
   readonly cacheSourcePaths?: readonly string[];
   readonly cacheWriteStartEpoch?: number;
+  readonly cacheProjectId?: string | null;
   readonly sessionMeta?: ElectronicSessionMeta;
 }
 
@@ -357,6 +499,7 @@ export interface PreviewContainerSize {
  */
 export interface ElectronicWorkspaceRefs {
   readonly tRef: MutableBox<TranslateFn>;
+  readonly onInfoNoticeRef: MutableBox<((message: string) => void) | undefined>;
   readonly plotPrefsStorageRef: MutableBox<StorageLike | null | undefined>;
   readonly projectIndexRef: MutableBox<ProjectIndex | null>;
   readonly readNodeFileTextRef: MutableBox<UseElectronicWorkspaceOptions['readNodeFileText']>;
@@ -376,19 +519,29 @@ export interface ElectronicWorkspaceRefs {
   >;
   readonly effectiveGroupsRef: MutableBox<readonly ElectronicGroup[]>;
   readonly plotSettingsRef: MutableBox<ElectronicPlotSettings>;
+  readonly tabsStateRef: MutableBox<ElectronicTabsState>;
+  readonly hotCacheRef: MutableBox<ElectronicHotCachePool>;
+  readonly activeLoadedTabIdRef: MutableBox<string | null>;
+  readonly previousCommittedTabIdRef: MutableBox<string | null>;
   readonly stashRef: MutableBox<ElectronicRawStash>;
   readonly loadedGroupIdRef: MutableBox<string | null>;
   readonly activeProjectTargetRef: MutableBox<ActiveProjectTarget | null>;
   readonly committedSessionSnapshotRef: MutableBox<CommittedSessionSnapshot | null>;
   readonly abortControllerRef: MutableBox<AbortController | null>;
   readonly requestSeqRef: MutableBox<number>;
+  readonly statusRef: MutableBox<ElectronicWorkspaceStatus>;
   readonly sourceModeRef: MutableBox<ElectronicSourceMode>;
   readonly groupIdRef: MutableBox<string | null>;
   readonly groupNameRef: MutableBox<string | null>;
   readonly activeGroupRef: MutableBox<ElectronicGroup | null>;
   readonly activeBundleRef: MutableBox<ResolvedElectronicBundle | null>;
   readonly bandDataRef: MutableBox<BandStructureData | null>;
+  readonly projectedBandRef: MutableBox<ProjectedBandData | null>;
   readonly dosDataRef: MutableBox<DosData | null>;
+  readonly rawFermiInputsRef: MutableBox<RawFermiInputs>;
+  readonly structureFormulaRef: MutableBox<string | null>;
+  readonly channelsStateRef: MutableBox<readonly ElectronicProjectionChannel[]>;
+  readonly colorOverridesRef: MutableBox<ElectronicColorOverrides>;
   readonly bandGapRef: MutableBox<BandGapResult | null>;
   readonly uncachedFilesRef: MutableBox<readonly ElectronicLoadedFileItem[]>;
   readonly availableSpeciesRef: MutableBox<readonly string[]>;
@@ -397,6 +550,7 @@ export interface ElectronicWorkspaceRefs {
 
 /** Strictly useState setter container (all setters have permanent identity in React). */
 export interface ElectronicWorkspaceSetters {
+  readonly setTabsState: StateSetter<ElectronicTabsState>;
   readonly setStatus: StateSetter<ElectronicWorkspaceStatus>;
   readonly setSourceMode: StateSetter<ElectronicSourceMode>;
   readonly setGroupId: StateSetter<string | null>;
@@ -429,6 +583,12 @@ export interface ElectronicWorkspaceRuntimeContext {
 }
 
 export interface ElectronicGroupLoaderController {
+  readonly syncActiveHotEntryMetadata: () => void;
+  readonly hydrateHotCacheEntry: (tab: ElectronicTab, entry: ElectronicHotCacheEntry) => void;
+  readonly hydrateTabById: (
+    tabId: string,
+    options?: { readonly bypassCache?: boolean },
+  ) => Promise<boolean>;
   readonly restoreCommittedSessionSnapshot: () => boolean;
   readonly rebuildFromStash: (
     reqSeq: number,
@@ -445,6 +605,15 @@ export interface ElectronicGroupLoaderController {
 }
 
 export interface ElectronicSessionActionsController {
+  readonly setFermiMode: UseElectronicWorkspaceReturn['setFermiMode'];
+  readonly setManualEFermi: UseElectronicWorkspaceReturn['setManualEFermi'];
+  readonly switchElectronicTab: UseElectronicWorkspaceReturn['switchElectronicTab'];
+  readonly closeElectronicTab: UseElectronicWorkspaceReturn['closeElectronicTab'];
+  readonly ensureActiveTabHydrated: UseElectronicWorkspaceReturn['ensureActiveTabHydrated'];
+  readonly captureTabsState: UseElectronicWorkspaceReturn['captureTabsState'];
+  readonly restoreTabsState: UseElectronicWorkspaceReturn['restoreTabsState'];
+  readonly invalidateHotCacheByPaths: UseElectronicWorkspaceReturn['invalidateHotCacheByPaths'];
+  readonly evictHotCacheForProject: UseElectronicWorkspaceReturn['evictHotCacheForProject'];
   readonly loadStandaloneElectronicFiles: UseElectronicWorkspaceReturn['loadStandaloneElectronicFiles'];
   readonly clearElectronicWorkspace: UseElectronicWorkspaceReturn['clearElectronicWorkspace'];
   readonly toggleProjectionChannel: UseElectronicWorkspaceReturn['toggleProjectionChannel'];
@@ -460,6 +629,7 @@ export interface ElectronicSessionActionsController {
 }
 
 export interface CommitElectronicPayloadParams {
+  readonly targetTabId?: string | null;
   readonly band: BandStructureData | null;
   readonly projected: ProjectedBandData | null;
   readonly dos: DosData | null;

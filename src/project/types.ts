@@ -7,6 +7,19 @@
 
 export type VaspFileRole = 'structure' | 'config' | 'electronic' | 'energy' | 'other';
 
+export type ProjectFileCategory =
+  | 'structure'
+  | 'electronic'
+  | 'energy'
+  | 'config'
+  | 'script'
+  | 'document'
+  | 'data'
+  | 'log'
+  | 'other';
+
+export type TextPreviewMode = 'full' | 'tail';
+
 export type ProjectSourceType = 'folder' | 'zip';
 
 export type ProjectFilterMode = 'all' | 'has-structure' | 'has-contcar';
@@ -91,12 +104,29 @@ export interface ProjectFileEntry {
    */
   readonly sizeKnown?: boolean;
   readonly role: VaspFileRole;
+  /** Fine-grained scientific/VASP file category for read-only file explorer views. */
+  readonly fileCategory?: ProjectFileCategory;
+  /** Whether the file is safe to display in a read-only text previewer. */
+  readonly isTextViewable?: boolean;
+  /** Recommended text preview loading strategy (`'tail'` for large logs like `OUTCAR`/`OSZICAR`). */
+  readonly preferredPreviewMode?: TextPreviewMode;
   /** Whether this file's text content has been persisted in local cache (Phase 2). */
   readonly cached: boolean;
   /** Optional file modification timestamp in milliseconds since Unix epoch. */
   readonly lastModified?: number;
   /** Optional hint indicating a `KPOINTS` file uses VASP Line-mode syntax. */
   readonly kpointsLineMode?: boolean;
+}
+
+export interface ProjectRawTreeNode {
+  /** Directory relative path (or `.` for synthetic root holding direct files). */
+  readonly id: string;
+  readonly name: string;
+  readonly relativePath: string;
+  /** All non-blacklisted files directly inside this directory, naturally sorted. */
+  readonly files: readonly ProjectFileEntry[];
+  /** Non-empty subdirectories, naturally sorted. */
+  readonly children: readonly ProjectRawTreeNode[];
 }
 
 export interface CalculationRoleFlags {
@@ -144,6 +174,11 @@ export interface ProjectIndex {
   readonly sourceType: ProjectSourceType;
   readonly importedAt: number;
   readonly rootNodes: readonly ProjectTreeNode[];
+  /**
+   * Optional full non-blacklisted raw directory tree (preserving pure text/script/config
+   * directories pruned from `rootNodes`) for the read-only raw file explorer.
+   */
+  readonly rawRootNodes?: readonly ProjectRawTreeNode[];
   readonly calculationCount: number;
   readonly ignoredLargeFileCount: number;
   readonly commonSubfolderNames: readonly CommonSubfolderSummary[];
@@ -209,4 +244,110 @@ export interface ElectronicGroup {
   readonly sourceSummary: string;
   readonly capabilities: ElectronicGroupCapabilities;
   readonly hasManualOverride: boolean;
+}
+
+export type ProjectSourceKind =
+  | 'directory-handle'
+  | 'zip-handle'
+  | 'folder-upload'
+  | 'zip-upload';
+
+/**
+ * Multi-project registry metadata stored in IndexedDB v3 `projects` store.
+ */
+export interface ProjectRegistryEntry {
+  readonly projectId: string;
+  readonly name: string;
+  readonly sourceKind: ProjectSourceKind;
+  readonly createdAt: number;
+  readonly lastOpenedAt: number;
+  readonly fileCount: number;
+  readonly nodeCount: number;
+  readonly cachedFileBytes: number;
+  readonly cachedElectronicBytes: number;
+  readonly hasPersistedHandle: boolean;
+  readonly rootPathLabel: string;
+}
+
+/**
+ * Cross-project dynamic storage budget and current byte usage snapshot.
+ */
+export interface ProjectCacheQuotaSummary {
+  readonly projectCount: number;
+  readonly usedFileBytes: number;
+  readonly effectiveFileBudgetBytes: number;
+  readonly usedElectronicBytes: number;
+  readonly effectiveElectronicBudgetBytes: number;
+  readonly totalUsedBytes: number;
+  readonly totalEffectiveBudgetBytes: number;
+  readonly browserUsageBytes: number | null;
+  readonly browserQuotaBytes: number | null;
+}
+
+export interface OverviewMaterialCapabilities {
+  readonly has3D: boolean;
+  readonly hasBand: boolean;
+  readonly hasDos: boolean;
+  readonly hasProcar: boolean;
+}
+
+export interface OverviewMaterialNode {
+  readonly kind: 'material';
+  /** Stable unique material node identifier. */
+  readonly id: string;
+  /** Leaf display name shown within its parent folder. */
+  readonly name: string;
+  /** Collision-free full material display path joined with ` / `. */
+  readonly displayName: string;
+  /** Canonical material relative path relative to project root (`''` for root material). */
+  readonly relativePath: string;
+  /** Primary 3D calculation node ID (elected in `relax > scf > band > dos > fallback` order). */
+  readonly primaryStructureNodeId: string | null;
+  /** Elected representative structure file path (`relativePath`), respecting 0-byte `CONTCAR` fallback. */
+  readonly primaryStructurePath: string | null;
+  /** Same-directory structure file switching candidates (`CONTCAR`, `POSCAR`, `.cif`, `.xyz`, etc.). */
+  readonly structureCandidates: readonly ProjectFileEntry[];
+  /** `true` when `CONTCAR` was 0 bytes and election fell back to another structure file. */
+  readonly emptyContcarFallback: boolean;
+  /** Linked `ElectronicGroup.id`, or `null` for pure 3D / non-electronic material containers. */
+  readonly electronicGroupId: string | null;
+  readonly capabilities: OverviewMaterialCapabilities;
+  /** `true` for `conv`/`test` subtrees and `ADR-40` auxiliary groups (e.g. `bulk/*`). */
+  readonly isAuxiliary: boolean;
+  /** All constituent calculation node IDs aggregated into this material item. */
+  readonly memberNodeIds: readonly string[];
+}
+
+export interface OverviewFolderNode {
+  readonly kind: 'folder';
+  /** Stable unique folder identifier anchored to the terminal folder path (`folder::<relativePath>`). */
+  readonly id: string;
+  /** Folder display name (joined with ` / ` when Compact Folders merges a pure-folder chain). */
+  readonly name: string;
+  /** Deepest canonical relative path represented by this folder node. */
+  readonly relativePath: string;
+  /** Ordered directory name segments merged into this folder node (`length > 1` when compacted). */
+  readonly segments: readonly string[];
+  /** Canonical relative paths from outermost to terminal segment merged into this folder node. */
+  readonly compactedPaths: readonly string[];
+  readonly children: readonly OverviewTreeNode[];
+  readonly materialCount: number;
+  readonly primaryMaterialCount: number;
+  readonly auxiliaryMaterialCount: number;
+}
+
+export type OverviewTreeNode = OverviewFolderNode | OverviewMaterialNode;
+
+export interface ProjectOverviewTree {
+  readonly rootNodes: readonly OverviewTreeNode[];
+  readonly totalMaterialCount: number;
+  readonly primaryMaterialCount: number;
+  readonly auxiliaryMaterialCount: number;
+}
+
+export interface FilterOverviewTreeOptions {
+  readonly query?: string;
+  readonly showAuxiliary?: boolean;
+  /** Re-run Compact Folders after pruning filtered/auxiliary branches (default: `true`). */
+  readonly compactAfterFilter?: boolean;
 }

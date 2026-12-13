@@ -11,6 +11,7 @@ import {
   MAX_WORKSPACE_TABS,
   addWorkspaceTab,
   closeWorkspaceTab,
+  countDirtyWorkspaceTabs,
   createDefaultWorkspaceTab,
   createInitialWorkspaceTabsState,
   createWorkspaceTab,
@@ -236,11 +237,15 @@ describe('workspaceTabs pure state machine', () => {
 
     expect(hasAnyDirtyTab(state)).toBe(false);
     expect(hasAnyDirtyTab(state, true)).toBe(true);
+    expect(countDirtyWorkspaceTabs(state)).toBe(0);
+    expect(countDirtyWorkspaceTabs(state, true)).toBe(1);
 
     // Dirty inactive tab is detected even when active tab is clean
     const dirtyEditor = applyEdit(tab1.editor, 'Sub', (s) => substituteAtoms(s, [0], 'Rb'));
     state = updateTabSnapshot(state, 'tab-1', { editor: dirtyEditor });
     expect(hasAnyDirtyTab(state, false)).toBe(true);
+    expect(countDirtyWorkspaceTabs(state, false)).toBe(1);
+    expect(countDirtyWorkspaceTabs(state, true)).toBe(2);
 
     // Theme sync updates every tab immutably
     const lightState = syncWorkspaceTheme(state, 'light');

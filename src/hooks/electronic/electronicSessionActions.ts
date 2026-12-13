@@ -1,4 +1,5 @@
 import { extractFermiFromOutcarText } from '../../analysis/electronic';
+import { invalidateElectronicCacheByPaths } from '../../project';
 import {
   classifyStandaloneFileRole,
   createEmptyStash,
@@ -19,21 +20,37 @@ import {
   savePersistedElectronicPlotPrefs,
 } from './electronicPlotPrefs';
 import {
+  buildStandaloneElectronicCacheKey,
+  closeElectronicTab as closeElectronicTabState,
+  createEmptyElectronicTabsState,
+  formatElectronicLeafTitle,
+  getActiveElectronicTab,
+  openStandaloneElectronicTab,
+  resolveStandaloneDropAction,
+  switchElectronicTab as switchElectronicTabState,
+  updateElectronicTab,
+} from './electronicTabs';
+import {
   DEFAULT_ELECTRONIC_PLOT_SETTINGS,
   EMPTY_ELECTRONIC_COLOR_OVERRIDES,
   EMPTY_RAW_FERMI_INPUTS,
   IDLE_PROGRESS,
+  MAX_ELECTRONIC_TABS,
   OUTCAR_TAIL_BYTES,
+  STANDALONE_ELECTRONIC_CACHE_PROJECT_ID,
   type ElectronicGroupLoaderController,
   type ElectronicPlotSettings,
   type ElectronicRawStash,
   type ElectronicSessionActionsController,
+  type ElectronicSessionMeta,
+  type ElectronicTabsState,
   type ElectronicWorkspaceRuntimeContext,
 } from './electronicWorkspaceTypes';
 
 /**
- * Pure TypeScript controller factory for standalone file drop/merge loading,
- * workspace reset, projection channel mutations, and StrictMode-safe plot settings.
+ * Pure TypeScript controller factory for multi-tab switching/closing, per-tab Fermi
+ * overrides, RAM LRU hot cache invalidation, Q1/Q3 standalone file routing, projection
+ * channel mutations, and StrictMode-safe plot settings.
  */
 export function createElectronicSessionActionsController(
   ctx: ElectronicWorkspaceRuntimeContext,
@@ -41,57 +58,376 @@ export function createElectronicSessionActionsController(
 ): ElectronicSessionActionsController {
   const { refs, setters } = ctx;
 
+  const commitTabsState = (next: ElectronicTabsState): void => {
+    refs.tabsStateRef.current = next;
+    setters.setTabsState(next);
+  };
+
+  const clearDisplayToIdle = (): void => {
+    refs.stashRef.current = createEmptyStash();
+    refs.loadedGroupIdRef.current = null;
+    refs.activeLoadedTabIdRef.current = null;
+    refs.previousCommittedTabIdRef.current = null;
+    refs.activeProjectTargetRef.current = null;
+    refs.committedSessionSnapshotRef.current = null;
+    refs.bandDataRef.current = null;
+    refs.projectedBandRef.current = null;
+    refs.dosDataRef.current = null;
+    refs.rawFermiInputsRef.current = EMPTY_RAW_FERMI_INPUTS;
+    refs.structureFormulaRef.current = null;
+    refs.channelsStateRef.current = [];
+    refs.colorOverridesRef.current = EMPTY_ELECTRONIC_COLOR_OVERRIDES;
+    refs.statusRef.current = 'idle';
+
+    setters.setStatus('idle');
+    setters.setSourceMode('none');
+    setters.setGroupId(null);
+    setters.setGroupName(null);
+    setters.setStructureFormula(null);
+    setters.setActiveGroup(null);
+    setters.setActiveBundle(null);
+    setters.setLoadedFromBinaryCache(false);
+    setters.setNeedsHandleReconnect(false);
+    setters.setLoadedFiles([]);
+    setters.setUncachedFiles([]);
+    setters.setProgress(IDLE_PROGRESS);
+    setters.setErrorMessage(null);
+    setters.setWarningMessages([]);
+    setters.setBandData(null);
+    setters.setProjectedBand(null);
+    setters.setDosData(null);
+    setters.setFermiMode('auto');
+    setters.setManualEFermi(null);
+    setters.setRawFermiInputs(EMPTY_RAW_FERMI_INPUTS);
+    setters.setChannelsState([]);
+    setters.setColorOverrides(EMPTY_ELECTRONIC_COLOR_OVERRIDES);
+  };
+
+  const cleanupStandaloneIdbEntry = (cacheKey: string | null): void => {
+    if (!cacheKey) return;
+    void invalidateElectronicCacheByPaths([cacheKey], {
+      ...refs.electronicCacheOptionsRef.current,
+      projectId: STANDALONE_ELECTRONIC_CACHE_PROJECT_ID,
+    }).catch(() => {});
+  };
+
+  const setFermiMode: ElectronicSessionActionsController['setFermiMode'] = (mode) => {
+    setters.setFermiMode(mode);
+    const activeTab = getActiveElectronicTab(refs.tabsStateRef.current);
+    if (!activeTab || activeTab.fermiOverride.mode === mode) return;
+    commitTabsState(
+      updateElectronicTab(refs.tabsStateRef.current, activeTab.id, {
+        fermiOverride: {
+          ...activeTab.fermiOverride,
+          mode,
+        },
+      }),
+    );
+  };
+
+  const setManualEFermi: ElectronicSessionActionsController['setManualEFermi'] = (value) => {
+    setters.setManualEFermi(value);
+    const activeTab = getActiveElectronicTab(refs.tabsStateRef.current);
+    if (!activeTab || activeTab.fermiOverride.manualEFermi === value) return;
+    commitTabsState(
+      updateElectronicTab(refs.tabsStateRef.current, activeTab.id, {
+        fermiOverride: {
+          ...activeTab.fermiOverride,
+          manualEFermi: value,
+        },
+      }),
+    );
+  };
+
+  const switchElectronicTab: ElectronicSessionActionsController['switchElectronicTab'] =
+    async (tabId) => {
+      const current = refs.tabsStateRef.current;
+      const targetTab = current.tabs.find((t) => t.id === tabId);
+      if (!targetTab) return false;
+
+      if (
+        current.activeTabId === tabId &&
+        refs.activeLoadedTabIdRef.current === tabId &&
+        refs.statusRef.current === 'ready'
+      ) {
+        return true;
+      }
+
+      groupLoader.syncActiveHotEntryMetadata();
+      const nextState = switchElectronicTabState(current, tabId);
+      if (nextState !== current) {
+        commitTabsState(nextState);
+      }
+
+      return await groupLoader.hydrateTabById(tabId);
+    };
+
+  const closeElectronicTab: ElectronicSessionActionsController['closeElectronicTab'] = (
+    tabId,
+  ) => {
+    const current = refs.tabsStateRef.current;
+    const target = current.tabs.find((t) => t.id === tabId);
+    if (!target) return;
+
+    refs.hotCacheRef.current.delete(tabId);
+    if (target.sourceMode === 'standalone' && target.cacheKey) {
+      cleanupStandaloneIdbEntry(target.cacheKey);
+    }
+
+    const result = closeElectronicTabState(current, tabId);
+    commitTabsState(result.state);
+
+    if (result.state.tabs.length === 0 || result.state.activeTabId === null) {
+      refs.requestSeqRef.current += 1;
+      refs.abortControllerRef.current?.abort();
+      refs.abortControllerRef.current = null;
+      clearDisplayToIdle();
+      return;
+    }
+
+    if (result.activeTabChanged) {
+      void groupLoader.hydrateTabById(result.state.activeTabId);
+    }
+  };
+
+  const ensureActiveTabHydrated: ElectronicSessionActionsController['ensureActiveTabHydrated'] =
+    async () => {
+      const activeTab = getActiveElectronicTab(refs.tabsStateRef.current);
+      if (!activeTab) return false;
+      if (
+        refs.activeLoadedTabIdRef.current === activeTab.id &&
+        (refs.statusRef.current === 'ready' || refs.statusRef.current === 'loading')
+      ) {
+        return true;
+      }
+      return await groupLoader.hydrateTabById(activeTab.id);
+    };
+
+  const captureTabsState: ElectronicSessionActionsController['captureTabsState'] = () => {
+    groupLoader.syncActiveHotEntryMetadata();
+    return refs.tabsStateRef.current;
+  };
+
+  const restoreTabsState: ElectronicSessionActionsController['restoreTabsState'] = (
+    nextState,
+    options,
+  ) => {
+    refs.requestSeqRef.current += 1;
+    refs.abortControllerRef.current?.abort();
+    refs.abortControllerRef.current = null;
+
+    commitTabsState(nextState);
+
+    const activeTab = getActiveElectronicTab(nextState);
+    if (!activeTab) {
+      clearDisplayToIdle();
+      return;
+    }
+
+    const hotEntry = refs.hotCacheRef.current.get(activeTab.id);
+    const hasDirtyInvalidated =
+      activeTab.sourceMode === 'project' &&
+      activeTab.sourcePaths.length > 0 &&
+      (refs.electronicCacheGuardRef.current?.hasDirtyInvalidatedPath(activeTab.sourcePaths) ??
+        false);
+    if (hasDirtyInvalidated) {
+      refs.hotCacheRef.current.delete(activeTab.id);
+    }
+
+    if (hotEntry && !hasDirtyInvalidated) {
+      groupLoader.hydrateHotCacheEntry(activeTab, hotEntry);
+      return;
+    }
+
+    // Active tab is cold: clear previous project's heavy payload immediately
+    clearDisplayToIdle();
+    refs.activeProjectTargetRef.current = activeTab.projectTarget;
+    setters.setSourceMode(activeTab.sourceMode);
+    setters.setGroupId(activeTab.groupId);
+    setters.setGroupName(activeTab.fullPath);
+    setters.setStructureFormula(activeTab.structureFormula);
+    setters.setActiveGroup(activeTab.activeGroup);
+    setters.setActiveBundle(activeTab.activeBundle);
+    setters.setFermiMode(activeTab.fermiOverride.mode);
+    setters.setManualEFermi(activeTab.fermiOverride.manualEFermi);
+    setters.setLoadedFiles(activeTab.loadedFiles);
+    setters.setUncachedFiles(activeTab.uncachedFiles);
+    setters.setWarningMessages(activeTab.warningMessages);
+
+    if (options?.autoHydrateActive) {
+      void groupLoader.hydrateTabById(activeTab.id);
+    }
+  };
+
+  const invalidateHotCacheByPaths: ElectronicSessionActionsController['invalidateHotCacheByPaths'] =
+    (projectId, changedPaths) => {
+      return refs.hotCacheRef.current.invalidateByPaths(projectId, changedPaths);
+    };
+
+  const evictHotCacheForProject: ElectronicSessionActionsController['evictHotCacheForProject'] =
+    (projectId) => {
+      return refs.hotCacheRef.current.evictByProject(projectId);
+    };
+
   const loadStandaloneElectronicFiles: ElectronicSessionActionsController['loadStandaloneElectronicFiles'] =
     async (filesInput, opts) => {
       const files = Array.from(filesInput);
       if (files.length === 0) return false;
+
+      const currentTabsState = refs.tabsStateRef.current;
+      const activeTab = getActiveElectronicTab(currentTabsState);
+      const routingAction = resolveStandaloneDropAction(activeTab, files, opts);
+
+      if (
+        routingAction === 'create-new' &&
+        currentTabsState.tabs.length >= MAX_ELECTRONIC_TABS
+      ) {
+        refs.onInfoNoticeRef.current?.(
+          refs.tRef.current('electronic.tabLimitReachedNotice', {
+            max: MAX_ELECTRONIC_TABS,
+          }),
+        );
+        return false;
+      }
+
+      const nextStandaloneName =
+        files.length === 1
+          ? (files[0]?.name ?? refs.tRef.current('runtime.electronicStandaloneGroupName'))
+          : refs.tRef.current('runtime.electronicStandaloneGroupName');
+
+      let targetTabId: string;
+      let createdFreshTab = false;
+      let shouldResetStash = false;
+      let nextSessionMeta: ElectronicSessionMeta;
+      let cacheKeyForWrite: string | null = null;
+      let cacheProjectId: string | null = STANDALONE_ELECTRONIC_CACHE_PROJECT_ID;
+      let cacheSourcePaths: readonly string[] = [];
+
+      if (routingAction === 'create-new') {
+        groupLoader.syncActiveHotEntryMetadata();
+        const opened = openStandaloneElectronicTab(currentTabsState, {
+          fullPath: nextStandaloneName,
+          title: formatElectronicLeafTitle(nextStandaloneName),
+        });
+        if (!opened.ok) {
+          refs.onInfoNoticeRef.current?.(
+            refs.tRef.current('electronic.tabLimitReachedNotice', {
+              max: MAX_ELECTRONIC_TABS,
+            }),
+          );
+          return false;
+        }
+        createdFreshTab = true;
+        shouldResetStash = true;
+        targetTabId = opened.tab.id;
+        cacheKeyForWrite = opened.tab.cacheKey;
+        cacheSourcePaths = cacheKeyForWrite ? [cacheKeyForWrite] : [];
+        commitTabsState(opened.state);
+        setters.setFermiMode('auto');
+        setters.setManualEFermi(null);
+
+        nextSessionMeta = {
+          tabId: targetTabId,
+          projectId: null,
+          sourceMode: 'standalone',
+          groupId: null,
+          groupName: nextStandaloneName,
+          activeGroup: null,
+          activeBundle: null,
+          activeProjectTarget: null,
+          cacheKey: cacheKeyForWrite,
+          sourcePaths: cacheSourcePaths,
+        };
+      } else if (routingAction === 'replace-active' && activeTab) {
+        shouldResetStash = true;
+        targetTabId = activeTab.id;
+        cacheKeyForWrite = buildStandaloneElectronicCacheKey(targetTabId);
+        cacheSourcePaths = [cacheKeyForWrite];
+        refs.activeProjectTargetRef.current = null;
+        refs.hotCacheRef.current.delete(targetTabId);
+        commitTabsState(
+          updateElectronicTab(currentTabsState, targetTabId, {
+            sourceMode: 'standalone',
+            projectId: null,
+            groupId: null,
+            projectTarget: null,
+            title: formatElectronicLeafTitle(nextStandaloneName),
+            fullPath: nextStandaloneName,
+            cacheKey: cacheKeyForWrite,
+            sourcePaths: cacheSourcePaths,
+            activeGroup: null,
+            activeBundle: null,
+            groupOverride: null,
+            loadedFromBinaryCache: false,
+            status: 'loading',
+            errorMessage: null,
+          }),
+        );
+        setters.setActiveGroup(null);
+        setters.setActiveBundle(null);
+        setters.setGroupId(null);
+        setters.setLoadedFromBinaryCache(false);
+
+        nextSessionMeta = {
+          tabId: targetTabId,
+          projectId: null,
+          sourceMode: 'standalone',
+          groupId: null,
+          groupName: nextStandaloneName,
+          activeGroup: null,
+          activeBundle: null,
+          activeProjectTarget: null,
+          cacheKey: cacheKeyForWrite,
+          sourcePaths: cacheSourcePaths,
+        };
+      } else {
+        // Merge / supplement into currently active tab (standalone OR project missing files / error)
+        const mergeTab = activeTab!;
+        targetTabId = mergeTab.id;
+        const isStandaloneTarget = mergeTab.sourceMode === 'standalone';
+        cacheKeyForWrite = isStandaloneTarget
+          ? (mergeTab.cacheKey ?? buildStandaloneElectronicCacheKey(targetTabId))
+          : null;
+        cacheProjectId = isStandaloneTarget
+          ? STANDALONE_ELECTRONIC_CACHE_PROJECT_ID
+          : (mergeTab.projectId ?? refs.projectIndexRef.current?.id ?? null);
+        cacheSourcePaths = isStandaloneTarget && cacheKeyForWrite ? [cacheKeyForWrite] : [];
+
+        nextSessionMeta = {
+          tabId: targetTabId,
+          projectId: mergeTab.projectId,
+          sourceMode: mergeTab.sourceMode,
+          groupId: mergeTab.groupId,
+          groupName: mergeTab.fullPath,
+          activeGroup: mergeTab.activeGroup,
+          activeBundle: mergeTab.activeBundle,
+          activeProjectTarget: mergeTab.projectTarget,
+          cacheKey: cacheKeyForWrite ?? mergeTab.cacheKey,
+          sourcePaths: isStandaloneTarget ? cacheSourcePaths : mergeTab.sourcePaths,
+          groupOverride: mergeTab.groupOverride,
+        };
+      }
 
       refs.abortControllerRef.current?.abort();
       const controller = new AbortController();
       refs.abortControllerRef.current = controller;
       const reqSeq = ++refs.requestSeqRef.current;
 
-      const shouldReplace = Boolean(opts?.replace);
-      const baseStash: ElectronicRawStash = shouldReplace
+      const existingHotStash = !shouldResetStash
+        ? refs.hotCacheRef.current.peek(targetTabId)?.stash
+        : undefined;
+      const baseStash: ElectronicRawStash = shouldResetStash
         ? createEmptyStash()
-        : { ...refs.stashRef.current };
+        : { ...(existingHotStash ?? refs.stashRef.current) };
 
-      const nextStandaloneName =
-        files.length === 1
-          ? (files[0]?.name ?? refs.tRef.current('runtime.electronicStandaloneGroupName'))
-          : refs.tRef.current('runtime.electronicStandaloneGroupName');
-      const currentSourceMode = refs.sourceModeRef.current;
-      const nextSessionMeta =
-        shouldReplace || currentSourceMode === 'none'
-          ? {
-              sourceMode: 'standalone' as const,
-              groupId: null,
-              groupName: nextStandaloneName,
-              activeGroup: null,
-              activeBundle: null,
-              activeProjectTarget: null,
-            }
-          : {
-              sourceMode: currentSourceMode,
-              groupId: refs.groupIdRef.current,
-              groupName: refs.groupNameRef.current,
-              activeGroup: refs.activeGroupRef.current,
-              activeBundle: refs.activeBundleRef.current,
-              activeProjectTarget: refs.activeProjectTargetRef.current,
-            };
-
-      if (shouldReplace) {
-        refs.activeProjectTargetRef.current = null;
+      refs.statusRef.current = 'loading';
+      setters.setStatus('loading');
+      if (shouldResetStash || refs.sourceModeRef.current === 'none') {
+        setters.setSourceMode('standalone');
+        setters.setGroupId(null);
+        setters.setGroupName(nextStandaloneName);
         setters.setActiveGroup(null);
         setters.setActiveBundle(null);
-        setters.setGroupId(null);
-        setters.setLoadedFromBinaryCache(false);
-      }
-
-      setters.setStatus('loading');
-      if (shouldReplace || currentSourceMode === 'none') {
-        setters.setSourceMode('standalone');
-        setters.setGroupName(nextStandaloneName);
       }
       setters.setErrorMessage(null);
       setters.setProgress({
@@ -216,7 +552,20 @@ export function createElectronicSessionActionsController(
 
       if (matchedCount === 0) {
         setters.setProgress(IDLE_PROGRESS);
-        if (!groupLoader.restoreCommittedSessionSnapshot()) {
+        if (createdFreshTab) {
+          // Roll back the empty tab we created so unrecognized files don't leave a ghost tab
+          const rolled = closeElectronicTabState(refs.tabsStateRef.current, targetTabId);
+          commitTabsState(rolled.state);
+          const restoredActive = getActiveElectronicTab(rolled.state);
+          const hot = restoredActive ? refs.hotCacheRef.current.get(restoredActive.id) : null;
+          if (restoredActive && hot) {
+            groupLoader.hydrateHotCacheEntry(restoredActive, hot);
+          } else if (!groupLoader.restoreCommittedSessionSnapshot()) {
+            refs.statusRef.current = 'error';
+            setters.setStatus('error');
+          }
+        } else if (!groupLoader.restoreCommittedSessionSnapshot()) {
+          refs.statusRef.current = 'error';
           setters.setStatus('error');
         }
         setters.setErrorMessage(
@@ -235,12 +584,15 @@ export function createElectronicSessionActionsController(
       return await groupLoader.rebuildFromStash(
         reqSeq,
         controller.signal,
-        shouldReplace ? [] : remainingUncached,
+        shouldResetStash ? [] : remainingUncached,
         warnings,
-        null,
+        cacheKeyForWrite,
         {
-          isSameGroup: !shouldReplace,
-          nextGroupId: shouldReplace ? null : refs.loadedGroupIdRef.current,
+          isSameGroup: !shouldResetStash,
+          nextGroupId: shouldResetStash ? null : refs.loadedGroupIdRef.current,
+          targetTabId,
+          cacheProjectId,
+          cacheSourcePaths,
           sessionMeta: nextSessionMeta,
         },
       );
@@ -251,32 +603,17 @@ export function createElectronicSessionActionsController(
       refs.requestSeqRef.current += 1;
       refs.abortControllerRef.current?.abort();
       refs.abortControllerRef.current = null;
-      refs.stashRef.current = createEmptyStash();
-      refs.loadedGroupIdRef.current = null;
-      refs.activeProjectTargetRef.current = null;
-      refs.committedSessionSnapshotRef.current = null;
-      setters.setStatus('idle');
-      setters.setSourceMode('none');
-      setters.setGroupId(null);
-      setters.setGroupName(null);
-      setters.setStructureFormula(null);
-      setters.setActiveGroup(null);
-      setters.setActiveBundle(null);
-      setters.setLoadedFromBinaryCache(false);
-      setters.setNeedsHandleReconnect(false);
-      setters.setLoadedFiles([]);
-      setters.setUncachedFiles([]);
-      setters.setProgress(IDLE_PROGRESS);
-      setters.setErrorMessage(null);
-      setters.setWarningMessages([]);
-      setters.setBandData(null);
-      setters.setProjectedBand(null);
-      setters.setDosData(null);
-      setters.setFermiMode('auto');
-      setters.setManualEFermi(null);
-      setters.setRawFermiInputs(EMPTY_RAW_FERMI_INPUTS);
-      setters.setChannelsState([]);
-      setters.setColorOverrides(EMPTY_ELECTRONIC_COLOR_OVERRIDES);
+
+      // Clean up RAM hot cache entries for the tabs being cleared
+      for (const tab of refs.tabsStateRef.current.tabs) {
+        refs.hotCacheRef.current.delete(tab.id);
+        if (tab.sourceMode === 'standalone' && tab.cacheKey) {
+          cleanupStandaloneIdbEntry(tab.cacheKey);
+        }
+      }
+      commitTabsState(createEmptyElectronicTabsState());
+      clearDisplayToIdle();
+
       const nextPlotSettings: ElectronicPlotSettings = {
         ...refs.plotSettingsRef.current,
         energyWindow: null,
@@ -289,9 +626,11 @@ export function createElectronicSessionActionsController(
 
   const toggleProjectionChannel: ElectronicSessionActionsController['toggleProjectionChannel'] =
     (channelId) => {
-      setters.setChannelsState((prev) =>
-        prev.map((ch) => (ch.id === channelId ? { ...ch, enabled: !ch.enabled } : ch)),
+      const next = refs.channelsStateRef.current.map((ch) =>
+        ch.id === channelId ? { ...ch, enabled: !ch.enabled } : ch,
       );
+      refs.channelsStateRef.current = next;
+      setters.setChannelsState(next);
     };
 
   const addProjectionChannel: ElectronicSessionActionsController['addProjectionChannel'] = (
@@ -304,13 +643,17 @@ export function createElectronicSessionActionsController(
     if (!cleanSpecies) return;
     const id = buildChannelId(cleanSpecies, cleanOrbital);
     if (customColor !== null) {
-      setters.setColorOverrides((prev) =>
-        applyElectronicChannelColorOverride(prev, id, customColor),
+      const nextOverrides = applyElectronicChannelColorOverride(
+        refs.colorOverridesRef.current,
+        id,
+        customColor,
       );
+      refs.colorOverridesRef.current = nextOverrides;
+      setters.setColorOverrides(nextOverrides);
     }
-    setters.setChannelsState((prev) => {
-      if (prev.some((ch) => ch.id === id)) {
-        return prev.map((ch) =>
+    const prev = refs.channelsStateRef.current;
+    const next = prev.some((ch) => ch.id === id)
+      ? prev.map((ch) =>
           ch.id === id
             ? {
                 ...ch,
@@ -318,43 +661,54 @@ export function createElectronicSessionActionsController(
                 customColor: customColor !== null ? customColor : ch.customColor,
               }
             : ch,
-        );
-      }
-      return [
-        ...prev,
-        {
-          id,
-          species: cleanSpecies,
-          orbital: cleanOrbital,
-          label: buildChannelLabel(cleanSpecies, cleanOrbital),
-          enabled: true,
-          customColor,
-        },
-      ];
-    });
+        )
+      : [
+          ...prev,
+          {
+            id,
+            species: cleanSpecies,
+            orbital: cleanOrbital,
+            label: buildChannelLabel(cleanSpecies, cleanOrbital),
+            enabled: true,
+            customColor,
+          },
+        ];
+    refs.channelsStateRef.current = next;
+    setters.setChannelsState(next);
   };
 
   const removeProjectionChannel: ElectronicSessionActionsController['removeProjectionChannel'] =
     (channelId) => {
-      setters.setChannelsState((prev) => prev.filter((ch) => ch.id !== channelId));
+      const next = refs.channelsStateRef.current.filter((ch) => ch.id !== channelId);
+      refs.channelsStateRef.current = next;
+      setters.setChannelsState(next);
     };
 
   const setProjectionChannelColor: ElectronicSessionActionsController['setProjectionChannelColor'] =
     (channelId, color) => {
-      setters.setColorOverrides((prev) =>
-        applyElectronicChannelColorOverride(prev, channelId, color),
+      const nextOverrides = applyElectronicChannelColorOverride(
+        refs.colorOverridesRef.current,
+        channelId,
+        color,
       );
-      setters.setChannelsState((prev) =>
-        prev.map((ch) => (ch.id === channelId ? { ...ch, customColor: color } : ch)),
+      refs.colorOverridesRef.current = nextOverrides;
+      setters.setColorOverrides(nextOverrides);
+      const nextChannels = refs.channelsStateRef.current.map((ch) =>
+        ch.id === channelId ? { ...ch, customColor: color } : ch,
       );
+      refs.channelsStateRef.current = nextChannels;
+      setters.setChannelsState(nextChannels);
     };
 
   const resetProjectionChannelColors: ElectronicSessionActionsController['resetProjectionChannelColors'] =
     () => {
+      refs.colorOverridesRef.current = EMPTY_ELECTRONIC_COLOR_OVERRIDES;
       setters.setColorOverrides(EMPTY_ELECTRONIC_COLOR_OVERRIDES);
-      setters.setChannelsState((prev) =>
-        prev.map((ch) => (ch.customColor === null ? ch : { ...ch, customColor: null })),
+      const nextChannels = refs.channelsStateRef.current.map((ch) =>
+        ch.customColor === null ? ch : { ...ch, customColor: null },
       );
+      refs.channelsStateRef.current = nextChannels;
+      setters.setChannelsState(nextChannels);
     };
 
   const applyProjectionPreset: ElectronicSessionActionsController['applyProjectionPreset'] = (
@@ -363,11 +717,12 @@ export function createElectronicSessionActionsController(
     const speciesList = refs.availableSpeciesRef.current;
     const orbitalList = refs.availableOrbitalsRef.current;
     if (speciesList.length === 0) return;
-    if (preset === 'by-element') {
-      setters.setChannelsState(buildDefaultChannels(speciesList));
-      return;
-    }
-    setters.setChannelsState(buildShellPresetChannels(speciesList, orbitalList));
+    const next =
+      preset === 'by-element'
+        ? buildDefaultChannels(speciesList)
+        : buildShellPresetChannels(speciesList, orbitalList);
+    refs.channelsStateRef.current = next;
+    setters.setChannelsState(next);
   };
 
   // Phase 2A StrictMode-safe updater: persists outside any React setState updater callback.
@@ -417,6 +772,15 @@ export function createElectronicSessionActionsController(
     };
 
   return {
+    setFermiMode,
+    setManualEFermi,
+    switchElectronicTab,
+    closeElectronicTab,
+    ensureActiveTabHydrated,
+    captureTabsState,
+    restoreTabsState,
+    invalidateHotCacheByPaths,
+    evictHotCacheForProject,
     loadStandaloneElectronicFiles,
     clearElectronicWorkspace,
     toggleProjectionChannel,

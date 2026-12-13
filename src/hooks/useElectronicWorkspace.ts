@@ -24,20 +24,29 @@ import {
 } from './electronic/electronicPlotPrefs';
 import { createElectronicSessionActionsController } from './electronic/electronicSessionActions';
 import {
+  createElectronicHotCachePool,
+  createEmptyElectronicTabsState,
+  toElectronicTabDisplayItems,
+} from './electronic/electronicTabs';
+import {
   DEFAULT_ELECTRONIC_PLOT_SETTINGS,
   EMPTY_ELECTRONIC_COLOR_OVERRIDES,
   EMPTY_RAW_FERMI_INPUTS,
   IDLE_PROGRESS,
+  MAX_ELECTRONIC_HOT_CACHE,
+  MAX_ELECTRONIC_TABS,
   type ActiveProjectTarget,
   type CommittedSessionSnapshot,
   type ElectronicColorOverrides,
   type ElectronicFermiMode,
+  type ElectronicHotCachePool,
   type ElectronicLoadedFileItem,
   type ElectronicParseProgress,
   type ElectronicPlotSettings,
   type ElectronicProjectionChannel,
   type ElectronicRawStash,
   type ElectronicSourceMode,
+  type ElectronicTabsState,
   type ElectronicWorkspaceRuntimeContext,
   type ElectronicWorkspaceStatus,
   type PreviewContainerSize,
@@ -56,26 +65,63 @@ export {
   resolveElectronicChannelColor,
   resolveElectronicChannelCustomOverride,
   resolvePlotSettingsForGroupSwitch,
+  resolvePlotSettingsForTabSwitch,
   sanitizePersistedElectronicPlotPrefs,
   savePersistedElectronicPlotPrefs,
 } from './electronic/electronicPlotPrefs';
 export {
+  buildStandaloneElectronicCacheKey,
+  closeElectronicTab,
+  createElectronicHotCachePool,
+  createEmptyElectronicTabsState,
+  findElectronicTabByProjectGroup,
+  formatElectronicLeafTitle,
+  generateElectronicTabId,
+  getActiveElectronicTab,
+  openElectronicGroupTab,
+  openStandaloneElectronicTab,
+  resolveStandaloneDropAction,
+  STANDALONE_ELECTRONIC_CACHE_KEY_PREFIX,
+  switchElectronicTab,
+  toElectronicTabDisplayItems,
+  updateElectronicTab,
+  type CloseElectronicTabResult,
+  type OpenElectronicGroupTabInput,
+  type OpenElectronicTabOutcome,
+  type OpenElectronicTabResult,
+  type OpenStandaloneElectronicTabInput,
+  type StandaloneDropRoutingAction,
+} from './electronic/electronicTabs';
+export {
   DEFAULT_ELECTRONIC_PLOT_SETTINGS,
+  DEFAULT_ELECTRONIC_TAB_FERMI_OVERRIDE,
   ELECTRONIC_PLOT_PREFS_STORAGE_KEY,
   EMPTY_ELECTRONIC_COLOR_OVERRIDES,
+  MAX_ELECTRONIC_HOT_CACHE,
+  MAX_ELECTRONIC_TABS,
+  STANDALONE_ELECTRONIC_CACHE_PROJECT_ID,
 } from './electronic/electronicWorkspaceTypes';
 export type {
   ElectronicColorOverrides,
   ElectronicFermiMode,
   ElectronicFileRoleKey,
+  ElectronicHotCacheEntry,
+  ElectronicHotCachePool,
   ElectronicLoadedFileItem,
   ElectronicParseProgress,
   ElectronicPlotSettings,
   ElectronicProjectionChannel,
   ElectronicSourceMode,
+  ElectronicTab,
+  ElectronicTabDisplayItem,
+  ElectronicTabFermiOverride,
+  ElectronicTabsState,
+  ElectronicTabSourceMode,
   ElectronicWorkspaceStatus,
+  LoadStandaloneElectronicOptions,
   PersistedElectronicPlotPrefs,
   ResolvedElectronicProjectionChannel,
+  RestoreElectronicTabsOptions,
   UseElectronicWorkspaceOptions,
   UseElectronicWorkspaceReturn,
 } from './electronic/electronicWorkspaceTypes';
@@ -87,10 +133,11 @@ function useLatestRef<T>(value: T) {
 }
 
 /**
- * Dual-track electronic structure workspace hook (M10 Phase 2).
+ * Dual-track multi-tab electronic structure workspace hook (M10 + v1.2 Phase 4).
  *
- * - Track 1: Project tree cross-directory automatic pairing + on-demand streaming.
- * - Track 2: Standalone file drop / incremental supplement merging (unfiltered file input).
+ * - Track 1: Project tree cross-directory automatic pairing + up to 12 pinned electronic tabs.
+ * - Track 2: Standalone file drop / incremental supplement merging (Q1 '+' new tab & Q3 coexistence).
+ * - 4-slot RAM LRU hot cache pool with transparent IndexedDB `electronic_cache` Cache-First rehydration.
  * - Live M9.5 palette linkage via `resolveEffectiveElementColor`.
  */
 export function useElectronicWorkspace(
@@ -111,9 +158,11 @@ export function useElectronicWorkspace(
     handlePermission = 'none',
     electronicCacheOptions,
     plotPrefsStorage,
+    onInfoNotice,
   } = options;
 
   const tRef = useLatestRef(t);
+  const onInfoNoticeRef = useLatestRef(onInfoNotice);
   const plotPrefsStorageRef = useLatestRef(plotPrefsStorage);
   const projectIndexRef = useLatestRef(projectIndex);
   const readNodeFileTextRef = useLatestRef(readNodeFileText);
@@ -131,6 +180,12 @@ export function useElectronicWorkspace(
     [projectIndex, providedElectronicGroups, groupOverrides],
   );
   const effectiveGroupsRef = useLatestRef(effectiveGroups);
+
+  const [tabsState, setTabsState] = useState<ElectronicTabsState>(() =>
+    createEmptyElectronicTabsState(),
+  );
+  const tabsStateRef = useRef<ElectronicTabsState>(tabsState);
+  tabsStateRef.current = tabsState;
 
   const [status, setStatus] = useState<ElectronicWorkspaceStatus>('idle');
   const [sourceMode, setSourceMode] = useState<ElectronicSourceMode>('none');
@@ -151,8 +206,8 @@ export function useElectronicWorkspace(
   const [projectedBand, setProjectedBand] = useState<ProjectedBandData | null>(null);
   const [dosData, setDosData] = useState<DosData | null>(null);
 
-  const [fermiMode, setFermiMode] = useState<ElectronicFermiMode>('auto');
-  const [manualEFermi, setManualEFermi] = useState<number | null>(null);
+  const [fermiMode, setFermiModeState] = useState<ElectronicFermiMode>('auto');
+  const [manualEFermi, setManualEFermiState] = useState<number | null>(null);
   const [rawFermiInputs, setRawFermiInputs] = useState<RawFermiInputs>(
     EMPTY_RAW_FERMI_INPUTS,
   );
@@ -172,6 +227,11 @@ export function useElectronicWorkspace(
   const [previewContainerSize, setPreviewContainerSizeState] =
     useState<PreviewContainerSize | null>(null);
 
+  const hotCacheRef = useRef<ElectronicHotCachePool>(
+    createElectronicHotCachePool(MAX_ELECTRONIC_HOT_CACHE),
+  );
+  const activeLoadedTabIdRef = useRef<string | null>(null);
+  const previousCommittedTabIdRef = useRef<string | null>(null);
   const stashRef = useRef<ElectronicRawStash>(createEmptyStash());
   const loadedGroupIdRef = useRef<string | null>(null);
   const activeProjectTargetRef = useRef<ActiveProjectTarget | null>(null);
@@ -223,13 +283,19 @@ export function useElectronicWorkspace(
     [bandData, resolvedFermi.eFermi],
   );
 
+  const statusRef = useLatestRef(status);
   const sourceModeRef = useLatestRef(sourceMode);
   const groupIdRef = useLatestRef(groupId);
   const groupNameRef = useLatestRef(groupName);
   const activeGroupRef = useLatestRef(activeGroup);
   const activeBundleRef = useLatestRef(activeBundle);
   const bandDataRef = useLatestRef(bandData);
+  const projectedBandRef = useLatestRef(projectedBand);
   const dosDataRef = useLatestRef(dosData);
+  const rawFermiInputsRef = useLatestRef(rawFermiInputs);
+  const structureFormulaRef = useLatestRef(structureFormula);
+  const channelsStateRef = useLatestRef(channelsState);
+  const colorOverridesRef = useLatestRef(colorOverrides);
   const bandGapRef = useLatestRef(bandGap);
   const uncachedFilesRef = useLatestRef(uncachedFiles);
   const availableSpeciesRef = useLatestRef(availableSpecies);
@@ -237,15 +303,28 @@ export function useElectronicWorkspace(
 
   // Live M9.5 palette linkage + two-tier custom override resolution
   const projectionChannels = useMemo(
-    () => resolveProjectionChannelsWithColors(channelsState, colorOverrides, resolveEffectiveElementColor),
+    () =>
+      resolveProjectionChannelsWithColors(
+        channelsState,
+        colorOverrides,
+        resolveEffectiveElementColor,
+      ),
     [channelsState, colorOverrides, resolveEffectiveElementColor],
   );
+
+  const electronicTabs = useMemo(
+    () => toElectronicTabDisplayItems(tabsState),
+    [tabsState],
+  );
+  const activeElectronicTabId = tabsState.activeTabId;
+  const canAddElectronicTab = tabsState.tabs.length < MAX_ELECTRONIC_TABS;
 
   // Strictly ref-only + useState-setter context: never captures raw props, options, i18n, or state values.
   const controllers = useMemo(() => {
     const runtimeCtx: ElectronicWorkspaceRuntimeContext = {
       refs: {
         tRef,
+        onInfoNoticeRef,
         plotPrefsStorageRef,
         projectIndexRef,
         readNodeFileTextRef,
@@ -259,25 +338,36 @@ export function useElectronicWorkspace(
         groupOverridesRef,
         effectiveGroupsRef,
         plotSettingsRef,
+        tabsStateRef,
+        hotCacheRef,
+        activeLoadedTabIdRef,
+        previousCommittedTabIdRef,
         stashRef,
         loadedGroupIdRef,
         activeProjectTargetRef,
         committedSessionSnapshotRef,
         abortControllerRef,
         requestSeqRef,
+        statusRef,
         sourceModeRef,
         groupIdRef,
         groupNameRef,
         activeGroupRef,
         activeBundleRef,
         bandDataRef,
+        projectedBandRef,
         dosDataRef,
+        rawFermiInputsRef,
+        structureFormulaRef,
+        channelsStateRef,
+        colorOverridesRef,
         bandGapRef,
         uncachedFilesRef,
         availableSpeciesRef,
         availableOrbitalsRef,
       },
       setters: {
+        setTabsState,
         setStatus,
         setSourceMode,
         setGroupId,
@@ -295,8 +385,8 @@ export function useElectronicWorkspace(
         setBandData,
         setProjectedBand,
         setDosData,
-        setFermiMode,
-        setManualEFermi,
+        setFermiMode: setFermiModeState,
+        setManualEFermi: setManualEFermiState,
         setRawFermiInputs,
         setChannelsState,
         setColorOverrides,
@@ -331,13 +421,23 @@ export function useElectronicWorkspace(
       dosData,
       bandGap,
       fermiMode,
-      setFermiMode,
+      setFermiMode: controllers.sessionActions.setFermiMode,
       manualEFermi,
-      setManualEFermi,
+      setManualEFermi: controllers.sessionActions.setManualEFermi,
       resolvedFermi,
       availableSpecies,
       availableOrbitals,
       projectionChannels,
+      electronicTabs,
+      activeElectronicTabId,
+      canAddElectronicTab,
+      switchElectronicTab: controllers.sessionActions.switchElectronicTab,
+      closeElectronicTab: controllers.sessionActions.closeElectronicTab,
+      ensureActiveTabHydrated: controllers.sessionActions.ensureActiveTabHydrated,
+      captureTabsState: controllers.sessionActions.captureTabsState,
+      restoreTabsState: controllers.sessionActions.restoreTabsState,
+      invalidateHotCacheByPaths: controllers.sessionActions.invalidateHotCacheByPaths,
+      evictHotCacheForProject: controllers.sessionActions.evictHotCacheForProject,
       loadElectronicFromProjectNode: controllers.groupLoader.loadElectronicFromProjectNode,
       loadElectronicFromGroup: controllers.groupLoader.loadElectronicFromGroup,
       reloadActiveElectronic: controllers.groupLoader.reloadActiveElectronic,
@@ -365,6 +465,7 @@ export function useElectronicWorkspace(
       bandData, projectedBand, dosData, bandGap,
       fermiMode, manualEFermi, resolvedFermi,
       availableSpecies, availableOrbitals, projectionChannels,
+      electronicTabs, activeElectronicTabId, canAddElectronicTab,
       controllers, plotSettings, previewContainerSize,
     ],
   );

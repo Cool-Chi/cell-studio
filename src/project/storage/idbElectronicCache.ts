@@ -1,9 +1,9 @@
 /**
  * Binary parsed electronic structure cache operations (`electronic_cache` store)
- * with strict quota governance:
+ * with multi-project dynamic quota governance:
  * - Single-entry cap: 30 MB
- * - Cumulative cap: 80 MB
- * - Dynamic remaining-quota cap: 25% of free browser storage with LRU eviction
+ * - Dynamic cumulative cap: min(max(1, projectCount) * 80 MB, 320 MB, floor(remainingQuota * 0.25))
+ * - Cross-project LRU eviction (non-active electronic cache -> non-active files -> active electronic cache)
  * - Targeted sync-diff invalidation by source file paths
  * - Strictly stores compact typed-array payloads only (never raw PROCAR/OUTCAR/WAVECAR/CHGCAR)
  */
@@ -15,17 +15,19 @@ import {
   type ElectronicCacheInput,
 } from '../electronicCacheCodec';
 import {
-  computeEffectiveBudgetFromEstimate,
+  computeDynamicElectronicCacheBudget,
   isElectronicCacheEntryMatchedByPaths,
   isQuotaExceededError,
   normalizeCachePath,
-  selectElectronicLruEvictions,
+  planCrossProjectCombinedEvictions,
+  planCrossProjectElectronicEvictions,
 } from './cachePolicy';
 import { resolveFallbackBackend, resolvePrimaryBackend } from './idbConnection';
 import {
   MAX_ELECTRONIC_CACHE_ENTRY_BYTES,
   MAX_ELECTRONIC_CACHE_FREE_SPACE_RATIO,
   MAX_ELECTRONIC_CACHE_TOTAL_BYTES,
+  MAX_GLOBAL_ELECTRONIC_CACHE_BYTES,
   type ElectronicCacheEntrySummary,
   type ElectronicCacheOptions,
   type ElectronicCacheRecord,
@@ -47,17 +49,76 @@ async function queryDefaultStorageEstimate(): Promise<StorageEstimateLike | null
   }
 }
 
+async function syncElectronicRegistryBytes(
+  backend: ProjectStorageBackend,
+  projectIds: Iterable<string>,
+  alsoSyncFiles: boolean = false,
+): Promise<void> {
+  const uniqueIds = Array.from(new Set(projectIds)).filter((id) => id.length > 0);
+  if (uniqueIds.length === 0) return;
+  if (!backend.getProjectRegistryEntry || !backend.putProjectRegistryEntry) return;
+
+  const allElectronic = (await backend.listElectronicCacheMeta?.()) ?? [];
+  const allFiles = alsoSyncFiles ? ((await backend.listAllFileRecordsMeta?.()) ?? []) : null;
+
+  for (const pid of uniqueIds) {
+    const existing = await backend.getProjectRegistryEntry(pid);
+    if (!existing) continue;
+    let cachedElectronicBytes = 0;
+    for (const item of allElectronic) {
+      if (item.projectId === pid) {
+        cachedElectronicBytes += Math.max(0, item.approxBytes);
+      }
+    }
+    let cachedFileBytes = existing.cachedFileBytes;
+    if (allFiles) {
+      cachedFileBytes = 0;
+      for (const file of allFiles) {
+        if (file.projectId === pid) {
+          cachedFileBytes += Math.max(0, file.size);
+        }
+      }
+    }
+    if (
+      existing.cachedElectronicBytes !== cachedElectronicBytes ||
+      existing.cachedFileBytes !== cachedFileBytes
+    ) {
+      await backend.putProjectRegistryEntry({
+        ...existing,
+        cachedElectronicBytes,
+        cachedFileBytes,
+      });
+    }
+  }
+}
+
 /**
- * Compute the effective byte budget for `electronic_cache`:
- * `min(maxTotalElectronicBytes (80 MB), floor(remainingQuota * freeSpaceRatio (25%)))`.
+ * Compute the dynamic effective byte budget for `electronic_cache`:
+ * `min(max(1, projectCount) * 80 MB, 320 MB, floor(remainingQuota * 25%))`.
  */
 export async function computeEffectiveElectronicCacheBudget(
   options?: ElectronicCacheOptions,
 ): Promise<number> {
-  const maxTotal =
+  const perProjectBase =
     options?.maxTotalElectronicBytes ?? MAX_ELECTRONIC_CACHE_TOTAL_BYTES;
+  const globalHardCap =
+    options?.globalMaxElectronicBytes ??
+    (options?.maxTotalElectronicBytes !== undefined
+      ? options.maxTotalElectronicBytes
+      : MAX_GLOBAL_ELECTRONIC_CACHE_BYTES);
   const freeSpaceRatio =
     options?.freeSpaceRatio ?? MAX_ELECTRONIC_CACHE_FREE_SPACE_RATIO;
+
+  let projectCount = 1;
+  try {
+    const primary = resolvePrimaryBackend(options);
+    const fallback = resolveFallbackBackend(options);
+    const backend = primary && primary.listProjects ? primary : fallback;
+    const projects = (await backend.listProjects?.()) ?? [];
+    projectCount = Math.max(1, projects.length);
+  } catch {
+    projectCount = 1;
+  }
 
   let estimate: StorageEstimateLike | null | undefined = null;
   try {
@@ -68,12 +129,17 @@ export async function computeEffectiveElectronicCacheBudget(
     estimate = null;
   }
 
-  return computeEffectiveBudgetFromEstimate(estimate, maxTotal, freeSpaceRatio);
+  return computeDynamicElectronicCacheBudget(projectCount, estimate, {
+    perProjectBaseBytes: perProjectBase,
+    globalHardCapBytes: globalHardCap,
+    freeSpaceRatio,
+  });
 }
 
 /**
  * Persist a compact parsed electronic structure payload into the `electronic_cache`
- * store with per-entry (30 MB), total (80 MB), remaining-quota (25%), and LRU eviction caps.
+ * store with per-entry (30 MB), dynamic multi-project total (up to 320 MB),
+ * remaining-quota (25%), and cross-project LRU eviction caps.
  * Never throws on `QuotaExceededError` or disabled IndexedDB.
  */
 export async function saveElectronicCacheEntry(
@@ -129,34 +195,49 @@ export async function saveElectronicCacheEntry(
       ).sort()
     : undefined;
 
-  const record: ElectronicCacheRecord = {
-    key,
-    payload,
-    approxBytes,
-    lastAccessedAt: timestamp,
-    savedAt: payload.savedAt,
-    ...(normalizedSourcePaths && normalizedSourcePaths.length > 0
-      ? { sourcePaths: normalizedSourcePaths }
-      : {}),
-  };
-
   const evictAndWrite = async (
     storeBackend: ProjectStorageBackend,
-  ): Promise<string[]> => {
-    const existing = (await storeBackend.listElectronicCacheMeta?.()) ?? [];
-    const keysToEvict = selectElectronicLruEvictions(
-      existing,
+  ): Promise<readonly string[]> => {
+    const resolvedProjectId =
+      options?.projectId ?? (await storeBackend.getActiveProjectId?.()) ?? undefined;
+    const record: ElectronicCacheRecord = {
       key,
+      ...(resolvedProjectId ? { projectId: resolvedProjectId } : {}),
+      payload,
       approxBytes,
-      effectiveBudgetBytes,
-    );
+      lastAccessedAt: timestamp,
+      savedAt: payload.savedAt,
+      ...(normalizedSourcePaths && normalizedSourcePaths.length > 0
+        ? { sourcePaths: normalizedSourcePaths }
+        : {}),
+    };
 
-    for (const evictKey of keysToEvict) {
+    const existing = (await storeBackend.listElectronicCacheMeta?.()) ?? [];
+    const projects = (await storeBackend.listProjects?.()) ?? [];
+    const activeProjectId = resolvedProjectId ?? (await storeBackend.getActiveProjectId?.()) ?? null;
+
+    const eviction = planCrossProjectElectronicEvictions({
+      existingElectronic: existing,
+      projects,
+      activeProjectId,
+      incomingKey: key,
+      incomingBytes: approxBytes,
+      effectiveElectronicBudgetBytes: effectiveBudgetBytes,
+    });
+
+    const affectedProjectIds = new Set<string>();
+    if (resolvedProjectId) affectedProjectIds.add(resolvedProjectId);
+    const existingByKey = new Map(existing.map((item) => [item.key, item]));
+
+    for (const evictKey of eviction.evictedKeys) {
       await storeBackend.deleteElectronicCache?.(evictKey);
+      const evictedPid = existingByKey.get(evictKey)?.projectId;
+      if (evictedPid) affectedProjectIds.add(evictedPid);
     }
 
     await storeBackend.putElectronicCache?.(record);
-    return keysToEvict;
+    await syncElectronicRegistryBytes(storeBackend, affectedProjectIds, false);
+    return eviction.evictedKeys;
   };
 
   if (unavailable) {
@@ -183,14 +264,58 @@ export async function saveElectronicCacheEntry(
     };
   } catch (err) {
     if (isQuotaExceededError(err)) {
-      // Best-effort emergency clear + retry once before degrading cleanly
+      // Cross-project 3-stage emergency eviction (never touches projects/meta/handles)
       try {
-        await primary.clearElectronicCache?.();
+        const resolvedProjectId =
+          options?.projectId ?? (await primary.getActiveProjectId?.()) ?? undefined;
+        const record: ElectronicCacheRecord = {
+          key,
+          ...(resolvedProjectId ? { projectId: resolvedProjectId } : {}),
+          payload,
+          approxBytes,
+          lastAccessedAt: timestamp,
+          savedAt: payload.savedAt,
+          ...(normalizedSourcePaths && normalizedSourcePaths.length > 0
+            ? { sourcePaths: normalizedSourcePaths }
+            : {}),
+        };
+
+        const existingElectronic = (await primary.listElectronicCacheMeta?.()) ?? [];
+        const existingFiles = (await primary.listAllFileRecordsMeta?.()) ?? [];
+        const projects = (await primary.listProjects?.()) ?? [];
+        const combinedPlan = planCrossProjectCombinedEvictions({
+          existingElectronic,
+          existingFiles,
+          projects,
+          activeProjectId: resolvedProjectId ?? null,
+          bytesToFree: Math.max(approxBytes, 1024 * 1024),
+          protectElectronicKey: key,
+        });
+
+        const affectedProjects = new Set<string>();
+        if (resolvedProjectId) affectedProjects.add(resolvedProjectId);
+        const elecByKey = new Map(existingElectronic.map((e) => [e.key, e]));
+
+        for (const evictKey of combinedPlan.evictedElectronicKeys) {
+          await primary.deleteElectronicCache?.(evictKey);
+          const pid = elecByKey.get(evictKey)?.projectId;
+          if (pid) affectedProjects.add(pid);
+        }
+        for (const evictedFile of combinedPlan.evictedFileRecords) {
+          await primary.deleteFileRecord?.(evictedFile.storageKey);
+          if (evictedFile.projectId) affectedProjects.add(evictedFile.projectId);
+        }
+
         await primary.putElectronicCache?.(record);
+        await syncElectronicRegistryBytes(
+          primary,
+          affectedProjects,
+          combinedPlan.evictedFileRecords.length > 0,
+        );
         return {
           saved: true,
           approxBytes,
-          evictedKeys: [],
+          evictedKeys: combinedPlan.evictedElectronicKeys,
           effectiveBudgetBytes,
           storageMode: primary.mode,
           warning: null,
@@ -238,6 +363,9 @@ export async function loadElectronicCacheEntry(
     if (!decoded) {
       try {
         await storeBackend.deleteElectronicCache?.(key);
+        if (record.projectId) {
+          await syncElectronicRegistryBytes(storeBackend, [record.projectId], false);
+        }
       } catch {
         // Ignore corrupt entry delete errors
       }
@@ -296,7 +424,7 @@ export async function loadElectronicCacheEntry(
 /**
  * Invalidate all `electronic_cache` entries whose recorded `sourcePaths` (or key)
  * overlap any path in `changedPaths` (e.g., from `liveFolderSync` modified/removed diff).
- * Returns the deduplicated list of invalidated cache keys.
+ * Supports optional `options.projectId` scoping and updates `ProjectRegistryEntry` byte usage.
  */
 export async function invalidateElectronicCacheByPaths(
   changedPaths: readonly string[],
@@ -316,11 +444,12 @@ export async function invalidateElectronicCacheByPaths(
     if (!backend?.listElectronicCacheMeta || !backend.deleteElectronicCache) return;
     let summaries: readonly ElectronicCacheEntrySummary[];
     try {
-      summaries = await backend.listElectronicCacheMeta();
+      summaries = await backend.listElectronicCacheMeta(options?.projectId);
     } catch {
       return;
     }
 
+    const affectedProjectIds = new Set<string>();
     for (const summary of summaries) {
       if (!isElectronicCacheEntryMatchedByPaths(summary, normalizedChanged, changedSet)) {
         continue;
@@ -328,8 +457,19 @@ export async function invalidateElectronicCacheByPaths(
       try {
         await backend.deleteElectronicCache(summary.key);
         invalidatedKeys.add(summary.key);
+        if (summary.projectId) {
+          affectedProjectIds.add(summary.projectId);
+        }
       } catch {
         // Ignore individual delete failures
+      }
+    }
+
+    if (affectedProjectIds.size > 0) {
+      try {
+        await syncElectronicRegistryBytes(backend, affectedProjectIds, false);
+      } catch {
+        // Ignore registry byte sync failures
       }
     }
   };
@@ -341,3 +481,4 @@ export async function invalidateElectronicCacheByPaths(
 
   return Array.from(invalidatedKeys);
 }
+

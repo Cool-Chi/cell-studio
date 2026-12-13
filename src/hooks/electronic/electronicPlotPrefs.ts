@@ -168,6 +168,18 @@ export function resolvePlotSettingsForGroupSwitch(
   };
 }
 
+/**
+ * Applies global plot style sharing when switching between electronic tabs:
+ * preserves visual aesthetics globally while resetting `activeGapPairIndex` and
+ * respecting `lockEnergyWindow`.
+ */
+export function resolvePlotSettingsForTabSwitch(
+  prev: ElectronicPlotSettings,
+  isSameTab: boolean,
+): ElectronicPlotSettings {
+  return resolvePlotSettingsForGroupSwitch(prev, isSameTab);
+}
+
 export function applyLockEnergyWindowToggle(
   prev: ElectronicPlotSettings,
   locked: boolean,

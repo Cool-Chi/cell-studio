@@ -14,6 +14,8 @@ import {
   type ProjectTreeNode,
 } from '../../src/project';
 import {
+  createEmptyElectronicTabsState,
+  createInitialWorkspaceTabsState,
   useElectronicWorkspace,
   useProjectWorkspace,
   type ElectronicCacheGuard,
@@ -778,6 +780,7 @@ describe('hooks/useElectronicWorkspace concurrency, DW-02 cancellation, and DW-0
         plotPrefsStorage: null,
       });
 
+      const dummyTabsState = useMemo(() => createInitialWorkspaceTabsState(), []);
       const bridge = useProjectElectronicBridge({
         mainView,
         setMainView,
@@ -787,8 +790,17 @@ describe('hooks/useElectronicWorkspace concurrency, DW-02 cancellation, and DW-0
         activeTreeFilePath: null,
         activeWorkspaceTabItem: null,
         tabItems: [],
+        tabsState: dummyTabsState,
+        liveActive3DDirty: false,
+        theme: 'dark',
+        globalColorPalette: 'cpk',
         handleSwitchTab: NOOP,
         handleOpenProjectPinnedTab: () => false,
+        captureWorkspaceTabsState: () => dummyTabsState,
+        replaceWorkspaceTabsState: NOOP,
+        pendingRemoveProject: null,
+        onOpenPendingRemoveProject: NOOP,
+        onClosePendingRemoveProject: NOOP,
         requestLoadAction: NOOP,
         dismissInfoWarnings: NOOP,
         onCloseImportModal: NOOP,
@@ -1015,9 +1027,16 @@ describe('hooks/useElectronicWorkspace concurrency, DW-02 cancellation, and DW-0
       groupId: null,
       bandGap: null,
       sourceMode: 'none' as const,
+      electronicTabs: [],
+      activeElectronicTabId: null,
       reloadActiveElectronic: vi.fn(),
       loadElectronicFromProjectNode: vi.fn(),
       loadElectronicFromGroup: vi.fn(),
+      switchElectronicTab: vi.fn(),
+      ensureActiveTabHydrated: vi.fn(),
+      captureTabsState: () => createEmptyElectronicTabsState(),
+      restoreTabsState: vi.fn(),
+      evictHotCacheForProject: vi.fn(),
       clearElectronicWorkspace: vi.fn(),
     } as unknown as UseElectronicWorkspaceReturn;
 
@@ -1041,6 +1060,7 @@ describe('hooks/useElectronicWorkspace concurrency, DW-02 cancellation, and DW-0
       projectNodeId: 'MatB',
       projectFilePath: 'MatB/POSCAR',
     };
+    const dummyTabsState = createInitialWorkspaceTabsState();
 
     const mounted = await renderHook(
       ({ activeTab }) =>
@@ -1053,8 +1073,17 @@ describe('hooks/useElectronicWorkspace concurrency, DW-02 cancellation, and DW-0
           activeTreeFilePath: activeTab.projectFilePath,
           activeWorkspaceTabItem: activeTab,
           tabItems: [tabA, tabB],
+          tabsState: dummyTabsState,
+          liveActive3DDirty: false,
+          theme: 'dark',
+          globalColorPalette: 'cpk',
           handleSwitchTab: vi.fn(),
           handleOpenProjectPinnedTab: vi.fn(() => true),
+          captureWorkspaceTabsState: () => dummyTabsState,
+          replaceWorkspaceTabsState: vi.fn(),
+          pendingRemoveProject: null,
+          onOpenPendingRemoveProject: vi.fn(),
+          onClosePendingRemoveProject: vi.fn(),
           requestLoadAction,
           dismissInfoWarnings: vi.fn(),
           onCloseImportModal: vi.fn(),
@@ -1174,12 +1203,20 @@ describe('hooks/useElectronicWorkspace concurrency, DW-02 cancellation, and DW-0
       bandGap: null,
       status: 'idle' as const,
       sourceMode: 'none' as const,
+      electronicTabs: [],
+      activeElectronicTabId: null,
       reloadActiveElectronic: vi.fn(),
       loadElectronicFromProjectNode,
       loadElectronicFromGroup,
+      switchElectronicTab: vi.fn(),
+      ensureActiveTabHydrated: vi.fn(),
+      captureTabsState: () => createEmptyElectronicTabsState(),
+      restoreTabsState: vi.fn(),
+      evictHotCacheForProject: vi.fn(),
       clearElectronicWorkspace: vi.fn(),
     } as unknown as UseElectronicWorkspaceReturn;
 
+    const dummyTabsState = createInitialWorkspaceTabsState();
     const mounted = await renderHook(() => {
       const [mainView, setMainView] = useState<WorkspaceMainView>('3d');
       const bridge = useProjectElectronicBridge({
@@ -1191,8 +1228,17 @@ describe('hooks/useElectronicWorkspace concurrency, DW-02 cancellation, and DW-0
         activeTreeFilePath: null,
         activeWorkspaceTabItem: null,
         tabItems: [],
+        tabsState: dummyTabsState,
+        liveActive3DDirty: false,
+        theme: 'dark',
+        globalColorPalette: 'cpk',
         handleSwitchTab: vi.fn(),
         handleOpenProjectPinnedTab,
+        captureWorkspaceTabsState: () => dummyTabsState,
+        replaceWorkspaceTabsState: vi.fn(),
+        pendingRemoveProject: null,
+        onOpenPendingRemoveProject: vi.fn(),
+        onClosePendingRemoveProject: vi.fn(),
         requestLoadAction: vi.fn(),
         dismissInfoWarnings: vi.fn(),
         onCloseImportModal: vi.fn(),
@@ -1283,6 +1329,151 @@ describe('hooks/useElectronicWorkspace concurrency, DW-02 cancellation, and DW-0
     await openPromise3;
     expect(mounted.result.current.mainView).toBe('electronic');
     expect(handleOpenProjectPinnedTab).not.toHaveBeenCalled();
+
+    await mounted.unmount();
+  });
+
+  it('evicts the 5th electronic tab from 4-slot RAM LRU, rehydrates cold tab from IDB Cache-First without re-reading disk, preserves per-tab Fermi overrides, and honors liveFolderSync path invalidation (Phase 4)', async () => {
+    const names = ['mat1', 'mat2', 'mat3', 'mat4', 'mat5'];
+    const cbmByName: Record<string, number> = {
+      mat1: 1.1,
+      mat2: 1.8,
+      mat3: 2.3,
+      mat4: 2.9,
+      mat5: 3.4,
+    };
+    const filesByPath = new Map<string, string>();
+    for (const name of names) {
+      filesByPath.set(`${name}/band/POSCAR`, SAMPLE_POSCAR);
+      filesByPath.set(`${name}/band/KPOINTS`, SAMPLE_KPOINTS);
+      filesByPath.set(`${name}/band/EIGENVAL`, makeEigenvalText(cbmByName[name]!));
+      filesByPath.set(`${name}/dos/DOSCAR`, makeDoscarText(0.0));
+    }
+
+    const encoder = new TextEncoder();
+    const projectIndex = scanProjectFiles(
+      Array.from(filesByPath.entries()).map(([path, text]) => ({
+        path,
+        size: encoder.encode(text).byteLength,
+        lastModified: 1_720_000_000_000,
+      })),
+      { projectName: 'FiveGroupProject', sourceType: 'folder' },
+    );
+    const groups = buildElectronicGroups(projectIndex);
+    const groupByName = new Map(groups.map((g) => [g.displayName, g]));
+    const { backend } = createSpyElectronicBackend();
+    const cacheGuardHarness = makeStatefulElectronicCacheGuard();
+
+    let diskReadCallsForMat1 = 0;
+    const readNodeFileText = async (
+      nodeId: string,
+      overrideFilePath?: string,
+    ): Promise<ReadNodeFileTextResult> => {
+      const targetPath = overrideFilePath ?? '';
+      if (targetPath.startsWith('mat1/')) {
+        diskReadCallsForMat1 += 1;
+      }
+      const resolved = findEntryOnNode(projectIndex, nodeId, targetPath);
+      const text = filesByPath.get(targetPath);
+      if (!resolved || text === undefined) {
+        return { ok: false, code: 'file-not-found', message: `Missing ${targetPath}` };
+      }
+      return {
+        ok: true,
+        text,
+        node: resolved.node,
+        fileEntry: resolved.fileEntry,
+      };
+    };
+
+    const mounted = await renderHook<UseElectronicWorkspaceReturn, UseElectronicWorkspaceOptions>(
+      (props) => useElectronicWorkspace(props),
+      {
+        initialProps: {
+          projectIndex,
+          electronicGroups: groups,
+          readNodeFileText,
+          readProjectFileTailText: async () => ({
+            ok: false,
+            code: 'file-not-found',
+            message: 'No OUTCAR',
+          }),
+          openProjectFileStream: async () => ({
+            ok: false,
+            code: 'file-not-found',
+            message: 'No PROCAR',
+          }),
+          resolveEffectiveElementColor: DEFAULT_COLOR_RESOLVER,
+          electronicCacheOptions: { backend },
+          electronicCacheGuard: cacheGuardHarness.guard,
+          plotPrefsStorage: null,
+        },
+      },
+    );
+
+    // 1. Open all 5 material groups sequentially -> 5 tabs open, mat1 evicted from 4-slot RAM LRU
+    for (const name of names) {
+      await act(async () => {
+        const ok = await mounted.result.current.loadElectronicFromGroup(groupByName.get(name)!);
+        expect(ok).toBe(true);
+        await flushMicrotasks(12);
+      });
+      if (name === 'mat1') {
+        await act(async () => {
+          mounted.result.current.setFermiMode('manual');
+          mounted.result.current.setManualEFermi(0.75);
+        });
+      }
+    }
+
+    expect(mounted.result.current.electronicTabs).toHaveLength(5);
+    expect(mounted.result.current.groupName).toBe('mat5');
+    expect(mounted.result.current.fermiMode).toBe('auto');
+
+    // 2. Switch back to cold tab mat1 -> rehydrates from IDB electronic_cache with 0 disk reads and restores manual E_F
+    const tab1Id = mounted.result.current.electronicTabs.find((t) => t.title === 'mat1')!.id;
+    const readsBeforeColdSwitch = diskReadCallsForMat1;
+    await act(async () => {
+      const ok = await mounted.result.current.switchElectronicTab(tab1Id);
+      expect(ok).toBe(true);
+      await flushMicrotasks(12);
+    });
+
+    expect(diskReadCallsForMat1).toBe(readsBeforeColdSwitch);
+    expect(mounted.result.current.loadedFromBinaryCache).toBe(true);
+    expect(mounted.result.current.groupName).toBe('mat1');
+    expect(mounted.result.current.fermiMode).toBe('manual');
+    expect(mounted.result.current.manualEFermi).toBe(0.75);
+    const mat1Cbm =
+      mounted.result.current.bandData!.energiesUp[
+        getBandValueIndex(0, 1, mounted.result.current.bandData!.nBands)
+      ];
+    expect(mat1Cbm).toBeCloseTo(1.1, 4);
+
+    // 3. Simulate liveFolderSync path mutation for mat1 + hot cache invalidation -> switching away & back re-reads fresh disk data
+    const tab5Id = mounted.result.current.electronicTabs.find((t) => t.title === 'mat5')!.id;
+    await act(async () => {
+      await mounted.result.current.switchElectronicTab(tab5Id);
+      await flushMicrotasks(8);
+    });
+    filesByPath.set('mat1/band/EIGENVAL', makeEigenvalText(4.2));
+    cacheGuardHarness.markMutated(['mat1/band/EIGENVAL']);
+    await act(async () => {
+      mounted.result.current.invalidateHotCacheByPaths(projectIndex.id, ['mat1/band/EIGENVAL']);
+    });
+
+    await act(async () => {
+      const ok = await mounted.result.current.switchElectronicTab(tab1Id);
+      expect(ok).toBe(true);
+      await flushMicrotasks(12);
+    });
+    expect(diskReadCallsForMat1).toBeGreaterThan(readsBeforeColdSwitch);
+    expect(mounted.result.current.loadedFromBinaryCache).toBe(false);
+    const updatedMat1Cbm =
+      mounted.result.current.bandData!.energiesUp[
+        getBandValueIndex(0, 1, mounted.result.current.bandData!.nBands)
+      ];
+    expect(updatedMat1Cbm).toBeCloseTo(4.2, 4);
 
     await mounted.unmount();
   });

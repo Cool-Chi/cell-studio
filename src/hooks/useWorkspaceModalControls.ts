@@ -1,5 +1,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import type { Vec3 } from '../core';
+import type { ProjectFileEntry } from '../project';
+import type { PendingRemoveProjectInfo } from './project/projectWorkspaceSessions';
 import type { ImportTarget } from './useWorkspaceTabs';
 
 export type WorkspaceBatchAnalysisSource = 'open-tabs' | 'project-nodes';
@@ -17,9 +19,12 @@ export function useWorkspaceModalControls() {
   const [electronicExportOpen, setElectronicExportOpen] = useState<boolean>(false);
   const [batchAnalysisOpen, setBatchAnalysisOpen] = useState<boolean>(false);
   const [shortcutsOpen, setShortcutsOpen] = useState<boolean>(false);
+  const [fileViewerTarget, setFileViewerTarget] = useState<ProjectFileEntry | null>(null);
   const [batchAnalysisSource, setBatchAnalysisSource] =
     useState<WorkspaceBatchAnalysisSource>('open-tabs');
   const [pendingUpdateConfirm, setPendingUpdateConfirm] = useState<boolean>(false);
+  const [pendingRemoveProject, setPendingRemoveProject] =
+    useState<PendingRemoveProjectInfo | null>(null);
 
   const openImportReplace = useCallback(() => {
     setImportTarget('replace');
@@ -75,8 +80,20 @@ export function useWorkspaceModalControls() {
   const openShortcuts = useCallback(() => setShortcutsOpen(true), []);
   const closeShortcuts = useCallback(() => setShortcutsOpen(false), []);
 
+  const openFileViewer = useCallback((fileEntry: ProjectFileEntry) => {
+    setFileViewerTarget(fileEntry);
+  }, []);
+  const closeFileViewer = useCallback(() => setFileViewerTarget(null), []);
+
   const openPendingUpdateConfirm = useCallback(() => setPendingUpdateConfirm(true), []);
   const closePendingUpdateConfirm = useCallback(() => setPendingUpdateConfirm(false), []);
+
+  const openPendingRemoveProject = useCallback((info: PendingRemoveProjectInfo) => {
+    setPendingRemoveProject(info);
+  }, []);
+  const closePendingRemoveProject = useCallback(() => {
+    setPendingRemoveProject(null);
+  }, []);
 
   const hasAnyPrimaryModalOpen =
     importOpen ||
@@ -88,7 +105,8 @@ export function useWorkspaceModalControls() {
     snapshotOpen ||
     electronicExportOpen ||
     batchAnalysisOpen ||
-    shortcutsOpen;
+    shortcutsOpen ||
+    fileViewerTarget !== null;
 
   return useMemo(
     () => ({
@@ -106,7 +124,9 @@ export function useWorkspaceModalControls() {
       batchAnalysisOpen,
       batchAnalysisSource,
       shortcutsOpen,
+      fileViewerTarget,
       pendingUpdateConfirm,
+      pendingRemoveProject,
       hasAnyPrimaryModalOpen,
       openImportReplace,
       openImportWithTarget,
@@ -130,8 +150,12 @@ export function useWorkspaceModalControls() {
       closeBatchAnalysis,
       openShortcuts,
       closeShortcuts,
+      openFileViewer,
+      closeFileViewer,
       openPendingUpdateConfirm,
       closePendingUpdateConfirm,
+      openPendingRemoveProject,
+      closePendingRemoveProject,
     }),
     [
       importOpen,
@@ -147,7 +171,9 @@ export function useWorkspaceModalControls() {
       batchAnalysisOpen,
       batchAnalysisSource,
       shortcutsOpen,
+      fileViewerTarget,
       pendingUpdateConfirm,
+      pendingRemoveProject,
       hasAnyPrimaryModalOpen,
       openImportReplace,
       openImportWithTarget,
@@ -171,8 +197,12 @@ export function useWorkspaceModalControls() {
       closeBatchAnalysis,
       openShortcuts,
       closeShortcuts,
+      openFileViewer,
+      closeFileViewer,
       openPendingUpdateConfirm,
       closePendingUpdateConfirm,
+      openPendingRemoveProject,
+      closePendingRemoveProject,
     ],
   );
 }

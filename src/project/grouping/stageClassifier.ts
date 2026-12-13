@@ -42,7 +42,7 @@ export interface IndexedTreeNode {
   readonly calcStage: StageKind;
 }
 
-const CONV_TOKEN_RE = /^(?:conv|converge|convergence|ktest|encut)\d*$/;
+const CONV_TOKEN_RE = /^(?:conv|converge|convergence|ktest|encut|test)\d*$/;
 const BAND_TOKEN_RE = /^(?:band|bands|bs|bandstructure|nscf)\d*$/;
 const DOS_TOKEN_RE = /^(?:dos|pdos|tdos)\d*$/;
 const SCF_TOKEN_RE = /^(?:scf|static|chg|singlepoint)\d*$/;

@@ -47,6 +47,7 @@ import {
   switchWorkspaceTab,
   syncWorkspaceColorPalette,
   syncWorkspaceTheme,
+  updateTabSnapshot,
   type WorkspaceTab,
   type WorkspaceTabSnapshotPatch,
   type WorkspaceTabsState,
@@ -108,9 +109,12 @@ export interface UseWorkspaceTabsParams {
   readonly onCloseImportModal: () => void;
   readonly onInfoNotice: Dispatch<SetStateAction<string | null>>;
   readonly getTabLimitNotice: (maxTabs: number) => string;
+  /** Optional cross-project background dirty flag (ADR-66) merged into global beforeunload protection. */
+  readonly hasBackgroundDirtyTabs?: boolean;
 }
 
 export interface UseWorkspaceTabsReturn {
+  readonly tabsState: WorkspaceTabsState;
   readonly tabItems: readonly WorkspaceTabDisplayItem[];
   readonly analysisTabs: readonly {
     readonly id: string;
@@ -141,6 +145,14 @@ export interface UseWorkspaceTabsReturn {
   readonly handleSyncTheme: (theme: ThemeMode) => void;
   readonly handleSyncColorPalette: (palette: ColorPaletteId) => void;
   readonly handleOpenProjectPinnedTab: (payload: OpenProjectTabPayload) => boolean;
+  readonly captureWorkspaceTabsState: () => WorkspaceTabsState;
+  readonly replaceWorkspaceTabsState: (
+    nextState: WorkspaceTabsState,
+    options?: {
+      readonly isFreshLoad?: boolean;
+      readonly infoNotice?: string | null;
+    },
+  ) => void;
   readonly allowNextUnloadOnce: () => void;
 }
 
@@ -188,6 +200,7 @@ export function useWorkspaceTabs({
   onCloseImportModal,
   onInfoNotice,
   getTabLimitNotice,
+  hasBackgroundDirtyTabs = false,
 }: UseWorkspaceTabsParams): UseWorkspaceTabsReturn {
   const { t } = useI18n();
   const tRef = useRef(t);
@@ -242,8 +255,8 @@ export function useWorkspaceTabs({
   getTabLimitNoticeRef.current = getTabLimitNotice;
 
   const anyTabDirty = useMemo(
-    () => hasAnyDirtyTab(tabsState, editor.isDirty),
-    [tabsState, editor.isDirty],
+    () => hasAnyDirtyTab(tabsState, editor.isDirty) || hasBackgroundDirtyTabs,
+    [tabsState, editor.isDirty, hasBackgroundDirtyTabs],
   );
 
   const bypassBeforeUnloadRef = useRef<boolean>(false);
@@ -672,6 +685,33 @@ export function useWorkspaceTabs({
     [captureLiveSnapshot, hydrateFromTab, onInfoNotice],
   );
 
+  const captureWorkspaceTabsState = useCallback((): WorkspaceTabsState => {
+    const liveSnapshot = captureLiveSnapshot();
+    const current = tabsStateRef.current;
+    const merged = updateTabSnapshot(current, current.activeTabId, liveSnapshot);
+    tabsStateRef.current = merged;
+    return merged;
+  }, [captureLiveSnapshot]);
+
+  const replaceWorkspaceTabsState = useCallback(
+    (
+      nextState: WorkspaceTabsState,
+      options?: {
+        readonly isFreshLoad?: boolean;
+        readonly infoNotice?: string | null;
+      },
+    ) => {
+      setPendingCloseTab(null);
+      tabsStateRef.current = nextState;
+      setTabsState(nextState);
+      hydrateFromTab(getActiveWorkspaceTab(nextState), {
+        isFreshLoad: options?.isFreshLoad ?? false,
+        infoNotice: options?.infoNotice,
+      });
+    },
+    [hydrateFromTab],
+  );
+
   const tabItems = useMemo<readonly WorkspaceTabDisplayItem[]>(
     () =>
       tabsState.tabs.map((tab) => {
@@ -720,6 +760,7 @@ export function useWorkspaceTabs({
 
   return useMemo(
     () => ({
+      tabsState,
       tabItems,
       analysisTabs,
       activeTabId,
@@ -738,9 +779,12 @@ export function useWorkspaceTabs({
       handleSyncTheme,
       handleSyncColorPalette,
       handleOpenProjectPinnedTab,
+      captureWorkspaceTabsState,
+      replaceWorkspaceTabsState,
       allowNextUnloadOnce,
     }),
     [
+      tabsState,
       tabItems,
       analysisTabs,
       activeTabId,
@@ -759,6 +803,8 @@ export function useWorkspaceTabs({
       handleSyncTheme,
       handleSyncColorPalette,
       handleOpenProjectPinnedTab,
+      captureWorkspaceTabsState,
+      replaceWorkspaceTabsState,
       allowNextUnloadOnce,
     ],
   );

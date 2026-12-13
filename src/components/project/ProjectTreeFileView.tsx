@@ -1,197 +1,340 @@
 import {
   memo,
   useCallback,
+  useEffect,
   useMemo,
   useRef,
   useState,
   type KeyboardEvent,
 } from 'react';
 import {
-  Activity,
-  CheckSquare,
   ChevronDown,
   ChevronRight,
-  Flag,
+  File,
+  FileCode2,
+  FileText,
   Folder,
-  ListChecks,
   Search,
-  Square,
   X,
 } from 'lucide-react';
 import { useI18n } from '../../i18n';
-import {
-  nodeHasElectronicData,
-  type ProjectFilterMode,
-  type ProjectIndex,
-  type ProjectTreeNode,
+import type {
+  ProjectFileEntry,
+  ProjectIndex,
+  ProjectRawTreeNode,
+  ProjectTreeNode,
 } from '../../project';
-import type { MainCanvasView } from '../AppHeader';
-import { Button, SegmentedControl, type SegmentedControlOption } from '../ui';
 
-interface VisibleTreeRow {
-  readonly node: ProjectTreeNode;
-  readonly depth: number;
-  readonly parentId: string | null;
-  readonly hasChildren: boolean;
-  readonly isExpanded: boolean;
+export type VisibleRawRow =
+  | {
+      readonly kind: 'directory';
+      readonly id: string;
+      readonly node: ProjectRawTreeNode;
+      readonly depth: number;
+      readonly parentId: string | null;
+      readonly hasChildren: boolean;
+      readonly isExpanded: boolean;
+    }
+  | {
+      readonly kind: 'file';
+      readonly id: string;
+      readonly file: ProjectFileEntry;
+      readonly depth: number;
+      readonly parentId: string | null;
+    };
+
+/**
+ * Pure compatibility fallback that synthesizes `ProjectRawTreeNode[]` from
+ * `ProjectIndex.rootNodes` when reading a pre-Phase-2 cached project index
+ * that did not persist `rawRootNodes`.
+ */
+export function synthesizeRawRootNodesFallback(
+  rootNodes: readonly ProjectTreeNode[],
+): ProjectRawTreeNode[] {
+  const convert = (node: ProjectTreeNode): ProjectRawTreeNode => ({
+    id: node.id,
+    name: node.name,
+    relativePath: node.relativePath,
+    files: node.calculation?.files ?? [],
+    children: node.children.map(convert),
+  });
+  return rootNodes.map(convert);
 }
 
-function flattenVisibleTree(
-  nodes: readonly ProjectTreeNode[],
-  expandedIds: ReadonlySet<string>,
-  forceExpandAll: boolean,
-): VisibleTreeRow[] {
-  const rows: VisibleTreeRow[] = [];
+/**
+ * Pure helper resolving effective raw root nodes (preferring Phase 2 `rawRootNodes`
+ * and gracefully falling back to `rootNodes` for pre-Phase-2 cached indexes).
+ */
+export function resolveRawRootNodes(
+  projectIndex: Pick<ProjectIndex, 'rawRootNodes' | 'rootNodes'>,
+): readonly ProjectRawTreeNode[] {
+  if (projectIndex.rawRootNodes && projectIndex.rawRootNodes.length > 0) {
+    return projectIndex.rawRootNodes;
+  }
+  return synthesizeRawRootNodesFallback(projectIndex.rootNodes);
+}
+
+/**
+ * Pure helper determining whether a raw file entry can be opened in the
+ * read-only text viewer.
+ */
+export function isRawFileTextViewable(file: ProjectFileEntry): boolean {
+  if (typeof file.isTextViewable === 'boolean') {
+    return file.isTextViewable;
+  }
+  return file.role !== 'other';
+}
+
+/**
+ * Pure helper formatting raw file byte sizes in compact monospace units.
+ * Returns `null` when `sizeKnown === false` (unprobed handle-lazy entry).
+ */
+export function formatRawFileSize(
+  file: Pick<ProjectFileEntry, 'size' | 'sizeKnown'>,
+): string | null {
+  if (file.sizeKnown === false) return null;
+  const size = Number.isFinite(file.size) && file.size >= 0 ? file.size : 0;
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) {
+    const kb = size / 1024;
+    return kb < 10 ? `${kb.toFixed(1)} KB` : `${Math.round(kb)} KB`;
+  }
+  if (size < 1024 * 1024 * 1024) {
+    const mb = size / (1024 * 1024);
+    return mb < 10 ? `${mb.toFixed(1)} MB` : `${Math.round(mb)} MB`;
+  }
+  return `${(size / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+}
+
+/**
+ * Pure helper filtering raw directory/file tree nodes by keyword query on
+ * directory names, filenames, or relative paths while preserving ancestor chains.
+ */
+export function filterRawTreeNodes(
+  nodes: readonly ProjectRawTreeNode[],
+  query: string,
+): ProjectRawTreeNode[] {
+  const normalized = query.trim().toLowerCase();
+  if (normalized.length === 0) {
+    return [...nodes];
+  }
 
   const walk = (
-    list: readonly ProjectTreeNode[],
+    list: readonly ProjectRawTreeNode[],
+    ancestorMatched: boolean,
+  ): ProjectRawTreeNode[] => {
+    const out: ProjectRawTreeNode[] = [];
+    for (const dir of list) {
+      const dirMatched =
+        ancestorMatched ||
+        dir.name.toLowerCase().includes(normalized) ||
+        dir.relativePath.toLowerCase().includes(normalized);
+
+      const matchedFiles = dirMatched
+        ? dir.files
+        : dir.files.filter(
+            (file) =>
+              file.name.toLowerCase().includes(normalized) ||
+              file.relativePath.toLowerCase().includes(normalized),
+          );
+
+      const matchedChildren = walk(dir.children, dirMatched);
+
+      if (dirMatched || matchedFiles.length > 0 || matchedChildren.length > 0) {
+        out.push({
+          ...dir,
+          files: matchedFiles,
+          children: matchedChildren,
+        });
+      }
+    }
+    return out;
+  };
+
+  return walk(nodes, false);
+}
+
+/**
+ * Return initial expanded directory IDs for the raw file explorer (depth 0 only).
+ */
+export function getInitialExpandedRawDirIds(
+  nodes: readonly ProjectRawTreeNode[],
+): string[] {
+  return nodes.map((dir) => dir.id);
+}
+
+/**
+ * Flatten visible raw directory and file rows for rendering and keyboard navigation.
+ * Synthetic root node `.` unwraps its direct files at depth 0 alongside top-level dirs.
+ */
+export function flattenVisibleRawRows(
+  nodes: readonly ProjectRawTreeNode[],
+  expandedDirIds: ReadonlySet<string>,
+  forceExpandAll: boolean,
+): VisibleRawRow[] {
+  const rows: VisibleRawRow[] = [];
+
+  const walkDir = (
+    dir: ProjectRawTreeNode,
     depth: number,
     parentId: string | null,
   ) => {
-    for (const node of list) {
-      const hasChildren = node.children.length > 0;
-      const isExpanded = hasChildren && (forceExpandAll || expandedIds.has(node.id));
-      rows.push({
-        node,
-        depth,
-        parentId,
-        hasChildren,
-        isExpanded,
-      });
-      if (isExpanded) {
-        walk(node.children, depth + 1, node.id);
+    // Unwrap synthetic root bucket `.` so root-level files sit directly at depth 0
+    if (depth === 0 && dir.id === '.') {
+      for (const child of dir.children) {
+        walkDir(child, 0, null);
+      }
+      for (const file of dir.files) {
+        rows.push({
+          kind: 'file',
+          id: `file::${file.relativePath}`,
+          file,
+          depth: 0,
+          parentId: null,
+        });
+      }
+      return;
+    }
+
+    const dirRowId = `dir::${dir.id}`;
+    const hasChildren = dir.children.length > 0 || dir.files.length > 0;
+    const isExpanded =
+      hasChildren && (forceExpandAll || expandedDirIds.has(dir.id));
+
+    rows.push({
+      kind: 'directory',
+      id: dirRowId,
+      node: dir,
+      depth,
+      parentId,
+      hasChildren,
+      isExpanded,
+    });
+
+    if (isExpanded) {
+      for (const child of dir.children) {
+        walkDir(child, depth + 1, dirRowId);
+      }
+      for (const file of dir.files) {
+        rows.push({
+          kind: 'file',
+          id: `file::${file.relativePath}`,
+          file,
+          depth: depth + 1,
+          parentId: dirRowId,
+        });
       }
     }
   };
 
-  walk(nodes, 0, null);
+  for (const node of nodes) {
+    walkDir(node, 0, null);
+  }
   return rows;
 }
 
 export interface ProjectTreeFileViewProps {
   readonly projectIndex: ProjectIndex;
-  readonly filteredRootNodes: readonly ProjectTreeNode[];
-  readonly searchQuery: string;
-  readonly filterMode: ProjectFilterMode;
-  readonly expandedNodeIds: ReadonlySet<string>;
-  readonly activeNodeId: string | null;
-  readonly activeFilePath: string | null;
-  readonly selectedNodeIds: ReadonlySet<string>;
-  readonly projectReferenceNodeId: string | null;
-  readonly batchMode: boolean;
-  readonly onToggleBatchMode: () => void;
   readonly isOverlayMode: boolean;
-  readonly mainView: MainCanvasView;
-  readonly activeElectronicGroupId: string | null;
-  readonly activeElectronicNodeIds?: ReadonlySet<string>;
-  readonly supportsHoverReveal: boolean;
   readonly useTouchTargetSizing: boolean;
   readonly onCloseOverlay: () => void;
-  readonly onChangeSearchQuery: (query: string) => void;
-  readonly onChangeFilterMode: (mode: ProjectFilterMode) => void;
-  readonly onToggleNodeExpanded: (nodeId: string) => void;
-  readonly onSetNodeExpanded: (nodeId: string, expanded: boolean) => void;
-  readonly onToggleNodeSelected: (nodeId: string) => void;
-  readonly onSelectNodesByFolderName: (folderName: string) => void;
-  readonly onClearNodeSelection: () => void;
-  readonly onSetReferenceNodeId: (nodeId: string | null) => void;
-  readonly onOpenNodePinned: (node: ProjectTreeNode) => void;
-  readonly onOpenNodeStructureFile: (node: ProjectTreeNode, filePath: string) => void;
-  readonly onPlotElectronicNode?: (node: ProjectTreeNode) => void;
-  readonly onOpenBatchAnalysis?: () => void;
+  readonly onOpenFileViewer?: (file: ProjectFileEntry) => void;
+  readonly onBinaryFileNotice?: (file: ProjectFileEntry) => void;
 }
 
 export const ProjectTreeFileView = memo(function ProjectTreeFileView({
   projectIndex,
-  filteredRootNodes,
-  searchQuery,
-  filterMode,
-  expandedNodeIds,
-  activeNodeId,
-  activeFilePath,
-  selectedNodeIds,
-  projectReferenceNodeId,
-  batchMode,
-  onToggleBatchMode,
   isOverlayMode,
-  mainView,
-  activeElectronicGroupId,
-  activeElectronicNodeIds,
-  supportsHoverReveal,
   useTouchTargetSizing,
   onCloseOverlay,
-  onChangeSearchQuery,
-  onChangeFilterMode,
-  onToggleNodeExpanded,
-  onSetNodeExpanded,
-  onToggleNodeSelected,
-  onSelectNodesByFolderName,
-  onClearNodeSelection,
-  onSetReferenceNodeId,
-  onOpenNodePinned,
-  onOpenNodeStructureFile,
-  onPlotElectronicNode,
-  onOpenBatchAnalysis,
+  onOpenFileViewer,
+  onBinaryFileNotice,
 }: ProjectTreeFileViewProps) {
   const { t } = useI18n();
-  const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [focusedRowId, setFocusedRowId] = useState<string | null>(null);
+  const rawRoots = useMemo(
+    () => resolveRawRootNodes(projectIndex),
+    [projectIndex],
+  );
+  const [expandedDirIds, setExpandedDirIds] = useState<ReadonlySet<string>>(
+    () => new Set(getInitialExpandedRawDirIds(rawRoots)),
+  );
+  const prevProjectIdRef = useRef<string>(projectIndex.id);
   const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
 
-  const forceExpandAll = searchQuery.trim().length > 0 || filterMode !== 'all';
+  useEffect(() => {
+    if (prevProjectIdRef.current !== projectIndex.id) {
+      prevProjectIdRef.current = projectIndex.id;
+      setSearchQuery('');
+      setFocusedRowId(null);
+      setExpandedDirIds(new Set(getInitialExpandedRawDirIds(rawRoots)));
+    }
+  }, [projectIndex.id, rawRoots]);
+
+  const filteredRoots = useMemo(
+    () => filterRawTreeNodes(rawRoots, searchQuery),
+    [rawRoots, searchQuery],
+  );
+  const forceExpandAll = searchQuery.trim().length > 0;
   const visibleRows = useMemo(
-    () => flattenVisibleTree(filteredRootNodes, expandedNodeIds, forceExpandAll),
-    [filteredRootNodes, expandedNodeIds, forceExpandAll],
+    () => flattenVisibleRawRows(filteredRoots, expandedDirIds, forceExpandAll),
+    [filteredRoots, expandedDirIds, forceExpandAll],
   );
 
-  const filterOptions = useMemo<readonly SegmentedControlOption<ProjectFilterMode>[]>(
-    () => [
-      { value: 'all', label: t('projectTree.filterAll') },
-      { value: 'has-structure', label: t('projectTree.filterStructure') },
-      { value: 'has-contcar', label: t('projectTree.filterContcar') },
-    ],
-    [t],
-  );
-
-  const focusRowById = useCallback((nodeId: string) => {
-    setFocusedNodeId(nodeId);
-    rowRefs.current.get(nodeId)?.focus();
+  const toggleDirExpanded = useCallback((dirId: string) => {
+    setExpandedDirIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(dirId)) {
+        next.delete(dirId);
+      } else {
+        next.add(dirId);
+      }
+      return next;
+    });
   }, []);
 
-  const handleNodePrimaryClick = useCallback(
-    (row: VisibleTreeRow) => {
-      setFocusedNodeId(row.node.id);
-      if (!row.node.isCalculation) {
-        onToggleNodeExpanded(row.node.id);
+  const setDirExpanded = useCallback((dirId: string, expanded: boolean) => {
+    setExpandedDirIds((prev) => {
+      const has = prev.has(dirId);
+      if (has === expanded) return prev;
+      const next = new Set(prev);
+      if (expanded) {
+        next.add(dirId);
+      } else {
+        next.delete(dirId);
+      }
+      return next;
+    });
+  }, []);
+
+  const focusRowById = useCallback((rowId: string) => {
+    setFocusedRowId(rowId);
+    rowRefs.current.get(rowId)?.focus();
+  }, []);
+
+  const handleRowPrimaryClick = useCallback(
+    (row: VisibleRawRow) => {
+      setFocusedRowId(row.id);
+      if (row.kind === 'directory') {
+        toggleDirExpanded(row.node.id);
         return;
       }
-      if (batchMode) {
-        onToggleNodeSelected(row.node.id);
-        return;
-      }
-      const hasElectronic =
-        row.node.calculation !== null &&
-        (row.node.calculation.roleFlags.hasBand || row.node.calculation.roleFlags.hasDos);
-      if (mainView === 'electronic' && hasElectronic && onPlotElectronicNode) {
-        onPlotElectronicNode(row.node);
+      if (isRawFileTextViewable(row.file)) {
+        onOpenFileViewer?.(row.file);
         if (isOverlayMode) {
           onCloseOverlay();
         }
-        return;
-      }
-      onOpenNodePinned(row.node);
-      if (isOverlayMode) {
-        onCloseOverlay();
+      } else {
+        onBinaryFileNotice?.(row.file);
       }
     },
     [
-      batchMode,
+      toggleDirExpanded,
+      onOpenFileViewer,
+      onBinaryFileNotice,
       isOverlayMode,
-      mainView,
       onCloseOverlay,
-      onOpenNodePinned,
-      onPlotElectronicNode,
-      onToggleNodeExpanded,
-      onToggleNodeSelected,
     ],
   );
 
@@ -203,79 +346,78 @@ export const ProjectTreeFileView = memo(function ProjectTreeFileView({
       if (event.key === 'ArrowDown') {
         event.preventDefault();
         const next = visibleRows[Math.min(visibleRows.length - 1, rowIndex + 1)];
-        if (next) focusRowById(next.node.id);
+        if (next) focusRowById(next.id);
         return;
       }
-
       if (event.key === 'ArrowUp') {
         event.preventDefault();
         const prev = visibleRows[Math.max(0, rowIndex - 1)];
-        if (prev) focusRowById(prev.node.id);
+        if (prev) focusRowById(prev.id);
         return;
       }
-
       if (event.key === 'Home') {
         event.preventDefault();
         const first = visibleRows[0];
-        if (first) focusRowById(first.node.id);
+        if (first) focusRowById(first.id);
         return;
       }
-
       if (event.key === 'End') {
         event.preventDefault();
         const last = visibleRows[visibleRows.length - 1];
-        if (last) focusRowById(last.node.id);
+        if (last) focusRowById(last.id);
         return;
       }
-
       if (event.key === 'ArrowRight') {
         event.preventDefault();
-        if (row.hasChildren && !row.isExpanded) {
-          onSetNodeExpanded(row.node.id, true);
-        } else if (row.hasChildren && row.isExpanded) {
+        if (row.kind === 'directory' && row.hasChildren && !row.isExpanded) {
+          setDirExpanded(row.node.id, true);
+        } else if (row.kind === 'directory' && row.isExpanded) {
           const firstChild = visibleRows[rowIndex + 1];
-          if (firstChild && firstChild.parentId === row.node.id) {
-            focusRowById(firstChild.node.id);
+          if (firstChild && firstChild.parentId === row.id) {
+            focusRowById(firstChild.id);
           }
         }
         return;
       }
-
       if (event.key === 'ArrowLeft') {
         event.preventDefault();
-        if (row.hasChildren && row.isExpanded && !forceExpandAll) {
-          onSetNodeExpanded(row.node.id, false);
+        if (
+          row.kind === 'directory' &&
+          row.hasChildren &&
+          row.isExpanded &&
+          !forceExpandAll
+        ) {
+          setDirExpanded(row.node.id, false);
         } else if (row.parentId) {
           focusRowById(row.parentId);
         }
         return;
       }
-
       if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault();
-        handleNodePrimaryClick(row);
+        handleRowPrimaryClick(row);
       }
     },
     [
       visibleRows,
       focusRowById,
       forceExpandAll,
-      onSetNodeExpanded,
-      handleNodePrimaryClick,
+      setDirExpanded,
+      handleRowPrimaryClick,
     ],
   );
 
-  const treeRowHeightClass = useTouchTargetSizing ? 'min-h-10' : 'min-h-9';
+  const treeRowHeightClass = useTouchTargetSizing ? 'min-h-10' : 'min-h-8';
   const chevronBtnClass = useTouchTargetSizing ? 'h-9 w-9' : 'h-6 w-5';
-  const rowActionBtnSizeClass = useTouchTargetSizing ? 'h-9 w-9' : 'h-6 w-6';
-  const inactiveActionVisibilityClass = supportsHoverReveal
-    ? 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
-    : 'opacity-75 active:opacity-100';
+  const searchInputSizeClass = useTouchTargetSizing ? 'h-9 pr-9' : 'h-8 pr-7';
+  const clearSearchBtnClass = useTouchTargetSizing
+    ? 'right-0 h-9 w-9'
+    : 'right-1.5 h-6 w-6';
 
   return (
     <>
-      {/* Search, Filter & Batch Mode Toolbar */}
-      <div className="shrink-0 space-y-2 border-b border-[var(--color-border)] px-3 py-2.5">
+      {/* Raw File Explorer Search */}
+      <div className="shrink-0 border-b border-[var(--color-border)] px-3 py-2">
         <div className="relative flex items-center">
           <Search
             className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--color-text-muted)]"
@@ -284,146 +426,80 @@ export const ProjectTreeFileView = memo(function ProjectTreeFileView({
           <input
             type="text"
             value={searchQuery}
-            onChange={(e) => onChangeSearchQuery(e.target.value)}
-            placeholder={t('projectTree.searchPlaceholder')}
-            aria-label={t('projectTree.searchAria')}
-            className="h-8 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] pl-8 pr-7 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)] placeholder:text-[var(--color-text-muted)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder={t('projectTree.filesSearchPlaceholder')}
+            aria-label={t('projectTree.filesSearchAria')}
+            className={`${searchInputSizeClass} w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] pl-8 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)] placeholder:text-[var(--color-text-muted)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]`}
           />
           {searchQuery && (
             <button
               type="button"
-              onClick={() => onChangeSearchQuery('')}
+              onClick={() => setSearchQuery('')}
               aria-label={t('projectTree.clearSearchAria')}
-              className="absolute right-1.5 inline-flex h-6 w-6 items-center justify-center rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+              className={`absolute ${clearSearchBtnClass} inline-flex items-center justify-center rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]`}
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           )}
         </div>
-
-        <SegmentedControl
-          options={filterOptions}
-          value={filterMode}
-          onChange={onChangeFilterMode}
-          ariaLabel={t('projectTree.filterAria')}
-          size="sm"
-          fullWidth
-        />
-
-        <div className="flex items-center justify-between gap-2">
-          <Button
-            variant={batchMode ? 'secondary' : 'ghost'}
-            size="sm"
-            onClick={onToggleBatchMode}
-            className="h-7! px-2! text-[length:var(--text-sm)]!"
-          >
-            <ListChecks className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>
-              {batchMode
-                ? t('projectTree.batchSelectExit')
-                : t('projectTree.batchSelectToggle')}
-            </span>
-          </Button>
-
-          {batchMode && selectedNodeIds.size > 0 && (
-            <button
-              type="button"
-              onClick={onClearNodeSelection}
-              className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)] transition-[color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:text-[var(--color-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
-            >
-              {t('projectTree.clearSelection')}
-            </button>
-          )}
-        </div>
-
-        {/* Dynamic common subfolder quick-select strip in batch mode */}
-        {batchMode && projectIndex.commonSubfolderNames.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-            {projectIndex.commonSubfolderNames.slice(0, 6).map((item) => (
-              <button
-                key={item.name}
-                type="button"
-                onClick={() => onSelectNodesByFolderName(item.name)}
-                className="rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2 py-0.5 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)] tabular-nums transition-[background-color,border-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:border-[var(--color-border-strong)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
-              >
-                {t('projectTree.quickSelectFolder', {
-                  name: item.name,
-                  count: item.count,
-                })}
-              </button>
-            ))}
-          </div>
-        )}
       </div>
 
-      {/* Recursive Directory Tree List */}
+      {/* Pure Raw Directory & File Tree */}
       <div
         role="tree"
-        aria-label={t('projectTree.panelAria')}
+        data-testid="project-raw-file-tree"
+        aria-label={t('projectTree.viewFiles')}
         className="min-h-0 flex-1 touch-pan-y overflow-y-auto py-1"
       >
         {visibleRows.length === 0 ? (
           <p className="px-3 py-6 text-center text-[length:var(--text-sm)] leading-[1.5] text-[var(--color-text-muted)]">
-            {t('projectTree.noMatches')}
+            {searchQuery.trim().length > 0
+              ? t('projectTree.filesNoMatches')
+              : t('projectTree.filesEmpty')}
           </p>
         ) : (
           visibleRows.map((row, rowIndex) => {
-            const { node, depth, hasChildren, isExpanded } = row;
-            const isActive = node.id === activeNodeId;
-            const isReference = node.id === projectReferenceNodeId;
-            const isSelected = selectedNodeIds.has(node.id);
             const isFocused =
-              focusedNodeId === node.id || (focusedNodeId === null && rowIndex === 0);
-            const bundle = node.calculation;
-            const rowHasElectronic = nodeHasElectronicData(node);
-            const isElectronicTarget =
-              mainView === 'electronic' &&
-              (node.id === activeElectronicGroupId ||
-                Boolean(activeElectronicNodeIds?.has(node.id)));
-            const isRowHighlighted = mainView === 'electronic' ? isElectronicTarget : isActive;
-            const showStructureSwitcher =
-              mainView === '3d' &&
-              isActive &&
-              bundle !== null &&
-              (bundle.structureFiles.length > 1 || bundle.emptyContcarFallback);
+              focusedRowId === row.id ||
+              (focusedRowId === null && rowIndex === 0);
 
-            return (
-              <div key={node.id} className="select-none">
+            if (row.kind === 'directory') {
+              const { node, depth, hasChildren, isExpanded } = row;
+              return (
                 <div
+                  key={row.id}
                   ref={(el) => {
                     if (el) {
-                      rowRefs.current.set(node.id, el);
+                      rowRefs.current.set(row.id, el);
                     } else {
-                      rowRefs.current.delete(node.id);
+                      rowRefs.current.delete(row.id);
                     }
                   }}
                   role="treeitem"
                   tabIndex={isFocused ? 0 : -1}
                   aria-expanded={hasChildren ? isExpanded : undefined}
-                  aria-selected={batchMode ? isSelected : isRowHighlighted}
-                  onFocus={() => setFocusedNodeId(node.id)}
+                  onFocus={() => setFocusedRowId(row.id)}
                   onKeyDown={(e) => handleRowKeyDown(e, rowIndex)}
-                  onClick={() => handleNodePrimaryClick(row)}
+                  onClick={() => handleRowPrimaryClick(row)}
                   style={{ paddingLeft: `${8 + depth * 14}px` }}
-                  className={`group flex ${treeRowHeightClass} cursor-pointer items-center gap-1 pr-2 text-[length:var(--text-sm)] leading-[1.4] transition-[background-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${
-                    isRowHighlighted
-                      ? 'bg-[var(--color-accent-subtle)] text-[var(--color-text)]'
-                      : 'text-[var(--color-text)] hover:bg-[var(--color-surface-hover)]'
-                  }`}
+                  className={`flex ${treeRowHeightClass} cursor-pointer select-none items-center gap-1 pr-2.5 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] transition-[background-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]`}
                 >
-                  {/* Expand / collapse chevron */}
                   {hasChildren ? (
                     <button
                       type="button"
                       tabIndex={-1}
                       onClick={(e) => {
                         e.stopPropagation();
-                        onToggleNodeExpanded(node.id);
+                        toggleDirExpanded(node.id);
                       }}
                       aria-label={
                         isExpanded
-                          ? t('projectTree.collapseFolderAria', { name: node.name })
-                          : t('projectTree.expandFolderAria', { name: node.name })
+                          ? t('projectTree.collapseFolderAria', {
+                              name: node.name,
+                            })
+                          : t('projectTree.expandFolderAria', {
+                              name: node.name,
+                            })
                       }
                       className={`inline-flex ${chevronBtnClass} shrink-0 items-center justify-center rounded text-[var(--color-text-muted)] hover:text-[var(--color-text)]`}
                     >
@@ -439,256 +515,86 @@ export const ProjectTreeFileView = memo(function ProjectTreeFileView({
                       aria-hidden="true"
                     />
                   )}
-
-                  {/* Batch selection checkbox for calculation nodes */}
-                  {batchMode && node.isCalculation ? (
-                    <button
-                      type="button"
-                      tabIndex={-1}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onToggleNodeSelected(node.id);
-                      }}
-                      aria-label={t('projectTree.selectNodeAria', { name: node.name })}
-                      className={`inline-flex ${chevronBtnClass} shrink-0 items-center justify-center text-[var(--color-accent)]`}
-                    >
-                      {isSelected ? (
-                        <CheckSquare className="h-4 w-4" aria-hidden="true" />
-                      ) : (
-                        <Square
-                          className="h-4 w-4 text-[var(--color-text-muted)]"
-                          aria-hidden="true"
-                        />
-                      )}
-                    </button>
-                  ) : !node.isCalculation ? (
-                    <Folder
-                      className="h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)]"
-                      aria-hidden="true"
-                    />
-                  ) : null}
-
-                  {/* Folder / Calculation Name */}
+                  <Folder
+                    className="h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)]"
+                    aria-hidden="true"
+                  />
                   <span
-                    title={node.relativePath}
-                    className={`min-w-0 flex-1 truncate ${
-                      isActive
-                        ? 'font-semibold text-[var(--color-text)]'
-                        : node.isCalculation
-                          ? 'font-medium text-[var(--color-text)]'
-                          : 'text-[var(--color-text-muted)]'
-                    }`}
+                    title={node.relativePath || node.name}
+                    className="min-w-0 flex-1 truncate font-medium"
                   >
                     {node.name}
                   </span>
-
-                  {/* Group folder descendant calculation count + Plot Band/DOS shortcut */}
-                  {!node.isCalculation && (
-                    <div className="flex shrink-0 items-center gap-1">
-                      <span className="shrink-0 text-[length:var(--text-sm)] text-[var(--color-text-muted)] tabular-nums">
-                        {node.descendantCalculationCount}
-                      </span>
-                      {rowHasElectronic && onPlotElectronicNode && (
-                        <button
-                          type="button"
-                          tabIndex={-1}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onPlotElectronicNode(node);
-                            if (isOverlayMode) {
-                              onCloseOverlay();
-                            }
-                          }}
-                          aria-label={t('projectTree.plotElectronicAria', {
-                            name: node.name,
-                          })}
-                          title={t('projectTree.plotElectronicTitle')}
-                          className={`inline-flex ${rowActionBtnSizeClass} items-center justify-center rounded transition-[opacity,color,background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-accent)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] ${
-                            isElectronicTarget
-                              ? 'text-[var(--color-accent)] opacity-100'
-                              : `text-[var(--color-text-muted)] ${inactiveActionVisibilityClass}`
-                          }`}
-                        >
-                          <Activity className="h-3.5 w-3.5" aria-hidden="true" />
-                        </button>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Calculation node right metadata: Ref marker, minimal plain-text role flags & quick actions */}
-                  {node.isCalculation && bundle && (
-                    <div className="flex shrink-0 items-center gap-1">
-                      {isReference && (
-                        <span
-                          title={t('projectTree.clearReferenceTitle')}
-                          className="inline-flex items-center gap-0.5 font-semibold text-[var(--color-accent)]"
-                        >
-                          <Flag className="h-3 w-3 shrink-0" aria-hidden="true" />
-                          <span>{t('projectTree.referenceTag')}</span>
-                        </span>
-                      )}
-
-                      {/* Minimal plain-text role markers (zero rounded pills) */}
-                      <span className="inline-flex items-center gap-1 font-mono text-[length:var(--text-sm)] text-[var(--color-text-muted)]">
-                        {bundle.roleFlags.hasContcar && (
-                          <span title={t('projectTree.roleContcarTitle')}>C</span>
-                        )}
-                        {bundle.roleFlags.hasPoscar && (
-                          <span title={t('projectTree.rolePoscarTitle')}>P</span>
-                        )}
-                        {!bundle.roleFlags.hasContcar &&
-                          !bundle.roleFlags.hasPoscar &&
-                          bundle.roleFlags.hasOtherStructure && (
-                            <span title={t('projectTree.roleStructureTitle')}>S</span>
-                          )}
-                        {bundle.roleFlags.hasDos && (
-                          <span title={t('projectTree.roleDosTitle')}>D</span>
-                        )}
-                        {bundle.roleFlags.hasBand && (
-                          <span title={t('projectTree.roleBandTitle')}>B</span>
-                        )}
-                        {bundle.roleFlags.hasEnergy && (
-                          <span title={t('projectTree.roleEnergyTitle')}>E</span>
-                        )}
-                      </span>
-
-                      {/* Plot Band / DOS quick action */}
-                      {(bundle.roleFlags.hasBand || bundle.roleFlags.hasDos) &&
-                        onPlotElectronicNode && (
-                          <button
-                            type="button"
-                            tabIndex={-1}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onPlotElectronicNode(node);
-                              if (isOverlayMode) {
-                                onCloseOverlay();
-                              }
-                            }}
-                            aria-label={t('projectTree.plotElectronicAria', {
-                              name: node.name,
-                            })}
-                            title={t('projectTree.plotElectronicTitle')}
-                            className={`inline-flex ${rowActionBtnSizeClass} items-center justify-center rounded transition-[opacity,color,background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-accent)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] ${
-                              isElectronicTarget
-                                ? 'text-[var(--color-accent)] opacity-100'
-                                : `text-[var(--color-text-muted)] ${inactiveActionVisibilityClass}`
-                            }`}
-                          >
-                            <Activity className="h-3.5 w-3.5" aria-hidden="true" />
-                          </button>
-                        )}
-
-                      {/* Pin reference button */}
-                      <button
-                        type="button"
-                        tabIndex={-1}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onSetReferenceNodeId(isReference ? null : node.id);
-                        }}
-                        aria-label={
-                          isReference
-                            ? t('projectTree.clearReferenceAria', { name: node.name })
-                            : t('projectTree.setReferenceAria', { name: node.name })
-                        }
-                        title={
-                          isReference
-                            ? t('projectTree.clearReferenceTitle')
-                            : t('projectTree.setReferenceTitle')
-                        }
-                        className={`inline-flex ${rowActionBtnSizeClass} items-center justify-center rounded transition-[opacity,color,background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] ${
-                          isReference
-                            ? 'text-[var(--color-accent)] opacity-100'
-                            : `text-[var(--color-text-muted)] ${inactiveActionVisibilityClass}`
-                        }`}
-                      >
-                        <Flag className="h-3 w-3" aria-hidden="true" />
-                      </button>
-                    </div>
-                  )}
                 </div>
+              );
+            }
 
-                {/* Active node inline CONTCAR <-> POSCAR switcher & 0-byte fallback notice */}
-                {showStructureSwitcher && bundle && (
-                  <div
-                    style={{ paddingLeft: `${28 + depth * 14}px` }}
-                    className="space-y-1 border-b border-[var(--color-border)] bg-[var(--color-surface-subtle)] py-1.5 pr-2.5"
-                  >
-                    {bundle.structureFiles.length > 1 && (
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {bundle.structureFiles.map((file) => {
-                          const isLoadedFile = activeFilePath === file.relativePath;
-                          return (
-                            <button
-                              key={file.relativePath}
-                              type="button"
-                              onClick={() => {
-                                onOpenNodeStructureFile(node, file.relativePath);
-                                if (isOverlayMode) {
-                                  onCloseOverlay();
-                                }
-                              }}
-                              aria-label={t('projectTree.switchStructureAria', {
-                                file: file.name,
-                                node: node.name,
-                              })}
-                              className={`rounded border px-2 py-0.5 text-[length:var(--text-sm)] leading-[1.35] transition-[background-color,border-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] ${
-                                isLoadedFile
-                                  ? 'border-[var(--color-accent)] bg-[var(--color-accent-subtle)] font-semibold text-[var(--color-accent)]'
-                                  : 'border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-muted)] hover:border-[var(--color-border-strong)] hover:text-[var(--color-text)]'
-                              }`}
-                            >
-                              {file.name}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                    {bundle.emptyContcarFallback && (
-                      <p className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-warning)]">
-                        {t('projectTree.emptyContcarFallback')}
-                      </p>
-                    )}
-                  </div>
+            const { file, depth } = row;
+            const viewable = isRawFileTextViewable(file);
+            const sizeLabel = formatRawFileSize(file);
+            const isCodeOrConfig =
+              file.fileCategory === 'script' || file.fileCategory === 'config';
+
+            return (
+              <div
+                key={row.id}
+                ref={(el) => {
+                  if (el) {
+                    rowRefs.current.set(row.id, el);
+                  } else {
+                    rowRefs.current.delete(row.id);
+                  }
+                }}
+                role="treeitem"
+                tabIndex={isFocused ? 0 : -1}
+                onFocus={() => setFocusedRowId(row.id)}
+                onKeyDown={(e) => handleRowKeyDown(e, rowIndex)}
+                onClick={() => handleRowPrimaryClick(row)}
+                style={{ paddingLeft: `${8 + depth * 14 + (useTouchTargetSizing ? 12 : 8)}px` }}
+                className={`flex ${treeRowHeightClass} cursor-pointer select-none items-center gap-1.5 pr-2.5 text-[length:var(--text-sm)] leading-[1.4] transition-[background-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${
+                  viewable
+                    ? 'text-[var(--color-text)]'
+                    : 'text-[var(--color-text-muted)]'
+                }`}
+              >
+                {viewable ? (
+                  isCodeOrConfig ? (
+                    <FileCode2
+                      className="h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)]"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <FileText
+                      className="h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)]"
+                      aria-hidden="true"
+                    />
+                  )
+                ) : (
+                  <File
+                    className="h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)] opacity-60"
+                    aria-hidden="true"
+                  />
+                )}
+
+                <span
+                  title={file.relativePath}
+                  className={`min-w-0 flex-1 truncate font-mono ${
+                    viewable ? '' : 'opacity-70'
+                  }`}
+                >
+                  {file.name}
+                </span>
+
+                {sizeLabel !== null && (
+                  <span className="shrink-0 font-mono text-[length:var(--text-sm)] text-[var(--color-text-muted)] tabular-nums">
+                    {sizeLabel}
+                  </span>
                 )}
               </div>
             );
           })
         )}
       </div>
-
-      {/* Sticky Batch Action Bar */}
-      {batchMode && (
-        <div className="shrink-0 space-y-2 border-t border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-3 py-2.5">
-          <div className="flex items-center justify-between gap-2 text-[length:var(--text-sm)] leading-[1.4]">
-            <span className="font-medium text-[var(--color-text)] tabular-nums">
-              {t('projectTree.batchSelectedCount', { count: selectedNodeIds.size })}
-            </span>
-          </div>
-          {!projectReferenceNodeId && (
-            <p className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
-              {t('projectTree.batchRefHint')}
-            </p>
-          )}
-          <Button
-            variant="primary"
-            size="sm"
-            disabled={selectedNodeIds.size === 0 || !onOpenBatchAnalysis}
-            title={t('projectTree.batchAnalysisHint')}
-            onClick={() => {
-              if (!onOpenBatchAnalysis || selectedNodeIds.size === 0) return;
-              if (isOverlayMode) {
-                onCloseOverlay();
-              }
-              onOpenBatchAnalysis();
-            }}
-            className="w-full justify-center"
-          >
-            {t('projectTree.batchAnalysisButton', { count: selectedNodeIds.size })}
-          </Button>
-        </div>
-      )}
     </>
   );
 });

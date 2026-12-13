@@ -1,16 +1,23 @@
 import {
+  applyCachedFlagsToProjectIndex,
   clearPersistedProject,
+  clearProjectCacheData,
   collectCalculationNodesByFolderName,
+  getActiveProjectId,
   loadPersistedProject,
   readZipIndex,
+  removePersistedProject,
   requestHandlePermission,
   restorePersistedProjectHandle,
+  setActiveProjectId,
   stripZipExtension,
   type ElectronicGroupOverride,
   type FileSystemDirectoryHandleLike,
   type FileSystemFileHandleLike,
   type LiveFolderSyncEvent,
   type PersistedProjectHandleRecord,
+  type PersistedProjectState,
+  type ProjectCacheWarningCode,
   type ProjectIndex,
   type StaleActiveResourceTarget,
   type ZipEntryRecord,
@@ -44,6 +51,9 @@ interface MountRestoredHandleOptions {
 export interface ProjectLifecycleController {
   readonly hydrateProject: (isCancelled: () => boolean) => Promise<void>;
   readonly reconnectHandle: (options?: ReconnectHandleOptions) => Promise<boolean>;
+  readonly switchProject: (projectId: string) => Promise<boolean>;
+  readonly clearProjectCache: (projectId: string) => Promise<boolean>;
+  readonly removeProject: (projectId: string) => Promise<boolean>;
   readonly clearProject: () => Promise<void>;
 }
 
@@ -67,7 +77,7 @@ export interface ProjectTreeUiActions {
 /**
  * Pure TypeScript coordinator for StrictMode-safe project tree & override UI mutations.
  * All persisted updates compute the next value from mirror refs and invoke persistUiPatch
- * strictly outside React setState updater functions (Phase 2A fix).
+ * strictly outside React setState updater functions (ADR-68).
  */
 export function createProjectTreeUiActions(
   ctx: ProjectWorkspaceRuntimeContext,
@@ -153,14 +163,75 @@ export function createProjectTreeUiActions(
 }
 
 /**
- * Pure TypeScript coordinator for cold-start hydration, native handle
- * reconnection, shared restored-handle mounting, and workspace teardown.
+ * Pure TypeScript coordinator for cold-start multi-project hydration, native handle
+ * reconnection, race-guarded project switching, single-project cache clearing, and
+ * project removal with auto-fallback.
  */
 export function createProjectLifecycleController(
   ctx: ProjectWorkspaceRuntimeContext,
   liveSync: ProjectLiveSyncController,
 ): ProjectLifecycleController {
-  const { refs, setters, resetElectronicCacheGuard } = ctx;
+  const { refs, setters, resetElectronicCacheGuard, refreshRegistryAndQuota } = ctx;
+
+  const resetTransientActiveSessionState = (): void => {
+    resetElectronicCacheGuard();
+    refs.memoryTextCacheRef.current = new Map();
+    refs.folderFilesBySourcePathRef.current = new Map();
+    refs.activeZipSessionRef.current = null;
+    refs.persistedHandleRecordRef.current = null;
+    refs.activeHandleSourceRef.current = null;
+    setters.setMountedHandleKind(null);
+    setters.setHandlePermission('none');
+    setters.setLastSyncedAt(null);
+    setters.setIsSyncing(false);
+    setters.setSyncProgress(null);
+    setters.setStaleActiveResource(null);
+    setters.setSelectedNodeIdsState(new Set());
+    setters.setSearchQuery('');
+    setters.setFilterMode('all');
+  };
+
+  const resetToEmptyWorkspaceState = (): void => {
+    resetTransientActiveSessionState();
+    const emptyExpanded = new Set<string>();
+    refs.projectIndexRef.current = null;
+    refs.activeProjectIdRef.current = null;
+    refs.groupOverridesRef.current = {};
+    refs.expandedNodeIdsRef.current = emptyExpanded;
+    setters.setProjectIndex(null);
+    setters.setActiveProjectIdState(null);
+    setters.setGroupOverridesState({});
+    setters.setProjectReferenceNodeIdState(null);
+    setters.setActiveNodeIdState(null);
+    setters.setExpandedNodeIds(emptyExpanded);
+    setters.setStorageWarnings([]);
+    setters.setImportProgress(IDLE_PROGRESS);
+  };
+
+  const commitLoadedProjectState = (
+    state: PersistedProjectState,
+    warnings: readonly ProjectCacheWarningCode[],
+  ): void => {
+    const hydratedExpanded = new Set(state.expandedNodeIds);
+    const hydratedOverrides = state.groupOverrides ?? {};
+    refs.projectIndexRef.current = state.index;
+    refs.activeProjectIdRef.current = state.index.id;
+    refs.expandedNodeIdsRef.current = hydratedExpanded;
+    refs.groupOverridesRef.current = hydratedOverrides;
+    setters.setProjectIndex(state.index);
+    setters.setActiveProjectIdState(state.index.id);
+    setters.setProjectReferenceNodeIdState(state.referenceNodeId);
+    setters.setExpandedNodeIds(hydratedExpanded);
+    setters.setActiveNodeIdState(state.activeNodeId);
+    setters.setGroupOverridesState(hydratedOverrides);
+    setters.setImportProgress({
+      status: 'ready',
+      processedFiles: 0,
+      totalFiles: 0,
+      errorMessage: null,
+      warnings,
+    });
+  };
 
   const mountRestoredHandle = async (
     options: MountRestoredHandleOptions,
@@ -266,14 +337,78 @@ export function createProjectLifecycleController(
     }
   };
 
+  const probeAndMountProjectHandle = async (
+    targetProjectId: string,
+    baselineIndex: ProjectIndex | null,
+    isStale: () => boolean,
+    warnings: readonly ProjectCacheWarningCode[],
+  ): Promise<void> => {
+    const restoredHandle = await restorePersistedProjectHandle({
+      ...refs.storageOptionsRef.current,
+      projectId: targetProjectId,
+    });
+    if (isStale()) return;
+
+    if (restoredHandle.warning) {
+      setters.setStorageWarnings((prev) => mergeWarnings(prev, restoredHandle.warning));
+    }
+
+    if (!restoredHandle.record) {
+      refs.persistedHandleRecordRef.current = null;
+      setters.setMountedHandleKind(null);
+      setters.setHandlePermission('none');
+      return;
+    }
+
+    refs.persistedHandleRecordRef.current = restoredHandle.record;
+    setters.setMountedHandleKind(restoredHandle.record.kind);
+    setters.setHandlePermission(restoredHandle.permission);
+
+    if (restoredHandle.permission === 'granted') {
+      await mountRestoredHandle({
+        record: restoredHandle.record,
+        baselineIndex,
+        isStale,
+        wrapMissingIndexZipSyncWithSpinner: false,
+        clearErrorProgressOnZipSuccess: false,
+        onMissingIndexDirectorySynced: (synced) => {
+          const nextExpanded = new Set(
+            collectDefaultExpandedIds(synced.nextIndex.rootNodes),
+          );
+          refs.expandedNodeIdsRef.current = nextExpanded;
+          setters.setExpandedNodeIds(nextExpanded);
+          setters.setImportProgress({
+            status: 'ready',
+            processedFiles: 0,
+            totalFiles: 0,
+            errorMessage: null,
+            warnings,
+          });
+        },
+      });
+    }
+  };
+
   const hydrateProject = async (isCancelled: () => boolean): Promise<void> => {
     const hydrateSeq = refs.importSeqRef.current;
     const isStale = () => isCancelled() || refs.importSeqRef.current !== hydrateSeq;
 
     try {
+      const [registered, persistedActiveId] = await Promise.all([
+        refreshRegistryAndQuota(isStale),
+        getActiveProjectId(refs.storageOptionsRef.current),
+      ]);
+      if (isStale()) return;
+
+      const resolvedProjectId =
+        persistedActiveId ?? (registered.length > 0 ? registered[0]!.projectId : undefined);
+      const scopedOptions = resolvedProjectId
+        ? { ...refs.storageOptionsRef.current, projectId: resolvedProjectId }
+        : refs.storageOptionsRef.current;
+
       const [loaded, restoredHandle] = await Promise.all([
-        loadPersistedProject(refs.storageOptionsRef.current),
-        restorePersistedProjectHandle(refs.storageOptionsRef.current),
+        loadPersistedProject(scopedOptions),
+        restorePersistedProjectHandle(scopedOptions),
       ]);
       if (isStale()) return;
 
@@ -287,22 +422,7 @@ export function createProjectLifecycleController(
       let hydratedIndex: ProjectIndex | null = null;
       if (loaded.state) {
         hydratedIndex = loaded.state.index;
-        const hydratedExpanded = new Set(loaded.state.expandedNodeIds);
-        const hydratedOverrides = loaded.state.groupOverrides ?? {};
-        refs.expandedNodeIdsRef.current = hydratedExpanded;
-        refs.groupOverridesRef.current = hydratedOverrides;
-        setters.setProjectIndex(loaded.state.index);
-        setters.setProjectReferenceNodeIdState(loaded.state.referenceNodeId);
-        setters.setExpandedNodeIds(hydratedExpanded);
-        setters.setActiveNodeIdState(loaded.state.activeNodeId);
-        setters.setGroupOverridesState(hydratedOverrides);
-        setters.setImportProgress({
-          status: 'ready',
-          processedFiles: 0,
-          totalFiles: 0,
-          errorMessage: null,
-          warnings: initialWarnings,
-        });
+        commitLoadedProjectState(loaded.state, initialWarnings);
       }
 
       if (restoredHandle.record) {
@@ -339,6 +459,123 @@ export function createProjectLifecycleController(
     }
   };
 
+  let inFlightSwitchCount = 0;
+
+  const switchProject = async (targetProjectId: string): Promise<boolean> => {
+    if (!targetProjectId) return false;
+    if (
+      inFlightSwitchCount === 0 &&
+      refs.activeProjectIdRef.current === targetProjectId &&
+      refs.projectIndexRef.current?.id === targetProjectId
+    ) {
+      return true;
+    }
+
+    inFlightSwitchCount += 1;
+    const switchSeq = ++refs.importSeqRef.current;
+    const isStale = () => !refs.isMountedRef.current || refs.importSeqRef.current !== switchSeq;
+
+    try {
+      liveSync.stopActiveWatcher();
+      resetTransientActiveSessionState();
+
+      const loaded = await loadPersistedProject({
+        ...refs.storageOptionsRef.current,
+        projectId: targetProjectId,
+      });
+      if (isStale()) return false;
+
+      if (!loaded.state) {
+        await refreshRegistryAndQuota(isStale);
+        return false;
+      }
+
+      const warnings = loaded.warning ? [loaded.warning] : [];
+      setters.setStorageMode(loaded.storageMode);
+      setters.setStorageWarnings(warnings);
+      // Instant open from cached ProjectIndex (ADR-56, Q3)
+      commitLoadedProjectState(loaded.state, warnings);
+
+      await setActiveProjectId(targetProjectId, refs.storageOptionsRef.current);
+      if (isStale()) return false;
+
+      await refreshRegistryAndQuota(isStale);
+      if (isStale()) return false;
+
+      // Background non-blocking handle permission probe and auto-mount (Q3)
+      void probeAndMountProjectHandle(targetProjectId, loaded.state.index, isStale, warnings).catch(
+        () => {},
+      );
+
+      return true;
+    } finally {
+      inFlightSwitchCount = Math.max(0, inFlightSwitchCount - 1);
+    }
+  };
+
+  const clearProjectCache = async (targetProjectId: string): Promise<boolean> => {
+    if (!targetProjectId) return false;
+    const result = await clearProjectCacheData(targetProjectId, refs.storageOptionsRef.current);
+
+    const isActiveTarget =
+      refs.activeProjectIdRef.current === targetProjectId ||
+      refs.projectIndexRef.current?.id === targetProjectId;
+    if (isActiveTarget) {
+      refs.memoryTextCacheRef.current = new Map();
+      resetElectronicCacheGuard();
+      const currentIdx = refs.projectIndexRef.current;
+      if (currentIdx) {
+        const uncachedIdx = applyCachedFlagsToProjectIndex(currentIdx, new Set());
+        if (uncachedIdx !== currentIdx) {
+          refs.projectIndexRef.current = uncachedIdx;
+          setters.setProjectIndex(uncachedIdx);
+        }
+      }
+    }
+
+    refs.onProjectCacheClearedRef.current?.(targetProjectId);
+    await refreshRegistryAndQuota(() => !refs.isMountedRef.current);
+    return result.cleared;
+  };
+
+  const removeProject = async (targetProjectId: string): Promise<boolean> => {
+    if (!targetProjectId) return false;
+
+    const isRemovingActive =
+      refs.activeProjectIdRef.current === targetProjectId ||
+      refs.projectIndexRef.current?.id === targetProjectId;
+
+    if (!isRemovingActive) {
+      const result = await removePersistedProject(targetProjectId, refs.storageOptionsRef.current);
+      if (result.removed) {
+        refs.onProjectCacheClearedRef.current?.(targetProjectId);
+      }
+      await refreshRegistryAndQuota(() => !refs.isMountedRef.current);
+      return result.removed;
+    }
+
+    const removeSeq = ++refs.importSeqRef.current;
+    const isStale = () => !refs.isMountedRef.current || refs.importSeqRef.current !== removeSeq;
+
+    liveSync.stopActiveWatcher();
+    resetToEmptyWorkspaceState();
+
+    const result = await removePersistedProject(targetProjectId, refs.storageOptionsRef.current);
+    if (result.removed) {
+      refs.onProjectCacheClearedRef.current?.(targetProjectId);
+    }
+    if (isStale()) return false;
+
+    await refreshRegistryAndQuota(isStale);
+    if (isStale()) return false;
+
+    if (result.nextActiveProjectId) {
+      await switchProject(result.nextActiveProjectId);
+    }
+
+    return result.removed;
+  };
+
   const reconnectHandle = async (
     options?: ReconnectHandleOptions,
   ): Promise<boolean> => {
@@ -372,38 +609,25 @@ export function createProjectLifecycleController(
   };
 
   const clearProject = async (): Promise<void> => {
+    const activeId = refs.activeProjectIdRef.current ?? refs.projectIndexRef.current?.id ?? null;
+    if (activeId) {
+      await removeProject(activeId);
+      return;
+    }
     refs.importSeqRef.current += 1;
     liveSync.stopActiveWatcher();
-    resetElectronicCacheGuard();
-    refs.memoryTextCacheRef.current = new Map();
-    refs.folderFilesBySourcePathRef.current = new Map();
-    refs.activeZipSessionRef.current = null;
-    refs.persistedHandleRecordRef.current = null;
-    refs.activeHandleSourceRef.current = null;
-    setters.setMountedHandleKind(null);
-    setters.setHandlePermission('none');
-    setters.setLastSyncedAt(null);
-    setters.setSyncProgress(null);
-    setters.setStaleActiveResource(null);
-    const emptyExpanded = new Set<string>();
-    refs.groupOverridesRef.current = {};
-    refs.expandedNodeIdsRef.current = emptyExpanded;
-    setters.setProjectIndex(null);
-    setters.setGroupOverridesState({});
-    setters.setProjectReferenceNodeIdState(null);
-    setters.setActiveNodeIdState(null);
-    setters.setExpandedNodeIds(emptyExpanded);
-    setters.setSelectedNodeIdsState(new Set());
-    setters.setSearchQuery('');
-    setters.setFilterMode('all');
-    setters.setStorageWarnings([]);
-    setters.setImportProgress(IDLE_PROGRESS);
+    resetToEmptyWorkspaceState();
     await clearPersistedProject(refs.storageOptionsRef.current);
+    await refreshRegistryAndQuota(() => !refs.isMountedRef.current);
   };
 
   return {
     hydrateProject,
     reconnectHandle,
+    switchProject,
+    clearProjectCache,
+    removeProject,
     clearProject,
   };
 }
+

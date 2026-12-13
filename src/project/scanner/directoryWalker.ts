@@ -26,7 +26,7 @@ export const DIR_WALK_CONCURRENCY = 6;
 const MAX_KPOINTS_LINE_MODE_SNIFF_BYTES = 4096;
 const KPOINTS_HEADER_SLICE_BYTES = 512;
 
-const STAGE_CONV_RE = /^(?:conv|converge|convergence|ktest|encut)\d*$/;
+const STAGE_CONV_RE = /^(?:conv|converge|convergence|ktest|encut|test)\d*$/;
 const STAGE_BAND_RE = /^(?:band|bands|bs|bandstructure|nscf)\d*$/;
 const STAGE_DOS_RE = /^(?:dos|pdos|tdos)\d*$/;
 const STAGE_SCF_RE = /^(?:scf|static|chg|singlepoint)\d*$/;

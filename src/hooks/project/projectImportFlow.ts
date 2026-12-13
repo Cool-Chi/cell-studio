@@ -2,6 +2,7 @@ import type { TranslationKey } from '../../i18n';
 import {
   ZipReaderError,
   extractZipEntryText,
+  findMatchingPersistedHandleProjectId,
   persistActiveProjectHandle,
   pickProjectDirectoryHandle,
   pickProjectZipFileWithHandle,
@@ -22,6 +23,7 @@ import {
   type ProjectCacheMode,
   type ProjectCacheWarningCode,
   type ProjectIndex,
+  type ProjectSourceKind,
   type RawProjectFileInput,
   type ZipEntryRecord,
   type ZipFileSignature,
@@ -92,7 +94,7 @@ export function createProjectImportController(
   ctx: ProjectWorkspaceRuntimeContext,
   liveSync: ProjectLiveSyncController,
 ): ProjectImportController {
-  const { refs, setters, resetElectronicCacheGuard } = ctx;
+  const { refs, setters, resetElectronicCacheGuard, refreshRegistryAndQuota } = ctx;
 
   const reportImportError = (
     err: unknown,
@@ -122,7 +124,10 @@ export function createProjectImportController(
     saveExtraOptions?: {
       readonly cacheMode?: ProjectCacheMode;
       readonly preserveHandle?: boolean;
+      readonly preserveElectronicCache?: boolean;
       readonly extraWarning?: ProjectCacheWarningCode | null;
+      readonly sourceKind?: ProjectSourceKind;
+      readonly rootPathLabel?: string;
     },
   ): Promise<ProjectIndex | null> => {
     const defaultExpanded = collectDefaultExpandedIds(scannedIndex.rootNodes);
@@ -136,9 +141,17 @@ export function createProjectImportController(
 
     const saved = await savePersistedProject(initialState, extractedTexts, {
       ...refs.storageOptionsRef.current,
+      projectId: scannedIndex.id,
+      ...(saveExtraOptions?.sourceKind ? { sourceKind: saveExtraOptions.sourceKind } : {}),
+      ...(saveExtraOptions?.rootPathLabel
+        ? { rootPathLabel: saveExtraOptions.rootPathLabel }
+        : {}),
       ...(saveExtraOptions?.cacheMode ? { cacheMode: saveExtraOptions.cacheMode } : {}),
       ...(saveExtraOptions?.preserveHandle !== undefined
         ? { preserveHandle: saveExtraOptions.preserveHandle }
+        : {}),
+      ...(saveExtraOptions?.preserveElectronicCache !== undefined
+        ? { preserveElectronicCache: saveExtraOptions.preserveElectronicCache }
         : {}),
     });
     if (importSeq !== refs.importSeqRef.current) return null;
@@ -148,9 +161,12 @@ export function createProjectImportController(
 
     resetElectronicCacheGuard();
     refs.memoryTextCacheRef.current = new Map(extractedTexts);
+    refs.projectIndexRef.current = saved.state.index;
+    refs.activeProjectIdRef.current = saved.state.index.id;
     refs.groupOverridesRef.current = {};
     refs.expandedNodeIdsRef.current = nextExpanded;
     setters.setProjectIndex(saved.state.index);
+    setters.setActiveProjectIdState(saved.state.index.id);
     setters.setGroupOverridesState({});
     setters.setStaleActiveResource(null);
     setters.setProjectReferenceNodeIdState(null);
@@ -169,6 +185,7 @@ export function createProjectImportController(
       warnings: finalWarnings,
     });
 
+    await refreshRegistryAndQuota(() => importSeq !== refs.importSeqRef.current);
     return saved.state.index;
   };
 
@@ -176,22 +193,28 @@ export function createProjectImportController(
   const commitMountedHandleImport = async (params: {
     readonly importSeq: number;
     readonly kind: PersistedHandleKind;
+    readonly sourceKind: ProjectSourceKind;
+    readonly rootPathLabel: string;
     readonly scannedIndex: ProjectIndex;
     readonly persistedRecord: PersistedProjectHandleRecord | null;
     readonly extraWarning: ProjectCacheWarningCode | null;
     readonly activeSource: HandleFileSource;
     readonly liveSource: LiveFolderSource;
     readonly zipSignature?: ZipFileSignature;
+    readonly preserveElectronicCache?: boolean;
   }): Promise<ProjectIndex | null> => {
     const {
       importSeq,
       kind,
+      sourceKind,
+      rootPathLabel,
       scannedIndex,
       persistedRecord,
       extraWarning,
       activeSource,
       liveSource,
       zipSignature,
+      preserveElectronicCache,
     } = params;
 
     refs.folderFilesBySourcePathRef.current = new Map();
@@ -204,6 +227,9 @@ export function createProjectImportController(
     const finalized = await finalizeImportedProject(importSeq, scannedIndex, new Map(), {
       cacheMode: 'handle-lazy',
       preserveHandle: true,
+      preserveElectronicCache,
+      sourceKind,
+      rootPathLabel,
       extraWarning,
     });
     if (!finalized || importSeq !== refs.importSeqRef.current) return null;
@@ -272,8 +298,17 @@ export function createProjectImportController(
     );
 
     try {
+      // Q1: Deduplicate native directory handles via FileSystemHandle.isSameEntry()
+      const matchedProjectId = await findMatchingPersistedHandleProjectId(
+        dirHandle,
+        'directory',
+        refs.storageOptionsRef.current,
+      );
+      if (importSeq !== refs.importSeqRef.current) return null;
+
       const scannedResult = await scanDirectoryHandle(dirHandle, {
         projectName: dirHandle.name,
+        ...(matchedProjectId ? { projectId: matchedProjectId } : {}),
         onProgress: (scanProg) => {
           if (importSeq !== refs.importSeqRef.current) return;
           setters.setImportProgress(createScanningImportProgress(scanProg));
@@ -281,21 +316,23 @@ export function createProjectImportController(
       });
       if (importSeq !== refs.importSeqRef.current) return null;
 
-      const persistedHandle = await persistActiveProjectHandle(
-        'directory',
-        dirHandle,
-        refs.storageOptionsRef.current,
-      );
+      const persistedHandle = await persistActiveProjectHandle('directory', dirHandle, {
+        ...refs.storageOptionsRef.current,
+        projectId: scannedResult.index.id,
+      });
       if (importSeq !== refs.importSeqRef.current) return null;
 
       return await commitMountedHandleImport({
         importSeq,
         kind: 'directory',
+        sourceKind: 'directory-handle',
+        rootPathLabel: dirHandle.name,
         scannedIndex: scannedResult.index,
         persistedRecord: persistedHandle.record,
         extraWarning: persistedHandle.warning,
         activeSource: { kind: 'directory', handle: dirHandle },
         liveSource: { kind: 'directory', handle: dirHandle },
+        preserveElectronicCache: Boolean(matchedProjectId),
       });
     } catch (err) {
       if (importSeq !== refs.importSeqRef.current) return null;
@@ -328,16 +365,17 @@ export function createProjectImportController(
         sourceType: 'zip',
       });
 
-      const persistedHandle = await persistActiveProjectHandle(
-        'zip-file',
-        fileHandle,
-        refs.storageOptionsRef.current,
-      );
+      const persistedHandle = await persistActiveProjectHandle('zip-file', fileHandle, {
+        ...refs.storageOptionsRef.current,
+        projectId: scannedIndex.id,
+      });
       if (importSeq !== refs.importSeqRef.current) return null;
 
       return await commitMountedHandleImport({
         importSeq,
         kind: 'zip-file',
+        sourceKind: 'zip-handle',
+        rootPathLabel: file.name,
         scannedIndex,
         persistedRecord: persistedHandle.record,
         extraWarning: persistedHandle.warning,
@@ -425,7 +463,10 @@ export function createProjectImportController(
       refs.folderFilesBySourcePathRef.current = fileBySourcePath;
       refs.activeZipSessionRef.current = null;
       clearNativeHandleState();
-      return await finalizeImportedProject(importSeq, scannedIndex, extractedTexts);
+      return await finalizeImportedProject(importSeq, scannedIndex, extractedTexts, {
+        sourceKind: 'folder-upload',
+        rootPathLabel: scannedIndex.name,
+      });
     } catch (err) {
       if (importSeq !== refs.importSeqRef.current) return null;
       return reportImportError(err, 'runtime.projectImportFolderFailed');
@@ -473,7 +514,10 @@ export function createProjectImportController(
       refs.activeZipSessionRef.current = { file, entryBySourcePath };
       refs.folderFilesBySourcePathRef.current = new Map();
       clearNativeHandleState();
-      return await finalizeImportedProject(importSeq, scannedIndex, extractedTexts);
+      return await finalizeImportedProject(importSeq, scannedIndex, extractedTexts, {
+        sourceKind: 'zip-upload',
+        rootPathLabel: file.name,
+      });
     } catch (err) {
       if (importSeq !== refs.importSeqRef.current) return null;
       return reportImportError(err, 'runtime.projectImportZipFailed', true);

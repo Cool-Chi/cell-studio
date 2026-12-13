@@ -120,6 +120,12 @@ export function createProjectLiveSyncController(
       refs.memoryTextCacheRef.current.delete(path);
       changedPathsForCache.push(path);
     }
+    const activeProjectId =
+      refs.activeProjectIdRef.current ?? refs.projectIndexRef.current?.id;
+    const scopedStorageOpts = activeProjectId
+      ? { ...refs.storageOptionsRef.current, projectId: activeProjectId }
+      : refs.storageOptionsRef.current;
+
     if (changedPathsForCache.length > 0) {
       refs.cacheMutationEpochRef.current += 1;
       const mutationEpoch = refs.cacheMutationEpochRef.current;
@@ -129,10 +135,17 @@ export function createProjectLiveSyncController(
         refs.pathMutationEpochMapRef.current.set(normalized, mutationEpoch);
         refs.dirtyInvalidatedPathsRef.current.add(normalized);
       }
-      void invalidateElectronicCacheByPaths(
+      refs.onProjectPathsInvalidatedRef.current?.(
+        activeProjectId ?? null,
         changedPathsForCache,
-        refs.storageOptionsRef.current,
-      ).catch(() => {});
+      );
+      void invalidateElectronicCacheByPaths(changedPathsForCache, scopedStorageOpts)
+        .then((invalidated) => {
+          if (invalidated.length > 0) {
+            void ctx.refreshRegistryAndQuota(() => !refs.isMountedRef.current);
+          }
+        })
+        .catch(() => {});
     }
 
     // Full syncs refresh the project tree index; active-only probes preserve the sidebar tree
@@ -141,7 +154,7 @@ export function createProjectLiveSyncController(
       setters.setProjectIndex(event.nextIndex);
       void updatePersistedProjectUiState(
         { index: event.nextIndex },
-        refs.storageOptionsRef.current,
+        scopedStorageOpts,
       ).catch(() => {});
     }
 
