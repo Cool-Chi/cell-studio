@@ -1,5 +1,11 @@
+import { createElement } from 'react';
 import * as THREE from 'three';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  PREVIEW_DEBOUNCE_MS,
+  SnapshotModal,
+  buildSnapshotPresets,
+} from '../../src/components/SnapshotModal';
 import type { AxisGizmo } from '../../src/renderer/AxisGizmo';
 import {
   DARK_VIEWPORT_BG,
@@ -19,9 +25,17 @@ import {
 import {
   drawMeasurementOverlaysToContext,
   exportViewportSnapshot,
+  type SnapshotOptions,
   type ViewportSnapshotContext,
 } from '../../src/renderer/ViewportSnapshotExporter';
 import type { RenderAtomInstance } from '../../src/viewer';
+import { createDeferred, flushMicrotasks } from '../helpers/deferred';
+import {
+  act,
+  installTestDomGlobals,
+  renderReactTree,
+  uninstallTestDomGlobals,
+} from '../helpers/reactHookHarness';
 
 function makeAtom(overrides: Partial<RenderAtomInstance> & { instanceKey: string }): RenderAtomInstance {
   return {
@@ -720,5 +734,338 @@ describe('ViewportSnapshotExporter', () => {
     );
     expect(texts).toContain('90.00°');
     expect(ctx.strokeText).toHaveBeenCalled();
+  });
+
+  it('exports 1024x1024 Standard square snapshot cleanly with fog isolation and offscreen canvas zeroing', async () => {
+    const h = createSnapshotHarness({ depthCueing: true });
+
+    const blob = await exportViewportSnapshot(h.snapshotCtx, {
+      width: 1024,
+      height: 1024,
+      background: 'transparent',
+      includeGizmo: true,
+      includeSelection: false,
+      includeMeasurements: false,
+    });
+
+    expect(blob).toBeInstanceOf(Blob);
+    expect(h.capturedFogAtRender[0]).toBeNull();
+    expect(h.capturedBgAtRender[0]).toBeNull();
+    expect(h.canvasCtx2d.drawImage).toHaveBeenCalledWith(
+      h.snapshotCtx.renderer.domElement,
+      0,
+      0,
+      1024,
+      1024,
+    );
+    expect(h.createdCanvas.width).toBe(0);
+    expect(h.createdCanvas.height).toBe(0);
+    expect(h.getRendererState().rendererW).toBe(800);
+    expect(h.getRendererState().rendererH).toBe(600);
+
+    h.selectedHighlightMesh.geometry.dispose();
+    h.measurementLine.geometry.dispose();
+  });
+});
+
+interface FakeNodeLike {
+  readonly tagName?: string;
+  readonly childNodes?: readonly FakeNodeLike[];
+  readonly nodeValue?: string | null;
+  readonly textContent?: string;
+  readonly getAttribute?: (name: string) => string | null;
+}
+
+function getReactProps(node: FakeNodeLike): Record<string, unknown> | null {
+  const record = node as unknown as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if (key.startsWith('__reactProps$')) {
+      return (record[key] as Record<string, unknown>) ?? null;
+    }
+  }
+  return null;
+}
+
+function collectElements(
+  root: FakeNodeLike,
+  predicate: (node: FakeNodeLike, props: Record<string, unknown> | null) => boolean,
+): Array<{ readonly node: FakeNodeLike; readonly props: Record<string, unknown> | null }> {
+  const found: Array<{ readonly node: FakeNodeLike; readonly props: Record<string, unknown> | null }> = [];
+  const walk = (node: FakeNodeLike) => {
+    const props = getReactProps(node);
+    if (predicate(node, props)) {
+      found.push({ node, props });
+    }
+    for (const child of node.childNodes ?? []) {
+      walk(child);
+    }
+  };
+  walk(root);
+  return found;
+}
+
+function findByTestId(
+  root: FakeNodeLike,
+  testId: string,
+): { readonly node: FakeNodeLike; readonly props: Record<string, unknown> | null } | null {
+  return (
+    collectElements(
+      root,
+      (node, props) =>
+        props?.['data-testid'] === testId || node.getAttribute?.('data-testid') === testId,
+    )[0] ?? null
+  );
+}
+
+function readAllText(root: FakeNodeLike): string {
+  const parts: string[] = [];
+  const walk = (node: FakeNodeLike) => {
+    if (typeof node.nodeValue === 'string') {
+      parts.push(node.nodeValue);
+    } else if (
+      (!node.childNodes || node.childNodes.length === 0) &&
+      typeof node.textContent === 'string' &&
+      node.textContent.length > 0
+    ) {
+      parts.push(node.textContent);
+    }
+    for (const child of node.childNodes ?? []) {
+      walk(child);
+    }
+  };
+  walk(root);
+  return parts.join('').trim();
+}
+
+describe('SnapshotModal live auto-preview and 1024x1024 Standard square preset', () => {
+  const originalCreateObjectURL = URL.createObjectURL;
+  const originalRevokeObjectURL = URL.revokeObjectURL;
+  let createdUrls: string[];
+  let revokedUrls: string[];
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    installTestDomGlobals();
+    createdUrls = [];
+    revokedUrls = [];
+    let urlCounter = 0;
+    URL.createObjectURL = vi.fn(() => {
+      const next = `blob:snapshot-preview-${++urlCounter}`;
+      createdUrls.push(next);
+      return next;
+    });
+    URL.revokeObjectURL = vi.fn((url: string) => {
+      revokedUrls.push(url);
+    });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    uninstallTestDomGlobals();
+    URL.createObjectURL = originalCreateObjectURL;
+    URL.revokeObjectURL = originalRevokeObjectURL;
+  });
+
+  it('orders Standard square (1024x1024) immediately before Square HD (2048x2048) while keeping 2K QHD default', async () => {
+    const presets = buildSnapshotPresets(
+      { width: 1200, height: 800 },
+      {
+        viewport: 'Current viewport',
+        fhd: 'Full HD',
+        qhd2k: '2K QHD',
+        uhd4k: '4K UHD',
+        square1k: 'Standard square',
+        square: 'Square HD',
+      },
+    );
+    expect(presets.map((p) => p.id)).toEqual([
+      'viewport',
+      'fhd',
+      '2k',
+      '4k',
+      'square1k',
+      'square',
+    ]);
+    expect(presets[4]).toEqual({
+      id: 'square1k',
+      label: 'Standard square',
+      width: 1024,
+      height: 1024,
+    });
+    expect(presets[5]).toEqual({
+      id: 'square',
+      label: 'Square HD',
+      width: 2048,
+      height: 2048,
+    });
+
+    const onCapture = vi.fn(async () => new Blob(['png'], { type: 'image/png' }));
+    const mounted = await renderReactTree(
+      createElement(SnapshotModal, {
+        open: true,
+        sourceLabel: 'CsPbBr3.poscar',
+        viewportSize: { width: 1200, height: 800 },
+        maxRenderSize: 4096,
+        hasSelection: false,
+        hasMeasurements: false,
+        onCapture,
+        onClose: vi.fn(),
+      }),
+      'zh-TW',
+    );
+    await act(async () => {
+      await flushMicrotasks(8);
+    });
+
+    const selectEl = collectElements(mounted.container, (node) => node.tagName === 'SELECT')[0];
+    expect(selectEl).toBeDefined();
+    expect(selectEl!.props?.value).toBe('2k');
+
+    const optionTexts = collectElements(
+      selectEl!.node,
+      (node) => node.tagName === 'OPTION',
+    ).map((opt) => readAllText(opt.node));
+    const idx1k = optionTexts.findIndex((text) => text.includes('標準方形') && text.includes('1024 × 1024'));
+    const idx2kSquare = optionTexts.findIndex(
+      (text) => text.includes('高清方形') && text.includes('2048 × 2048'),
+    );
+    expect(idx1k).toBeGreaterThan(-1);
+    expect(idx2kSquare).toBe(idx1k + 1);
+
+    await mounted.unmount();
+  });
+
+  it('auto-renders initial preview, coalesces rapid parameter changes via debounce, discards out-of-order stale captures, and revokes ObjectURLs cleanly', async () => {
+    const captureGates: Array<{
+      readonly options: SnapshotOptions;
+      readonly deferred: ReturnType<typeof createDeferred<Blob>>;
+    }> = [];
+    const onCapture = vi.fn((options: SnapshotOptions) => {
+      const deferred = createDeferred<Blob>();
+      captureGates.push({ options, deferred });
+      return deferred.promise;
+    });
+
+    const mounted = await renderReactTree(
+      createElement(SnapshotModal, {
+        open: true,
+        sourceLabel: 'CsPbBr3',
+        viewportSize: { width: 1200, height: 800 },
+        maxRenderSize: 4096,
+        hasSelection: true,
+        hasMeasurements: true,
+        onCapture,
+        onClose: vi.fn(),
+      }),
+    );
+
+    // 1. Initial open triggers automatic preview immediately (0ms) with <= 1280px cap
+    expect(onCapture).toHaveBeenCalledTimes(1);
+    expect(captureGates[0]!.options).toEqual({
+      width: 1280,
+      height: 720,
+      background: 'transparent',
+      includeGizmo: true,
+      includeSelection: false,
+      includeMeasurements: true,
+    });
+    expect(findByTestId(mounted.container, 'snapshot-preview-loading')).not.toBeNull();
+    expect(findByTestId(mounted.container, 'preview-outdated-badge')).toBeNull();
+    // No manual Generate/Refresh Preview button exists
+    const buttons = collectElements(mounted.container, (node) => node.tagName === 'BUTTON');
+    expect(
+      buttons.some((b) => /generate preview|refresh preview/i.test(readAllText(b.node))),
+    ).toBe(false);
+
+    // Resolve initial capture -> image appears
+    await act(async () => {
+      captureGates[0]!.deferred.resolve(new Blob(['img-1'], { type: 'image/png' }));
+      await flushMicrotasks(8);
+    });
+    const firstImg = findByTestId(mounted.container, 'snapshot-preview-img');
+    expect(firstImg).not.toBeNull();
+    expect(firstImg!.props?.src).toBe('blob:snapshot-preview-1');
+    expect(findByTestId(mounted.container, 'snapshot-preview-loading')).toBeNull();
+
+    // 2. Rapidly switch preset to square1k then change background to white within debounce window -> coalesced to 1 capture
+    const selectEl = collectElements(mounted.container, (node) => node.tagName === 'SELECT')[0]!;
+    const bgButtons = collectElements(
+      mounted.container,
+      (node, props) => node.tagName === 'BUTTON' && props?.role === 'radio',
+    );
+    const whiteBtn = bgButtons.find((b) => readAllText(b.node) === 'White')!;
+    const currentBtn = bgButtons.find((b) => readAllText(b.node) === 'Match canvas')!;
+
+    await act(async () => {
+      (selectEl.props?.onChange as (e: { target: { value: string } }) => void)({
+        target: { value: 'square1k' },
+      });
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(60);
+    });
+    expect(onCapture).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      (whiteBtn.props?.onClick as () => void)();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(PREVIEW_DEBOUNCE_MS);
+      await flushMicrotasks(6);
+    });
+
+    // Only ONE debounced capture fired with the latest combined parameters (1024x1024 + white)
+    expect(onCapture).toHaveBeenCalledTimes(2);
+    expect(captureGates[1]!.options).toEqual({
+      width: 1024,
+      height: 1024,
+      background: 'white',
+      includeGizmo: true,
+      includeSelection: false,
+      includeMeasurements: true,
+    });
+
+    // While second preview is rendering, previous image stays mounted (no white flash) with subtle opacity dim
+    const imgDuringReload = findByTestId(mounted.container, 'snapshot-preview-img');
+    expect(imgDuringReload?.props?.src).toBe('blob:snapshot-preview-1');
+    expect(String(imgDuringReload?.props?.className ?? '')).toContain('opacity-60');
+    expect(findByTestId(mounted.container, 'snapshot-preview-loading')).not.toBeNull();
+
+    // 3. Trigger a 3rd preview (Match canvas) BEFORE #2 resolves, then resolve #3 FIRST and #2 SECOND (out-of-order)
+    await act(async () => {
+      (currentBtn.props?.onClick as () => void)();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(PREVIEW_DEBOUNCE_MS);
+      await flushMicrotasks(6);
+    });
+    expect(onCapture).toHaveBeenCalledTimes(3);
+    expect(captureGates[2]!.options.background).toBe('current');
+
+    // Resolve newest (#3) first
+    await act(async () => {
+      captureGates[2]!.deferred.resolve(new Blob(['img-3'], { type: 'image/png' }));
+      await flushMicrotasks(8);
+    });
+    expect(findByTestId(mounted.container, 'snapshot-preview-img')?.props?.src).toBe(
+      'blob:snapshot-preview-2',
+    );
+    expect(revokedUrls).toEqual(['blob:snapshot-preview-1']);
+    expect(findByTestId(mounted.container, 'snapshot-preview-loading')).toBeNull();
+
+    // Now resolve stale (#2) late -> MUST be discarded with ZERO extra createObjectURL calls or src overwrite
+    const createdBeforeStale = createdUrls.length;
+    await act(async () => {
+      captureGates[1]!.deferred.resolve(new Blob(['img-2-stale'], { type: 'image/png' }));
+      await flushMicrotasks(8);
+    });
+    expect(createdUrls.length).toBe(createdBeforeStale);
+    expect(findByTestId(mounted.container, 'snapshot-preview-img')?.props?.src).toBe(
+      'blob:snapshot-preview-2',
+    );
+
+    // 4. Unmount revokes the active preview ObjectURL cleanly
+    await mounted.unmount();
+    expect(revokedUrls).toEqual(['blob:snapshot-preview-1', 'blob:snapshot-preview-2']);
   });
 });

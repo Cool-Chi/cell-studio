@@ -1,7 +1,7 @@
 # PROJECT_STATE.md: CellStudio
 
 - **專案名稱**：CellStudio（Repo：`cell-studio`）
-- **目前版本**：`v1.1.0`（`v1.0.*` 程式碼健檢、除錯、模組化重構與自動化守門正式封版）
+- **目前版本**：`v1.1.4`（`v1.1.0` 封版後 4 項獨立 UX 精進 Patch：`v1.1.1`–`v1.1.4`）
 - **當前階段**：`v1.1.0` 已正式封版（涵蓋 Phase 1A–6B 模組化重構、`verify-guards.mjs` 靜態守門、`ExportModal` 按需序列化、`tests/renderer/` 測試補強、PWA 圖標與 `README.md` 翻新及 `CHANGELOG.md` 建立）
 - **最後更新**：2026-12-13
 
@@ -70,7 +70,8 @@
 - [x] **Phase 5A / 5B / 5C（四大核心 Hook 零 React 控制器重構）**：將 `useProjectWorkspace.ts`（2652 行）、`useElectronicWorkspace.ts`（2650 行）、`useViewportSettings.ts`（1305 行）與 `useStructureAnalysis.ts`（1139 行）重構為 `src/hooks/{project,electronic,viewport,analysis}/` 共 20 支嚴格零 React 子模組＋Refs/Setters `runtimeCtx`＋單次 `useMemo` 穩定控制器架構（4 支頂層 Hook 全數收斂至 334–396 行）
 - [x] **Phase 5.5（Pre-Phase 6 審計收斂與橋接競態補強）**：移除電子元件目錄 0 引用孤兒桶檔與未使用轉匯出；於 `src/platform/index.ts` 匯出單一 `PLATFORM_STORAGE_ADAPTER` 並統一檔名分類引用；修復 `useProjectElectronicBridge.ts` 切視圖 `openNodeSeqRef` 防晚到結構拉回 3D 與重連 `onSuperseded` 抑制 DW-04 誤報通知；`BatchAnalysisModal` 重開時同步清空 `copyError`
 - [x] **Phase 6A / 6B（`CrystalViewport` 無環拆解與 4 份基準文檔全面同步歸檔）**：將 `src/renderer/CrystalViewport.ts`（1963 行）拆解為 470 行協調器＋8 支無環 `Viewport*.ts` 子模組（新增 `ViewportCameraController`、`ViewportSceneMeshes`、`ViewportSceneVisuals`、`ViewportMeasurementOverlay`、`ViewportRenderLoop`，與既有 `ViewportPicking`、`ViewportMaterials`、`ViewportSnapshotExporter` 協作），確立 `applyLightingRig` 初始化時序防護、零 GC Scratch 池與軟體 WebGL `fenceSync` 於 `handleContextLost()`／`dispose()` 釋放契約；同步 4 份基準文檔（`ARCHITECTURE.md`、`COMPONENTS.md`、`DECISIONS.md` 增補 `ADR-67`–`ADR-69`、`PROJECT_STATE.md`）並將兩份審計報告歸檔至 `docs/archive/`
-- [x] **實測驗證規模**：`src/` 共 **259 檔**、`tests/` 共 **94 檔**（`vitest run` 實測 **72 個測試檔、617 項測試**全數通過）
+- [x] **UX 體驗精進（基於 `v1.1.0`）**：專案新匯入改為僅於單一根資料夾列時展開根目錄、子資料夾全收合（保留冷啟動 `hydrate()` 展開狀態還原）；`AppHeader` 於 `3D` 視圖全層級將 `Snapshot` 常駐於中央 3D 工具區並於 `compact`/`medium` 將 `Import`/`Export` 轉為純圖標按鈕（保留 `Export` `primary` 樣式與 `>= 36px` 觸控熱區）；`useTactilePress` 支援行動端可逆滑出復原／滑回重壓與真實祖先捲動取消＋同步 `el.click()` 去重觸發；`SnapshotModal` 改為開啟即自動呈現與 `140ms` 防抖＋`previewSeqRef` 序號丟棄之即時預覽，並於「高清方形（`2048×2048`）」前新增「標準方形（`1024×1024`）」預設
+- [x] **實測驗證規模**：`src/` 共 **259 檔**、`tests/` 共 **95 檔**（`vitest run` 實測 **73 個測試檔、627 項測試**全數通過）
 
 ---
 
@@ -116,26 +117,26 @@ cell-studio/
 │   ├── hooks/      (39 files: 7 大核心＋3 大輔助參照穩定 Hooks、四大零 React 控制器子目錄 project/ 6 檔・electronic/ 6 檔・viewport/ 4 檔・analysis/ 4 檔、deviceProfile/useDeviceProfile、appVersionController/useAppVersionCheck、warningBannerLogic、useCopyFeedback、workspaceTabs 與雙視圖隔離快捷鍵；零匯入 src/components/)
 │   ├── i18n/       (19 files: locales/{en,zh-TW}/ 各 7 支領域子字典＋en/zh-TW 門面、I18nContext（經 src/platform/ 儲存）、types 與 index)
 │   ├── io/         (10 files: 純 TS 多格式 CIF/XYZ/.cellstudio.json 互通、專案存檔與 formatHelpers.ts)
-│   ├── motion/     (12 files: 零 Re-render 物理彈簧、pointerCapture.ts、雙軸捲動讓步 useTactilePress、液態切換、圓形主題擴散、IME 定錨、底部磁吸抽屜與雙向 useSwipeDismissDrawer)
+│   ├── motion/     (12 files: 零 Re-render 物理彈簧、pointerCapture.ts、行動端可逆觸控按壓與真實捲動取消 useTactilePress、液態切換、圓形主題擴散、IME 定錨、底部磁吸抽屜與雙向 useSwipeDismissDrawer)
 │   ├── platform/   (6 files: handleTypes, handleErrors, types, webTypes, webPlatform, index 含 PlatformStorage / PLATFORM_STORAGE_ADAPTER；零反向依賴 src/project/，全專案 0 循環依賴)
 │   ├── project/    (28 files: storage/ 6 檔＋sync/ 4 檔＋grouping/ 5 檔＋scanner/ 3 檔＋對應相容門面、zipReader（256 MB 保護）、handleStorage、electronicPairing、electronicCacheCodec、types 與 index)
 │   ├── symmetry/   (4 files: @spglib/moyo-wasm 唯一隔離適配、動態 WASM 載入與對稱操作)
 │   ├── viewer/     (13 files: 純 TS 三層混合鍵結引擎、Boundary Mode 2 補齊、三套色盤、多面體優先篩選、3D 凸包、配位多面體、(hkl) 晶面與向量場)
 │   ├── renderer/   (15 files: CrystalViewport 協調器＋8 支無環 Viewport*.ts 子模組（CameraController, SceneMeshes, SceneVisuals, MeasurementOverlay, Picking, RenderLoop, Materials, SnapshotExporter）、三大圖層（Polyhedra, LatticePlane, VectorField）、renderingMath 與 AxisGizmo)
 │   └── components/ (69 files: RightPanelShell、React.memo WorkspaceBannerStack 與 WorkspaceModalsHost（10 個 React.lazy Modals）、useWorkspacePanelSlices、AppHeader、ErrorBoundary、React.memo InspectorPanel（5 Slices）與 ProjectTreeSidebar（4 Slices＋project/ 3 檔）、analysis/ 7 檔（5 區段＋Primitives＋analysisFormatters）、electronic/ 18 檔（含 useElectronicPlotLayout、layers/ 5 檔、sections/ 4 檔）、ui/ 8 檔含 DualRangeSlider；已移除廢棄桶檔與過渡檔)
-└── tests/          (94 files: 72 test files / 617 tests + 3 helpers + 19 fixtures)
+└── tests/          (95 files: 73 test files / 627 tests + 3 helpers + 19 fixtures)
     ├── analysis/   (10 test files, 65 tests: structure 3 files/15 tests + electronic 6 files/45 tests + physicsBoundaries 1 file/5 tests)
-    ├── components/ (5 test files, 35 tests: appHeaderLayout, electronicPlotInteraction, exportModal, phase2aComponentGuards, warningBannerLogic)
+    ├── components/ (5 test files, 36 tests: appHeaderLayout, electronicPlotInteraction, exportModal, phase2aComponentGuards, warningBannerLogic)
     ├── core/       (4 test files, 75 tests, 1 helper, 11 fixtures)
     ├── editor/     (4 test files, 28 tests: helpers, history, selection, slabBuilder)
     ├── helpers/    (2 utility files: deferred.ts, reactHookHarness.ts)
-    ├── hooks/      (12 test files, 103 tests: appVersionController, deviceProfile, electronicColors, electronicWorkspaceConcurrency, phase2aHookGuards, projectWorkspaceResilience, useCopyFeedback, useElectronicWorkspacePrefs, useStructureAnalysis, useViewportSettings, workspaceMemoAndTabs, workspaceTabs)
+    ├── hooks/      (12 test files, 104 tests: appVersionController, deviceProfile, electronicColors, electronicWorkspaceConcurrency, phase2aHookGuards, projectWorkspaceResilience, useCopyFeedback, useElectronicWorkspacePrefs, useStructureAnalysis, useViewportSettings, workspaceMemoAndTabs, workspaceTabs)
     ├── i18n/       (1 test file, 8 tests)
     ├── io/         (4 test files, 25 tests, 8 fixtures)
-    ├── motion/     (4 test files, 48 tests: phase2, phase3, spring, useSwipeDismissDrawer)
+    ├── motion/     (5 test files, 53 tests: phase2, phase3, spring, useSwipeDismissDrawer, useTactilePress)
     ├── platform/   (1 test file, 9 tests: webPlatform)
     ├── project/    (8 test files, 82 tests: electronicCacheCodec, electronicGrouping, electronicPairing, handleStorage, liveFolderSync, projectScanner, projectStorage, zipReader)
-    ├── renderer/   (8 test files, 59 tests: axisGizmo, crystalViewportPointer, renderingMath, viewportCameraController, viewportMaterialsAndSnapshot, viewportPicking, viewportRenderLoop, viewportSceneMeshes)
+    ├── renderer/   (8 test files, 62 tests: axisGizmo, crystalViewportPointer, renderingMath, viewportCameraController, viewportMaterialsAndSnapshot, viewportPicking, viewportRenderLoop, viewportSceneMeshes)
     ├── symmetry/   (2 test files, 6 tests: moyoAdapter, operations)
     └── viewer/     (9 test files, 74 tests: bondDetection, cameraMath, convexHull3d, cpkPalette, latticePlane, measurement, polyhedra, sceneBuilder, vectorField)
 ```

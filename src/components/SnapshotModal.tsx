@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, Camera, Download, Eye, Loader2 } from 'lucide-react';
+import { AlertCircle, Camera, Download, Loader2 } from 'lucide-react';
 import { useI18n } from '../i18n';
 import { downloadBlobFile } from '../platform';
 import type { SnapshotBackground, SnapshotOptions } from '../renderer';
@@ -23,9 +23,15 @@ export interface SnapshotModalProps {
   readonly onClose: () => void;
 }
 
-type ResolutionPresetId = 'viewport' | 'fhd' | '2k' | '4k' | 'square';
+export type ResolutionPresetId =
+  | 'viewport'
+  | 'fhd'
+  | '2k'
+  | '4k'
+  | 'square1k'
+  | 'square';
 
-interface ResolutionPreset {
+export interface ResolutionPreset {
   readonly id: ResolutionPresetId;
   readonly label: string;
   readonly width: number;
@@ -37,9 +43,36 @@ interface SnapshotErrorState {
   readonly fallbackKey: 'snapshotModal.errPreview' | 'snapshotModal.errExport';
 }
 
-const PREVIEW_MAX_EDGE = 1280;
+export const PREVIEW_MAX_EDGE = 1280;
+export const PREVIEW_DEBOUNCE_MS = 140;
 
-function clampDimensions(
+export function buildSnapshotPresets(
+  viewportSize: { readonly width: number; readonly height: number },
+  labels: {
+    readonly viewport: string;
+    readonly fhd: string;
+    readonly qhd2k: string;
+    readonly uhd4k: string;
+    readonly square1k: string;
+    readonly square: string;
+  },
+): readonly ResolutionPreset[] {
+  return [
+    {
+      id: 'viewport',
+      label: labels.viewport,
+      width: Math.max(1, Math.round(viewportSize.width)),
+      height: Math.max(1, Math.round(viewportSize.height)),
+    },
+    { id: 'fhd', label: labels.fhd, width: 1920, height: 1080 },
+    { id: '2k', label: labels.qhd2k, width: 2560, height: 1440 },
+    { id: '4k', label: labels.uhd4k, width: 3840, height: 2160 },
+    { id: 'square1k', label: labels.square1k, width: 1024, height: 1024 },
+    { id: 'square', label: labels.square, width: 2048, height: 2048 },
+  ];
+}
+
+export function clampSnapshotDimensions(
   width: number,
   height: number,
   maxSize: number,
@@ -88,18 +121,15 @@ export function SnapshotModal({
   );
 
   const presets = useMemo<readonly ResolutionPreset[]>(
-    () => [
-      {
-        id: 'viewport',
-        label: t('snapshotModal.presetViewport'),
-        width: Math.max(1, Math.round(viewportSize.width)),
-        height: Math.max(1, Math.round(viewportSize.height)),
-      },
-      { id: 'fhd', label: t('snapshotModal.presetFhd'), width: 1920, height: 1080 },
-      { id: '2k', label: t('snapshotModal.preset2k'), width: 2560, height: 1440 },
-      { id: '4k', label: t('snapshotModal.preset4k'), width: 3840, height: 2160 },
-      { id: 'square', label: t('snapshotModal.presetSquare'), width: 2048, height: 2048 },
-    ],
+    () =>
+      buildSnapshotPresets(viewportSize, {
+        viewport: t('snapshotModal.presetViewport'),
+        fhd: t('snapshotModal.presetFhd'),
+        qhd2k: t('snapshotModal.preset2k'),
+        uhd4k: t('snapshotModal.preset4k'),
+        square1k: t('snapshotModal.presetSquare1k'),
+        square: t('snapshotModal.presetSquare'),
+      }),
     [viewportSize.width, viewportSize.height, t],
   );
 
@@ -110,7 +140,6 @@ export function SnapshotModal({
   const [includeMeasurements, setIncludeMeasurements] = useState<boolean>(true);
 
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [previewParamKey, setPreviewParamKey] = useState<string | null>(null);
   const [previewDims, setPreviewDims] = useState<{ width: number; height: number } | null>(null);
   const [previewWasTransparent, setPreviewWasTransparent] = useState<boolean>(true);
   const [isGeneratingPreview, setIsGeneratingPreview] = useState<boolean>(false);
@@ -118,12 +147,21 @@ export function SnapshotModal({
   const [errorState, setErrorState] = useState<SnapshotErrorState | null>(null);
 
   const previewUrlRef = useRef<string | null>(null);
+  const previewSeqRef = useRef<number>(0);
   const unmountedRef = useRef<boolean>(false);
+  const openRef = useRef<boolean>(open);
+  const hasInitialPreviewRef = useRef<boolean>(false);
+  const onCaptureRef = useRef(onCapture);
+
+  openRef.current = open;
+  onCaptureRef.current = onCapture;
 
   useEffect(() => {
     unmountedRef.current = false;
     return () => {
       unmountedRef.current = true;
+      hasInitialPreviewRef.current = false;
+      previewSeqRef.current += 1;
       if (previewUrlRef.current) {
         URL.revokeObjectURL(previewUrlRef.current);
         previewUrlRef.current = null;
@@ -138,50 +176,90 @@ export function SnapshotModal({
     height: 1440,
   };
   const activePreset = presets.find((p) => p.id === presetId) ?? presets[0] ?? fallbackPreset;
-  const targetDims = clampDimensions(activePreset.width, activePreset.height, maxRenderSize);
+  const targetDims = clampSnapshotDimensions(activePreset.width, activePreset.height, maxRenderSize);
 
-  const currentParamKey = `${targetDims.width}x${targetDims.height}|${background}|${includeGizmo}|${includeSelection}|${includeMeasurements}`;
-  const isPreviewOutdated = previewUrl !== null && previewParamKey !== currentParamKey;
-
-  const handleGeneratePreview = async () => {
-    setErrorState(null);
-    setIsGeneratingPreview(true);
-    try {
-      const previewTarget = clampDimensions(
-        targetDims.width,
-        targetDims.height,
-        Math.min(PREVIEW_MAX_EDGE, maxRenderSize),
-      );
-      const blob = await onCapture({
-        width: previewTarget.width,
-        height: previewTarget.height,
-        background,
-        includeGizmo,
-        includeSelection,
-        includeMeasurements,
-      });
-      if (unmountedRef.current) return;
-      const nextUrl = URL.createObjectURL(blob);
-      if (previewUrlRef.current) {
-        URL.revokeObjectURL(previewUrlRef.current);
-      }
-      previewUrlRef.current = nextUrl;
-      setPreviewUrl(nextUrl);
-      setPreviewParamKey(currentParamKey);
-      setPreviewDims({ width: previewTarget.width, height: previewTarget.height });
-      setPreviewWasTransparent(background === 'transparent');
-    } catch (err) {
-      if (unmountedRef.current) return;
-      setErrorState({
-        message: err instanceof Error ? err.message : null,
-        fallbackKey: 'snapshotModal.errPreview',
-      });
-    } finally {
-      if (!unmountedRef.current) {
-        setIsGeneratingPreview(false);
-      }
+  useEffect(() => {
+    if (!open) {
+      hasInitialPreviewRef.current = false;
+      previewSeqRef.current += 1;
+      setIsGeneratingPreview(false);
+      return;
     }
-  };
+
+    const isInitial = !hasInitialPreviewRef.current;
+    hasInitialPreviewRef.current = true;
+
+    const previewTarget = clampSnapshotDimensions(
+      targetDims.width,
+      targetDims.height,
+      Math.min(PREVIEW_MAX_EDGE, maxRenderSize),
+    );
+    const captureOptions: SnapshotOptions = {
+      width: previewTarget.width,
+      height: previewTarget.height,
+      background,
+      includeGizmo,
+      includeSelection,
+      includeMeasurements,
+    };
+
+    const runPreview = async () => {
+      const seq = ++previewSeqRef.current;
+      setErrorState(null);
+      setIsGeneratingPreview(true);
+      try {
+        const blob = await onCaptureRef.current(captureOptions);
+        if (unmountedRef.current || !openRef.current || seq !== previewSeqRef.current) {
+          return;
+        }
+        const nextUrl = URL.createObjectURL(blob);
+        if (previewUrlRef.current) {
+          URL.revokeObjectURL(previewUrlRef.current);
+        }
+        previewUrlRef.current = nextUrl;
+        setPreviewUrl(nextUrl);
+        setPreviewDims({ width: previewTarget.width, height: previewTarget.height });
+        setPreviewWasTransparent(captureOptions.background === 'transparent');
+      } catch (err) {
+        if (unmountedRef.current || !openRef.current || seq !== previewSeqRef.current) {
+          return;
+        }
+        setErrorState({
+          message: err instanceof Error ? err.message : null,
+          fallbackKey: 'snapshotModal.errPreview',
+        });
+      } finally {
+        if (!unmountedRef.current && seq === previewSeqRef.current) {
+          setIsGeneratingPreview(false);
+        }
+      }
+    };
+
+    if (isInitial) {
+      void runPreview();
+      return () => {
+        previewSeqRef.current += 1;
+      };
+    }
+
+    const timerId = window.setTimeout(() => {
+      void runPreview();
+    }, PREVIEW_DEBOUNCE_MS);
+
+    return () => {
+      window.clearTimeout(timerId);
+      previewSeqRef.current += 1;
+    };
+  }, [
+    open,
+    targetDims.width,
+    targetDims.height,
+    maxRenderSize,
+    background,
+    includeGizmo,
+    includeSelection,
+    includeMeasurements,
+  ]);
 
   const handleDownloadPng = async () => {
     setErrorState(null);
@@ -278,7 +356,7 @@ export function SnapshotModal({
             className="h-9 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 text-[length:var(--text-body)] leading-[1.5] text-[var(--color-text)] tabular-nums transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
           >
             {presets.map((preset) => {
-              const clamped = clampDimensions(preset.width, preset.height, maxRenderSize);
+              const clamped = clampSnapshotDimensions(preset.width, preset.height, maxRenderSize);
               return (
                 <option key={preset.id} value={preset.id}>
                   {t('snapshotModal.presetOption', {
@@ -358,53 +436,34 @@ export function SnapshotModal({
         </div>
       )}
 
-      {/* Lightweight Preview (<= 1280px) */}
+      {/* Live Preview (<= 1280px) */}
       <section className="space-y-2.5">
         <SectionHeader
           title={t('snapshotModal.previewTitle')}
           action={
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={isGeneratingPreview || isExporting}
-              onClick={() => void handleGeneratePreview()}
-            >
-              {isGeneratingPreview ? (
+            isGeneratingPreview ? (
+              <span
+                data-testid="snapshot-preview-loading"
+                role="status"
+                aria-live="polite"
+                className="inline-flex items-center gap-1.5 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]"
+              >
                 <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
-              ) : (
-                <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              )}
-              <span>
-                {previewUrl
-                  ? t('snapshotModal.refreshPreview')
-                  : t('snapshotModal.generatePreview')}
+                <span>{t('snapshotModal.updatingPreview')}</span>
               </span>
-            </Button>
-          }
-        />
-
-        {(previewDims || isPreviewOutdated) && (
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[length:var(--text-sm)] leading-[1.4]">
-            {previewDims ? (
-              <span className="text-[var(--color-text-muted)] tabular-nums">
+            ) : previewDims ? (
+              <span
+                data-testid="snapshot-preview-size"
+                className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums"
+              >
                 {t('snapshotModal.previewSize', {
                   width: previewDims.width,
                   height: previewDims.height,
                 })}
               </span>
-            ) : (
-              <span />
-            )}
-            {isPreviewOutdated && (
-              <span
-                data-testid="preview-outdated-badge"
-                className="font-semibold text-[var(--color-warning)]"
-              >
-                {t('snapshotModal.previewOutdated')}
-              </span>
-            )}
-          </div>
-        )}
+            ) : null
+          }
+        />
 
         <div
           className={`flex min-h-[210px] items-center justify-center overflow-hidden rounded-lg border border-[var(--color-border)] p-3 ${
@@ -415,19 +474,25 @@ export function SnapshotModal({
         >
           {previewUrl ? (
             <img
+              data-testid="snapshot-preview-img"
               src={previewUrl}
               alt={t('snapshotModal.previewImgAlt')}
-              className="max-h-64 w-auto max-w-full rounded object-contain shadow-sm"
+              className={`max-h-64 w-auto max-w-full rounded object-contain shadow-sm transition-[opacity] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] ${
+                isGeneratingPreview ? 'opacity-60' : 'opacity-100'
+              }`}
             />
           ) : (
             <div className="max-w-sm space-y-1.5 text-center text-[var(--color-text-muted)]">
-              <Camera className="mx-auto h-6 w-6 opacity-60" aria-hidden="true" />
-              <p className="text-[length:var(--text-body)] font-medium leading-[1.5] text-[var(--color-text)]">
-                {t('snapshotModal.noPreviewTitle')}
-              </p>
-              <p className="text-[length:var(--text-sm)] leading-[1.4]">
-                {t('snapshotModal.noPreviewDesc')}
-              </p>
+              {isGeneratingPreview ? (
+                <>
+                  <Loader2 className="mx-auto h-5 w-5 animate-spin opacity-80" aria-hidden="true" />
+                  <p className="text-[length:var(--text-sm)] leading-[1.4]">
+                    {t('snapshotModal.updatingPreview')}
+                  </p>
+                </>
+              ) : (
+                <Camera className="mx-auto h-6 w-6 opacity-60" aria-hidden="true" />
+              )}
             </div>
           )}
         </div>

@@ -1,4 +1,4 @@
-# CellStudio 元件索引（Component Index，v1.1.0）
+# CellStudio 元件索引（Component Index，v1.1.4）
 
 本文件彙整 `src/App.tsx`、`src/components/**/*.tsx`、`src/components/ui/*.tsx` 與 `src/platform/` I/O 收斂之正式 UI 名稱、元件路徑與入口觸發點，供後續維護、動效對照與多語言（i18n）使用。
 
@@ -11,11 +11,11 @@
 | Right Panel Shell / 右側四態面板骨架 | `RightPanelShell` (`src/components/RightPanelShell.tsx`，由 `InspectorPanel` 與 `ElectronicControlPanel` 共用) | 統一承載右側面板四態容器：`docked`（`344px` 平滑滑動收合）、`overlay-drawer`（附精簡標題列與 `useSwipeDismissDrawer(side: 'right')` 右滑關閉）、`compact-landscape`（手機橫屏精簡欄）與 `bottom-sheet`（三段跟手磁吸抽屜）。 |
 | Workspace Banner Stack & Drop Overlay / 頂部浮動橫幅堆疊與全窗拖放層 | `WorkspaceBannerStack` / `WindowDragOverlay` (`src/components/WorkspaceBannerStack.tsx`，掛載於 `App.tsx` 頂部外層) | 統一垂直堆疊 PWA 新版更新提示條、磁碟異動提示條（`useExitPresence` `180ms/140ms`）、跨視圖 `WarningBanner` 與全畫布拖放覆蓋提示層，確保雙視圖通知不重疊且脫離文檔流。 |
 | Workspace Modals Host / 延遲載入對話框宿主 | `WorkspaceModalsHost` (`src/components/WorkspaceModalsHost.tsx`，掛載於 `App.tsx` 底部) | 以 `React.lazy`＋`Suspense` 按需載入 10 個專業對話框，並內建「未存檔變更確認」與「未存檔分頁更新確認（`pendingUpdateConfirm`，放行單次 `allowNextUnloadOnce`）」兩個輕量 `ModalShell` 確認框。 |
-| Top Navigation Header / 頂部導覽列 | `AppHeader` (`src/components/AppHeader.tsx`，常駐於 `App.tsx` 頂部，Zen Mode 下亦保留) | 依 `headerTier`（`compact` / `medium` / `wide`）、`inspectorMode` 與 `useTouchTargetSizing` 三級防溢位收納，動態切換雙視圖上下文末層名稱（`formatLeafGroupName` / `formatLeafStructureFolder`，完整路徑置於 `title`）與單一主 `Export` CTA 路由；寬屏下將僅 3D 顯示之 `Snapshot` 置於中央 `Inspect / Measure` 旁，並將雙向智慧 `[3D | Band & DOS]` 分段切換鈕固定於右側 `Import` 左側確保雙視圖 0px 水平位移。 |
+| Top Navigation Header / 頂部導覽列 | `AppHeader` (`src/components/AppHeader.tsx`，常駐於 `App.tsx` 頂部，Zen Mode 下亦保留) | 依 `headerTier`（`compact` / `medium` / `wide`）、`inspectorMode` 與 `useTouchTargetSizing` 三級防溢位收納，動態切換雙視圖上下文末層名稱（`formatLeafGroupName` / `formatLeafStructureFolder`，完整路徑置於 `title`）與單一主 `Export` CTA 路由；3D 視圖下全層級將 `Snapshot` 常駐於中央 3D 工具區（`[3D | Band & DOS]` 左側，`Band & DOS` 隱藏且 `More` 零重複），`compact`／`medium` 層級將 `Import` 與 `Export`（保留 `primary` 樣式）轉為附雙語 `aria-label`/`title` 與 `>= 36px` 觸控熱區之純圖標按鈕，確保雙視圖切換 0px 水平位移。 |
 | Workspace Tab Bar / 多晶體分頁列 | `WorkspaceTabBar` (`src/components/WorkspaceTabBar.tsx`，常駐於 `AppHeader` 下方，Zen Mode 與能帶視圖隱藏) | 管理最多 12 個獨立正式固定晶體分頁之切換、複製與關閉，支援 `useTouchTargetSizing` 放大 `36px` 操作熱區，並內建選中擴張、FLIP 彈簧補位、平滑捲入視野與雙向 `32px` 溢位漸層遮罩。 |
 | Project File Tree Sidebar / 專案檔案樹面板 | `ProjectTreeSidebar` (`src/components/ProjectTreeSidebar.tsx`，`React.memo` 搭配 4 組 Props Slices：`layout`、`tree`、`electronic`、`liveSync`) | 依 `docked`（`268px` 平滑滑動側欄）或 `overlay-drawer`（`min(84vw, 312px)` 左滑關閉抽屜）承載 `ProjectConnectionBar`、`ProjectTreeFileView` 與 `ProjectElectronicGroupList`；單擊結構節點一律開啟正式固定分頁（首次單擊就地替換未改動預設範例、重複點擊聚焦已開分頁）。 |
 | Project Connection Bar / 專案本機連線狀態列 | `ProjectConnectionBar` (`src/components/project/ProjectConnectionBar.tsx`，內嵌於 `ProjectTreeSidebar`) | 顯示本機目錄／`.zip` 句柄連線狀態（即時監聽／已連結／權限待恢復）、手動同步按鈕、恢復連線按鈕與真實目錄掃描／手動同步進度條（目錄與檔案計數＋GPU 不定動畫）。 |
-| Project Tree File View / 專案目錄檔案樹視圖 | `ProjectTreeFileView` (`src/components/project/ProjectTreeFileView.tsx`，內嵌於 `ProjectTreeSidebar`) | 渲染可搜尋過濾之遞迴 VASP 目錄樹、同目錄 `CONTCAR` ⇄ `POSCAR` 切換、專案基準星號釘選、多選核取與批次分析入口；節點動作鈕由 `supportsHoverReveal` 驅動。 |
+| Project Tree File View / 專案目錄檔案樹視圖 | `ProjectTreeFileView` (`src/components/project/ProjectTreeFileView.tsx`，內嵌於 `ProjectTreeSidebar`) | 渲染可搜尋過濾之遞迴 VASP 目錄樹（新匯入預設僅於頂層為單一根資料夾列時展開該根目錄，其餘子資料夾一律收合；冷啟動 `hydrate()` 還原既有展開狀態）、同目錄 `CONTCAR` ⇄ `POSCAR` 切換、專案基準星號釘選、多選核取與批次分析入口；節點動作鈕由 `supportsHoverReveal` 驅動。 |
 | Project Electronic Group List / 專案電子結構群組清單 | `ProjectElectronicGroupList` (`src/components/project/ProjectElectronicGroupList.tsx`，內嵌於 `ProjectTreeSidebar`) | 呈現零截斷可搜尋電子群組清單（`B D P` 等寬純文字能力標記）、輔助計算開關與單擊切換載入群組入口。 |
 | Camera Control Bar / 相機控制條 | `CameraControlBar` (`src/components/CameraControlBar.tsx`，常駐於 `App.tsx` 視口左上角) | 提供 `Ortho / Persp` 投影切換、晶軸方向對齊（`a, b, c, a*, b*, c*`）與視角重設；由 `isCompactAxisBar` 決定收合晶軸為 `Axes` 展開鈕並支援 `>= 36px` 觸控熱區。 |
 | Floating Editor Dock & Selection Bar / 浮動編輯工具塢與選取動作列 | `ViewportEditorBars` (`src/components/EditorToolbar.tsx`，常駐於 `App.tsx` 視口底部置中；選取原子時原地切換) | 在預設模式提供歷史／選取／建模工具，並在 `inspect` 模式選取原子時自動切換為批次置換與編輯動作列；由 `inspectorMode`、`hasAnyFinePointer` 與 `useTouchTargetSizing` 控制定位、滾輪微箭頭與觸控熱區（已移除舊空佔位元件）。 |
@@ -68,7 +68,7 @@
 |---|---|---|
 | Load Crystal Structure or Project / 匯入晶體結構或專案 | `ImportModal` (`src/components/ImportModal.tsx`，由 `AppHeader` `Import` 或 `WorkspaceTabBar` `+` 觸發) | 內建 `Single structure / Project (Folder / ZIP)` 切換，支援單檔上傳／拖放／文字貼上／示範結構與原生目錄／`.zip` 句柄優先（含拖放同步 `getAsFileSystemHandle()`）與降級匯入，全站檔案輸入維持零副檔名限制（`isTextInput` IME 定錨）。 |
 | Export Structure and Project / 匯出結構與專案 | `ExportModal` (`src/components/ExportModal.tsx`，由 `AppHeader` `Export` 主按鈕觸發) | 提供 `POSCAR`、`CIF (P1)`、`XYZ`、`Project (.cellstudio.json)` 四格式即時預覽、`POTCAR` 順序檢查，並透過 `src/platform/` 執行 Unix `LF` `application/octet-stream` 下載與剪貼簿複製。 |
-| Export Publication Snapshot / 匯出高解析 PNG 出圖 | `SnapshotModal` (`src/components/SnapshotModal.tsx`，由 `AppHeader` `Snapshot` 按鈕觸發) | 設定解析度預設、透明／純白／畫布背景與覆蓋層開關，產生 `<= 1280px` 輕量預覽並透過 `src/platform/` 匯出高解析 PNG。 |
+| Export Publication Snapshot / 匯出高解析 PNG 出圖 | `SnapshotModal` (`src/components/SnapshotModal.tsx`，由 `AppHeader` `Snapshot` 按鈕觸發) | 提供 6 組解析度預設（含 `1024×1024`「標準方形」置於 `2048×2048`「高清方形」之前，預設 `2K QHD`）、透明／純白／畫布背景與覆蓋層開關，開啟即自動渲染 `<= 1280px` 即時預覽並於參數變更時以 `140ms` 防抖＋`previewSeqRef` 序號丟棄自動刷新（重繪保留舊圖不白閃），透過 `src/platform/` 匯出高解析 PNG。 |
 | Export Band & DOS Figure / 匯出能帶與 DOS 圖表 | `ElectronicExportModal` (`src/components/electronic/ElectronicExportModal.tsx`，由能帶視圖下之 `AppHeader` 主 `Export` 按鈕觸發) | 以 `ModalShell` 即時預覽並透過 `src/platform/` 輸出同源無損 SVG 向量圖或 300/600 DPI（`2400px` / `4800px` 寬）高解析 PNG，預設開啟期刊白底（Publication Light）模式並支援跟隨主題與透明背景。 |
 | Build Supercell / 建構超胞 | `SupercellModal` (`src/components/SupercellModal.tsx`，由 `ViewportEditorBars` `Supercell` 按鈕觸發) | 支援倍數或 $3\times 3$ 整數矩陣擴胞、即時預估晶格／原子數與 `> 2000` 原子自動關閉鍵結防護（`isTextInput` IME 定錨）。 |
 | Surface Slab Builder / 表面切層建模器 | `SlabBuilderModal` (`src/components/SlabBuilderModal.tsx`，由 `ViewportEditorBars` `Slab` 按鈕觸發) | 依 `(hkl)` 方向、層數、真空層、正交化與終止面候選建構表面模型，支援固定底層原子（`isTextInput` IME 定錨）。 |
@@ -82,7 +82,7 @@
 
 | 正式 UI 名稱（英文 / 繁體中文） | 元件名稱與檔案路徑（含入口觸發點） | 一句話職責 |
 |---|---|---|
-| Button / 標準按鈕 | `Button` (`src/components/ui/Button.tsx`，全站各元件與對話框呼叫) | 提供 `primary`、`secondary`、`ghost`、`danger` 四種語意變體，整合 `useTactilePress` 按壓下沉、`44px` 滑出取消與一致焦點外環。 |
+| Button / 標準按鈕 | `Button` (`src/components/ui/Button.tsx`，全站各元件與對話框呼叫) | 提供 `primary`、`secondary`、`ghost`、`danger` 四種語意變體，整合 `useTactilePress` 按壓下沉、行動端可逆滑出復原／滑回重壓觸發（僅真實捲動或 `pointercancel` 取消）、桌面 `44px` 滑出取消與一致焦點外環。 |
 | Segmented Control / 連接式分段切換器 | `SegmentedControl` (`src/components/ui/SegmentedControl.tsx`，全站模式、分頁與容差切換呼叫) | 以 `radiogroup` 語意實作單選分段切換，整合 `useLiquidIndicator` 雙邊緣液態膠囊與雙層文字 `clip-path` 反色裁切。 |
 | Switch / 切換開關 | `Switch` (`src/components/ui/Switch.tsx`，側欄與對話框布林選項呼叫) | 取代原生核取方塊，提供帶標籤、說明與無障礙 `switch` 角色的開關控制項。 |
 | Modal Shell / 對話框統一骨架 | `ModalShell` (`src/components/ui/ModalShell.tsx`，所有對話框外層容器) | 統一桌面置中（`sm / md / lg / xl` 四種寬度）與行動底部抽屜版面、非對稱進退場動效、行動端 `isTextInput` 軟鍵盤首幀定錨、焦點陷阱還原、單一主 CTA Footer 與全域 `[data-touch-targets="true"]` `36px` 關閉鈕熱區。 |
