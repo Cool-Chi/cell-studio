@@ -1,0 +1,365 @@
+import * as THREE from 'three';
+import { describe, expect, it, vi } from 'vitest';
+import { PolyhedraLayer } from '../../src/renderer/PolyhedraLayer';
+import { ViewportMeasurementOverlay } from '../../src/renderer/ViewportMeasurementOverlay';
+import { ViewportSceneMeshes } from '../../src/renderer/ViewportSceneMeshes';
+import type { RenderAtomInstance, RenderSceneData } from '../../src/viewer';
+
+function makeAtom(overrides: Partial<RenderAtomInstance> & { instanceKey: string }): RenderAtomInstance {
+  return {
+    instanceKey: overrides.instanceKey,
+    atomIndex: overrides.atomIndex ?? 0,
+    atomId: overrides.atomId ?? overrides.instanceKey,
+    element: overrides.element ?? 'Pb',
+    rawLabel: overrides.rawLabel ?? 'Pb',
+    cart: overrides.cart ?? [0, 0, 0],
+    frac: overrides.frac ?? [0, 0, 0],
+    imageShift: overrides.imageShift ?? [0, 0, 0],
+    radius: overrides.radius ?? 0.72,
+    colorHex: overrides.colorHex ?? '#575961',
+    isBoundaryImage: overrides.isBoundaryImage ?? false,
+    isBoundaryCompleted: overrides.isBoundaryCompleted,
+    isSelected: overrides.isSelected ?? false,
+    isFixed: overrides.isFixed ?? false,
+  };
+}
+
+function makeRichSceneData(): RenderSceneData {
+  const atoms: RenderAtomInstance[] = [
+    makeAtom({
+      instanceKey: '0:0,0,0',
+      atomIndex: 0,
+      element: 'Pb',
+      cart: [0, 0, 0],
+      isSelected: true,
+      isFixed: true,
+    }),
+    makeAtom({
+      instanceKey: '1:0,0,0',
+      atomIndex: 1,
+      element: 'Br',
+      cart: [2.9, 0, 0],
+      radius: 0.54,
+      colorHex: '#a62929',
+      isSelected: true,
+      isFixed: false,
+    }),
+    makeAtom({
+      instanceKey: '2:0,0,0',
+      atomIndex: 2,
+      element: 'Br',
+      cart: [0, 2.9, 0],
+      radius: 0.54,
+      colorHex: '#a62929',
+      isSelected: false,
+      isFixed: false,
+    }),
+  ];
+
+  return {
+    atoms,
+    bondHalves: [
+      {
+        from: [0, 0, 0],
+        to: [1.45, 0, 0],
+        radius: 0.09,
+        colorHex: '#575961',
+        fromInstanceKey: '0:0,0,0',
+        toInstanceKey: '1:0,0,0',
+        bondLength: 2.9,
+        style: 'solid',
+      },
+      {
+        from: [2.9, 0, 0],
+        to: [1.45, 0, 0],
+        radius: 0.09,
+        colorHex: '#a62929',
+        fromInstanceKey: '1:0,0,0',
+        toInstanceKey: '0:0,0,0',
+        bondLength: 2.9,
+        style: 'dashed',
+      },
+    ],
+    unitCellEdges: [
+      { from: [0, 0, 0], to: [5.8, 0, 0] },
+      { from: [0, 0, 0], to: [0, 5.8, 0] },
+    ],
+    unitCellAxes: [
+      { axis: 'a', from: [0, 0, 0], to: [5.8, 0, 0], colorHex: '#ef4444' },
+      { axis: 'b', from: [0, 0, 0], to: [0, 5.8, 0], colorHex: '#22c55e' },
+      { axis: 'c', from: [0, 0, 0], to: [0, 0, 5.8], colorHex: '#3b82f6' },
+    ],
+    polyhedra: {
+      polyhedra: [
+        {
+          centerInstanceKey: '0:0,0,0',
+          centerAtomIndex: 0,
+          centerAtomId: '0:0,0,0',
+          centerElement: 'Pb',
+          ligandElement: 'Br',
+          colorHex: '#575961',
+          vertices: [
+            [1, 0, 0],
+            [-1, 0, 0],
+            [0, 1, 0],
+            [0, 0, 1],
+          ],
+          triangleIndices: [0, 2, 3, 1, 3, 2, 0, 3, 1, 0, 1, 2],
+          edgeIndices: [0, 2, 2, 3, 3, 0],
+          metrics: {
+            coordinationNumber: 4,
+            avgBondLength: 1,
+            minBondLength: 1,
+            maxBondLength: 1,
+            distortionIndex: 0,
+            volume: 1.33,
+          },
+        },
+      ],
+    },
+    latticePlanes: { planes: [] },
+    vectorField: { vectors: [], maxMagnitude: 0 },
+    latticeParams: { a: 5.8, b: 5.8, c: 5.8, alpha: 90, beta: 90, gamma: 90, volume: 195.112 },
+    center: [1.45, 1.45, 0],
+    boundingRadius: 4.5,
+  };
+}
+
+describe('ViewportSceneMeshes, PolyhedraLayer, and ViewportMeasurementOverlay', () => {
+  it('enforces renderOrder hierarchy (0 -> 1/2/3 -> 4 -> 5 -> 10) and measurement priority over selection', () => {
+    const scene = new THREE.Scene();
+    const container = { clientWidth: 800, clientHeight: 600 } as unknown as HTMLElement;
+    const onOverlaysChange = vi.fn();
+
+    const sceneMeshes = new ViewportSceneMeshes(scene);
+    const polyhedraLayer = new PolyhedraLayer(sceneMeshes.getToonGradientTexture());
+    scene.add(polyhedraLayer.group);
+    const overlay = new ViewportMeasurementOverlay(scene, container, onOverlaysChange);
+
+    const sceneData = makeRichSceneData();
+    // Atom 1 is BOTH selected and measured -> measurement outline must take exclusive priority
+    const measuredAtoms = [sceneData.atoms[1]!, sceneData.atoms[2]!];
+
+    sceneMeshes.setSceneData(sceneData, measuredAtoms);
+    polyhedraLayer.update(sceneData.polyhedra);
+    polyhedraLayer.setStyle({ visible: true, opacity: 0.45, showEdges: true });
+
+    const camera = new THREE.PerspectiveCamera(40, 800 / 600, 0.05, 500);
+    camera.position.set(0, 0, 18);
+    camera.lookAt(1.45, 1.45, 0);
+    camera.updateMatrixWorld();
+
+    overlay.setMeasurementAtoms(measuredAtoms, camera);
+
+    const atomMesh = sceneMeshes.getAtomMesh()!;
+    expect(atomMesh.renderOrder).toBe(0);
+    expect(atomMesh.count).toBe(3);
+
+    const bondMesh = scene.children.find(
+      (c): c is THREE.InstancedMesh =>
+        c instanceof THREE.InstancedMesh && c !== atomMesh && c.renderOrder === 0,
+    );
+    expect(bondMesh).toBeDefined();
+    expect(bondMesh!.renderOrder).toBe(0);
+
+    const selectiveDynamicsLines = scene.children.find(
+      (c): c is THREE.LineSegments => c instanceof THREE.LineSegments && c.renderOrder === 3,
+    );
+    expect(selectiveDynamicsLines).toBeDefined();
+
+    const snap = sceneMeshes.getSnapshotResources();
+    const selectedMesh = snap.selectedHighlightMesh!;
+    expect(selectedMesh).not.toBeNull();
+    expect(selectedMesh.renderOrder).toBe(4);
+    // Only atom 0 remains in selectedHighlightMesh because atom 1 was promoted to measurement
+    expect(selectedMesh.count).toBe(1);
+
+    const measureMesh = snap.highlightGroup.children[0] as THREE.InstancedMesh;
+    expect(measureMesh).toBeDefined();
+    expect(measureMesh.renderOrder).toBe(5);
+    expect(measureMesh.count).toBe(2);
+
+    // Polyhedra two-pass transparency + outer edges (1 / 2 / 3)
+    const polyBack = polyhedraLayer.group.children.find(
+      (c) => c instanceof THREE.Mesh && c.renderOrder === 1,
+    );
+    const polyFront = polyhedraLayer.group.children.find(
+      (c) => c instanceof THREE.Mesh && c.renderOrder === 2,
+    );
+    const polyEdges = polyhedraLayer.group.children.find(
+      (c) => c instanceof THREE.LineSegments && c.renderOrder === 3,
+    );
+    expect(polyBack).toBeDefined();
+    expect(polyFront).toBeDefined();
+    expect(polyEdges).toBeDefined();
+
+    // Measurement dashed line sits on top at renderOrder = 10 with depthTest = false
+    const measureLine = overlay.getMeasurementLine()!;
+    expect(measureLine).not.toBeNull();
+    expect(measureLine.renderOrder).toBe(10);
+    expect((measureLine.material as THREE.LineDashedMaterial).depthTest).toBe(false);
+
+    // Distance overlay emitted once; duplicate emitOverlays without force is deduplicated
+    expect(onOverlaysChange).toHaveBeenCalledTimes(1);
+    const emittedItems = onOverlaysChange.mock.calls[0]![0];
+    expect(emittedItems.some((item: { kind: string }) => item.kind === 'distance')).toBe(true);
+    overlay.emitOverlays(camera, false);
+    expect(onOverlaysChange).toHaveBeenCalledTimes(1);
+
+    // 3-atom measurement emits angle overlay as well
+    overlay.setMeasurementAtoms(sceneData.atoms, camera);
+    expect(onOverlaysChange).toHaveBeenCalledTimes(2);
+    const itemsWithAngle = onOverlaysChange.mock.calls[1]![0];
+    expect(itemsWithAngle.some((item: { kind: string }) => item.kind === 'angle')).toBe(true);
+
+    overlay.dispose();
+    polyhedraLayer.dispose();
+    sceneMeshes.dispose();
+  });
+
+  it('updates outline matrices (ortho & persp), depth fog, shading styles, and toon texture rebuild cleanly', () => {
+    const scene = new THREE.Scene();
+    const sceneMeshes = new ViewportSceneMeshes(scene);
+    const baseData = makeRichSceneData();
+    // Include an antiparallel vertical bond (direction [0, -1, 0]) to exercise X_AXIS PI quaternion branch
+    const sceneData: RenderSceneData = {
+      ...baseData,
+      bondHalves: [
+        ...baseData.bondHalves,
+        {
+          from: [0, 2, 0],
+          to: [0, 0.5, 0],
+          radius: 0.09,
+          colorHex: '#a62929',
+          fromInstanceKey: '2:0,0,0',
+          toInstanceKey: '0:0,0,0',
+          bondLength: 3.0,
+          style: 'solid',
+        },
+      ],
+    };
+
+    sceneMeshes.setSilhouetteOutline(true);
+    sceneMeshes.setDepthCueing(true);
+    sceneMeshes.setSceneData(sceneData, [sceneData.atoms[1]!]);
+
+    // Switching across all 4 shading styles swaps atom material cleanly
+    expect(sceneMeshes.setShadingStyle('standard')).toBe(false);
+    expect(sceneMeshes.setShadingStyle('glossy')).toBe(true);
+    expect(sceneMeshes.getAtomMesh()!.material).toBeInstanceOf(THREE.MeshPhysicalMaterial);
+    expect(sceneMeshes.setShadingStyle('matte')).toBe(true);
+    expect(sceneMeshes.getAtomMesh()!.material).toBeInstanceOf(THREE.MeshStandardMaterial);
+    expect(sceneMeshes.setShadingStyle('toon')).toBe(true);
+    expect(sceneMeshes.getAtomMesh()!.material).toBeInstanceOf(THREE.MeshToonMaterial);
+
+    // Rebuilding Toon gradient texture disposes the old texture and rebinds toon material
+    const prevToon = sceneMeshes.getToonGradientTexture()!;
+    const prevToonDispose = vi.spyOn(prevToon, 'dispose');
+    const nextToon = sceneMeshes.rebuildToonGradientTexture();
+    expect(prevToonDispose).toHaveBeenCalledTimes(1);
+    expect(nextToon).not.toBe(prevToon);
+    expect((sceneMeshes.getAtomMesh()!.material as THREE.MeshToonMaterial).gradientMap).toBe(
+      nextToon,
+    );
+
+    const persp = new THREE.PerspectiveCamera(40, 800 / 600, 0.05, 500);
+    persp.position.set(0, 0, 18);
+    persp.lookAt(0, 0, 0);
+    const ortho = new THREE.OrthographicCamera(-8, 8, 8, -8, -500, 500);
+    ortho.position.set(0, 0, 20);
+    ortho.lookAt(0, 0, 0);
+
+    // Orthographic dynamic sync
+    sceneMeshes.syncDynamicVisuals(ortho, persp, ortho, 600, false);
+    expect(scene.fog).toBe(sceneMeshes.getSnapshotResources().depthFog);
+
+    const selectedMesh = sceneMeshes.getSnapshotResources().selectedHighlightMesh!;
+    const mat = new THREE.Matrix4();
+    const pos = new THREE.Vector3();
+    const quat = new THREE.Quaternion();
+    const scale = new THREE.Vector3();
+    selectedMesh.getMatrixAt(0, mat);
+    mat.decompose(pos, quat, scale);
+    // Highlight shell radius must strictly exceed base atom radius (0.72)
+    expect(scale.x).toBeGreaterThan(0.72);
+
+    // Perspective dynamic sync updates matrices cleanly without NaN
+    sceneMeshes.syncDynamicVisuals(persp, persp, ortho, 600, false);
+    selectedMesh.getMatrixAt(0, mat);
+    mat.decompose(pos, quat, scale);
+    expect(Number.isFinite(scale.x)).toBe(true);
+    expect(scale.x).toBeGreaterThan(0.72);
+
+    // Disabling depthCueing clears scene.fog
+    sceneMeshes.setDepthCueing(false);
+    sceneMeshes.syncDynamicVisuals(ortho, persp, ortho, 600, false);
+    expect(scene.fog).toBeNull();
+
+    // Switching theme updates outline and unit cell colors
+    expect(sceneMeshes.applyTheme('light')).toBe(true);
+    expect(sceneMeshes.applyTheme('light')).toBe(false);
+    expect(sceneMeshes.getSnapshotResources().unitCellEdgeMaterial.opacity).toBe(1.0);
+
+    // Context restore rebuild re-creates instanced meshes cleanly
+    const atomMeshBeforeRestore = sceneMeshes.getAtomMesh();
+    sceneMeshes.rebuildForContextRestore([sceneData.atoms[1]!]);
+    expect(sceneMeshes.getAtomMesh()).not.toBe(atomMeshBeforeRestore);
+    expect(sceneMeshes.getAtomMesh()!.count).toBe(3);
+
+    sceneMeshes.dispose();
+  });
+
+  it('disposes all shared geometries, materials, textures, and replaceable meshes on dispose()', () => {
+    const scene = new THREE.Scene();
+    const sceneMeshes = new ViewportSceneMeshes(scene);
+    const polyhedraLayer = new PolyhedraLayer(sceneMeshes.getToonGradientTexture());
+    const sceneData = makeRichSceneData();
+
+    sceneMeshes.setSilhouetteOutline(true);
+    sceneMeshes.setDepthCueing(true);
+    sceneMeshes.setSceneData(sceneData, [sceneData.atoms[1]!]);
+    polyhedraLayer.update(sceneData.polyhedra);
+
+    const snap = sceneMeshes.getSnapshotResources();
+    const toonTex = sceneMeshes.getToonGradientTexture()!;
+    const atomMesh = sceneMeshes.getAtomMesh()!;
+    const instancedMeshes = scene.children.filter(
+      (c): c is THREE.InstancedMesh => c instanceof THREE.InstancedMesh,
+    );
+    const selectiveLines = scene.children.find(
+      (c): c is THREE.LineSegments => c instanceof THREE.LineSegments,
+    )!;
+
+    const toonDisposeSpy = vi.spyOn(toonTex, 'dispose');
+    const allInstancedSpies = instancedMeshes.map((m) => vi.spyOn(m, 'dispose'));
+    const selectiveGeoDisposeSpy = vi.spyOn(selectiveLines.geometry, 'dispose');
+    const silhouetteMatDisposeSpy = vi.spyOn(snap.silhouetteMaterial, 'dispose');
+    const selectedMatDisposeSpy = vi.spyOn(snap.selectedHighlightMaterial, 'dispose');
+    const measureMatDisposeSpy = vi.spyOn(snap.measureHighlightMaterial, 'dispose');
+    const unitCellMatDisposeSpy = vi.spyOn(snap.unitCellEdgeMaterial, 'dispose');
+
+    // Also spy on one geometry and material from PolyhedraLayer
+    const polyBackMesh = polyhedraLayer.group.children.find(
+      (c) => c instanceof THREE.Mesh && c.renderOrder === 1,
+    ) as THREE.Mesh;
+    const polyGeoDisposeSpy = vi.spyOn(polyBackMesh.geometry, 'dispose');
+
+    sceneMeshes.dispose();
+    polyhedraLayer.dispose();
+
+    expect(toonDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(instancedMeshes).toContain(atomMesh);
+    for (const spy of allInstancedSpies) {
+      expect(spy).toHaveBeenCalledTimes(1);
+    }
+    expect(selectiveGeoDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(silhouetteMatDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(selectedMatDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(measureMatDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(unitCellMatDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(polyGeoDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(sceneMeshes.getToonGradientTexture()).toBeNull();
+    expect(sceneMeshes.getAtomMesh()).toBeNull();
+    expect(scene.fog).toBeNull();
+  });
+});
