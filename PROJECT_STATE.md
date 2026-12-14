@@ -1,8 +1,8 @@
 # PROJECT_STATE.md: CellStudio
 
 - **專案名稱**：CellStudio（Repo：`cell-studio`）
-- **目前版本**：`v1.2.10`（多專案管理與動態快取配額、`Overview / Files` 雙軌側欄、唯讀檔案檢視器、能帶／DOS 多分頁工作區、16 分頁拖動排序／索引標籤群組、Portal 彈窗與設置面板折疊記憶）
-- **當前階段**：`v1.2.10` 封版（完成 `v1.2.6`–`v1.2.10` UI 修復、設置面板折疊區塊記憶與基準文檔同步）
+- **目前版本**：`v1.2.12`（`v1.2.*` 收尾：多專案管理與動態快取配額、`Overview / Files` 雙軌側欄、唯讀檔案檢視器、能帶／DOS 多分頁工作區、16 分頁拖動排序／索引標籤群組、Portal 彈窗、設置面板折疊記憶與頂部列末兩層路徑／空間優先外顯）
+- **當前階段**：`v1.2.12` 封版（完成 `v1.2.*` 全部 UX 與頂部列優化及基準文檔同步，準備進入 `v1.3.0`）
 - **最後更新**：2026-12-14
 
 ---
@@ -82,7 +82,8 @@
 - [x] **Phase 5（跨裝置整合邊界修補、孤兒鍵清理與 4 份基準文檔同步）**：補齊切換專案／清除快取即時逐出前專案 RAM 電子熱池與跨專案移除一致回落排序（`selectNextFallbackProjectId`）；強化 `ProjectFileViewerModal` `<ModalShell isTextInput>` IME 定錨與 `.catch(...)` 錯誤恢復、`ProjectConnectionBar` 下拉選單 `data-no-drawer-swipe`＋`touch-pan-y overscroll-contain`＋窄欄截斷與高頻按鈕 `>= 36px` 觸控熱區；清除 16 組零引用 `electronic.*` 雙語鍵與內部死碼匯出；全面同步 `ARCHITECTURE.md`、`COMPONENTS.md`、`DECISIONS.md`（`ADR-70`–`ADR-74`）與 `PROJECT_STATE.md`
 - [x] **分頁列進階升級（16 分頁上限、鍵盤導覽、零 Re-render 拖動排序與語意分頁群組）**：將 `MAX_WORKSPACE_TABS` 與 `MAX_ELECTRONIC_TABS` 調升至 `16`；新增零依賴無頭群組引擎 `src/hooks/tabGroups.ts`（3D `groupId` 與電子 `tabGroupId` 獨立隔離、連續化重排、空群組自動清理與跨專案會話快照整合）、ADR-15 零重渲染拖動排序 Hook `src/motion/useTabDragReorder.ts`（搭配 `useExpandingTabs.seedFlipOffset` FLIP 補位，桌面 `>= 6px` 拖曳與觸控雙階段長按 `250ms` 拖動／`750ms` 開分組選單，支援拖入／拖出相鄰群組）與 `src/components/WorkspaceTabGroupMenus.tsx`；升級 `WorkspaceTabBar.tsx` 支援標準 `tablist` `ArrowLeft`/`ArrowRight` 可見分頁導覽（跳過收合群組、首尾停駐不循環）、`src/index.css` 6 組雙主題語意變數（`--tab-group-1`..`--tab-group-6`）與 `2px` 連續底部色條（收合含使用中分頁群組保留當前畫布、新建群組立即彈出改名選色氣泡、`>= 36px` 觸控熱區）；補齊雙語語系檔與 `tests/hooks/tabGroups.test.ts`、`tests/motion/useTabDragReorder.test.ts` 等完整單元測試
 - [x] **UI 修復與操作體驗強化（5 項整合修復）**：將 `WorkspaceTabGroupMenus` 群組管理氣泡與分頁情境選單改為 `createPortal(..., document.body)` 頂層掛載（`z-[60]`、視口四邊夾限、`>= 36px` 觸控熱區，點擊外部／`Esc`／切視圖／切專案自動關閉）以徹底解決遭 `CameraControlBar` 遮擋；移除 `AppHeader` 頂部右側與 `More` 選單重複 `Import` 按鈕（維持雙視圖右側 `0px` 位移）；精簡 `WorkspaceTabBar` 尾端操作並將「複製至新分頁」移入 3D 專屬右鍵／長按情境選單（支援複製指定 3D 分頁）；修正 `useExpandingTabs` 僅於 `activeTabId` 實際變更時自動捲動並於群組展開／收合時以 `useLayoutEffect`＋`computeCompensatedScrollLeft` 鎖定群組標題水平位置；新增 `src/hooks/usePersistedSectionState.ts`（經 `PLATFORM_STORAGE_ADAPTER` 與 ADR-68 純更新器持久化 `cellstudio.panelSections.v1`），僅記憶手動切換區段並保留未操作區段之智慧預設，接入 `ControlPanel`（7 區）、`AnalysisPanel`（5 區）與 `ElectronicControlPanel`（4 區）並補齊單元測試
-- [x] **實測驗證規模**：`src/` 共 **269 檔**、`tests/` 共 **105 檔**（`vitest run` 實測 **83 個測試檔、712 項測試**全數通過，`npm run guard` 0 違規、`vite build` 主包 `< 500 kB` 且 0 警告）
+- [x] **頂部列路徑雙層顯示與四級空間優先外顯**：將 `formatLeafStructureFolder`（剝離結構檔名後取末兩層資料夾）與 `formatLeafGroupName`（取末兩層群組路徑，同步用於 `AppHeader` 與 `ElectronicCanvasTopBar`，完整路徑留存於 `title`）升級為末兩層顯示並解除桌面直屏路徑隱藏限制；將 `deviceProfile.ts` `headerTier` 擴充為四級斷點（`compact < 520` / `narrow 520–679` / `medium 680–999` / `wide >= 1000`），在桌面直屏（`720×1280`）與平板直向以精簡 `3D | Band` 騰出空間使化學式、末兩層路徑與全數工具鈕直接外顯且不渲染空的 `More` 按鈕，同時維持極窄手機零溢位、`ADR-51` `>= 36px` 觸控熱區與 `ADR-57` 雙視圖切換右側 `0px` 位移
+- [x] **實測驗證規模**：`src/` 共 **269 檔**、`tests/` 共 **105 檔**（`vitest run` 實測 **83 個測試檔、713 項測試**全數通過，`npm run guard` 0 違規、`vite build` 主包 `< 500 kB` 且 0 警告）
 
 ---
 
@@ -136,13 +137,13 @@ cell-studio/
 │   ├── viewer/     (13 files: 純 TS 三層混合鍵結引擎、Boundary Mode 2 補齊、三套色盤、多面體優先篩選、3D 凸包、配位多面體、(hkl) 晶面與向量場)
 │   ├── renderer/   (15 files: CrystalViewport 協調器＋8 支無環 Viewport*.ts 子模組（CameraController, SceneMeshes, SceneVisuals, MeasurementOverlay, Picking, RenderLoop, Materials, SnapshotExporter）、三大圖層（Polyhedra, LatticePlane, VectorField）、renderingMath 與 AxisGizmo)
 │   └── components/ (72 files: RightPanelShell、React.memo WorkspaceBannerStack 與 WorkspaceModalsHost（11 個 React.lazy Modals 含 ProjectFileViewerModal）、useWorkspacePanelSlices、AppHeader、WorkspaceTabBar（雙視圖共用＋鍵盤導覽＋拖動排序＋分頁群組）與 WorkspaceTabGroupMenus、ErrorBoundary、React.memo InspectorPanel（5 Slices）與 ProjectTreeSidebar（4 Slices＋project/ 4 檔：ProjectConnectionBar、ProjectOverviewTreeView、ProjectTreeFileView、ProjectFileViewerContent）、analysis/ 7 檔、electronic/ 18 檔、ui/ 8 檔含 DualRangeSlider)
-└── tests/          (105 files: 83 test files / 712 tests + 3 helpers + 19 fixtures)
+└── tests/          (105 files: 83 test files / 713 tests + 3 helpers + 19 fixtures)
     ├── analysis/   (10 test files, 65 tests: structure 3 files/15 tests + electronic 6 files/45 tests + physicsBoundaries 1 file/5 tests)
     ├── components/ (6 test files, 51 tests: appHeaderLayout, electronicPlotInteraction, exportModal, phase2aComponentGuards, projectPhase3UiLogic, warningBannerLogic)
     ├── core/       (4 test files, 75 tests, 1 helper, 11 fixtures)
     ├── editor/     (4 test files, 28 tests: helpers, history, selection, slabBuilder)
     ├── helpers/    (2 utility files: deferred.ts, reactHookHarness.ts)
-    ├── hooks/      (17 test files, 148 tests: appVersionController, deviceProfile, electronicColors, electronicTabs, electronicWorkspaceConcurrency, phase2aHookGuards, projectFileReader, projectWorkspaceResilience, projectWorkspaceSessions, tabGroups, useCopyFeedback, useElectronicWorkspacePrefs, usePersistedSectionState, useStructureAnalysis, useViewportSettings, workspaceMemoAndTabs, workspaceTabs)
+    ├── hooks/      (17 test files, 149 tests: appVersionController, deviceProfile, electronicColors, electronicTabs, electronicWorkspaceConcurrency, phase2aHookGuards, projectFileReader, projectWorkspaceResilience, projectWorkspaceSessions, tabGroups, useCopyFeedback, useElectronicWorkspacePrefs, usePersistedSectionState, useStructureAnalysis, useViewportSettings, workspaceMemoAndTabs, workspaceTabs)
     ├── i18n/       (1 test file, 8 tests)
     ├── io/         (4 test files, 25 tests, 8 fixtures)
     ├── motion/     (7 test files, 59 tests: phase2, phase3, spring, useExpandingTabsScroll, useSwipeDismissDrawer, useTabDragReorder, useTactilePress)

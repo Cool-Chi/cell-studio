@@ -32,8 +32,9 @@ import { Button, SegmentedControl, type SegmentedControlOption } from './ui';
 export type MainCanvasView = '3d' | 'electronic';
 
 /**
- * Extract the leaf segment from a multi-segment electronic group name
- * (e.g. `"Mn / ISPIN2"` -> `"ISPIN2"`, `"Vanilla/CsPbBr3_222"` -> `"CsPbBr3_222"`).
+ * Extract up to the last two segments from a multi-segment electronic group name
+ * (e.g. `"Project / Dopant / Sn_ISPIN2"` -> `"Dopant/Sn_ISPIN2"`,
+ * `"Mn / ISPIN2"` -> `"Mn/ISPIN2"`). Single-segment labels are preserved as-is.
  */
 export function formatLeafGroupName(groupName: string | null | undefined): string | null {
   if (!groupName) return null;
@@ -45,30 +46,69 @@ export function formatLeafGroupName(groupName: string | null | undefined): strin
     const trimmed = groupName.trim();
     return trimmed.length > 0 ? trimmed : null;
   }
-  return segments[segments.length - 1]!;
+  return segments.slice(-2).join('/');
+}
+
+function isStructureFileSegment(segment: string): boolean {
+  const lower = segment.trim().toLowerCase();
+  if (!lower) return false;
+  if (
+    lower === 'contcar' ||
+    lower === 'poscar' ||
+    lower === 'sposcar' ||
+    lower === 'xdatcar' ||
+    lower.startsWith('poscar.') ||
+    lower.startsWith('poscar_') ||
+    lower.startsWith('poscar-') ||
+    lower.startsWith('contcar.') ||
+    lower.startsWith('contcar_') ||
+    lower.startsWith('contcar-')
+  ) {
+    return true;
+  }
+  return /\.(?:vasp|poscar|contcar|cif|xyz|json)$/i.test(lower);
 }
 
 /**
- * Extract the leaf subfolder name from a multi-segment 3D structure path
- * (e.g. `"Vanilla/relax/CONTCAR"` -> `"relax"`). Single-segment filenames or
- * built-in sample titles are preserved as-is.
+ * Extract up to the last two folder segments from a multi-segment 3D structure path,
+ * stripping a trailing structure filename when present
+ * (e.g. `"vasp-project/VASP_CsPbBr3/Sn/relax/CONTCAR"` -> `"Sn/relax"`,
+ * `"vasp-project/VASP_CsPbBr3/Sn/relax"` -> `"Sn/relax"`,
+ * `"relax/CONTCAR"` -> `"relax"`). Single-segment filenames or built-in sample
+ * titles are preserved as-is.
  */
 export function formatLeafStructureFolder(sourceLabel: string): string {
   const segments = sourceLabel
     .split(/[/\\]/)
     .map((segment) => segment.trim())
     .filter((segment) => segment.length > 0);
-  if (segments.length >= 2) {
-    return segments[segments.length - 2]!;
+  if (segments.length === 0) {
+    return sourceLabel;
   }
-  return segments[0] ?? sourceLabel;
+  if (segments.length === 1) {
+    return segments[0]!;
+  }
+  const lastSegment = segments[segments.length - 1]!;
+  const folderSegments = isStructureFileSegment(lastSegment)
+    ? segments.slice(0, -1)
+    : segments;
+  if (folderSegments.length === 0) {
+    return lastSegment;
+  }
+  return folderSegments.slice(-2).join('/');
 }
 
 export interface AppHeaderLayoutFlags {
   readonly showLeftContext: boolean;
+  readonly showLeftSourcePath: boolean;
+  readonly showElectronicGapSummary: boolean;
   readonly showInlineInteractionMode: boolean;
   readonly showInteractionModeLabels: boolean;
   readonly showInlineSnapshot: boolean;
+  readonly showInlineZen: boolean;
+  readonly showInlineShortcuts: boolean;
+  readonly showInlineLocale: boolean;
+  readonly showInlineTheme: boolean;
   readonly showInlineUtilities: boolean;
   readonly showMoreMenu: boolean;
   readonly showInteractionModeInMore: boolean;
@@ -78,27 +118,50 @@ export interface AppHeaderLayoutFlags {
 }
 
 /**
- * Pure layout allocation helper for the three-tier overflow-proof AppHeader.
- * Decouples header density from CSS width breakpoints so tablets and narrow
- * desktop windows never overflow or hide required drawer toggles.
+ * Pure layout allocation helper for the four-tier overflow-proof AppHeader.
+ * Progressively exposes context and actions as horizontal room increases while
+ * keeping ultra-narrow phones overflow-free and right-side actions locked at
+ * 0px horizontal shift across 3D and Band & DOS view transitions (ADR-57).
  */
 export function resolveAppHeaderLayout(
   headerTier: HeaderTier,
   inspectorMode: InspectorMode,
 ): AppHeaderLayoutFlags {
   const isCompact = headerTier === 'compact';
+  const isNarrow = headerTier === 'narrow';
   const isWide = headerTier === 'wide';
+
+  const showInlineZen = !isCompact && !isNarrow;
+  const showInlineShortcuts = !isCompact && !isNarrow;
+  const showInlineLocale = !isCompact && !isNarrow;
+  const showInlineTheme = !isCompact;
+  const showInlineUtilities =
+    showInlineZen && showInlineShortcuts && showInlineLocale && showInlineTheme;
+  const showInteractionModeInMore = isCompact;
+  const showMoreMenu =
+    showInteractionModeInMore ||
+    !showInlineZen ||
+    !showInlineShortcuts ||
+    !showInlineLocale ||
+    !showInlineTheme;
+
   return {
-    showLeftContext: isWide,
+    showLeftContext: !isCompact,
+    showLeftSourcePath: !isCompact,
+    showElectronicGapSummary: isWide,
     showInlineInteractionMode: !isCompact,
     showInteractionModeLabels: isWide,
     showInlineSnapshot: true,
-    showInlineUtilities: isWide,
-    showMoreMenu: !isWide,
-    showInteractionModeInMore: isCompact,
+    showInlineZen,
+    showInlineShortcuts,
+    showInlineLocale,
+    showInlineTheme,
+    showInlineUtilities,
+    showMoreMenu,
+    showInteractionModeInMore,
     showInlineInspectorToggle:
       inspectorMode === 'docked' || inspectorMode === 'overlay-drawer',
-    useShortElectronicLabel: isCompact,
+    useShortElectronicLabel: !isWide,
     showExportLabel: isWide,
   };
 }
@@ -167,16 +230,32 @@ export function AppHeader({
   const moreTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const layout = resolveAppHeaderLayout(headerTier, inspectorMode);
-  const effectiveMoreOpen = layout.showMoreMenu && moreMenuOpen;
+  const showZenInMore = !layout.showInlineZen && Boolean(onToggleZenMode);
+  const showShortcutsInMore = !layout.showInlineShortcuts && Boolean(onOpenShortcuts);
+  const showLocaleInMore = !layout.showInlineLocale;
+  const showThemeInMore = !layout.showInlineTheme;
+  const hasAnyInlineUtility =
+    (layout.showInlineZen && Boolean(onToggleZenMode)) ||
+    (layout.showInlineShortcuts && Boolean(onOpenShortcuts)) ||
+    layout.showInlineLocale ||
+    layout.showInlineTheme;
+  const shouldRenderMoreMenu =
+    layout.showMoreMenu &&
+    ((mainView === '3d' && layout.showInteractionModeInMore) ||
+      showZenInMore ||
+      showShortcutsInMore ||
+      showLocaleInMore ||
+      showThemeInMore);
+  const effectiveMoreOpen = shouldRenderMoreMenu && moreMenuOpen;
 
   const { isRendered: moreMenuRendered, popoverRef: morePopoverRef } =
     usePopoverMotion<HTMLDivElement>(effectiveMoreOpen);
 
   useEffect(() => {
-    if (!layout.showMoreMenu && moreMenuOpen) {
+    if (!shouldRenderMoreMenu && moreMenuOpen) {
       setMoreMenuOpen(false);
     }
-  }, [layout.showMoreMenu, moreMenuOpen]);
+  }, [shouldRenderMoreMenu, moreMenuOpen]);
 
   useEffect(() => {
     if (!effectiveMoreOpen) return;
@@ -294,19 +373,35 @@ export function AppHeader({
   const displaySourceLabel = formatLeafStructureFolder(sourceLabel);
   const displayElectronicGroupName = formatLeafGroupName(electronicGroupName);
 
+  const headerSpacingClass =
+    headerTier === 'compact'
+      ? 'gap-1 px-2'
+      : headerTier === 'narrow'
+        ? 'gap-1.5 px-2'
+        : headerTier === 'medium'
+          ? 'gap-2 px-2.5'
+          : 'gap-2.5 px-3 lg:px-4';
+
+  const leftClusterGapClass =
+    headerTier === 'compact' || headerTier === 'narrow' ? 'gap-1.5' : 'gap-2';
+
+  const brandWordmarkSizeClass =
+    headerTier === 'compact' || headerTier === 'narrow'
+      ? 'text-[1rem]'
+      : 'text-[1.125rem]';
+
+  const centerClusterGapClass = headerTier === 'wide' ? 'gap-2' : 'gap-1';
+
+  const rightClusterGapClass =
+    headerTier === 'compact' || headerTier === 'narrow' ? 'gap-1' : 'gap-1.5';
+
   return (
     <header
       data-header-tier={headerTier}
-      className={`relative z-40 flex h-13 shrink-0 items-center justify-between border-b border-[var(--color-border)] bg-[var(--color-surface)] ${
-        headerTier === 'compact' ? 'gap-1 px-2' : 'gap-2.5 px-3 lg:px-4'
-      }`}
+      className={`relative z-40 flex h-13 shrink-0 items-center justify-between border-b border-[var(--color-border)] bg-[var(--color-surface)] ${headerSpacingClass}`}
     >
-      {/* Left: Project Tree toggle + Brand wordmark + wide-only typographic context (flex-1 min-w-0 prevents right-side overflow) */}
-      <div
-        className={`flex min-w-0 flex-1 items-center ${
-          headerTier === 'compact' ? 'gap-1.5' : 'gap-2.5'
-        }`}
-      >
+      {/* Left: Project Tree toggle + Brand wordmark + adaptive typographic context (flex-1 min-w-0 prevents right-side overflow) */}
+      <div className={`flex min-w-0 flex-1 items-center ${leftClusterGapClass}`}>
         <Button
           variant="ghost"
           size="sm"
@@ -332,9 +427,7 @@ export function AppHeader({
         </Button>
 
         <span
-          className={`shrink-0 whitespace-nowrap font-semibold leading-none tracking-[-0.03em] text-[var(--color-text)] ${
-            headerTier === 'compact' ? 'text-[1rem]' : 'text-[1.125rem]'
-          }`}
+          className={`shrink-0 whitespace-nowrap font-semibold leading-none tracking-[-0.03em] text-[var(--color-text)] ${brandWordmarkSizeClass}`}
         >
           CellStudio
         </span>
@@ -342,20 +435,31 @@ export function AppHeader({
         {layout.showLeftContext &&
           (mainView === '3d' ? (
             <>
-              <div className="flex min-w-0 items-center gap-1.5 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
-                <span className="max-w-[130px] truncate font-medium text-[var(--color-text)] tabular-nums">
+              <div
+                data-testid="header-left-context"
+                className="flex min-w-0 flex-1 items-center gap-1.5 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]"
+              >
+                <span
+                  title={formula}
+                  data-testid="header-formula"
+                  className="min-w-0 max-w-[130px] shrink truncate font-medium text-[var(--color-text)] tabular-nums"
+                >
                   {formula}
                 </span>
-                <span aria-hidden="true" className="hidden xl:inline">
-                  ·
-                </span>
-                <span
-                  title={sourceLabel}
-                  data-testid="header-source-label"
-                  className="hidden max-w-[150px] truncate xl:inline"
-                >
-                  {displaySourceLabel}
-                </span>
+                {layout.showLeftSourcePath && (
+                  <>
+                    <span aria-hidden="true" className="shrink-0">
+                      ·
+                    </span>
+                    <span
+                      title={sourceLabel}
+                      data-testid="header-source-label"
+                      className="min-w-0 shrink-[2] truncate"
+                    >
+                      {displaySourceLabel}
+                    </span>
+                  </>
+                )}
               </div>
 
               {isDirty && (
@@ -370,12 +474,12 @@ export function AppHeader({
           ) : (
             <div
               data-testid="header-electronic-context"
-              className="flex min-w-0 items-center gap-1.5 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]"
+              className="flex min-w-0 flex-1 items-center gap-1.5 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]"
             >
               <span
                 title={electronicGroupName ?? t('header.electronicEmptyContext')}
                 data-testid="header-electronic-group-name"
-                className={`max-w-[150px] truncate font-medium ${
+                className={`min-w-0 max-w-[200px] truncate font-medium ${
                   displayElectronicGroupName
                     ? 'text-[var(--color-text)]'
                     : 'text-[var(--color-text-muted)]'
@@ -383,12 +487,15 @@ export function AppHeader({
               >
                 {displayElectronicGroupName ?? t('header.electronicEmptyContext')}
               </span>
-              {electronicGapSummary && (
+              {layout.showElectronicGapSummary && electronicGapSummary && (
                 <>
-                  <span aria-hidden="true" className="hidden xl:inline">
+                  <span aria-hidden="true" className="shrink-0">
                     ·
                   </span>
-                  <span className="hidden shrink-0 whitespace-nowrap font-medium text-[var(--color-accent)] tabular-nums xl:inline">
+                  <span
+                    data-testid="header-electronic-gap"
+                    className="shrink-0 whitespace-nowrap font-medium text-[var(--color-accent)] tabular-nums"
+                  >
                     {electronicGapSummary}
                   </span>
                 </>
@@ -402,9 +509,7 @@ export function AppHeader({
         (layout.showInlineInteractionMode || layout.showInlineSnapshot) && (
           <div
             data-testid="header-center-3d-tools"
-            className={`flex shrink-0 items-center ${
-              headerTier === 'compact' ? 'gap-1' : 'gap-2'
-            }`}
+            className={`flex shrink-0 items-center ${centerClusterGapClass}`}
           >
             {layout.showInlineInteractionMode && (
               <SegmentedControl
@@ -446,12 +551,10 @@ export function AppHeader({
           </div>
         )}
 
-      {/* Right: Fixed-position [3D | Band & DOS] + Export + wide utilities or compact/medium More + inspector toggle */}
+      {/* Right: Fixed-position [3D | Band & DOS] + Export + progressive inline utilities + overflow More + inspector toggle */}
       <div
         data-testid="header-right-actions"
-        className={`flex shrink-0 items-center ${
-          headerTier === 'compact' ? 'gap-1' : 'gap-1.5'
-        }`}
+        className={`flex shrink-0 items-center ${rightClusterGapClass}`}
       >
         <SegmentedControl
           options={viewOptions}
@@ -486,9 +589,12 @@ export function AppHeader({
           {layout.showExportLabel && <span>{t('header.export')}</span>}
         </Button>
 
-        {layout.showInlineUtilities && (
-          <div className="flex shrink-0 items-center gap-1">
-            {onToggleZenMode && (
+        {hasAnyInlineUtility && (
+          <div
+            data-testid="header-inline-utilities"
+            className="flex shrink-0 items-center gap-1"
+          >
+            {layout.showInlineZen && onToggleZenMode && (
               <Button
                 variant="ghost"
                 size="sm"
@@ -512,7 +618,7 @@ export function AppHeader({
               </Button>
             )}
 
-            {onOpenShortcuts && (
+            {layout.showInlineShortcuts && onOpenShortcuts && (
               <Button
                 variant="ghost"
                 size="sm"
@@ -527,43 +633,48 @@ export function AppHeader({
               </Button>
             )}
 
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={toggleLocale}
-              data-testid="locale-toggle"
-              data-locale={locale}
-              aria-label={t('header.switchLocaleAria')}
-              title={t('header.switchLocaleTitle')}
-              className={
-                useTouchTargetSizing
-                  ? 'h-9! min-w-9! px-2! font-medium text-[var(--color-text)]'
-                  : 'h-8! min-w-8! px-2! font-medium text-[var(--color-text)]'
-              }
-            >
-              {t('header.localeLabel')}
-            </Button>
+            {layout.showInlineLocale && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={toggleLocale}
+                data-testid="locale-toggle"
+                data-locale={locale}
+                aria-label={t('header.switchLocaleAria')}
+                title={t('header.switchLocaleTitle')}
+                className={
+                  useTouchTargetSizing
+                    ? 'h-9! min-w-9! px-2! font-medium text-[var(--color-text)]'
+                    : 'h-8! min-w-8! px-2! font-medium text-[var(--color-text)]'
+                }
+              >
+                {t('header.localeLabel')}
+              </Button>
+            )}
 
-            <Button
-              variant="ghost"
-              size="sm"
-              iconOnly
-              onClick={(event) => onToggleTheme(getMouseEventOrigin(event))}
-              aria-label={themeToggleLabel}
-              title={themeToggleLabel}
-              className={iconButtonSizeClass}
-            >
-              {theme === 'dark' ? (
-                <Sun className="h-4 w-4" aria-hidden="true" />
-              ) : (
-                <Moon className="h-4 w-4" aria-hidden="true" />
-              )}
-            </Button>
+            {layout.showInlineTheme && (
+              <Button
+                variant="ghost"
+                size="sm"
+                iconOnly
+                onClick={(event) => onToggleTheme(getMouseEventOrigin(event))}
+                aria-label={themeToggleLabel}
+                title={themeToggleLabel}
+                data-testid="theme-toggle"
+                className={iconButtonSizeClass}
+              >
+                {theme === 'dark' ? (
+                  <Sun className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <Moon className="h-4 w-4" aria-hidden="true" />
+                )}
+              </Button>
+            )}
           </div>
         )}
 
-        {/* Compact / Medium tiers (< 1024px): Overflow-proof More popup menu */}
-        {layout.showMoreMenu && (
+        {/* Overflow-proof More popup menu (rendered only when at least one action remains tucked) */}
+        {shouldRenderMoreMenu && (
           <div ref={moreMenuRef} className="relative shrink-0">
             <Button
               ref={moreTriggerRef}
@@ -620,7 +731,7 @@ export function AppHeader({
                   </button>
                 )}
 
-                {onToggleZenMode && (
+                {showZenInMore && onToggleZenMode && (
                   <button
                     type="button"
                     role="menuitem"
@@ -645,7 +756,7 @@ export function AppHeader({
                   </button>
                 )}
 
-                {onOpenShortcuts && (
+                {showShortcutsInMore && onOpenShortcuts && (
                   <button
                     type="button"
                     role="menuitem"
@@ -663,49 +774,53 @@ export function AppHeader({
                   </button>
                 )}
 
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    toggleLocale();
-                  }}
-                  className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[length:var(--text-body)] font-medium leading-[1.4] text-[var(--color-text)] transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]"
-                >
-                  <Languages
-                    className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]"
-                    aria-hidden="true"
-                  />
-                  <span>{t('header.moreSwitchLocale')}</span>
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    const origin = getElementCenterOrigin(moreTriggerRef.current);
-                    onToggleTheme(origin, () => {
-                      if (morePopoverRef.current) {
-                        morePopoverRef.current.style.visibility = 'hidden';
-                      }
+                {showLocaleInMore && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
                       setMoreMenuOpen(false);
-                    });
-                  }}
-                  className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[length:var(--text-body)] font-medium leading-[1.4] text-[var(--color-text)] transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]"
-                >
-                  {theme === 'dark' ? (
-                    <Sun
+                      toggleLocale();
+                    }}
+                    className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[length:var(--text-body)] font-medium leading-[1.4] text-[var(--color-text)] transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]"
+                  >
+                    <Languages
                       className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]"
                       aria-hidden="true"
                     />
-                  ) : (
-                    <Moon
-                      className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]"
-                      aria-hidden="true"
-                    />
-                  )}
-                  <span>{themeToggleLabel}</span>
-                </button>
+                    <span>{t('header.moreSwitchLocale')}</span>
+                  </button>
+                )}
+
+                {showThemeInMore && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      const origin = getElementCenterOrigin(moreTriggerRef.current);
+                      onToggleTheme(origin, () => {
+                        if (morePopoverRef.current) {
+                          morePopoverRef.current.style.visibility = 'hidden';
+                        }
+                        setMoreMenuOpen(false);
+                      });
+                    }}
+                    className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[length:var(--text-body)] font-medium leading-[1.4] text-[var(--color-text)] transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]"
+                  >
+                    {theme === 'dark' ? (
+                      <Sun
+                        className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <Moon
+                        className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span>{themeToggleLabel}</span>
+                  </button>
+                )}
               </div>
             )}
           </div>

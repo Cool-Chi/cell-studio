@@ -8,7 +8,7 @@ export type InspectorMode =
   | 'bottom-sheet'
   | 'compact-landscape';
 export type ElectronicPlotPipeline = 'desktop-resize' | 'mobile-sheet-flip';
-export type HeaderTier = 'compact' | 'medium' | 'wide';
+export type HeaderTier = 'compact' | 'narrow' | 'medium' | 'wide';
 
 export const DEVICE_JSDOM_TOUCH_WIDTH_BREAKPOINT_PX = 768;
 export const DEVICE_PHONE_SHORT_EDGE_MAX_PX = 600;
@@ -17,8 +17,9 @@ export const PROJECT_TREE_DOCKED_MIN_WIDTH_PX = 1200;
 export const DESKTOP_INSPECTOR_DOCKED_MIN_WIDTH_PX = 960;
 export const TABLET_INSPECTOR_DOCKED_MIN_WIDTH_PX = 900;
 export const PHONE_COMPACT_LANDSCAPE_MAX_HEIGHT_PX = 520;
-export const HEADER_MEDIUM_MIN_WIDTH_PX = 640;
-export const HEADER_WIDE_MIN_WIDTH_PX = 1024;
+export const HEADER_NARROW_MIN_WIDTH_PX = 520;
+export const HEADER_MEDIUM_MIN_WIDTH_PX = 680;
+export const HEADER_WIDE_MIN_WIDTH_PX = 1000;
 export const COMPACT_AXIS_BAR_MAX_WIDTH_PX = 900;
 
 export interface DeviceEnvironmentSignals {
@@ -140,8 +141,10 @@ export function resolveDeviceProfile(
     inspectorMode === 'bottom-sheet' ? 'mobile-sheet-flip' : 'desktop-resize';
 
   let headerTier: HeaderTier;
-  if (viewportWidth < HEADER_MEDIUM_MIN_WIDTH_PX) {
+  if (viewportWidth < HEADER_NARROW_MIN_WIDTH_PX) {
     headerTier = 'compact';
+  } else if (viewportWidth < HEADER_MEDIUM_MIN_WIDTH_PX) {
+    headerTier = 'narrow';
   } else if (viewportWidth < HEADER_WIDE_MIN_WIDTH_PX) {
     headerTier = 'medium';
   } else {

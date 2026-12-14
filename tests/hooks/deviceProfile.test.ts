@@ -44,7 +44,19 @@ describe('hooks/deviceProfile: resolveDeviceProfile 7-matrix coverage', () => {
     });
   });
 
-  it('2. Desktop narrow / portrait (600x1000 and 720x1080, fine): dual overlay drawers, strictly Pipeline A (never bottom-sheet)', () => {
+  it('2. Desktop narrow / portrait (480x900, 600x1000, 720x1280, fine): dual overlay drawers, strictly Pipeline A (never bottom-sheet)', () => {
+    const ultraNarrow480 = resolveDeviceProfile(
+      makeSignals({
+        viewportWidth: 480,
+        viewportHeight: 900,
+        screenShortEdge: 1080,
+      }),
+    );
+
+    expect(ultraNarrow480.headerTier).toBe('compact');
+    expect(ultraNarrow480.inspectorMode).toBe('overlay-drawer');
+    expect(ultraNarrow480.electronicPlotPipeline).toBe('desktop-resize');
+
     const narrow600 = resolveDeviceProfile(
       makeSignals({
         viewportWidth: 600,
@@ -59,22 +71,22 @@ describe('hooks/deviceProfile: resolveDeviceProfile 7-matrix coverage', () => {
       projectTreeMode: 'overlay-drawer',
       inspectorMode: 'overlay-drawer',
       electronicPlotPipeline: 'desktop-resize',
-      headerTier: 'compact',
+      headerTier: 'narrow',
       isCompactAxisBar: true,
       supportsHoverReveal: true,
       hasAnyFinePointer: true,
       useTouchTargetSizing: false,
     });
 
-    const narrow720 = resolveDeviceProfile(
+    const portrait720 = resolveDeviceProfile(
       makeSignals({
         viewportWidth: 720,
-        viewportHeight: 1080,
+        viewportHeight: 1280,
         screenShortEdge: 1080,
       }),
     );
 
-    expect(narrow720).toEqual({
+    expect(portrait720).toEqual({
       inputProfile: 'fine',
       deviceClass: 'desktop',
       projectTreeMode: 'overlay-drawer',
@@ -372,7 +384,19 @@ describe('hooks/deviceProfile: hybrid laptops, split-screen tablets, pointer tra
     expect(splitTablet.deviceClass).toBe('tablet');
     expect(splitTablet.inspectorMode).toBe('bottom-sheet');
     expect(splitTablet.electronicPlotPipeline).toBe('mobile-sheet-flip');
-    expect(splitTablet.headerTier).toBe('compact');
+    expect(splitTablet.headerTier).toBe('narrow');
+  });
+
+  it('transitions headerTier cleanly across exact four-tier width thresholds (520 / 680 / 1000)', () => {
+    expect(resolveDeviceProfile(makeSignals({ viewportWidth: 390 })).headerTier).toBe('compact');
+    expect(resolveDeviceProfile(makeSignals({ viewportWidth: 519 })).headerTier).toBe('compact');
+    expect(resolveDeviceProfile(makeSignals({ viewportWidth: 520 })).headerTier).toBe('narrow');
+    expect(resolveDeviceProfile(makeSignals({ viewportWidth: 679 })).headerTier).toBe('narrow');
+    expect(resolveDeviceProfile(makeSignals({ viewportWidth: 680 })).headerTier).toBe('medium');
+    expect(resolveDeviceProfile(makeSignals({ viewportWidth: 720, viewportHeight: 1280 })).headerTier).toBe('medium');
+    expect(resolveDeviceProfile(makeSignals({ viewportWidth: 999 })).headerTier).toBe('medium');
+    expect(resolveDeviceProfile(makeSignals({ viewportWidth: 1000 })).headerTier).toBe('wide');
+    expect(resolveDeviceProfile(makeSignals({ viewportWidth: 1080, viewportHeight: 1920 })).headerTier).toBe('wide');
   });
 
   it('compares profiles by value and normalizes pointer types cleanly', () => {
