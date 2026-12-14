@@ -158,7 +158,7 @@ export interface UseWorkspaceTabsReturn {
   readonly handleRenameTabGroup: (groupId: string, nextTitle: string) => void;
   readonly handleRecolorTabGroup: (groupId: string, colorToken: TabGroupColorToken) => void;
   readonly handleUngroupTabGroup: (groupId: string) => void;
-  readonly handleDuplicateActiveTab: () => void;
+  readonly handleDuplicateActiveTab: (targetTabId?: string) => void;
   readonly handleRequestCloseTab: (tabId: string) => void;
   readonly handleConfirmCloseTab: () => void;
   readonly handleCancelCloseTab: () => void;
@@ -594,24 +594,35 @@ export function useWorkspaceTabs({
     }
   }, []);
 
-  const handleDuplicateActiveTab = useCallback(() => {
-    const sourceSnapshot = captureLiveSnapshot();
-    const result = duplicateWorkspaceTab(
-      tabsStateRef.current,
-      tabsStateRef.current.activeTabId,
-      { sourceSnapshot },
-    );
-    if (!result.ok) {
-      if (result.reason === 'limit-reached') {
-        onInfoNotice(getTabLimitNoticeRef.current(MAX_WORKSPACE_TABS));
+  const handleDuplicateActiveTab = useCallback(
+    (targetTabId?: string) => {
+      const currentState = tabsStateRef.current;
+      const sourceTabId = targetTabId ?? currentState.activeTabId;
+      const liveSnapshot = captureLiveSnapshot();
+      const baseState =
+        sourceTabId === currentState.activeTabId
+          ? currentState
+          : updateTabSnapshot(currentState, currentState.activeTabId, liveSnapshot);
+      const result = duplicateWorkspaceTab(
+        baseState,
+        sourceTabId,
+        sourceTabId === currentState.activeTabId
+          ? { sourceSnapshot: liveSnapshot }
+          : undefined,
+      );
+      if (!result.ok) {
+        if (result.reason === 'limit-reached') {
+          onInfoNotice(getTabLimitNoticeRef.current(MAX_WORKSPACE_TABS));
+        }
+        return;
       }
-      return;
-    }
 
-    tabsStateRef.current = result.state;
-    setTabsState(result.state);
-    hydrateFromTab(result.tab);
-  }, [captureLiveSnapshot, hydrateFromTab, onInfoNotice]);
+      tabsStateRef.current = result.state;
+      setTabsState(result.state);
+      hydrateFromTab(result.tab);
+    },
+    [captureLiveSnapshot, hydrateFromTab, onInfoNotice],
+  );
 
   const executeCloseTab = useCallback(
     (tabId: string) => {

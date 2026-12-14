@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -12,8 +13,6 @@ import {
 import {
   AlertCircle,
   ChevronRight,
-  Copy,
-  FolderPlus,
   Loader2,
   MoreHorizontal,
   Plus,
@@ -31,6 +30,7 @@ import {
 } from '../hooks';
 import { useI18n } from '../i18n';
 import {
+  computeCompensatedScrollLeft,
   useExpandingTabs,
   useTabDragReorder,
   useTactilePress,
@@ -49,6 +49,7 @@ import { Button } from './ui';
 
 export interface WorkspaceTabBarProps {
   readonly viewMode?: '3d' | 'electronic';
+  readonly projectId?: string | null;
   readonly tabs: readonly WorkspaceTabDisplayItem[];
   readonly tabGroups?: readonly TabGroup[];
   readonly maxTabs: number;
@@ -57,7 +58,7 @@ export interface WorkspaceTabBarProps {
   readonly onSelectTab: (tabId: string) => void;
   readonly onCloseTab: (tabId: string) => void;
   readonly onNewTab: () => void;
-  readonly onDuplicateTab: () => void;
+  readonly onDuplicateTab?: (tabId?: string) => void;
   readonly onReorderTabs?: (
     draggedTabId: string,
     targetIndex: number,
@@ -610,6 +611,7 @@ type OpenPopoverState =
 
 export function WorkspaceTabBar({
   viewMode = '3d',
+  projectId = null,
   tabs,
   tabGroups = EMPTY_TAB_GROUPS,
   maxTabs,
@@ -651,11 +653,17 @@ export function WorkspaceTabBar({
 
   const electronicFileInputRef = useRef<HTMLInputElement | null>(null);
   const tabButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const groupHeaderNodesRef = useRef<Map<string, HTMLElement>>(new Map());
+  const pendingGroupToggleAnchorRef = useRef<{
+    readonly groupId: string;
+    readonly beforeLeft: number;
+  } | null>(null);
   const [openPopover, setOpenPopover] = useState<OpenPopoverState>(null);
 
   useEffect(() => {
     setOpenPopover(null);
-  }, [viewMode]);
+    pendingGroupToggleAnchorRef.current = null;
+  }, [viewMode, projectId]);
 
   const activeGroups = isElectronicMode ? electronicTabGroups : tabGroups;
   const activeTabId = useMemo(
@@ -697,7 +705,7 @@ export function WorkspaceTabBar({
     return ids;
   }, [isElectronicMode, renderItemsElectronic, renderItems3D]);
 
-  const { scrollRef, registerTab, seedFlipOffset } = useExpandingTabs({
+  const { scrollRef, registerTab, seedFlipOffset, syncScrollMask } = useExpandingTabs({
     tabIds: visibleTabIds,
     activeTabId,
   });
@@ -819,6 +827,56 @@ export function WorkspaceTabBar({
     },
     [],
   );
+
+  const handleRegisterGroupHeader = useCallback(
+    (groupId: string, node: HTMLElement | null) => {
+      registerGroupHeaderElement(groupId, node);
+      if (node) {
+        groupHeaderNodesRef.current.set(groupId, node);
+      } else {
+        groupHeaderNodesRef.current.delete(groupId);
+      }
+    },
+    [registerGroupHeaderElement],
+  );
+
+  const handleToggleGroupCollapsed = useCallback(
+    (groupId: string) => {
+      const headerEl = groupHeaderNodesRef.current.get(groupId);
+      if (headerEl) {
+        pendingGroupToggleAnchorRef.current = {
+          groupId,
+          beforeLeft: headerEl.getBoundingClientRect().left,
+        };
+      }
+      activeToggleCollapseHandler?.(groupId);
+    },
+    [activeToggleCollapseHandler],
+  );
+
+  // Preserve toggled group header horizontal viewport position on expand/collapse
+  useLayoutEffect(() => {
+    const pending = pendingGroupToggleAnchorRef.current;
+    if (!pending) return;
+    pendingGroupToggleAnchorRef.current = null;
+
+    const scrollEl = scrollRef.current;
+    const headerEl = groupHeaderNodesRef.current.get(pending.groupId);
+    if (!scrollEl || !headerEl) return;
+
+    const afterLeft = headerEl.getBoundingClientRect().left;
+    const nextScrollLeft = computeCompensatedScrollLeft(
+      scrollEl.scrollLeft,
+      pending.beforeLeft,
+      afterLeft,
+      scrollEl.clientWidth,
+      scrollEl.scrollWidth,
+    );
+    if (Math.abs(nextScrollLeft - scrollEl.scrollLeft) > 0.5) {
+      scrollEl.scrollLeft = nextScrollLeft;
+    }
+    syncScrollMask();
+  }, [renderItems3D, renderItemsElectronic, isElectronicMode, scrollRef, syncScrollMask]);
 
   // Map vertical mouse wheel to horizontal tab-strip scrolling when overflowing (ADR-17)
   useEffect(() => {
@@ -972,14 +1030,6 @@ export function WorkspaceTabBar({
     [activeCreateGroupHandler, activeGroups.length, t],
   );
 
-  const handleQuickGroupActiveTab = useCallback(
-    (event: ReactMouseEvent<HTMLButtonElement>) => {
-      if (!activeTabId || !canManageGroups) return;
-      handleOpenTabContextMenu(activeTabId, rectFromElement(event.currentTarget));
-    },
-    [activeTabId, canManageGroups, handleOpenTabContextMenu],
-  );
-
   const activePopoverTabGroupId = useMemo(() => {
     if (openPopover?.kind !== 'tab-menu') return undefined;
     if (isElectronicMode) {
@@ -1051,8 +1101,8 @@ export function WorkspaceTabBar({
                     memberCount={item.entries.length}
                     hasActiveTab={item.hasActiveTab}
                     useTouchTargetSizing={useTouchTargetSizing}
-                    onRegisterHeader={registerGroupHeaderElement}
-                    onToggleCollapsed={(groupId) => activeToggleCollapseHandler?.(groupId)}
+                    onRegisterHeader={handleRegisterGroupHeader}
+                    onToggleCollapsed={handleToggleGroupCollapsed}
                     onOpenManage={(groupId, anchor) =>
                       handleOpenGroupManage(groupId, anchor, true)
                     }
@@ -1118,8 +1168,8 @@ export function WorkspaceTabBar({
                   memberCount={item.entries.length}
                   hasActiveTab={item.hasActiveTab}
                   useTouchTargetSizing={useTouchTargetSizing}
-                  onRegisterHeader={registerGroupHeaderElement}
-                  onToggleCollapsed={(groupId) => activeToggleCollapseHandler?.(groupId)}
+                  onRegisterHeader={handleRegisterGroupHeader}
+                  onToggleCollapsed={handleToggleGroupCollapsed}
                   onOpenManage={(groupId, anchor) =>
                     handleOpenGroupManage(groupId, anchor, true)
                   }
@@ -1151,21 +1201,6 @@ export function WorkspaceTabBar({
 
       {/* Trailing tab bar actions */}
       <div className="flex shrink-0 items-center gap-0.5 border-l border-[var(--color-border)] bg-[var(--color-surface)] px-1.5">
-        {canManageGroups && activeTabId && (
-          <Button
-            variant="ghost"
-            size="sm"
-            iconOnly
-            data-testid="workspace-tab-group-action-button"
-            onClick={handleQuickGroupActiveTab}
-            aria-label={t('tabs.groupQuickAddAria')}
-            title={t('tabs.groupQuickAddTitle')}
-            className={actionButtonClass}
-          >
-            <FolderPlus className="h-3.5 w-3.5" aria-hidden="true" />
-          </Button>
-        )}
-
         {isElectronicMode ? (
           <>
             {/* Strictly zero file extension filter attribute to support extensionless VASP files */}
@@ -1196,43 +1231,25 @@ export function WorkspaceTabBar({
             </Button>
           </>
         ) : (
-          <>
-            <Button
-              variant="ghost"
-              size="sm"
-              iconOnly
-              onClick={onNewTab}
-              aria-label={t('tabs.newTabAria')}
-              title={
-                canAddTab
-                  ? t('tabs.newTabTitle')
-                  : t('tabs.limitReachedShort', { max: maxTabs })
-              }
-              className={actionButtonClass}
-            >
-              <Plus className="h-4 w-4" aria-hidden="true" />
-            </Button>
-
-            <Button
-              variant="ghost"
-              size="sm"
-              iconOnly
-              onClick={onDuplicateTab}
-              aria-label={t('tabs.duplicateTabAria')}
-              title={
-                canAddTab
-                  ? t('tabs.duplicateTabTitle')
-                  : t('tabs.limitReachedShort', { max: maxTabs })
-              }
-              className={actionButtonClass}
-            >
-              <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-            </Button>
-          </>
+          <Button
+            variant="ghost"
+            size="sm"
+            iconOnly
+            onClick={onNewTab}
+            aria-label={t('tabs.newTabAria')}
+            title={
+              canAddTab
+                ? t('tabs.newTabTitle')
+                : t('tabs.limitReachedShort', { max: maxTabs })
+            }
+            className={actionButtonClass}
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+          </Button>
         )}
       </div>
 
-      {/* Lightweight tab context menu popover */}
+      {/* Lightweight tab context menu popover (portaled to document.body at z-[60]) */}
       {openPopover?.kind === 'tab-menu' && canManageGroups && (
         <TabContextMenuPopover
           tabId={openPopover.tabId}
@@ -1240,6 +1257,7 @@ export function WorkspaceTabBar({
           groups={activeGroups}
           anchor={openPopover.anchor}
           useTouchTargetSizing={useTouchTargetSizing}
+          onDuplicateTab={!isElectronicMode ? onDuplicateTab : undefined}
           onAddToNewGroup={handleAddTabToNewGroup}
           onMoveToGroup={(tabId, groupId) => activeAddToGroupHandler?.(tabId, groupId)}
           onRemoveFromGroup={(tabId) => activeRemoveFromGroupHandler?.(tabId)}

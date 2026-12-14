@@ -848,7 +848,6 @@ export function App() {
         onToggleProjectTree={chrome.handleToggleProjectTree}
         onToggleZenMode={chrome.handleToggleZenMode}
         onOpenShortcuts={modals.openShortcuts}
-        onOpenImport={modals.openImportReplace}
         onOpenSnapshot={modals.openSnapshot}
         onOpenExport={handleHeaderExport}
         onToggleTheme={handleToggleHeaderTheme}
@@ -859,6 +858,7 @@ export function App() {
       {!chrome.zenMode && (
         <WorkspaceTabBar
           viewMode={mainView}
+          projectId={projectWorkspace.projectIndex?.id ?? null}
           tabs={workspaceTabs.tabItems}
           tabGroups={workspaceTabs.tabGroups}
           maxTabs={MAX_WORKSPACE_TABS}

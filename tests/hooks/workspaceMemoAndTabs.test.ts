@@ -1505,11 +1505,16 @@ describe('hooks/workspaceMemoAndTabs (A3-03 memo stability, DW-06 dirty ref sync
     await soleMounted.unmount();
   });
 
-  it('supports tablist ArrowLeft/ArrowRight skipping collapsed groups with edge clamping (Q4) and immediate rename popover on new group creation (Q3)', async () => {
+  it('supports tablist ArrowLeft/ArrowRight skipping collapsed groups (Q4), portaled z-[60] tab menus with 3D-only duplicate, and project/view auto-close', async () => {
     const selectedHistory: string[] = [];
+    const duplicatedIds: Array<string | undefined> = [];
     let currentActiveId = 't1';
+    let switchProject!: (nextProjectId: string | null) => void;
+    let switchViewMode!: (nextView: '3d' | 'electronic') => void;
 
     function GroupedTabBarHarness() {
+      const [viewMode, setViewMode] = useState<'3d' | 'electronic'>('3d');
+      const [projectId, setProjectId] = useState<string | null>('proj-a');
       const [activeId, setActiveId] = useState('t1');
       const [groups, setGroups] = useState<
         readonly {
@@ -1528,6 +1533,9 @@ describe('hooks/workspaceMemoAndTabs (A3-03 memo stability, DW-06 dirty ref sync
         t4: undefined,
       });
 
+      switchProject = setProjectId;
+      switchViewMode = setViewMode;
+
       const tabItems = [
         { id: 't1', formula: 'CsPbBr3', sourceLabel: 'A', isDirty: false, isActive: activeId === 't1', groupId: tabGroupMap.t1 },
         { id: 't2', formula: 'Mg2', sourceLabel: 'B', isDirty: false, isActive: activeId === 't2', groupId: tabGroupMap.t2 },
@@ -1536,7 +1544,8 @@ describe('hooks/workspaceMemoAndTabs (A3-03 memo stability, DW-06 dirty ref sync
       ];
 
       return React.createElement(WorkspaceTabBar, {
-        viewMode: '3d',
+        viewMode,
+        projectId,
         tabs: tabItems,
         tabGroups: groups,
         maxTabs: MAX_WORKSPACE_TABS,
@@ -1548,7 +1557,9 @@ describe('hooks/workspaceMemoAndTabs (A3-03 memo stability, DW-06 dirty ref sync
         },
         onCloseTab: NOOP,
         onNewTab: NOOP,
-        onDuplicateTab: NOOP,
+        onDuplicateTab: (tabId?: string) => {
+          duplicatedIds.push(tabId);
+        },
         onCreateTabGroup: (tabId: string, title: string) => {
           const created = { id: 'g-new', title, colorToken: 'group-2' as const, collapsed: false };
           setGroups((prev) => [...prev, created]);
@@ -1573,10 +1584,37 @@ describe('hooks/workspaceMemoAndTabs (A3-03 memo stability, DW-06 dirty ref sync
         onUngroupTabGroup: (groupId: string) => {
           setGroups((prev) => prev.filter((g) => g.id !== groupId));
         },
+        electronicTabs: [
+          {
+            id: 'et1',
+            sourceMode: 'project',
+            projectId: 'proj-a',
+            groupId: 'matA',
+            title: 'matA',
+            fullPath: 'matA',
+            structureFormula: 'CsPbBr3',
+            status: 'ready',
+            isActive: true,
+          },
+        ],
+        onCreateElectronicTabGroup: (tabId: string, title: string) => ({
+          id: `eg-${tabId}`,
+          title,
+          colorToken: 'group-1' as const,
+          collapsed: false,
+        }),
       });
     }
 
     const mounted = await renderReactTree(React.createElement(GroupedTabBarHarness));
+
+    // Trailing quick-group & duplicate buttons are removed (only single '+' remains in trailing bar)
+    expect(
+      mounted.container.querySelector('[data-testid="workspace-tab-group-action-button"]'),
+    ).toBeNull();
+    const navEl = mounted.container.querySelector('[data-testid="workspace-tab-bar"]');
+    const trailingBar = navEl?.childNodes[1];
+    expect((trailingBar as unknown as { querySelectorAll: (s: string) => unknown[] })?.querySelectorAll('button')).toHaveLength(1);
 
     // Collapsed group hides member tabs t2 and t3 and renders plain monospace count '2'
     expect(mounted.container.querySelector('[data-testid="workspace-tab-t2"]')).toBeNull();
@@ -1648,39 +1686,87 @@ describe('hooks/workspaceMemoAndTabs (A3-03 memo stability, DW-06 dirty ref sync
     });
     expect(currentActiveId).toBe('t4');
 
-    // Q3: Click trailing group quick-action button -> open context menu -> Add to new group -> immediately opens rename/color popover
-    const quickGroupBtn = mounted.container.querySelector(
-      '[data-testid="workspace-tab-group-action-button"]',
-    );
-    const quickGroupProps = getElementReactProps(quickGroupBtn);
+    // Right-click 3D tab t4 -> portaled context menu renders in document.body with z-[60] and includes 3D-only Duplicate
+    const tabT4 = mounted.container.querySelector('[data-testid="workspace-tab-t4"]');
+    const tabT4Props = getElementReactProps(tabT4);
     await act(async () => {
-      (quickGroupProps?.onClick as ((e: unknown) => void) | undefined)?.({
-        currentTarget: {
-          getBoundingClientRect: () => ({
-            left: 200,
-            right: 228,
-            top: 40,
-            bottom: 68,
-            width: 28,
-            height: 28,
-          }),
-        },
+      (tabT4Props?.onContextMenu as ((e: unknown) => void) | undefined)?.({
+        clientX: 200,
+        clientY: 48,
+        preventDefault: vi.fn(),
+        stopPropagation: vi.fn(),
       });
     });
-    const addNewBtn = mounted.container.querySelector('[data-testid="tab-menu-add-new-group"]');
-    expect(addNewBtn).not.toBeNull();
 
-    const addNewProps = getElementReactProps(addNewBtn);
+    // Portal renders directly under document.body (outside tab bar nav stacking context)
+    expect(
+      mounted.container.querySelector('[data-testid="tab-group-context-menu"]'),
+    ).toBeNull();
+    const portaledMenu = document.body.querySelector('[data-testid="tab-group-context-menu"]');
+    expect(portaledMenu).not.toBeNull();
+    expect(String(getElementReactProps(portaledMenu)?.className ?? '')).toContain('z-[60]');
+
+    // 3D-only Duplicate menu item invokes onDuplicateTab with the right-clicked tabId ('t4')
+    const duplicateBtn = document.body.querySelector('[data-testid="tab-menu-duplicate-tab"]');
+    expect(duplicateBtn).not.toBeNull();
     await act(async () => {
-      (addNewProps?.onClick as (() => void) | undefined)?.();
+      (getElementReactProps(duplicateBtn)?.onClick as (() => void) | undefined)?.();
     });
-    const managePopover = mounted.container.querySelector(
+    expect(duplicatedIds).toEqual(['t4']);
+    expect(document.body.querySelector('[data-testid="tab-group-context-menu"]')).toBeNull();
+
+    // Re-open context menu on t4 -> Add to new group -> immediately opens portaled rename/color popover (Q3)
+    await act(async () => {
+      (tabT4Props?.onContextMenu as ((e: unknown) => void) | undefined)?.({
+        clientX: 200,
+        clientY: 48,
+        preventDefault: vi.fn(),
+        stopPropagation: vi.fn(),
+      });
+    });
+    const addNewBtn = document.body.querySelector('[data-testid="tab-menu-add-new-group"]');
+    expect(addNewBtn).not.toBeNull();
+    await act(async () => {
+      (getElementReactProps(addNewBtn)?.onClick as (() => void) | undefined)?.();
+    });
+    const managePopover = document.body.querySelector(
       '[data-testid="tab-group-manage-popover"]',
     );
     expect(managePopover).not.toBeNull();
+    expect(String(getElementReactProps(managePopover)?.className ?? '')).toContain('z-[60]');
     expect(
-      mounted.container.querySelector('[data-testid="tab-group-rename-input"]'),
+      document.body.querySelector('[data-testid="tab-group-rename-input"]'),
     ).not.toBeNull();
+
+    // Switching projectId automatically dismisses any open portaled popover
+    await act(async () => {
+      switchProject('proj-b');
+    });
+    expect(
+      document.body.querySelector('[data-testid="tab-group-manage-popover"]'),
+    ).toBeNull();
+
+    // Electronic view context menu omits Duplicate item (3D-only per Q1)
+    await act(async () => {
+      switchViewMode('electronic');
+    });
+    const eTab = mounted.container.querySelector('[data-testid="electronic-tab-et1"]');
+    await act(async () => {
+      (getElementReactProps(eTab)?.onContextMenu as ((e: unknown) => void) | undefined)?.({
+        clientX: 160,
+        clientY: 48,
+        preventDefault: vi.fn(),
+        stopPropagation: vi.fn(),
+      });
+    });
+    expect(document.body.querySelector('[data-testid="tab-group-context-menu"]')).not.toBeNull();
+    expect(document.body.querySelector('[data-testid="tab-menu-duplicate-tab"]')).toBeNull();
+
+    // Switching viewMode closes open popover
+    await act(async () => {
+      switchViewMode('3d');
+    });
+    expect(document.body.querySelector('[data-testid="tab-group-context-menu"]')).toBeNull();
 
     await mounted.unmount();
   });
