@@ -860,19 +860,39 @@ export function App() {
         <WorkspaceTabBar
           viewMode={mainView}
           tabs={workspaceTabs.tabItems}
+          tabGroups={workspaceTabs.tabGroups}
           maxTabs={MAX_WORKSPACE_TABS}
           canAddTab={workspaceTabs.canAddTab}
           onSelectTab={workspaceTabs.handleSwitchTab}
           onCloseTab={workspaceTabs.handleRequestCloseTab}
           onNewTab={handleOpenImportNewTab}
           onDuplicateTab={workspaceTabs.handleDuplicateActiveTab}
+          onReorderTabs={workspaceTabs.handleReorderTabs}
+          onCreateTabGroup={workspaceTabs.handleCreateTabGroup}
+          onAddTabToGroup={workspaceTabs.handleAddTabToGroup}
+          onRemoveTabFromGroup={workspaceTabs.handleRemoveTabFromGroup}
+          onToggleTabGroupCollapsed={workspaceTabs.handleToggleTabGroupCollapsed}
+          onRenameTabGroup={workspaceTabs.handleRenameTabGroup}
+          onRecolorTabGroup={workspaceTabs.handleRecolorTabGroup}
+          onUngroupTabGroup={workspaceTabs.handleUngroupTabGroup}
           electronicTabs={electronicWorkspace.electronicTabs}
+          electronicTabGroups={electronicWorkspace.electronicTabGroups}
           maxElectronicTabs={MAX_ELECTRONIC_TABS}
           canAddElectronicTab={electronicWorkspace.canAddElectronicTab}
           onSelectElectronicTab={handleSelectElectronicTab}
           onCloseElectronicTab={electronicWorkspace.closeElectronicTab}
           onAddElectronicFiles={handleAddElectronicFiles}
           onElectronicTabLimitReached={handleElectronicTabLimitReached}
+          onReorderElectronicTabs={electronicWorkspace.reorderElectronicTabs}
+          onCreateElectronicTabGroup={electronicWorkspace.createElectronicTabGroup}
+          onAddElectronicTabToGroup={electronicWorkspace.addElectronicTabToGroup}
+          onRemoveElectronicTabFromGroup={electronicWorkspace.removeElectronicTabFromGroup}
+          onToggleElectronicTabGroupCollapsed={
+            electronicWorkspace.toggleElectronicTabGroupCollapsed
+          }
+          onRenameElectronicTabGroup={electronicWorkspace.renameElectronicTabGroup}
+          onRecolorElectronicTabGroup={electronicWorkspace.recolorElectronicTabGroup}
+          onUngroupElectronicTabGroup={electronicWorkspace.ungroupElectronicTabGroup}
           useTouchTargetSizing={deviceProfile.useTouchTargetSizing}
         />
       )}

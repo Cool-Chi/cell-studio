@@ -1098,6 +1098,7 @@ export function createElectronicGroupLoaderController(
       if (fallbackTab) {
         const nextTabsState: ElectronicTabsState = {
           tabs: closed.state.tabs,
+          tabGroups: closed.state.tabGroups,
           activeTabId: fallbackTab.id,
         };
         commitTabsState(nextTabsState);

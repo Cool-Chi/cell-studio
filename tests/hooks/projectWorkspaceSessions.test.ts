@@ -213,6 +213,50 @@ describe('hooks/project/projectWorkspaceSessions pure session manager', () => {
     expect(selectNextFallbackProjectId(listed, 'proj-active')).toBe('proj-a-tie');
     expect(selectNextFallbackProjectId([], 'proj-active')).toBeNull();
   });
+
+  it('preserves 3D and electronic tab order and tabGroups inside per-project workspace sessions (ADR-73)', () => {
+    const sA = createFreshProjectSession('proj-a');
+    const tab3DId = sA.tabs3D.tabs[0]!.id;
+    const grouped3D = {
+      ...sA.tabs3D,
+      tabs: sA.tabs3D.tabs.map((t) => ({ ...t, groupId: 'grp-3d-1' })),
+      tabGroups: [
+        {
+          id: 'grp-3d-1',
+          title: 'Relaxed',
+          colorToken: 'group-2' as const,
+          collapsed: true,
+        },
+      ],
+    };
+    const groupedElectronic = {
+      ...sA.tabsElectronic,
+      tabGroups: [
+        {
+          id: 'grp-e-1',
+          title: 'HSE06 Bands',
+          colorToken: 'group-5' as const,
+          collapsed: false,
+        },
+      ],
+    };
+
+    let sessions = new Map<string, ProjectWorkspaceSession>();
+    sessions = saveProjectSession(sessions, {
+      ...sA,
+      tabs3D: grouped3D,
+      tabsElectronic: groupedElectronic,
+    });
+    sessions = saveProjectSession(sessions, createFreshProjectSession('proj-b'));
+
+    const restoredA = sessions.get('proj-a');
+    expect(restoredA?.tabs3D.tabGroups).toEqual(grouped3D.tabGroups);
+    expect(restoredA?.tabs3D.tabs[0]?.id).toBe(tab3DId);
+    expect(restoredA?.tabs3D.tabs[0]?.groupId).toBe('grp-3d-1');
+    expect(restoredA?.tabsElectronic.tabGroups).toEqual(groupedElectronic.tabGroups);
+    expect(sessions.get('proj-b')?.tabs3D.tabGroups).toEqual([]);
+    expect(sessions.get('proj-b')?.tabsElectronic.tabGroups).toEqual([]);
+  });
 });
 
 describe('hooks/useProjectElectronicBridge per-project session isolation, Q2 remove guard, Q4 init, and global beforeunload', () => {

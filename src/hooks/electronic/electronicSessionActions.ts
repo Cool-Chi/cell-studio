@@ -20,14 +20,22 @@ import {
   savePersistedElectronicPlotPrefs,
 } from './electronicPlotPrefs';
 import {
+  addElectronicTabToGroup as addElectronicTabToGroupState,
   buildStandaloneElectronicCacheKey,
   closeElectronicTab as closeElectronicTabState,
+  createElectronicTabGroup as createElectronicTabGroupState,
   createEmptyElectronicTabsState,
   formatElectronicLeafTitle,
   getActiveElectronicTab,
   openStandaloneElectronicTab,
+  recolorElectronicTabGroup as recolorElectronicTabGroupState,
+  removeElectronicTabFromGroup as removeElectronicTabFromGroupState,
+  renameElectronicTabGroup as renameElectronicTabGroupState,
+  reorderElectronicTabs as reorderElectronicTabsState,
   resolveStandaloneDropAction,
   switchElectronicTab as switchElectronicTabState,
+  toggleElectronicTabGroupCollapsed as toggleElectronicTabGroupCollapsedState,
+  ungroupElectronicTabGroup as ungroupElectronicTabGroupState,
   updateElectronicTab,
 } from './electronicTabs';
 import {
@@ -189,6 +197,85 @@ export function createElectronicSessionActionsController(
       void groupLoader.hydrateTabById(result.state.activeTabId);
     }
   };
+
+  const reorderElectronicTabs: ElectronicSessionActionsController['reorderElectronicTabs'] = (
+    draggedTabId,
+    targetIndex,
+    targetGroupId,
+  ) => {
+    const current = refs.tabsStateRef.current;
+    const next = reorderElectronicTabsState(current, draggedTabId, targetIndex, targetGroupId);
+    if (next !== current) {
+      commitTabsState(next);
+    }
+  };
+
+  const createElectronicTabGroup: ElectronicSessionActionsController['createElectronicTabGroup'] =
+    (tabId, title, colorToken) => {
+      const result = createElectronicTabGroupState(refs.tabsStateRef.current, tabId, {
+        title,
+        colorToken,
+      });
+      if (!result.group) return null;
+      commitTabsState(result.state);
+      return result.group;
+    };
+
+  const addElectronicTabToGroup: ElectronicSessionActionsController['addElectronicTabToGroup'] = (
+    tabId,
+    groupId,
+  ) => {
+    const current = refs.tabsStateRef.current;
+    const next = addElectronicTabToGroupState(current, tabId, groupId);
+    if (next !== current) {
+      commitTabsState(next);
+    }
+  };
+
+  const removeElectronicTabFromGroup: ElectronicSessionActionsController['removeElectronicTabFromGroup'] =
+    (tabId) => {
+      const current = refs.tabsStateRef.current;
+      const next = removeElectronicTabFromGroupState(current, tabId);
+      if (next !== current) {
+        commitTabsState(next);
+      }
+    };
+
+  const toggleElectronicTabGroupCollapsed: ElectronicSessionActionsController['toggleElectronicTabGroupCollapsed'] =
+    (groupId) => {
+      const current = refs.tabsStateRef.current;
+      const next = toggleElectronicTabGroupCollapsedState(current, groupId);
+      if (next !== current) {
+        commitTabsState(next);
+      }
+    };
+
+  const renameElectronicTabGroup: ElectronicSessionActionsController['renameElectronicTabGroup'] =
+    (groupId, nextTitle) => {
+      const current = refs.tabsStateRef.current;
+      const next = renameElectronicTabGroupState(current, groupId, nextTitle);
+      if (next !== current) {
+        commitTabsState(next);
+      }
+    };
+
+  const recolorElectronicTabGroup: ElectronicSessionActionsController['recolorElectronicTabGroup'] =
+    (groupId, colorToken) => {
+      const current = refs.tabsStateRef.current;
+      const next = recolorElectronicTabGroupState(current, groupId, colorToken);
+      if (next !== current) {
+        commitTabsState(next);
+      }
+    };
+
+  const ungroupElectronicTabGroup: ElectronicSessionActionsController['ungroupElectronicTabGroup'] =
+    (groupId) => {
+      const current = refs.tabsStateRef.current;
+      const next = ungroupElectronicTabGroupState(current, groupId);
+      if (next !== current) {
+        commitTabsState(next);
+      }
+    };
 
   const ensureActiveTabHydrated: ElectronicSessionActionsController['ensureActiveTabHydrated'] =
     async () => {
@@ -776,6 +863,14 @@ export function createElectronicSessionActionsController(
     setManualEFermi,
     switchElectronicTab,
     closeElectronicTab,
+    reorderElectronicTabs,
+    createElectronicTabGroup,
+    addElectronicTabToGroup,
+    removeElectronicTabFromGroup,
+    toggleElectronicTabGroupCollapsed,
+    renameElectronicTabGroup,
+    recolorElectronicTabGroup,
+    ungroupElectronicTabGroup,
     ensureActiveTabHydrated,
     captureTabsState,
     restoreTabsState,

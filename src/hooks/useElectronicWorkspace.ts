@@ -70,20 +70,29 @@ export {
   savePersistedElectronicPlotPrefs,
 } from './electronic/electronicPlotPrefs';
 export {
+  addElectronicTabToGroup,
   buildStandaloneElectronicCacheKey,
   closeElectronicTab,
   createElectronicHotCachePool,
+  createElectronicTabGroup,
   createEmptyElectronicTabsState,
+  ELECTRONIC_TAB_GROUP_ADAPTER,
   findElectronicTabByProjectGroup,
   formatElectronicLeafTitle,
   generateElectronicTabId,
   getActiveElectronicTab,
   openElectronicGroupTab,
   openStandaloneElectronicTab,
+  recolorElectronicTabGroup,
+  removeElectronicTabFromGroup,
+  renameElectronicTabGroup,
+  reorderElectronicTabs,
   resolveStandaloneDropAction,
   STANDALONE_ELECTRONIC_CACHE_KEY_PREFIX,
   switchElectronicTab,
   toElectronicTabDisplayItems,
+  toggleElectronicTabGroupCollapsed,
+  ungroupElectronicTabGroup,
   updateElectronicTab,
   type CloseElectronicTabResult,
   type OpenElectronicGroupTabInput,
@@ -316,6 +325,7 @@ export function useElectronicWorkspace(
     () => toElectronicTabDisplayItems(tabsState),
     [tabsState],
   );
+  const electronicTabGroups = tabsState.tabGroups;
   const activeElectronicTabId = tabsState.activeTabId;
   const canAddElectronicTab = tabsState.tabs.length < MAX_ELECTRONIC_TABS;
 
@@ -429,10 +439,20 @@ export function useElectronicWorkspace(
       availableOrbitals,
       projectionChannels,
       electronicTabs,
+      electronicTabGroups,
       activeElectronicTabId,
       canAddElectronicTab,
       switchElectronicTab: controllers.sessionActions.switchElectronicTab,
       closeElectronicTab: controllers.sessionActions.closeElectronicTab,
+      reorderElectronicTabs: controllers.sessionActions.reorderElectronicTabs,
+      createElectronicTabGroup: controllers.sessionActions.createElectronicTabGroup,
+      addElectronicTabToGroup: controllers.sessionActions.addElectronicTabToGroup,
+      removeElectronicTabFromGroup: controllers.sessionActions.removeElectronicTabFromGroup,
+      toggleElectronicTabGroupCollapsed:
+        controllers.sessionActions.toggleElectronicTabGroupCollapsed,
+      renameElectronicTabGroup: controllers.sessionActions.renameElectronicTabGroup,
+      recolorElectronicTabGroup: controllers.sessionActions.recolorElectronicTabGroup,
+      ungroupElectronicTabGroup: controllers.sessionActions.ungroupElectronicTabGroup,
       ensureActiveTabHydrated: controllers.sessionActions.ensureActiveTabHydrated,
       captureTabsState: controllers.sessionActions.captureTabsState,
       restoreTabsState: controllers.sessionActions.restoreTabsState,
@@ -465,7 +485,7 @@ export function useElectronicWorkspace(
       bandData, projectedBand, dosData, bandGap,
       fermiMode, manualEFermi, resolvedFermi,
       availableSpecies, availableOrbitals, projectionChannels,
-      electronicTabs, activeElectronicTabId, canAddElectronicTab,
+      electronicTabs, electronicTabGroups, activeElectronicTabId, canAddElectronicTab,
       controllers, plotSettings, previewContainerSize,
     ],
   );

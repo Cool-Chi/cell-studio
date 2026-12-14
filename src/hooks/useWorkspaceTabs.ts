@@ -34,19 +34,28 @@ import {
   type PendingLoadAction,
 } from './useEditorSession';
 import type { HydrateViewportSessionInput } from './useViewportSettings';
+import type { TabGroup, TabGroupColorToken } from './tabGroups';
 import {
   MAX_WORKSPACE_TABS,
   addWorkspaceTab,
+  addWorkspaceTabToGroup,
   closeWorkspaceTab,
   createInitialWorkspaceTabsState,
   createWorkspaceTab,
+  createWorkspaceTabGroup,
   duplicateWorkspaceTab,
   getActiveWorkspaceTab,
   hasAnyDirtyTab,
   openPinnedTab,
+  recolorWorkspaceTabGroup,
+  removeWorkspaceTabFromGroup,
+  renameWorkspaceTabGroup,
+  reorderWorkspaceTabs,
   switchWorkspaceTab,
   syncWorkspaceColorPalette,
   syncWorkspaceTheme,
+  toggleWorkspaceTabGroupCollapsed,
+  ungroupWorkspaceTabGroup,
   updateTabSnapshot,
   type WorkspaceTab,
   type WorkspaceTabSnapshotPatch,
@@ -71,6 +80,7 @@ export interface WorkspaceTabDisplayItem {
   readonly isActive: boolean;
   readonly projectNodeId?: string;
   readonly projectFilePath?: string;
+  readonly groupId?: string;
 }
 
 export interface PendingCloseTabInfo {
@@ -116,6 +126,7 @@ export interface UseWorkspaceTabsParams {
 export interface UseWorkspaceTabsReturn {
   readonly tabsState: WorkspaceTabsState;
   readonly tabItems: readonly WorkspaceTabDisplayItem[];
+  readonly tabGroups: readonly TabGroup[];
   readonly analysisTabs: readonly {
     readonly id: string;
     readonly formula: string;
@@ -131,6 +142,22 @@ export interface UseWorkspaceTabsReturn {
   readonly anyTabDirty: boolean;
   readonly pendingCloseTab: PendingCloseTabInfo | null;
   readonly handleSwitchTab: (targetTabId: string) => void;
+  readonly handleReorderTabs: (
+    draggedTabId: string,
+    targetIndex: number,
+    targetGroupId?: string,
+  ) => void;
+  readonly handleCreateTabGroup: (
+    tabId: string,
+    title: string,
+    colorToken?: TabGroupColorToken,
+  ) => TabGroup | null;
+  readonly handleAddTabToGroup: (tabId: string, groupId: string) => void;
+  readonly handleRemoveTabFromGroup: (tabId: string) => void;
+  readonly handleToggleTabGroupCollapsed: (groupId: string) => void;
+  readonly handleRenameTabGroup: (groupId: string, nextTitle: string) => void;
+  readonly handleRecolorTabGroup: (groupId: string, colorToken: TabGroupColorToken) => void;
+  readonly handleUngroupTabGroup: (groupId: string) => void;
   readonly handleDuplicateActiveTab: () => void;
   readonly handleRequestCloseTab: (tabId: string) => void;
   readonly handleConfirmCloseTab: () => void;
@@ -486,6 +513,87 @@ export function useWorkspaceTabs({
     [captureLiveSnapshot, hydrateFromTab],
   );
 
+  const handleReorderTabs = useCallback(
+    (draggedTabId: string, targetIndex: number, targetGroupId?: string) => {
+      const next = reorderWorkspaceTabs(
+        tabsStateRef.current,
+        draggedTabId,
+        targetIndex,
+        targetGroupId,
+      );
+      if (next !== tabsStateRef.current) {
+        tabsStateRef.current = next;
+        setTabsState(next);
+      }
+    },
+    [],
+  );
+
+  const handleCreateTabGroup = useCallback(
+    (tabId: string, title: string, colorToken?: TabGroupColorToken): TabGroup | null => {
+      const result = createWorkspaceTabGroup(tabsStateRef.current, tabId, {
+        title,
+        colorToken,
+      });
+      if (!result.group) return null;
+      tabsStateRef.current = result.state;
+      setTabsState(result.state);
+      return result.group;
+    },
+    [],
+  );
+
+  const handleAddTabToGroup = useCallback((tabId: string, groupId: string) => {
+    const next = addWorkspaceTabToGroup(tabsStateRef.current, tabId, groupId);
+    if (next !== tabsStateRef.current) {
+      tabsStateRef.current = next;
+      setTabsState(next);
+    }
+  }, []);
+
+  const handleRemoveTabFromGroup = useCallback((tabId: string) => {
+    const next = removeWorkspaceTabFromGroup(tabsStateRef.current, tabId);
+    if (next !== tabsStateRef.current) {
+      tabsStateRef.current = next;
+      setTabsState(next);
+    }
+  }, []);
+
+  const handleToggleTabGroupCollapsed = useCallback((groupId: string) => {
+    const next = toggleWorkspaceTabGroupCollapsed(tabsStateRef.current, groupId);
+    if (next !== tabsStateRef.current) {
+      tabsStateRef.current = next;
+      setTabsState(next);
+    }
+  }, []);
+
+  const handleRenameTabGroup = useCallback((groupId: string, nextTitle: string) => {
+    const next = renameWorkspaceTabGroup(tabsStateRef.current, groupId, nextTitle);
+    if (next !== tabsStateRef.current) {
+      tabsStateRef.current = next;
+      setTabsState(next);
+    }
+  }, []);
+
+  const handleRecolorTabGroup = useCallback(
+    (groupId: string, colorToken: TabGroupColorToken) => {
+      const next = recolorWorkspaceTabGroup(tabsStateRef.current, groupId, colorToken);
+      if (next !== tabsStateRef.current) {
+        tabsStateRef.current = next;
+        setTabsState(next);
+      }
+    },
+    [],
+  );
+
+  const handleUngroupTabGroup = useCallback((groupId: string) => {
+    const next = ungroupWorkspaceTabGroup(tabsStateRef.current, groupId);
+    if (next !== tabsStateRef.current) {
+      tabsStateRef.current = next;
+      setTabsState(next);
+    }
+  }, []);
+
   const handleDuplicateActiveTab = useCallback(() => {
     const sourceSnapshot = captureLiveSnapshot();
     const result = duplicateWorkspaceTab(
@@ -728,6 +836,7 @@ export function useWorkspaceTabs({
           ...(tab.projectFilePath !== undefined
             ? { projectFilePath: tab.projectFilePath }
             : {}),
+          ...(tab.groupId !== undefined ? { groupId: tab.groupId } : {}),
         };
       }),
     [tabsState.tabs, tabsState.activeTabId, formula, sourceLabel, editor.isDirty],
@@ -754,6 +863,7 @@ export function useWorkspaceTabs({
     [tabsState.tabs, tabsState.activeTabId, formula, sourceLabel, editor.current],
   );
 
+  const tabGroups = tabsState.tabGroups;
   const activeTabId = tabsState.activeTabId;
   const tabCount = tabsState.tabs.length;
   const canAddTab = tabCount < MAX_WORKSPACE_TABS;
@@ -762,6 +872,7 @@ export function useWorkspaceTabs({
     () => ({
       tabsState,
       tabItems,
+      tabGroups,
       analysisTabs,
       activeTabId,
       tabCount,
@@ -769,6 +880,14 @@ export function useWorkspaceTabs({
       anyTabDirty,
       pendingCloseTab,
       handleSwitchTab,
+      handleReorderTabs,
+      handleCreateTabGroup,
+      handleAddTabToGroup,
+      handleRemoveTabFromGroup,
+      handleToggleTabGroupCollapsed,
+      handleRenameTabGroup,
+      handleRecolorTabGroup,
+      handleUngroupTabGroup,
       handleDuplicateActiveTab,
       handleRequestCloseTab,
       handleConfirmCloseTab,
@@ -786,6 +905,7 @@ export function useWorkspaceTabs({
     [
       tabsState,
       tabItems,
+      tabGroups,
       analysisTabs,
       activeTabId,
       tabCount,
@@ -793,6 +913,14 @@ export function useWorkspaceTabs({
       anyTabDirty,
       pendingCloseTab,
       handleSwitchTab,
+      handleReorderTabs,
+      handleCreateTabGroup,
+      handleAddTabToGroup,
+      handleRemoveTabFromGroup,
+      handleToggleTabGroupCollapsed,
+      handleRenameTabGroup,
+      handleRecolorTabGroup,
+      handleUngroupTabGroup,
       handleDuplicateActiveTab,
       handleRequestCloseTab,
       handleConfirmCloseTab,

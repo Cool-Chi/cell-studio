@@ -9,6 +9,22 @@ import type {
   ElectronicGroupOverride,
   ResolvedElectronicBundle,
 } from '../../project';
+import {
+  addTabToGroup,
+  createTabGroupForTab,
+  expandTabGroup,
+  pruneEmptyTabGroups,
+  recolorTabGroup,
+  removeTabFromGroup,
+  renameTabGroup,
+  reorderTabsInCollection,
+  toggleTabGroupCollapsed,
+  ungroupTabGroup,
+  type CreateTabGroupOptions,
+  type TabGroup,
+  type TabGroupAdapter,
+  type TabGroupColorToken,
+} from '../tabGroups';
 import { classifyStandaloneFileRole } from './electronicLoadHelpers';
 import {
   DEFAULT_ELECTRONIC_TAB_FERMI_OVERRIDE,
@@ -23,6 +39,19 @@ import {
   type ElectronicTabFermiOverride,
   type ElectronicTabsState,
 } from './electronicWorkspaceTypes';
+
+export const ELECTRONIC_TAB_GROUP_ADAPTER: TabGroupAdapter<ElectronicTab> = {
+  getId: (tab) => tab.id,
+  getGroupId: (tab) => tab.tabGroupId,
+  withGroupId: (tab, tabGroupId) => {
+    if (tabGroupId === undefined) {
+      if (tab.tabGroupId === undefined) return tab;
+      const { tabGroupId: _removed, ...rest } = tab;
+      return rest;
+    }
+    return tab.tabGroupId === tabGroupId ? tab : { ...tab, tabGroupId };
+  },
+};
 
 export {
   DEFAULT_ELECTRONIC_TAB_FERMI_OVERRIDE,
@@ -119,6 +148,7 @@ export function formatElectronicLeafTitle(
 export function createEmptyElectronicTabsState(): ElectronicTabsState {
   return {
     tabs: [],
+    tabGroups: [],
     activeTabId: null,
   };
 }
@@ -147,7 +177,7 @@ export function findElectronicTabByProjectGroup(
 /**
  * Opens or focuses a pinned project electronic group tab.
  * - Deduplicates by `(projectId, groupId)`.
- * - Enforces `MAX_ELECTRONIC_TABS` (12) without silently overwriting existing tabs.
+ * - Enforces `MAX_ELECTRONIC_TABS` (16) without silently overwriting existing tabs.
  */
 export function openElectronicGroupTab(
   state: ElectronicTabsState,
@@ -168,12 +198,17 @@ export function openElectronicGroupTab(
       ...(input.activeBundle !== undefined ? { activeBundle: input.activeBundle } : {}),
     };
     const nextTabs = state.tabs.map((tab) => (tab.id === existing.id ? updatedTab : tab));
+    const expanded = expandTabGroup(
+      { tabs: nextTabs, tabGroups: state.tabGroups },
+      existing.tabGroupId,
+    );
     return {
       ok: true,
       outcome: 'switched-existing',
       tab: updatedTab,
       state: {
         tabs: nextTabs,
+        tabGroups: expanded.tabGroups,
         activeTabId: updatedTab.id,
       },
     };
@@ -223,13 +258,14 @@ export function openElectronicGroupTab(
     tab: newTab,
     state: {
       tabs: [...state.tabs, newTab],
+      tabGroups: state.tabGroups,
       activeTabId: newTab.id,
     },
   };
 }
 
 /**
- * Opens a new independent standalone electronic tab (enforcing 12-tab limit).
+ * Opens a new independent standalone electronic tab (enforcing 16-tab limit).
  */
 export function openStandaloneElectronicTab(
   state: ElectronicTabsState,
@@ -279,6 +315,7 @@ export function openStandaloneElectronicTab(
     tab: newTab,
     state: {
       tabs: [...state.tabs, newTab],
+      tabGroups: state.tabGroups,
       activeTabId: newTab.id,
     },
   };
@@ -353,6 +390,7 @@ export function closeElectronicTab(
     return {
       state: {
         tabs: [],
+        tabGroups: [],
         activeTabId: null,
       },
       closedTab,
@@ -362,14 +400,165 @@ export function closeElectronicTab(
 
   const nextActiveIndex = Math.min(closeIndex, remaining.length - 1);
   const nextActiveId = closingActive ? remaining[nextActiveIndex]!.id : state.activeTabId;
+  const nextGroups = pruneEmptyTabGroups(
+    remaining,
+    state.tabGroups,
+    ELECTRONIC_TAB_GROUP_ADAPTER,
+  );
 
   return {
     state: {
       tabs: remaining,
+      tabGroups: nextGroups,
       activeTabId: nextActiveId,
     },
     closedTab,
     activeTabChanged: closingActive,
+  };
+}
+
+export function reorderElectronicTabs(
+  state: ElectronicTabsState,
+  draggedTabId: string,
+  targetIndex: number,
+  targetGroupId?: string,
+): ElectronicTabsState {
+  const next = reorderTabsInCollection(
+    { tabs: state.tabs, tabGroups: state.tabGroups },
+    draggedTabId,
+    targetIndex,
+    targetGroupId,
+    ELECTRONIC_TAB_GROUP_ADAPTER,
+  );
+  if (next.tabs === state.tabs && next.tabGroups === state.tabGroups) return state;
+  return {
+    ...state,
+    tabs: next.tabs,
+    tabGroups: next.tabGroups,
+  };
+}
+
+export function createElectronicTabGroup(
+  state: ElectronicTabsState,
+  tabId: string,
+  options: CreateTabGroupOptions,
+): { readonly state: ElectronicTabsState; readonly group: TabGroup | null } {
+  const result = createTabGroupForTab(
+    { tabs: state.tabs, tabGroups: state.tabGroups },
+    tabId,
+    options,
+    ELECTRONIC_TAB_GROUP_ADAPTER,
+  );
+  if (!result.group) return { state, group: null };
+  return {
+    group: result.group,
+    state: {
+      ...state,
+      tabs: result.state.tabs,
+      tabGroups: result.state.tabGroups,
+    },
+  };
+}
+
+export function addElectronicTabToGroup(
+  state: ElectronicTabsState,
+  tabId: string,
+  groupId: string,
+): ElectronicTabsState {
+  const next = addTabToGroup(
+    { tabs: state.tabs, tabGroups: state.tabGroups },
+    tabId,
+    groupId,
+    ELECTRONIC_TAB_GROUP_ADAPTER,
+  );
+  if (next.tabs === state.tabs && next.tabGroups === state.tabGroups) return state;
+  return {
+    ...state,
+    tabs: next.tabs,
+    tabGroups: next.tabGroups,
+  };
+}
+
+export function removeElectronicTabFromGroup(
+  state: ElectronicTabsState,
+  tabId: string,
+): ElectronicTabsState {
+  const next = removeTabFromGroup(
+    { tabs: state.tabs, tabGroups: state.tabGroups },
+    tabId,
+    ELECTRONIC_TAB_GROUP_ADAPTER,
+  );
+  if (next.tabs === state.tabs && next.tabGroups === state.tabGroups) return state;
+  return {
+    ...state,
+    tabs: next.tabs,
+    tabGroups: next.tabGroups,
+  };
+}
+
+export function toggleElectronicTabGroupCollapsed(
+  state: ElectronicTabsState,
+  groupId: string,
+): ElectronicTabsState {
+  const next = toggleTabGroupCollapsed(
+    { tabs: state.tabs, tabGroups: state.tabGroups },
+    groupId,
+  );
+  if (next.tabGroups === state.tabGroups) return state;
+  return {
+    ...state,
+    tabGroups: next.tabGroups,
+  };
+}
+
+export function renameElectronicTabGroup(
+  state: ElectronicTabsState,
+  groupId: string,
+  nextTitle: string,
+): ElectronicTabsState {
+  const next = renameTabGroup(
+    { tabs: state.tabs, tabGroups: state.tabGroups },
+    groupId,
+    nextTitle,
+  );
+  if (next.tabGroups === state.tabGroups) return state;
+  return {
+    ...state,
+    tabGroups: next.tabGroups,
+  };
+}
+
+export function recolorElectronicTabGroup(
+  state: ElectronicTabsState,
+  groupId: string,
+  colorToken: TabGroupColorToken,
+): ElectronicTabsState {
+  const next = recolorTabGroup(
+    { tabs: state.tabs, tabGroups: state.tabGroups },
+    groupId,
+    colorToken,
+  );
+  if (next.tabGroups === state.tabGroups) return state;
+  return {
+    ...state,
+    tabGroups: next.tabGroups,
+  };
+}
+
+export function ungroupElectronicTabGroup(
+  state: ElectronicTabsState,
+  groupId: string,
+): ElectronicTabsState {
+  const next = ungroupTabGroup(
+    { tabs: state.tabs, tabGroups: state.tabGroups },
+    groupId,
+    ELECTRONIC_TAB_GROUP_ADAPTER,
+  );
+  if (next.tabs === state.tabs && next.tabGroups === state.tabGroups) return state;
+  return {
+    ...state,
+    tabs: next.tabs,
+    tabGroups: next.tabGroups,
   };
 }
 
@@ -389,6 +578,7 @@ export function toElectronicTabDisplayItems(
     isActive: tab.id === state.activeTabId,
     projectId: tab.projectId,
     groupId: tab.groupId,
+    ...(tab.tabGroupId !== undefined ? { tabGroupId: tab.tabGroupId } : {}),
   }));
 }
 

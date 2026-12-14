@@ -10,18 +10,26 @@ import {
 import {
   MAX_WORKSPACE_TABS,
   addWorkspaceTab,
+  addWorkspaceTabToGroup,
   closeWorkspaceTab,
   countDirtyWorkspaceTabs,
   createDefaultWorkspaceTab,
   createInitialWorkspaceTabsState,
   createWorkspaceTab,
+  createWorkspaceTabGroup,
   duplicateWorkspaceTab,
   getActiveWorkspaceTab,
   hasAnyDirtyTab,
   openPinnedTab,
+  recolorWorkspaceTabGroup,
+  removeWorkspaceTabFromGroup,
+  renameWorkspaceTabGroup,
+  reorderWorkspaceTabs,
   switchWorkspaceTab,
   syncWorkspaceColorPalette,
   syncWorkspaceTheme,
+  toggleWorkspaceTabGroupCollapsed,
+  ungroupWorkspaceTabGroup,
   updateTabSnapshot,
 } from '../../src/hooks/workspaceTabs';
 
@@ -56,7 +64,7 @@ describe('workspaceTabs pure state machine', () => {
   });
 
   it('adds tabs up to MAX_WORKSPACE_TABS and blocks beyond the limit', () => {
-    expect(MAX_WORKSPACE_TABS).toBe(12);
+    expect(MAX_WORKSPACE_TABS).toBe(16);
     let state = createInitialWorkspaceTabsState();
     for (let i = 2; i <= MAX_WORKSPACE_TABS; i += 1) {
       const result = addWorkspaceTab(state, {
@@ -471,7 +479,7 @@ describe('workspaceTabs single-click permanent pinned tabs (M10.8.2)', () => {
     expect(openedPoscarA.state.activeTabId).toBe('tab-a-poscar');
   });
 
-  it('refuses to overwrite tabs when all MAX_WORKSPACE_TABS (12) tabs are open', () => {
+  it('refuses to overwrite tabs when all MAX_WORKSPACE_TABS (16) tabs are open', () => {
     let state = createInitialWorkspaceTabsState(
       createDefaultWorkspaceTab({ id: 'tab-1' }),
     );
@@ -665,6 +673,108 @@ describe('workspaceTabs M10.8.3 global base palette sync and transient polyhedra
     const closed = closeWorkspaceTab(single, 'only', { fallbackColorPalette: 'muted' });
     expect(closed.rebuiltDefault).toBe(true);
     expect(getActiveWorkspaceTab(closed.state).settings.colorPalette).toBe('muted');
+  });
+});
+
+describe('workspaceTabs reorder and tabGroups CRUD', () => {
+  it('reorders tabs, creates/edits/collapses/ungroups groups, preserves active canvas on collapse, and auto-prunes empty groups', () => {
+    let state = createInitialWorkspaceTabsState(
+      createWorkspaceTab({
+        id: 'tab-1',
+        sourceLabel: 'Base/POSCAR',
+        editor: createEditorState(loadSampleStructure('cspbbr3')),
+        projectNodeId: 'base',
+        projectFilePath: 'Base/POSCAR',
+      }),
+    );
+    const t2 = openPinnedTab(state, {
+      id: 'tab-2',
+      sourceLabel: 'Si/POSCAR',
+      editor: createEditorState(loadSampleStructure('si-diamond')),
+      projectNodeId: 'si',
+      projectFilePath: 'Si/POSCAR',
+    });
+    if (!t2.ok) throw new Error('expected ok');
+    state = t2.state;
+
+    const t3 = openPinnedTab(state, {
+      id: 'tab-3',
+      sourceLabel: 'Mg/CONTCAR',
+      editor: createEditorState(loadSampleStructure('mg-hcp')),
+      projectNodeId: 'mg',
+      projectFilePath: 'Mg/CONTCAR',
+    });
+    if (!t3.ok) throw new Error('expected ok');
+    state = t3.state;
+
+    // Basic reorder without groups
+    state = reorderWorkspaceTabs(state, 'tab-3', 0);
+    expect(state.tabs.map((t) => t.id)).toEqual(['tab-3', 'tab-1', 'tab-2']);
+
+    // Create group on tab-3
+    const created = createWorkspaceTabGroup(state, 'tab-3', { title: 'Group 1' });
+    expect(created.group).not.toBeNull();
+    if (!created.group) throw new Error('expected group');
+    const groupId = created.group.id;
+    state = created.state;
+    expect(state.tabGroups).toHaveLength(1);
+    expect(state.tabs.find((t) => t.id === 'tab-3')?.groupId).toBe(groupId);
+
+    // Add tab-2 into group -> contiguous normalization keeps tab-3 and tab-2 adjacent
+    state = addWorkspaceTabToGroup(state, 'tab-2', groupId);
+    expect(state.tabs.map((t) => t.id)).toEqual(['tab-3', 'tab-2', 'tab-1']);
+    expect(state.tabs.find((t) => t.id === 'tab-2')?.groupId).toBe(groupId);
+
+    // Rename & recolor
+    state = renameWorkspaceTabGroup(state, groupId, 'Bulk Phase');
+    state = recolorWorkspaceTabGroup(state, groupId, 'group-4');
+    expect(state.tabGroups[0].title).toBe('Bulk Phase');
+    expect(state.tabGroups[0].colorToken).toBe('group-4');
+
+    // Q2: Collapsing group containing active tab keeps activeTabId intact
+    state = switchWorkspaceTab(state, 'tab-2');
+    state = toggleWorkspaceTabGroupCollapsed(state, groupId);
+    expect(state.tabGroups[0].collapsed).toBe(true);
+    expect(state.activeTabId).toBe('tab-2');
+
+    // Re-opening pinned tab inside collapsed group switches and auto-expands
+    const reopened = openPinnedTab(state, {
+      sourceLabel: 'Si/POSCAR',
+      editor: createEditorState(loadSampleStructure('si-diamond')),
+      projectNodeId: 'si',
+      projectFilePath: 'Si/POSCAR',
+    });
+    if (!reopened.ok) throw new Error('expected ok');
+    expect(reopened.outcome).toBe('switched-existing');
+    expect(reopened.state.tabGroups[0].collapsed).toBe(false);
+    state = reopened.state;
+
+    // Duplicating a grouped tab preserves its group membership
+    const dup = duplicateWorkspaceTab(state, 'tab-2', { newTabId: 'tab-2-copy' });
+    if (!dup.ok) throw new Error('expected ok');
+    state = dup.state;
+    expect(state.tabs.find((t) => t.id === 'tab-2-copy')?.groupId).toBe(groupId);
+
+    // Removing from group leaves remaining members intact
+    state = removeWorkspaceTabFromGroup(state, 'tab-2-copy');
+    expect(state.tabs.find((t) => t.id === 'tab-2-copy')?.groupId).toBeUndefined();
+    expect(state.tabGroups).toHaveLength(1);
+
+    // Dragging tab-1 into group via reorderWorkspaceTabs targetGroupId
+    state = reorderWorkspaceTabs(state, 'tab-1', 1, groupId);
+    expect(state.tabs.find((t) => t.id === 'tab-1')?.groupId).toBe(groupId);
+
+    // Ungroup keeps all tabs, clears groupId, and removes group
+    state = ungroupWorkspaceTabGroup(state, groupId);
+    expect(state.tabGroups).toHaveLength(0);
+    expect(state.tabs.every((t) => t.groupId === undefined)).toBe(true);
+
+    // Auto-prune when last tab of a group is closed
+    const created2 = createWorkspaceTabGroup(state, 'tab-1', { title: 'Temp' });
+    if (!created2.group) throw new Error('expected group');
+    const tempGroupId = created2.group.id;
+    const afterClose = closeWorkspaceTab(created2.state, 'tab-1');
+    expect(afterClose.state.tabGroups.some((g) => g.id === tempGroupId)).toBe(false);
   });
 });
 

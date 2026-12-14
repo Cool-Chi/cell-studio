@@ -796,8 +796,8 @@ describe('hooks/workspaceMemoAndTabs (A3-03 memo stability, DW-06 dirty ref sync
     await mounted.unmount();
   });
 
-  it('enforces 12-tab maximum and intercepts PWA update while any tab is dirty until confirmed (A4-04)', async () => {
-    expect(MAX_WORKSPACE_TABS).toBe(12);
+  it('enforces 16-tab maximum and intercepts PWA update while any tab is dirty until confirmed (A4-04)', async () => {
+    expect(MAX_WORKSPACE_TABS).toBe(16);
     const initialTab = createDefaultWorkspaceTab();
     const notices: string[] = [];
 
@@ -928,33 +928,33 @@ describe('hooks/workspaceMemoAndTabs (A3-03 memo stability, DW-06 dirty ref sync
       };
     });
 
-    // 1. Open tabs up to MAX_WORKSPACE_TABS (12)
+    // 1. Open tabs up to MAX_WORKSPACE_TABS (16)
     for (let i = 2; i <= MAX_WORKSPACE_TABS; i += 1) {
       await act(async () => {
         mounted.result.current.workspaceTabs.handleDuplicateActiveTab();
       });
     }
-    expect(mounted.result.current.workspaceTabs.tabCount).toBe(12);
+    expect(mounted.result.current.workspaceTabs.tabCount).toBe(16);
     expect(mounted.result.current.workspaceTabs.canAddTab).toBe(false);
 
-    // Attempting to open a 13th tab via duplicate or project pinned tab MUST be blocked
+    // Attempting to open a 17th tab via duplicate or project pinned tab MUST be blocked
     await act(async () => {
       mounted.result.current.workspaceTabs.handleDuplicateActiveTab();
     });
-    expect(mounted.result.current.workspaceTabs.tabCount).toBe(12);
-    expect(notices).toContain('MAX_TABS_12');
+    expect(mounted.result.current.workspaceTabs.tabCount).toBe(16);
+    expect(notices).toContain('MAX_TABS_16');
 
-    let opened13th = true;
+    let openedOverflow = true;
     await act(async () => {
-      opened13th = mounted.result.current.workspaceTabs.handleOpenProjectPinnedTab({
+      openedOverflow = mounted.result.current.workspaceTabs.handleOpenProjectPinnedTab({
         structure: loadSampleStructure('mg-hcp'),
         sourceLabel: 'overflow/POSCAR',
         projectNodeId: 'node-overflow',
         projectFilePath: 'overflow/POSCAR',
       });
     });
-    expect(opened13th).toBe(false);
-    expect(mounted.result.current.workspaceTabs.tabCount).toBe(12);
+    expect(openedOverflow).toBe(false);
+    expect(mounted.result.current.workspaceTabs.tabCount).toBe(16);
 
     // 2. Clean tabs allow direct update without confirmation modal
     vi.useFakeTimers();
@@ -1504,4 +1504,185 @@ describe('hooks/workspaceMemoAndTabs (A3-03 memo stability, DW-06 dirty ref sync
 
     await soleMounted.unmount();
   });
+
+  it('supports tablist ArrowLeft/ArrowRight skipping collapsed groups with edge clamping (Q4) and immediate rename popover on new group creation (Q3)', async () => {
+    const selectedHistory: string[] = [];
+    let currentActiveId = 't1';
+
+    function GroupedTabBarHarness() {
+      const [activeId, setActiveId] = useState('t1');
+      const [groups, setGroups] = useState<
+        readonly {
+          readonly id: string;
+          readonly title: string;
+          readonly colorToken: 'group-1' | 'group-2' | 'group-3' | 'group-4' | 'group-5' | 'group-6';
+          readonly collapsed: boolean;
+        }[]
+      >([
+        { id: 'g1', title: 'Collapsed Group', colorToken: 'group-1', collapsed: true },
+      ]);
+      const [tabGroupMap, setTabGroupMap] = useState<Record<string, string | undefined>>({
+        t1: undefined,
+        t2: 'g1',
+        t3: 'g1',
+        t4: undefined,
+      });
+
+      const tabItems = [
+        { id: 't1', formula: 'CsPbBr3', sourceLabel: 'A', isDirty: false, isActive: activeId === 't1', groupId: tabGroupMap.t1 },
+        { id: 't2', formula: 'Mg2', sourceLabel: 'B', isDirty: false, isActive: activeId === 't2', groupId: tabGroupMap.t2 },
+        { id: 't3', formula: 'CaTiO3', sourceLabel: 'C', isDirty: false, isActive: activeId === 't3', groupId: tabGroupMap.t3 },
+        { id: 't4', formula: 'Si8', sourceLabel: 'D', isDirty: false, isActive: activeId === 't4', groupId: tabGroupMap.t4 },
+      ];
+
+      return React.createElement(WorkspaceTabBar, {
+        viewMode: '3d',
+        tabs: tabItems,
+        tabGroups: groups,
+        maxTabs: MAX_WORKSPACE_TABS,
+        canAddTab: true,
+        onSelectTab: (id: string) => {
+          currentActiveId = id;
+          selectedHistory.push(id);
+          setActiveId(id);
+        },
+        onCloseTab: NOOP,
+        onNewTab: NOOP,
+        onDuplicateTab: NOOP,
+        onCreateTabGroup: (tabId: string, title: string) => {
+          const created = { id: 'g-new', title, colorToken: 'group-2' as const, collapsed: false };
+          setGroups((prev) => [...prev, created]);
+          setTabGroupMap((prev) => ({ ...prev, [tabId]: created.id }));
+          return created;
+        },
+        onToggleTabGroupCollapsed: (groupId: string) => {
+          setGroups((prev) =>
+            prev.map((g) => (g.id === groupId ? { ...g, collapsed: !g.collapsed } : g)),
+          );
+        },
+        onRenameTabGroup: (groupId: string, nextTitle: string) => {
+          setGroups((prev) =>
+            prev.map((g) => (g.id === groupId ? { ...g, title: nextTitle } : g)),
+          );
+        },
+        onRecolorTabGroup: (groupId: string, colorToken) => {
+          setGroups((prev) =>
+            prev.map((g) => (g.id === groupId ? { ...g, colorToken } : g)),
+          );
+        },
+        onUngroupTabGroup: (groupId: string) => {
+          setGroups((prev) => prev.filter((g) => g.id !== groupId));
+        },
+      });
+    }
+
+    const mounted = await renderReactTree(React.createElement(GroupedTabBarHarness));
+
+    // Collapsed group hides member tabs t2 and t3 and renders plain monospace count '2'
+    expect(mounted.container.querySelector('[data-testid="workspace-tab-t2"]')).toBeNull();
+    expect(mounted.container.querySelector('[data-testid="workspace-tab-t3"]')).toBeNull();
+    expect(
+      mounted.container.querySelector('[data-testid="tab-group-count-g1"]')?.textContent,
+    ).toBe('2');
+
+    const getElementReactProps = (node: unknown): Record<string, unknown> | null => {
+      const record = node as Record<string, unknown> | null;
+      if (!record) return null;
+      for (const key of Object.keys(record)) {
+        if (key.startsWith('__reactProps$')) {
+          return (record[key] as Record<string, unknown>) ?? null;
+        }
+      }
+      return null;
+    };
+
+    const tablist = mounted.container.querySelector('[role="tablist"]');
+    const tablistProps = getElementReactProps(tablist);
+
+    const makeArrowKeyEvent = (key: 'ArrowLeft' | 'ArrowRight') => {
+      let defaultPrevented = false;
+      let stopped = false;
+      return {
+        key,
+        altKey: false,
+        ctrlKey: false,
+        metaKey: false,
+        shiftKey: false,
+        nativeEvent: { isComposing: false },
+        target: tablist,
+        preventDefault: () => {
+          defaultPrevented = true;
+        },
+        stopPropagation: () => {
+          stopped = true;
+        },
+        get defaultPrevented() {
+          return defaultPrevented;
+        },
+        get stopped() {
+          return stopped;
+        },
+      };
+    };
+
+    // At t1 (first visible): ArrowLeft clamps without wrapping (Q4)
+    const leftAtStart = makeArrowKeyEvent('ArrowLeft');
+    await act(async () => {
+      (tablistProps?.onKeyDown as ((e: unknown) => void) | undefined)?.(leftAtStart);
+    });
+    expect(leftAtStart.defaultPrevented).toBe(true);
+    expect(currentActiveId).toBe('t1');
+
+    // ArrowRight from t1 skips collapsed g1 (t2, t3) and lands directly on t4
+    const rightSkip = makeArrowKeyEvent('ArrowRight');
+    await act(async () => {
+      (tablistProps?.onKeyDown as ((e: unknown) => void) | undefined)?.(rightSkip);
+    });
+    expect(currentActiveId).toBe('t4');
+    expect(selectedHistory).toEqual(['t4']);
+
+    // At t4 (last visible): ArrowRight clamps without wrapping (Q4)
+    const rightAtEnd = makeArrowKeyEvent('ArrowRight');
+    await act(async () => {
+      (tablistProps?.onKeyDown as ((e: unknown) => void) | undefined)?.(rightAtEnd);
+    });
+    expect(currentActiveId).toBe('t4');
+
+    // Q3: Click trailing group quick-action button -> open context menu -> Add to new group -> immediately opens rename/color popover
+    const quickGroupBtn = mounted.container.querySelector(
+      '[data-testid="workspace-tab-group-action-button"]',
+    );
+    const quickGroupProps = getElementReactProps(quickGroupBtn);
+    await act(async () => {
+      (quickGroupProps?.onClick as ((e: unknown) => void) | undefined)?.({
+        currentTarget: {
+          getBoundingClientRect: () => ({
+            left: 200,
+            right: 228,
+            top: 40,
+            bottom: 68,
+            width: 28,
+            height: 28,
+          }),
+        },
+      });
+    });
+    const addNewBtn = mounted.container.querySelector('[data-testid="tab-menu-add-new-group"]');
+    expect(addNewBtn).not.toBeNull();
+
+    const addNewProps = getElementReactProps(addNewBtn);
+    await act(async () => {
+      (addNewProps?.onClick as (() => void) | undefined)?.();
+    });
+    const managePopover = mounted.container.querySelector(
+      '[data-testid="tab-group-manage-popover"]',
+    );
+    expect(managePopover).not.toBeNull();
+    expect(
+      mounted.container.querySelector('[data-testid="tab-group-rename-input"]'),
+    ).not.toBeNull();
+
+    await mounted.unmount();
+  });
 });
+

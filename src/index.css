@@ -39,6 +39,20 @@
   --color-danger-subtle: #FFE4E6;
   --color-success: #047857;
   --color-success-subtle: #D1FAE5;
+
+  /* Tab Group Semantic Palette (Light) */
+  --tab-group-1: #2563EB;
+  --tab-group-1-bg: rgba(37, 99, 235, 0.08);
+  --tab-group-2: #0D9488;
+  --tab-group-2-bg: rgba(13, 148, 136, 0.08);
+  --tab-group-3: #D97706;
+  --tab-group-3-bg: rgba(217, 119, 6, 0.09);
+  --tab-group-4: #DC2626;
+  --tab-group-4-bg: rgba(220, 38, 38, 0.08);
+  --tab-group-5: #7C3AED;
+  --tab-group-5-bg: rgba(124, 58, 237, 0.08);
+  --tab-group-6: #4B5563;
+  --tab-group-6-bg: rgba(75, 85, 99, 0.08);
 }
 
 .dark {
@@ -63,6 +77,20 @@
   --color-danger-subtle: #2E1018;
   --color-success: #10B981;
   --color-success-subtle: #06281E;
+
+  /* Tab Group Semantic Palette (Dark) */
+  --tab-group-1: #60A5FA;
+  --tab-group-1-bg: rgba(96, 165, 250, 0.13);
+  --tab-group-2: #2DD4BF;
+  --tab-group-2-bg: rgba(45, 212, 191, 0.13);
+  --tab-group-3: #FBBF24;
+  --tab-group-3-bg: rgba(251, 191, 36, 0.13);
+  --tab-group-4: #FB7185;
+  --tab-group-4-bg: rgba(251, 113, 133, 0.13);
+  --tab-group-5: #A78BFA;
+  --tab-group-5-bg: rgba(167, 139, 250, 0.13);
+  --tab-group-6: #9CA3AF;
+  --tab-group-6-bg: rgba(156, 163, 175, 0.14);
 }
 
 @layer base {
@@ -137,6 +165,20 @@
     border-radius: inherit;
     pointer-events: none;
     background-color: rgb(0 0 0 / var(--tactile-dim-alpha, 0));
+  }
+
+  [data-tab-dragging="true"] {
+    position: relative;
+    z-index: 30;
+    opacity: 0.92;
+    cursor: grabbing;
+    will-change: transform;
+  }
+
+  [data-tab-armed="true"] {
+    position: relative;
+    z-index: 20;
+    will-change: transform;
   }
 }
 

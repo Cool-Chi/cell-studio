@@ -3,23 +3,54 @@ import {
   useEffect,
   useMemo,
   useRef,
+  useState,
   type ChangeEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { AlertCircle, Copy, Loader2, Plus, X } from 'lucide-react';
+import {
+  AlertCircle,
+  ChevronRight,
+  Copy,
+  FolderPlus,
+  Loader2,
+  MoreHorizontal,
+  Plus,
+  X,
+} from 'lucide-react';
 import {
   MAX_ELECTRONIC_TABS,
+  buildTabStripRenderItems,
+  resolveAdjacentVisibleTabId,
   type ElectronicTabDisplayItem,
+  type TabGroup,
+  type TabGroupAdapter,
+  type TabGroupColorToken,
   type WorkspaceTabDisplayItem,
 } from '../hooks';
 import { useI18n } from '../i18n';
-import { useExpandingTabs, useTactilePress } from '../motion';
+import {
+  useExpandingTabs,
+  useTabDragReorder,
+  useTactilePress,
+  type TabDragAnchorRect,
+  type TabDragDescriptor,
+  type TabGroupHeaderDescriptor,
+} from '../motion';
 import { normalizeWheelDeltaToPx } from './EditorToolbar';
+import {
+  TabContextMenuPopover,
+  TabGroupManagePopover,
+  getTabGroupBgVar,
+  getTabGroupColorVar,
+} from './WorkspaceTabGroupMenus';
 import { Button } from './ui';
 
 export interface WorkspaceTabBarProps {
   readonly viewMode?: '3d' | 'electronic';
   readonly tabs: readonly WorkspaceTabDisplayItem[];
+  readonly tabGroups?: readonly TabGroup[];
   readonly maxTabs: number;
   readonly canAddTab: boolean;
   readonly useTouchTargetSizing?: boolean;
@@ -27,22 +58,212 @@ export interface WorkspaceTabBarProps {
   readonly onCloseTab: (tabId: string) => void;
   readonly onNewTab: () => void;
   readonly onDuplicateTab: () => void;
+  readonly onReorderTabs?: (
+    draggedTabId: string,
+    targetIndex: number,
+    targetGroupId?: string,
+  ) => void;
+  readonly onCreateTabGroup?: (
+    tabId: string,
+    title: string,
+    colorToken?: TabGroupColorToken,
+  ) => TabGroup | null;
+  readonly onAddTabToGroup?: (tabId: string, groupId: string) => void;
+  readonly onRemoveTabFromGroup?: (tabId: string) => void;
+  readonly onToggleTabGroupCollapsed?: (groupId: string) => void;
+  readonly onRenameTabGroup?: (groupId: string, nextTitle: string) => void;
+  readonly onRecolorTabGroup?: (groupId: string, colorToken: TabGroupColorToken) => void;
+  readonly onUngroupTabGroup?: (groupId: string) => void;
   readonly electronicTabs?: readonly ElectronicTabDisplayItem[];
+  readonly electronicTabGroups?: readonly TabGroup[];
   readonly maxElectronicTabs?: number;
   readonly canAddElectronicTab?: boolean;
   readonly onSelectElectronicTab?: (tabId: string) => void;
   readonly onCloseElectronicTab?: (tabId: string) => void;
   readonly onAddElectronicFiles?: (files: FileList | readonly File[]) => void;
   readonly onElectronicTabLimitReached?: () => void;
+  readonly onReorderElectronicTabs?: (
+    draggedTabId: string,
+    targetIndex: number,
+    targetGroupId?: string,
+  ) => void;
+  readonly onCreateElectronicTabGroup?: (
+    tabId: string,
+    title: string,
+    colorToken?: TabGroupColorToken,
+  ) => TabGroup | null;
+  readonly onAddElectronicTabToGroup?: (tabId: string, groupId: string) => void;
+  readonly onRemoveElectronicTabFromGroup?: (tabId: string) => void;
+  readonly onToggleElectronicTabGroupCollapsed?: (groupId: string) => void;
+  readonly onRenameElectronicTabGroup?: (groupId: string, nextTitle: string) => void;
+  readonly onRecolorElectronicTabGroup?: (
+    groupId: string,
+    colorToken: TabGroupColorToken,
+  ) => void;
+  readonly onUngroupElectronicTabGroup?: (groupId: string) => void;
+}
+
+const WORKSPACE_DISPLAY_ADAPTER: TabGroupAdapter<WorkspaceTabDisplayItem> = {
+  getId: (tab) => tab.id,
+  getGroupId: (tab) => tab.groupId,
+  withGroupId: (tab, groupId) => (groupId === undefined ? tab : { ...tab, groupId }),
+};
+
+const ELECTRONIC_DISPLAY_ADAPTER: TabGroupAdapter<ElectronicTabDisplayItem> = {
+  getId: (tab) => tab.id,
+  getGroupId: (tab) => tab.tabGroupId,
+  withGroupId: (tab, tabGroupId) => (tabGroupId === undefined ? tab : { ...tab, tabGroupId }),
+};
+
+function isEditableKeyboardTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return (
+    tag === 'INPUT' ||
+    tag === 'TEXTAREA' ||
+    tag === 'SELECT' ||
+    target.isContentEditable
+  );
+}
+
+function rectFromElement(el: HTMLElement): TabDragAnchorRect {
+  const rect = el.getBoundingClientRect();
+  return {
+    left: rect.left,
+    right: rect.right,
+    top: rect.top,
+    bottom: rect.bottom,
+    width: rect.width,
+    height: rect.height,
+  };
+}
+
+function rectFromMouseEvent(event: ReactMouseEvent<HTMLElement>): TabDragAnchorRect {
+  return {
+    left: event.clientX,
+    right: event.clientX,
+    top: event.clientY,
+    bottom: event.clientY,
+    width: 0,
+    height: 0,
+  };
+}
+
+interface TabGroupHeaderProps {
+  readonly group: TabGroup;
+  readonly memberCount: number;
+  readonly hasActiveTab: boolean;
+  readonly useTouchTargetSizing: boolean;
+  readonly onRegisterHeader: (groupId: string, node: HTMLElement | null) => void;
+  readonly onToggleCollapsed: (groupId: string) => void;
+  readonly onOpenManage: (groupId: string, anchor: TabDragAnchorRect) => void;
+}
+
+function TabGroupHeader({
+  group,
+  memberCount,
+  hasActiveTab,
+  useTouchTargetSizing,
+  onRegisterHeader,
+  onToggleCollapsed,
+  onOpenManage,
+}: TabGroupHeaderProps) {
+  const { t } = useI18n();
+  const groupColor = getTabGroupColorVar(group.colorToken);
+  const groupBg = getTabGroupBgVar(group.colorToken);
+  const settingsBtnSize = useTouchTargetSizing ? 'h-9 w-9' : 'h-7 w-7';
+  const activeCollapsed = group.collapsed && hasActiveTab;
+
+  return (
+    <div
+      ref={(node) => onRegisterHeader(group.id, node)}
+      data-testid={`tab-group-header-${group.id}`}
+      data-collapsed={group.collapsed ? 'true' : 'false'}
+      data-active-inside={activeCollapsed ? 'true' : 'false'}
+      style={{
+        borderBottomColor: groupColor,
+        backgroundColor: groupBg,
+      }}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onOpenManage(group.id, rectFromMouseEvent(event));
+      }}
+      className="relative flex shrink-0 items-center border-r border-[var(--color-border)] border-b-2 transition-[background-color,border-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)]"
+    >
+      <button
+        type="button"
+        data-testid={`tab-group-toggle-${group.id}`}
+        aria-expanded={!group.collapsed}
+        aria-label={
+          group.collapsed
+            ? t('tabs.groupExpandAria', { name: group.title, count: memberCount })
+            : t('tabs.groupCollapseAria', { name: group.title, count: memberCount })
+        }
+        onClick={() => onToggleCollapsed(group.id)}
+        className={`flex h-full items-center gap-1.5 pl-2.5 pr-1 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)] transition-[background-color] [transition-duration:var(--duration-ui)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${
+          activeCollapsed ? 'font-semibold' : 'font-medium'
+        }`}
+      >
+        <ChevronRight
+          className={`h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)] transition-transform [transition-duration:var(--duration-ui)] ${
+            group.collapsed ? 'rotate-0' : 'rotate-90'
+          }`}
+          aria-hidden="true"
+        />
+        <span
+          className="h-2 w-2 shrink-0 rounded-full"
+          style={{ backgroundColor: groupColor }}
+          aria-hidden="true"
+        />
+        <span className="max-w-[116px] truncate">{group.title}</span>
+        {group.collapsed && (
+          <span
+            data-testid={`tab-group-count-${group.id}`}
+            className="shrink-0 font-mono text-[length:var(--text-sm)] tabular-nums text-[var(--color-text-muted)]"
+          >
+            {memberCount}
+          </span>
+        )}
+        {activeCollapsed && (
+          <span
+            className="sr-only"
+            data-testid={`tab-group-active-indicator-${group.id}`}
+          >
+            {t('tabs.groupActiveInsideAria')}
+          </span>
+        )}
+      </button>
+
+      <button
+        type="button"
+        data-testid={`tab-group-manage-btn-${group.id}`}
+        aria-label={t('tabs.groupManageAria', { name: group.title })}
+        title={t('tabs.groupManageTitle')}
+        onClick={(event) => {
+          event.stopPropagation();
+          onOpenManage(group.id, rectFromElement(event.currentTarget));
+        }}
+        className={`mr-0.5 inline-flex ${settingsBtnSize} shrink-0 items-center justify-center rounded-sm text-[var(--color-text-muted)] transition-[background-color,color] [transition-duration:var(--duration-ui)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]`}
+      >
+        <MoreHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+      </button>
+    </div>
+  );
 }
 
 interface WorkspaceTabItemProps {
   readonly tab: WorkspaceTabDisplayItem;
   readonly index: number;
   readonly totalTabs: number;
+  readonly groupColorToken?: TabGroupColorToken;
   readonly showCloseButton: boolean;
   readonly useTouchTargetSizing: boolean;
   readonly onRegisterTab: (tabId: string, node: HTMLElement | null) => void;
+  readonly onRegisterTabButton: (tabId: string, node: HTMLButtonElement | null) => void;
+  readonly onTabPointerDown: (tabId: string, event: ReactPointerEvent<HTMLElement>) => void;
+  readonly shouldSuppressClick: () => boolean;
+  readonly onOpenContextMenu: (tabId: string, anchor: TabDragAnchorRect) => void;
   readonly onSelectTab: (tabId: string) => void;
   readonly onCloseTab: (tabId: string) => void;
 }
@@ -51,9 +272,14 @@ function WorkspaceTabItem({
   tab,
   index,
   totalTabs,
+  groupColorToken,
   showCloseButton,
   useTouchTargetSizing,
   onRegisterTab,
+  onRegisterTabButton,
+  onTabPointerDown,
+  shouldSuppressClick,
+  onOpenContextMenu,
   onSelectTab,
   onCloseTab,
 }: WorkspaceTabItemProps) {
@@ -63,8 +289,8 @@ function WorkspaceTabItem({
       ? `${tab.sourceLabel} · ${tab.formula}`
       : tab.formula;
 
-  // Only expand and push neighbors apart by 4px when >= 2 tabs exist
-  const isExpandedActive = totalTabs >= 2 && tab.isActive;
+  // Keep grouped tabs flush so the 2px bottom semantic color line stays continuous
+  const isExpandedActive = !groupColorToken && totalTabs >= 2 && tab.isActive;
   const neighborSpacingClass = isExpandedActive
     ? index === 0
       ? 'mr-1'
@@ -75,11 +301,13 @@ function WorkspaceTabItem({
 
   const iconButtonSizeClass = useTouchTargetSizing ? 'h-9 w-9' : 'h-7 w-7';
 
-  // Inner buttons own tactile press (70ms dual-axis scroll yield); outer div owns FLIP + 1.05x scale
   const tabTactile = useTactilePress<HTMLButtonElement>({
     sinkScale: 0.96,
     sinkTranslateY: 1,
-    onClick: () => onSelectTab(tab.id),
+    onClick: () => {
+      if (shouldSuppressClick()) return;
+      onSelectTab(tab.id);
+    },
   });
 
   const closeTactile = useTactilePress<HTMLButtonElement>({
@@ -101,23 +329,51 @@ function WorkspaceTabItem({
     }
   };
 
+  const setButtonRef = useCallback(
+    (node: HTMLButtonElement | null) => {
+      tabTactile.ref(node);
+      onRegisterTabButton(tab.id, node);
+    },
+    [onRegisterTabButton, tab.id, tabTactile],
+  );
+
+  const groupStyle = groupColorToken
+    ? {
+        borderBottomColor: getTabGroupColorVar(groupColorToken),
+        backgroundColor: tab.isActive ? undefined : getTabGroupBgVar(groupColorToken),
+      }
+    : undefined;
+
   return (
     <div
       ref={(el) => onRegisterTab(tab.id, el)}
       data-testid={`workspace-tab-${tab.id}`}
       data-active={tab.isActive ? 'true' : 'false'}
+      data-group-id={tab.groupId ?? ''}
+      style={groupStyle}
+      onPointerDown={(event) => onTabPointerDown(tab.id, event)}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onOpenContextMenu(tab.id, rectFromMouseEvent(event));
+      }}
       className={`group relative flex shrink-0 origin-center items-center border-r border-[var(--color-border)] border-b-2 transition-[background-color,border-color,color,margin] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] ${neighborSpacingClass} ${
         isExpandedActive ? 'z-10 rounded-t-sm shadow-xs' : 'z-0'
       } ${
         tab.isActive
-          ? 'border-b-[var(--color-accent)] bg-[var(--color-surface-subtle)] text-[var(--color-text)]'
-          : 'border-b-transparent bg-transparent text-[var(--color-text-muted)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)]'
+          ? `${
+              groupColorToken ? '' : 'border-b-[var(--color-accent)]'
+            } bg-[var(--color-surface-subtle)] text-[var(--color-text)]`
+          : `${
+              groupColorToken ? '' : 'border-b-transparent bg-transparent'
+            } text-[var(--color-text-muted)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)]`
       }`.trim()}
     >
       <button
-        ref={tabTactile.ref}
+        ref={setButtonRef}
         type="button"
         role="tab"
+        data-tab-id={tab.id}
         aria-selected={tab.isActive}
         title={tooltip}
         onPointerDown={tabTactile.onPointerDown}
@@ -147,6 +403,7 @@ function WorkspaceTabItem({
         <button
           ref={closeTactile.ref}
           type="button"
+          data-tab-no-drag="true"
           onPointerDown={closeTactile.onPointerDown}
           onPointerMove={closeTactile.onPointerMove}
           onPointerUp={closeTactile.onPointerUp}
@@ -170,8 +427,13 @@ interface ElectronicTabItemProps {
   readonly tab: ElectronicTabDisplayItem;
   readonly index: number;
   readonly totalTabs: number;
+  readonly groupColorToken?: TabGroupColorToken;
   readonly useTouchTargetSizing: boolean;
   readonly onRegisterTab: (tabId: string, node: HTMLElement | null) => void;
+  readonly onRegisterTabButton: (tabId: string, node: HTMLButtonElement | null) => void;
+  readonly onTabPointerDown: (tabId: string, event: ReactPointerEvent<HTMLElement>) => void;
+  readonly shouldSuppressClick: () => boolean;
+  readonly onOpenContextMenu: (tabId: string, anchor: TabDragAnchorRect) => void;
   readonly onSelectTab: (tabId: string) => void;
   readonly onCloseTab: (tabId: string) => void;
 }
@@ -180,8 +442,13 @@ function ElectronicTabItem({
   tab,
   index,
   totalTabs,
+  groupColorToken,
   useTouchTargetSizing,
   onRegisterTab,
+  onRegisterTabButton,
+  onTabPointerDown,
+  shouldSuppressClick,
+  onOpenContextMenu,
   onSelectTab,
   onCloseTab,
 }: ElectronicTabItemProps) {
@@ -192,7 +459,7 @@ function ElectronicTabItem({
       ? `${baseLabel} · ${tab.structureFormula}`
       : baseLabel;
 
-  const isExpandedActive = totalTabs >= 2 && tab.isActive;
+  const isExpandedActive = !groupColorToken && totalTabs >= 2 && tab.isActive;
   const neighborSpacingClass = isExpandedActive
     ? index === 0
       ? 'mr-1'
@@ -206,7 +473,10 @@ function ElectronicTabItem({
   const tabTactile = useTactilePress<HTMLButtonElement>({
     sinkScale: 0.96,
     sinkTranslateY: 1,
-    onClick: () => onSelectTab(tab.id),
+    onClick: () => {
+      if (shouldSuppressClick()) return;
+      onSelectTab(tab.id);
+    },
   });
 
   const closeTactile = useTactilePress<HTMLButtonElement>({
@@ -228,24 +498,52 @@ function ElectronicTabItem({
     }
   };
 
+  const setButtonRef = useCallback(
+    (node: HTMLButtonElement | null) => {
+      tabTactile.ref(node);
+      onRegisterTabButton(tab.id, node);
+    },
+    [onRegisterTabButton, tab.id, tabTactile],
+  );
+
+  const groupStyle = groupColorToken
+    ? {
+        borderBottomColor: getTabGroupColorVar(groupColorToken),
+        backgroundColor: tab.isActive ? undefined : getTabGroupBgVar(groupColorToken),
+      }
+    : undefined;
+
   return (
     <div
       ref={(el) => onRegisterTab(tab.id, el)}
       data-testid={`electronic-tab-${tab.id}`}
       data-active={tab.isActive ? 'true' : 'false'}
       data-status={tab.status}
+      data-group-id={tab.tabGroupId ?? ''}
+      style={groupStyle}
+      onPointerDown={(event) => onTabPointerDown(tab.id, event)}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onOpenContextMenu(tab.id, rectFromMouseEvent(event));
+      }}
       className={`group relative flex shrink-0 origin-center items-center border-r border-[var(--color-border)] border-b-2 transition-[background-color,border-color,color,margin] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] ${neighborSpacingClass} ${
         isExpandedActive ? 'z-10 rounded-t-sm shadow-xs' : 'z-0'
       } ${
         tab.isActive
-          ? 'border-b-[var(--color-accent)] bg-[var(--color-surface-subtle)] text-[var(--color-text)]'
-          : 'border-b-transparent bg-transparent text-[var(--color-text-muted)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)]'
+          ? `${
+              groupColorToken ? '' : 'border-b-[var(--color-accent)]'
+            } bg-[var(--color-surface-subtle)] text-[var(--color-text)]`
+          : `${
+              groupColorToken ? '' : 'border-b-transparent bg-transparent'
+            } text-[var(--color-text-muted)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)]`
       }`.trim()}
     >
       <button
-        ref={tabTactile.ref}
+        ref={setButtonRef}
         type="button"
         role="tab"
+        data-tab-id={tab.id}
         aria-selected={tab.isActive}
         title={tooltip}
         onPointerDown={tabTactile.onPointerDown}
@@ -278,6 +576,7 @@ function ElectronicTabItem({
       <button
         ref={closeTactile.ref}
         type="button"
+        data-tab-no-drag="true"
         onPointerDown={closeTactile.onPointerDown}
         onPointerMove={closeTactile.onPointerMove}
         onPointerUp={closeTactile.onPointerUp}
@@ -297,10 +596,22 @@ function ElectronicTabItem({
 }
 
 const EMPTY_ELECTRONIC_TABS: readonly ElectronicTabDisplayItem[] = [];
+const EMPTY_TAB_GROUPS: readonly TabGroup[] = [];
+
+type OpenPopoverState =
+  | { readonly kind: 'tab-menu'; readonly tabId: string; readonly anchor: TabDragAnchorRect }
+  | {
+      readonly kind: 'group-manage';
+      readonly groupId: string;
+      readonly anchor: TabDragAnchorRect;
+      readonly autoFocusInput: boolean;
+    }
+  | null;
 
 export function WorkspaceTabBar({
   viewMode = '3d',
   tabs,
+  tabGroups = EMPTY_TAB_GROUPS,
   maxTabs,
   canAddTab,
   useTouchTargetSizing = false,
@@ -308,13 +619,30 @@ export function WorkspaceTabBar({
   onCloseTab,
   onNewTab,
   onDuplicateTab,
+  onReorderTabs,
+  onCreateTabGroup,
+  onAddTabToGroup,
+  onRemoveTabFromGroup,
+  onToggleTabGroupCollapsed,
+  onRenameTabGroup,
+  onRecolorTabGroup,
+  onUngroupTabGroup,
   electronicTabs = EMPTY_ELECTRONIC_TABS,
+  electronicTabGroups = EMPTY_TAB_GROUPS,
   maxElectronicTabs = MAX_ELECTRONIC_TABS,
   canAddElectronicTab = true,
   onSelectElectronicTab,
   onCloseElectronicTab,
   onAddElectronicFiles,
   onElectronicTabLimitReached,
+  onReorderElectronicTabs,
+  onCreateElectronicTabGroup,
+  onAddElectronicTabToGroup,
+  onRemoveElectronicTabFromGroup,
+  onToggleElectronicTabGroupCollapsed,
+  onRenameElectronicTabGroup,
+  onRecolorElectronicTabGroup,
+  onUngroupElectronicTabGroup,
 }: WorkspaceTabBarProps) {
   const { t } = useI18n();
   const isElectronicMode = viewMode === 'electronic';
@@ -322,14 +650,14 @@ export function WorkspaceTabBar({
   const actionButtonClass = useTouchTargetSizing ? 'h-9! w-9!' : 'h-7! w-7!';
 
   const electronicFileInputRef = useRef<HTMLInputElement | null>(null);
+  const tabButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const [openPopover, setOpenPopover] = useState<OpenPopoverState>(null);
 
-  const tabIds = useMemo(
-    () =>
-      isElectronicMode
-        ? electronicTabs.map((tab) => tab.id)
-        : tabs.map((tab) => tab.id),
-    [isElectronicMode, electronicTabs, tabs],
-  );
+  useEffect(() => {
+    setOpenPopover(null);
+  }, [viewMode]);
+
+  const activeGroups = isElectronicMode ? electronicTabGroups : tabGroups;
   const activeTabId = useMemo(
     () =>
       isElectronicMode
@@ -338,10 +666,159 @@ export function WorkspaceTabBar({
     [isElectronicMode, electronicTabs, tabs],
   );
 
-  const { scrollRef, registerTab } = useExpandingTabs({
-    tabIds,
+  const renderItems3D = useMemo(
+    () =>
+      buildTabStripRenderItems(tabs, tabGroups, activeTabId, WORKSPACE_DISPLAY_ADAPTER),
+    [tabs, tabGroups, activeTabId],
+  );
+  const renderItemsElectronic = useMemo(
+    () =>
+      buildTabStripRenderItems(
+        electronicTabs,
+        electronicTabGroups,
+        activeTabId,
+        ELECTRONIC_DISPLAY_ADAPTER,
+      ),
+    [electronicTabs, electronicTabGroups, activeTabId],
+  );
+
+  const visibleTabIds = useMemo(() => {
+    const ids: string[] = [];
+    const items = isElectronicMode ? renderItemsElectronic : renderItems3D;
+    for (const item of items) {
+      if (item.kind === 'ungrouped-tab') {
+        ids.push(item.tab.id);
+      } else if (!item.group.collapsed) {
+        for (const entry of item.entries) {
+          ids.push(entry.tab.id);
+        }
+      }
+    }
+    return ids;
+  }, [isElectronicMode, renderItemsElectronic, renderItems3D]);
+
+  const { scrollRef, registerTab, seedFlipOffset } = useExpandingTabs({
+    tabIds: visibleTabIds,
     activeTabId,
   });
+
+  const dragDescriptors = useMemo(() => {
+    const tabDescriptors: TabDragDescriptor[] = [];
+    const headerDescriptors: TabGroupHeaderDescriptor[] = [];
+    const items = isElectronicMode ? renderItemsElectronic : renderItems3D;
+
+    for (const item of items) {
+      if (item.kind === 'ungrouped-tab') {
+        tabDescriptors.push({
+          tabId: item.tab.id,
+          tabIndex: item.tabIndex,
+        });
+      } else {
+        const firstTabIndex = item.entries[0]?.tabIndex ?? 0;
+        const lastTabIndex = item.entries[item.entries.length - 1]?.tabIndex ?? firstTabIndex;
+        headerDescriptors.push({
+          groupId: item.group.id,
+          groupColorToken: item.group.colorToken,
+          collapsed: item.group.collapsed,
+          firstTabIndex,
+          lastTabIndex,
+        });
+        if (!item.group.collapsed) {
+          for (const entry of item.entries) {
+            tabDescriptors.push({
+              tabId: entry.tab.id,
+              tabIndex: entry.tabIndex,
+              groupId: item.group.id,
+              groupColorToken: item.group.colorToken,
+            });
+          }
+        }
+      }
+    }
+    return { tabDescriptors, headerDescriptors };
+  }, [isElectronicMode, renderItemsElectronic, renderItems3D]);
+
+  const activeReorderHandler = isElectronicMode ? onReorderElectronicTabs : onReorderTabs;
+  const activeCreateGroupHandler = isElectronicMode
+    ? onCreateElectronicTabGroup
+    : onCreateTabGroup;
+  const activeAddToGroupHandler = isElectronicMode
+    ? onAddElectronicTabToGroup
+    : onAddTabToGroup;
+  const activeRemoveFromGroupHandler = isElectronicMode
+    ? onRemoveElectronicTabFromGroup
+    : onRemoveTabFromGroup;
+  const activeToggleCollapseHandler = isElectronicMode
+    ? onToggleElectronicTabGroupCollapsed
+    : onToggleTabGroupCollapsed;
+  const activeRenameGroupHandler = isElectronicMode
+    ? onRenameElectronicTabGroup
+    : onRenameTabGroup;
+  const activeRecolorGroupHandler = isElectronicMode
+    ? onRecolorElectronicTabGroup
+    : onRecolorTabGroup;
+  const activeUngroupHandler = isElectronicMode
+    ? onUngroupElectronicTabGroup
+    : onUngroupTabGroup;
+
+  const canManageGroups = Boolean(activeCreateGroupHandler);
+
+  const handleOpenTabContextMenu = useCallback(
+    (tabId: string, anchor: TabDragAnchorRect) => {
+      if (!canManageGroups) return;
+      setOpenPopover({ kind: 'tab-menu', tabId, anchor });
+    },
+    [canManageGroups],
+  );
+
+  const handleOpenGroupManage = useCallback(
+    (groupId: string, anchor: TabDragAnchorRect, autoFocusInput = true) => {
+      setOpenPopover({ kind: 'group-manage', groupId, anchor, autoFocusInput });
+    },
+    [],
+  );
+
+  const handleCommitReorder = useCallback(
+    (draggedTabId: string, targetIndex: number, targetGroupId?: string) => {
+      activeReorderHandler?.(draggedTabId, targetIndex, targetGroupId);
+    },
+    [activeReorderHandler],
+  );
+
+  const {
+    indicatorRef,
+    registerTabDragElement,
+    registerGroupHeaderElement,
+    handleTabPointerDown,
+    shouldSuppressClick,
+  } = useTabDragReorder({
+    scrollRef,
+    enabled: Boolean(activeReorderHandler),
+    tabs: dragDescriptors.tabDescriptors,
+    groupHeaders: dragDescriptors.headerDescriptors,
+    onCommitReorder: handleCommitReorder,
+    onTouchLongPressMenu: handleOpenTabContextMenu,
+    onSeedFlipOffset: seedFlipOffset,
+  });
+
+  const handleRegisterTabNode = useCallback(
+    (tabId: string, node: HTMLElement | null) => {
+      registerTab(tabId, node);
+      registerTabDragElement(tabId, node);
+    },
+    [registerTab, registerTabDragElement],
+  );
+
+  const handleRegisterTabButton = useCallback(
+    (tabId: string, node: HTMLButtonElement | null) => {
+      if (node) {
+        tabButtonRefs.current.set(tabId, node);
+      } else {
+        tabButtonRefs.current.delete(tabId);
+      }
+    },
+    [],
+  );
 
   // Map vertical mouse wheel to horizontal tab-strip scrolling when overflowing (ADR-17)
   useEffect(() => {
@@ -412,6 +889,110 @@ export function WorkspaceTabBar({
     [onAddElectronicFiles],
   );
 
+  // Standard tablist ArrowLeft / ArrowRight navigation across visible tabs (clamped, no wrap per Q4)
+  const handleTabListKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      if (
+        event.nativeEvent.isComposing ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey
+      ) {
+        return;
+      }
+      if (isEditableKeyboardTarget(event.target)) return;
+
+      event.preventDefault();
+      event.stopPropagation();
+
+      const direction = event.key === 'ArrowRight' ? 'next' : 'prev';
+      const focusedEl = document.activeElement as HTMLElement | null;
+      const focusedTabId = focusedEl?.getAttribute('data-tab-id') ?? activeTabId;
+
+      const nextTabId = isElectronicMode
+        ? resolveAdjacentVisibleTabId(
+            electronicTabs,
+            electronicTabGroups,
+            focusedTabId,
+            direction,
+            ELECTRONIC_DISPLAY_ADAPTER,
+          )
+        : resolveAdjacentVisibleTabId(
+            tabs,
+            tabGroups,
+            focusedTabId,
+            direction,
+            WORKSPACE_DISPLAY_ADAPTER,
+          );
+
+      if (!nextTabId) return;
+
+      if (isElectronicMode) {
+        onSelectElectronicTab?.(nextTabId);
+      } else {
+        onSelectTab(nextTabId);
+      }
+
+      const nextBtn = tabButtonRefs.current.get(nextTabId);
+      if (nextBtn) {
+        nextBtn.focus({ preventScroll: true });
+      }
+    },
+    [
+      activeTabId,
+      electronicTabGroups,
+      electronicTabs,
+      isElectronicMode,
+      onSelectElectronicTab,
+      onSelectTab,
+      tabGroups,
+      tabs,
+    ],
+  );
+
+  // Q3: Creating a new group immediately assigns a default name & color and pops open rename/color popover
+  const handleAddTabToNewGroup = useCallback(
+    (tabId: string, anchor: TabDragAnchorRect) => {
+      if (!activeCreateGroupHandler) return;
+      const defaultTitle = t('tabs.groupDefaultTitle', { index: activeGroups.length + 1 });
+      const created = activeCreateGroupHandler(tabId, defaultTitle);
+      if (created) {
+        setOpenPopover({
+          kind: 'group-manage',
+          groupId: created.id,
+          anchor,
+          autoFocusInput: true,
+        });
+      } else {
+        setOpenPopover(null);
+      }
+    },
+    [activeCreateGroupHandler, activeGroups.length, t],
+  );
+
+  const handleQuickGroupActiveTab = useCallback(
+    (event: ReactMouseEvent<HTMLButtonElement>) => {
+      if (!activeTabId || !canManageGroups) return;
+      handleOpenTabContextMenu(activeTabId, rectFromElement(event.currentTarget));
+    },
+    [activeTabId, canManageGroups, handleOpenTabContextMenu],
+  );
+
+  const activePopoverTabGroupId = useMemo(() => {
+    if (openPopover?.kind !== 'tab-menu') return undefined;
+    if (isElectronicMode) {
+      return electronicTabs.find((tab) => tab.id === openPopover.tabId)?.tabGroupId;
+    }
+    return tabs.find((tab) => tab.id === openPopover.tabId)?.groupId;
+  }, [electronicTabs, isElectronicMode, openPopover, tabs]);
+
+  const activeManagedGroup = useMemo(() => {
+    if (openPopover?.kind !== 'group-manage') return null;
+    return activeGroups.find((group) => group.id === openPopover.groupId) ?? null;
+  }, [activeGroups, openPopover]);
+
   return (
     <nav
       aria-label={isElectronicMode ? t('tabs.electronicBarAria') : t('tabs.barAria')}
@@ -421,27 +1002,82 @@ export function WorkspaceTabBar({
         useTouchTargetSizing ? 'h-10' : 'h-9'
       } shrink-0 items-stretch border-b border-[var(--color-border)] bg-[var(--color-surface)]`}
     >
-      {/* Horizontally scrollable tab strip with bidirectional 32px fade mask & FLIP reflow */}
+      {/* Horizontally scrollable tab strip with bidirectional 32px fade mask, FLIP reflow & drag indicator */}
       <div
         ref={scrollRef}
         role="tablist"
         aria-label={isElectronicMode ? t('tabs.electronicListAria') : t('tabs.listAria')}
-        className="flex min-w-0 flex-1 touch-pan-x items-stretch overflow-x-auto overflow-y-hidden py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        onKeyDown={handleTabListKeyDown}
+        className="relative flex min-w-0 flex-1 touch-pan-x items-stretch overflow-x-auto overflow-y-hidden py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
+        {/* GPU-composited drop insertion line (zero re-render during drag) */}
+        <div
+          ref={indicatorRef}
+          aria-hidden="true"
+          data-testid="tab-drag-drop-indicator"
+          style={{ opacity: 0 }}
+          className="pointer-events-none absolute top-0.5 bottom-0.5 left-0 z-40 w-0.5 rounded-full bg-[var(--color-accent)] will-change-transform"
+        />
+
         {isElectronicMode ? (
           electronicTabs.length > 0 ? (
-            electronicTabs.map((tab, index) => (
-              <ElectronicTabItem
-                key={tab.id}
-                tab={tab}
-                index={index}
-                totalTabs={electronicTabs.length}
-                useTouchTargetSizing={useTouchTargetSizing}
-                onRegisterTab={registerTab}
-                onSelectTab={handleSelectElectronicTabSafe}
-                onCloseTab={handleCloseElectronicTabSafe}
-              />
-            ))
+            renderItemsElectronic.map((item) => {
+              if (item.kind === 'ungrouped-tab') {
+                return (
+                  <ElectronicTabItem
+                    key={item.tab.id}
+                    tab={item.tab}
+                    index={item.tabIndex}
+                    totalTabs={electronicTabs.length}
+                    useTouchTargetSizing={useTouchTargetSizing}
+                    onRegisterTab={handleRegisterTabNode}
+                    onRegisterTabButton={handleRegisterTabButton}
+                    onTabPointerDown={handleTabPointerDown}
+                    shouldSuppressClick={shouldSuppressClick}
+                    onOpenContextMenu={handleOpenTabContextMenu}
+                    onSelectTab={handleSelectElectronicTabSafe}
+                    onCloseTab={handleCloseElectronicTabSafe}
+                  />
+                );
+              }
+              return (
+                <div
+                  key={`grp-${item.group.id}`}
+                  data-testid={`tab-group-block-${item.group.id}`}
+                  className="flex shrink-0 items-stretch"
+                >
+                  <TabGroupHeader
+                    group={item.group}
+                    memberCount={item.entries.length}
+                    hasActiveTab={item.hasActiveTab}
+                    useTouchTargetSizing={useTouchTargetSizing}
+                    onRegisterHeader={registerGroupHeaderElement}
+                    onToggleCollapsed={(groupId) => activeToggleCollapseHandler?.(groupId)}
+                    onOpenManage={(groupId, anchor) =>
+                      handleOpenGroupManage(groupId, anchor, true)
+                    }
+                  />
+                  {!item.group.collapsed &&
+                    item.entries.map((entry) => (
+                      <ElectronicTabItem
+                        key={entry.tab.id}
+                        tab={entry.tab}
+                        index={entry.tabIndex}
+                        totalTabs={electronicTabs.length}
+                        groupColorToken={item.group.colorToken}
+                        useTouchTargetSizing={useTouchTargetSizing}
+                        onRegisterTab={handleRegisterTabNode}
+                        onRegisterTabButton={handleRegisterTabButton}
+                        onTabPointerDown={handleTabPointerDown}
+                        shouldSuppressClick={shouldSuppressClick}
+                        onOpenContextMenu={handleOpenTabContextMenu}
+                        onSelectTab={handleSelectElectronicTabSafe}
+                        onCloseTab={handleCloseElectronicTabSafe}
+                      />
+                    ))}
+                </div>
+              );
+            })
           ) : (
             <div
               data-testid="electronic-tab-empty-hint"
@@ -451,24 +1087,85 @@ export function WorkspaceTabBar({
             </div>
           )
         ) : (
-          tabs.map((tab, index) => (
-            <WorkspaceTabItem
-              key={tab.id}
-              tab={tab}
-              index={index}
-              totalTabs={tabs.length}
-              showCloseButton={showCloseButton3D}
-              useTouchTargetSizing={useTouchTargetSizing}
-              onRegisterTab={registerTab}
-              onSelectTab={onSelectTab}
-              onCloseTab={onCloseTab}
-            />
-          ))
+          renderItems3D.map((item) => {
+            if (item.kind === 'ungrouped-tab') {
+              return (
+                <WorkspaceTabItem
+                  key={item.tab.id}
+                  tab={item.tab}
+                  index={item.tabIndex}
+                  totalTabs={tabs.length}
+                  showCloseButton={showCloseButton3D}
+                  useTouchTargetSizing={useTouchTargetSizing}
+                  onRegisterTab={handleRegisterTabNode}
+                  onRegisterTabButton={handleRegisterTabButton}
+                  onTabPointerDown={handleTabPointerDown}
+                  shouldSuppressClick={shouldSuppressClick}
+                  onOpenContextMenu={handleOpenTabContextMenu}
+                  onSelectTab={onSelectTab}
+                  onCloseTab={onCloseTab}
+                />
+              );
+            }
+            return (
+              <div
+                key={`grp-${item.group.id}`}
+                data-testid={`tab-group-block-${item.group.id}`}
+                className="flex shrink-0 items-stretch"
+              >
+                <TabGroupHeader
+                  group={item.group}
+                  memberCount={item.entries.length}
+                  hasActiveTab={item.hasActiveTab}
+                  useTouchTargetSizing={useTouchTargetSizing}
+                  onRegisterHeader={registerGroupHeaderElement}
+                  onToggleCollapsed={(groupId) => activeToggleCollapseHandler?.(groupId)}
+                  onOpenManage={(groupId, anchor) =>
+                    handleOpenGroupManage(groupId, anchor, true)
+                  }
+                />
+                {!item.group.collapsed &&
+                  item.entries.map((entry) => (
+                    <WorkspaceTabItem
+                      key={entry.tab.id}
+                      tab={entry.tab}
+                      index={entry.tabIndex}
+                      totalTabs={tabs.length}
+                      groupColorToken={item.group.colorToken}
+                      showCloseButton={showCloseButton3D}
+                      useTouchTargetSizing={useTouchTargetSizing}
+                      onRegisterTab={handleRegisterTabNode}
+                      onRegisterTabButton={handleRegisterTabButton}
+                      onTabPointerDown={handleTabPointerDown}
+                      shouldSuppressClick={shouldSuppressClick}
+                      onOpenContextMenu={handleOpenTabContextMenu}
+                      onSelectTab={onSelectTab}
+                      onCloseTab={onCloseTab}
+                    />
+                  ))}
+              </div>
+            );
+          })
         )}
       </div>
 
-      {/* Trailing tab bar actions: 3D shows '+' and Duplicate; Electronic shows single '+' only (Q1) */}
+      {/* Trailing tab bar actions */}
       <div className="flex shrink-0 items-center gap-0.5 border-l border-[var(--color-border)] bg-[var(--color-surface)] px-1.5">
+        {canManageGroups && activeTabId && (
+          <Button
+            variant="ghost"
+            size="sm"
+            iconOnly
+            data-testid="workspace-tab-group-action-button"
+            onClick={handleQuickGroupActiveTab}
+            aria-label={t('tabs.groupQuickAddAria')}
+            title={t('tabs.groupQuickAddTitle')}
+            className={actionButtonClass}
+          >
+            <FolderPlus className="h-3.5 w-3.5" aria-hidden="true" />
+          </Button>
+        )}
+
         {isElectronicMode ? (
           <>
             {/* Strictly zero file extension filter attribute to support extensionless VASP files */}
@@ -534,6 +1231,37 @@ export function WorkspaceTabBar({
           </>
         )}
       </div>
+
+      {/* Lightweight tab context menu popover */}
+      {openPopover?.kind === 'tab-menu' && canManageGroups && (
+        <TabContextMenuPopover
+          tabId={openPopover.tabId}
+          currentGroupId={activePopoverTabGroupId}
+          groups={activeGroups}
+          anchor={openPopover.anchor}
+          useTouchTargetSizing={useTouchTargetSizing}
+          onAddToNewGroup={handleAddTabToNewGroup}
+          onMoveToGroup={(tabId, groupId) => activeAddToGroupHandler?.(tabId, groupId)}
+          onRemoveFromGroup={(tabId) => activeRemoveFromGroupHandler?.(tabId)}
+          onClose={() => setOpenPopover(null)}
+        />
+      )}
+
+      {/* Lightweight group management popover (rename, 6 semantic colors, ungroup) */}
+      {openPopover?.kind === 'group-manage' && activeManagedGroup && (
+        <TabGroupManagePopover
+          group={activeManagedGroup}
+          anchor={openPopover.anchor}
+          useTouchTargetSizing={useTouchTargetSizing}
+          autoFocusInput={openPopover.autoFocusInput}
+          onRename={(groupId, nextTitle) => activeRenameGroupHandler?.(groupId, nextTitle)}
+          onRecolor={(groupId, colorToken) =>
+            activeRecolorGroupHandler?.(groupId, colorToken)
+          }
+          onUngroup={(groupId) => activeUngroupHandler?.(groupId)}
+          onClose={() => setOpenPopover(null)}
+        />
+      )}
     </nav>
   );
 }

@@ -22,9 +22,39 @@ import {
   type ViewerSettings,
 } from '../viewer';
 
+import {
+  addTabToGroup,
+  createTabGroupForTab,
+  expandTabGroup,
+  pruneEmptyTabGroups,
+  recolorTabGroup,
+  removeTabFromGroup,
+  renameTabGroup,
+  reorderTabsInCollection,
+  toggleTabGroupCollapsed,
+  ungroupTabGroup,
+  type CreateTabGroupOptions,
+  type TabGroup,
+  type TabGroupAdapter,
+  type TabGroupColorToken,
+} from './tabGroups';
+
 export const MAX_WORKSPACE_TABS = 16;
 export const DEFAULT_TAB_SYMPREC = 1e-2;
 export const WORKSPACE_LARGE_STRUCTURE_THRESHOLD = 2000;
+
+export const WORKSPACE_TAB_GROUP_ADAPTER: TabGroupAdapter<WorkspaceTab> = {
+  getId: (tab) => tab.id,
+  getGroupId: (tab) => tab.groupId,
+  withGroupId: (tab, groupId) => {
+    if (groupId === undefined) {
+      if (tab.groupId === undefined) return tab;
+      const { groupId: _removed, ...rest } = tab;
+      return rest;
+    }
+    return tab.groupId === groupId ? tab : { ...tab, groupId };
+  },
+};
 
 export interface WorkspaceTab {
   readonly id: string;
@@ -48,6 +78,8 @@ export interface WorkspaceTab {
   readonly polyhedraAutoEnabled?: boolean;
   /** M10.8.3 flag: true when user manually changed this tab's base palette while global sync was off. */
   readonly hasCustomColorPalette?: boolean;
+  /** Optional user-created tab group id for WorkspaceTabBar grouping. */
+  readonly groupId?: string;
 }
 
 export interface WorkspaceTabSnapshotPatch {
@@ -67,10 +99,12 @@ export interface WorkspaceTabSnapshotPatch {
   readonly projectFilePath?: string;
   readonly polyhedraAutoEnabled?: boolean;
   readonly hasCustomColorPalette?: boolean;
+  readonly groupId?: string;
 }
 
 export interface WorkspaceTabsState {
   readonly tabs: readonly WorkspaceTab[];
+  readonly tabGroups: readonly TabGroup[];
   readonly activeTabId: string;
 }
 
@@ -94,6 +128,7 @@ export interface CreateWorkspaceTabInput {
   readonly projectFilePath?: string;
   readonly polyhedraAutoEnabled?: boolean;
   readonly hasCustomColorPalette?: boolean;
+  readonly groupId?: string;
 }
 
 export interface OpenProjectTabInput {
@@ -310,6 +345,7 @@ export function createWorkspaceTab(input: CreateWorkspaceTabInput): WorkspaceTab
       : {}),
     polyhedraAutoEnabled: input.polyhedraAutoEnabled ?? false,
     hasCustomColorPalette: input.hasCustomColorPalette ?? false,
+    ...(input.groupId !== undefined ? { groupId: input.groupId } : {}),
   };
 }
 
@@ -339,6 +375,7 @@ export function createInitialWorkspaceTabsState(
   const tab = initialTab ?? createDefaultWorkspaceTab();
   return {
     tabs: [tab],
+    tabGroups: [],
     activeTabId: tab.id,
   };
 }
@@ -392,6 +429,7 @@ export function updateTabSnapshot(
       ...(patch.hasCustomColorPalette !== undefined
         ? { hasCustomColorPalette: patch.hasCustomColorPalette }
         : {}),
+      ...(patch.groupId !== undefined ? { groupId: patch.groupId } : {}),
     };
   });
 
@@ -461,6 +499,7 @@ export function addWorkspaceTab(
     tab,
     state: {
       tabs: [...baseState.tabs, tab],
+      tabGroups: baseState.tabGroups,
       activeTabId: activate ? tab.id : baseState.activeTabId,
     },
   };
@@ -547,6 +586,7 @@ export function duplicateWorkspaceTab(
     activeAxisPreset: sourceTab.activeAxisPreset,
     polyhedraAutoEnabled: sourceTab.polyhedraAutoEnabled ?? false,
     hasCustomColorPalette: sourceTab.hasCustomColorPalette ?? false,
+    ...(sourceTab.groupId !== undefined ? { groupId: sourceTab.groupId } : {}),
   };
 
   const nextTabs = [
@@ -560,6 +600,7 @@ export function duplicateWorkspaceTab(
     tab: duplicatedTab,
     state: {
       tabs: nextTabs,
+      tabGroups: baseState.tabGroups,
       activeTabId: duplicatedTab.id,
     },
   };
@@ -600,6 +641,7 @@ export function closeWorkspaceTab(
     return {
       state: {
         tabs: [rebuilt],
+        tabGroups: [],
         activeTabId: rebuilt.id,
       },
       closedTabId: tabId,
@@ -611,10 +653,16 @@ export function closeWorkspaceTab(
   const closingActive = state.activeTabId === tabId;
   const nextActiveIndex = Math.min(closeIndex, remaining.length - 1);
   const nextActiveId = closingActive ? remaining[nextActiveIndex]!.id : state.activeTabId;
+  const nextGroups = pruneEmptyTabGroups(
+    remaining,
+    state.tabGroups,
+    WORKSPACE_TAB_GROUP_ADAPTER,
+  );
 
   return {
     state: {
       tabs: remaining,
+      tabGroups: nextGroups,
       activeTabId: nextActiveId,
     },
     closedTabId: tabId,
@@ -803,7 +851,7 @@ function buildFreshProjectSettings(
  *    activate it without duplicating.
  * 2. Else if the workspace has only the untouched startup default sample tab (`CsPbBr3`),
  *    replace it in place with a permanent tab while inheriting display aesthetics.
- * 3. Else if `tabs.length < MAX_WORKSPACE_TABS (12)`, append a new permanent tab.
+ * 3. Else if `tabs.length < MAX_WORKSPACE_TABS (16)`, append a new permanent tab.
  * 4. Else return `limit-reached` without overwriting any existing tab.
  */
 export function openPinnedTab(
@@ -822,17 +870,23 @@ export function openPinnedTab(
     matchesProjectNodeTab(tab, input.projectNodeId, input.projectFilePath),
   );
   if (existing) {
+    const expanded = expandTabGroup(
+      { tabs: baseState.tabs, tabGroups: baseState.tabGroups },
+      existing.groupId,
+    );
+    const nextState =
+      baseState.activeTabId === existing.id && expanded.tabGroups === baseState.tabGroups
+        ? baseState
+        : {
+            ...baseState,
+            tabGroups: expanded.tabGroups,
+            activeTabId: existing.id,
+          };
     return {
       ok: true,
       outcome: 'switched-existing',
       tab: existing,
-      state:
-        baseState.activeTabId === existing.id
-          ? baseState
-          : {
-              ...baseState,
-              activeTabId: existing.id,
-            },
+      state: nextState,
     };
   }
 
@@ -862,6 +916,7 @@ export function openPinnedTab(
       projectFilePath: input.projectFilePath,
       polyhedraAutoEnabled: false,
       hasCustomColorPalette: inheritedCustomPalette,
+      ...(defaultTab.groupId !== undefined ? { groupId: defaultTab.groupId } : {}),
     };
     return {
       ok: true,
@@ -869,12 +924,13 @@ export function openPinnedTab(
       tab: replacedTab,
       state: {
         tabs: [replacedTab],
+        tabGroups: baseState.tabGroups,
         activeTabId: replacedTab.id,
       },
     };
   }
 
-  // 3. Enforce 12-tab limit without overwriting existing tabs
+  // 3. Enforce 16-tab limit without overwriting existing tabs
   if (baseState.tabs.length >= MAX_WORKSPACE_TABS) {
     return {
       ok: false,
@@ -915,7 +971,153 @@ export function openPinnedTab(
     tab: newTab,
     state: {
       tabs: [...baseState.tabs, newTab],
+      tabGroups: baseState.tabGroups,
       activeTabId: newTab.id,
     },
+  };
+}
+
+export function reorderWorkspaceTabs(
+  state: WorkspaceTabsState,
+  draggedTabId: string,
+  targetIndex: number,
+  targetGroupId?: string,
+): WorkspaceTabsState {
+  const next = reorderTabsInCollection(
+    { tabs: state.tabs, tabGroups: state.tabGroups },
+    draggedTabId,
+    targetIndex,
+    targetGroupId,
+    WORKSPACE_TAB_GROUP_ADAPTER,
+  );
+  if (next.tabs === state.tabs && next.tabGroups === state.tabGroups) return state;
+  return {
+    ...state,
+    tabs: next.tabs,
+    tabGroups: next.tabGroups,
+  };
+}
+
+export function createWorkspaceTabGroup(
+  state: WorkspaceTabsState,
+  tabId: string,
+  options: CreateTabGroupOptions,
+): { readonly state: WorkspaceTabsState; readonly group: TabGroup | null } {
+  const result = createTabGroupForTab(
+    { tabs: state.tabs, tabGroups: state.tabGroups },
+    tabId,
+    options,
+    WORKSPACE_TAB_GROUP_ADAPTER,
+  );
+  if (!result.group) return { state, group: null };
+  return {
+    group: result.group,
+    state: {
+      ...state,
+      tabs: result.state.tabs,
+      tabGroups: result.state.tabGroups,
+    },
+  };
+}
+
+export function addWorkspaceTabToGroup(
+  state: WorkspaceTabsState,
+  tabId: string,
+  groupId: string,
+): WorkspaceTabsState {
+  const next = addTabToGroup(
+    { tabs: state.tabs, tabGroups: state.tabGroups },
+    tabId,
+    groupId,
+    WORKSPACE_TAB_GROUP_ADAPTER,
+  );
+  if (next.tabs === state.tabs && next.tabGroups === state.tabGroups) return state;
+  return {
+    ...state,
+    tabs: next.tabs,
+    tabGroups: next.tabGroups,
+  };
+}
+
+export function removeWorkspaceTabFromGroup(
+  state: WorkspaceTabsState,
+  tabId: string,
+): WorkspaceTabsState {
+  const next = removeTabFromGroup(
+    { tabs: state.tabs, tabGroups: state.tabGroups },
+    tabId,
+    WORKSPACE_TAB_GROUP_ADAPTER,
+  );
+  if (next.tabs === state.tabs && next.tabGroups === state.tabGroups) return state;
+  return {
+    ...state,
+    tabs: next.tabs,
+    tabGroups: next.tabGroups,
+  };
+}
+
+export function toggleWorkspaceTabGroupCollapsed(
+  state: WorkspaceTabsState,
+  groupId: string,
+): WorkspaceTabsState {
+  const next = toggleTabGroupCollapsed(
+    { tabs: state.tabs, tabGroups: state.tabGroups },
+    groupId,
+  );
+  if (next.tabGroups === state.tabGroups) return state;
+  return {
+    ...state,
+    tabGroups: next.tabGroups,
+  };
+}
+
+export function renameWorkspaceTabGroup(
+  state: WorkspaceTabsState,
+  groupId: string,
+  nextTitle: string,
+): WorkspaceTabsState {
+  const next = renameTabGroup(
+    { tabs: state.tabs, tabGroups: state.tabGroups },
+    groupId,
+    nextTitle,
+  );
+  if (next.tabGroups === state.tabGroups) return state;
+  return {
+    ...state,
+    tabGroups: next.tabGroups,
+  };
+}
+
+export function recolorWorkspaceTabGroup(
+  state: WorkspaceTabsState,
+  groupId: string,
+  colorToken: TabGroupColorToken,
+): WorkspaceTabsState {
+  const next = recolorTabGroup(
+    { tabs: state.tabs, tabGroups: state.tabGroups },
+    groupId,
+    colorToken,
+  );
+  if (next.tabGroups === state.tabGroups) return state;
+  return {
+    ...state,
+    tabGroups: next.tabGroups,
+  };
+}
+
+export function ungroupWorkspaceTabGroup(
+  state: WorkspaceTabsState,
+  groupId: string,
+): WorkspaceTabsState {
+  const next = ungroupTabGroup(
+    { tabs: state.tabs, tabGroups: state.tabGroups },
+    groupId,
+    WORKSPACE_TAB_GROUP_ADAPTER,
+  );
+  if (next.tabs === state.tabs && next.tabGroups === state.tabGroups) return state;
+  return {
+    ...state,
+    tabs: next.tabs,
+    tabGroups: next.tabGroups,
   };
 }

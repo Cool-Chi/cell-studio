@@ -5,17 +5,25 @@ import {
   MAX_ELECTRONIC_HOT_CACHE,
   MAX_ELECTRONIC_TABS,
   STANDALONE_ELECTRONIC_CACHE_PROJECT_ID,
+  addElectronicTabToGroup,
   closeElectronicTab,
   createElectronicHotCachePool,
+  createElectronicTabGroup,
   createEmptyElectronicTabsState,
   findElectronicTabByProjectGroup,
   formatElectronicLeafTitle,
   openElectronicGroupTab,
   openStandaloneElectronicTab,
+  recolorElectronicTabGroup,
+  removeElectronicTabFromGroup,
+  renameElectronicTabGroup,
+  reorderElectronicTabs,
   resolvePlotSettingsForTabSwitch,
   resolveStandaloneDropAction,
   switchElectronicTab,
   toElectronicTabDisplayItems,
+  toggleElectronicTabGroupCollapsed,
+  ungroupElectronicTabGroup,
   updateElectronicTab,
   type ElectronicHotCacheEntry,
 } from '../../src/hooks/useElectronicWorkspace';
@@ -78,8 +86,8 @@ describe('hooks/electronic/electronicTabs pure state machine', () => {
     expect(formatElectronicLeafTitle('  ', 'Fallback')).toBe('Fallback');
   });
 
-  it('deduplicates by (projectId, groupId) and enforces MAX_ELECTRONIC_TABS (12) without silent overwrite', () => {
-    expect(MAX_ELECTRONIC_TABS).toBe(12);
+  it('deduplicates by (projectId, groupId) and enforces MAX_ELECTRONIC_TABS (16) without silent overwrite', () => {
+    expect(MAX_ELECTRONIC_TABS).toBe(16);
     let state = createEmptyElectronicTabsState();
 
     for (let i = 1; i <= MAX_ELECTRONIC_TABS; i += 1) {
@@ -99,7 +107,7 @@ describe('hooks/electronic/electronicTabs pure state machine', () => {
         expect(state.activeTabId).toBe(`etab-${i}`);
       }
     }
-    expect(state.tabs).toHaveLength(12);
+    expect(state.tabs).toHaveLength(16);
 
     // Re-opening existing (proj-1, grp-3) focuses existing tab instead of failing on limit
     const dedup = openElectronicGroupTab(state, {
@@ -114,27 +122,27 @@ describe('hooks/electronic/electronicTabs pure state machine', () => {
       expect(dedup.outcome).toBe('switched-existing');
       expect(dedup.tab.id).toBe('etab-3');
       expect(dedup.state.activeTabId).toBe('etab-3');
-      expect(dedup.state.tabs).toHaveLength(12);
+      expect(dedup.state.tabs).toHaveLength(16);
       state = dedup.state;
     }
 
-    // 13th distinct group is rejected without silently overwriting existing tabs
+    // 17th distinct group is rejected without silently overwriting existing tabs
     const overflow = openElectronicGroupTab(state, {
       projectId: 'proj-1',
-      groupId: 'grp-13',
-      projectTarget: { kind: 'group', groupId: 'grp-13' },
-      title: 'Mat13',
-      fullPath: 'dir/Mat13',
+      groupId: 'grp-17',
+      projectTarget: { kind: 'group', groupId: 'grp-17' },
+      title: 'Mat17',
+      fullPath: 'dir/Mat17',
     });
     expect(overflow.ok).toBe(false);
     if (!overflow.ok) {
       expect(overflow.reason).toBe('limit-reached');
     }
     expect(overflow.state).toBe(state);
-    expect(overflow.state.tabs).toHaveLength(12);
-    expect(findElectronicTabByProjectGroup(overflow.state, 'proj-1', 'grp-13')).toBeNull();
+    expect(overflow.state.tabs).toHaveLength(16);
+    expect(findElectronicTabByProjectGroup(overflow.state, 'proj-1', 'grp-17')).toBeNull();
 
-    // Standalone tab is also blocked when 12 tabs are already open
+    // Standalone tab is also blocked when 16 tabs are already open
     const overflowStandalone = openStandaloneElectronicTab(state, {
       title: 'EIGENVAL',
       fullPath: 'EIGENVAL',
@@ -284,6 +292,86 @@ describe('hooks/electronic/electronicTabs pure state machine', () => {
       false,
     );
     expect(locked.energyWindow).toEqual([-2, 3]);
+  });
+
+  it('supports electronic tab reordering and UI tabGroups isolated from VASP project groupId deduplication', () => {
+    let state = createEmptyElectronicTabsState();
+    const o1 = openElectronicGroupTab(state, {
+      id: 'e1',
+      projectId: 'proj-1',
+      groupId: 'vasp-mat-1',
+      projectTarget: { kind: 'group', groupId: 'vasp-mat-1' },
+      title: 'Mat1',
+      fullPath: 'Mat1',
+    });
+    if (!o1.ok) throw new Error('expected ok');
+    state = o1.state;
+
+    const o2 = openElectronicGroupTab(state, {
+      id: 'e2',
+      projectId: 'proj-1',
+      groupId: 'vasp-mat-2',
+      projectTarget: { kind: 'group', groupId: 'vasp-mat-2' },
+      title: 'Mat2',
+      fullPath: 'Mat2',
+    });
+    if (!o2.ok) throw new Error('expected ok');
+    state = o2.state;
+
+    const o3 = openStandaloneElectronicTab(state, {
+      id: 'e3',
+      title: 'Standalone',
+      fullPath: 'EIGENVAL',
+    });
+    if (!o3.ok) throw new Error('expected ok');
+    state = o3.state;
+
+    // Reorder standalone tab to the front
+    state = reorderElectronicTabs(state, 'e3', 0);
+    expect(state.tabs.map((t) => t.id)).toEqual(['e3', 'e1', 'e2']);
+
+    // Create UI tab group on e1 and add e2 -> VASP groupId remains untouched!
+    const created = createElectronicTabGroup(state, 'e1', { id: 'egrp-1', title: 'HSE06' });
+    expect(created.group?.id).toBe('egrp-1');
+    state = addElectronicTabToGroup(created.state, 'e2', 'egrp-1');
+    expect(findElectronicTabByProjectGroup(state, 'proj-1', 'vasp-mat-1')?.id).toBe('e1');
+    expect(findElectronicTabByProjectGroup(state, 'proj-1', 'vasp-mat-2')?.id).toBe('e2');
+    expect(toElectronicTabDisplayItems(state).find((t) => t.id === 'e1')?.tabGroupId).toBe(
+      'egrp-1',
+    );
+
+    // Collapse, rename, recolor, and verify refocusing e1 via project group auto-expands
+    state = renameElectronicTabGroup(state, 'egrp-1', 'PBE+SOC');
+    state = recolorElectronicTabGroup(state, 'egrp-1', 'group-2');
+    state = toggleElectronicTabGroupCollapsed(state, 'egrp-1');
+    expect(state.tabGroups[0]).toMatchObject({
+      title: 'PBE+SOC',
+      colorToken: 'group-2',
+      collapsed: true,
+    });
+
+    const refocused = openElectronicGroupTab(state, {
+      projectId: 'proj-1',
+      groupId: 'vasp-mat-1',
+      projectTarget: { kind: 'group', groupId: 'vasp-mat-1' },
+      title: 'Mat1',
+      fullPath: 'Mat1',
+    });
+    expect(refocused.ok).toBe(true);
+    if (!refocused.ok) return;
+    expect(refocused.state.tabGroups[0]?.collapsed).toBe(false);
+    state = refocused.state;
+
+    // Remove e1 and close e2 -> empty group pruned
+    state = removeElectronicTabFromGroup(state, 'e1');
+    state = closeElectronicTab(state, 'e2').state;
+    expect(state.tabGroups).toHaveLength(0);
+
+    // Ungroup clears tabGroupId while keeping tabs
+    const created2 = createElectronicTabGroup(state, 'e1', { id: 'egrp-2', title: 'Temp' });
+    state = ungroupElectronicTabGroup(created2.state, 'egrp-2');
+    expect(state.tabGroups).toHaveLength(0);
+    expect(state.tabs.find((t) => t.id === 'e1')?.tabGroupId).toBeUndefined();
   });
 });
 

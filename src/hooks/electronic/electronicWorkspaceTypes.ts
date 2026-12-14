@@ -28,13 +28,14 @@ import type {
   ReadNodeFileTextResult,
   StateSetter,
 } from '../project/projectWorkspaceTypes';
+import type { TabGroup, TabGroupColorToken } from '../tabGroups';
 import type { StorageLike } from '../useViewportSettings';
 
 export const OUTCAR_TAIL_BYTES = 256 * 1024;
 export const STANDALONE_FILE_CHUNK_BYTES = 256 * 1024;
 export const ELECTRONIC_PLOT_PREFS_STORAGE_KEY = 'cellstudio-electronic-plot-prefs-v1';
 
-/** Maximum number of pinned electronic structure tabs per project workspace (v1.2 Phase 4). */
+/** Maximum number of pinned electronic structure tabs per project workspace. */
 export const MAX_ELECTRONIC_TABS = 16;
 
 /** Maximum number of full parsed electronic payloads kept warm in JS Heap LRU pool. */
@@ -181,13 +182,15 @@ export type ActiveProjectTarget =
 /**
  * Lightweight immutable metadata record for a pinned electronic structure tab.
  * Heavy parsed typed-array payloads live separately in the 4-entry RAM LRU hot cache pool
- * and IndexedDB `electronic_cache` to prevent OOM across up to 12 open tabs.
+ * and IndexedDB `electronic_cache` to prevent OOM across up to 16 open tabs.
  */
 export interface ElectronicTab {
   readonly id: string;
   readonly sourceMode: ElectronicTabSourceMode;
   readonly projectId: string | null;
   readonly groupId: string | null;
+  /** Optional user-created UI tab group id (kept separate from VASP project ElectronicGroup id). */
+  readonly tabGroupId?: string;
   readonly projectTarget: ActiveProjectTarget | null;
   /** Compact leaf label rendered inside WorkspaceTabBar. */
   readonly title: string;
@@ -212,6 +215,7 @@ export interface ElectronicTab {
 
 export interface ElectronicTabsState {
   readonly tabs: readonly ElectronicTab[];
+  readonly tabGroups: readonly TabGroup[];
   readonly activeTabId: string | null;
 }
 
@@ -225,6 +229,7 @@ export interface ElectronicTabDisplayItem {
   readonly isActive: boolean;
   readonly projectId: string | null;
   readonly groupId: string | null;
+  readonly tabGroupId?: string;
 }
 
 export interface RawFermiCandidate {
@@ -384,12 +389,32 @@ export interface UseElectronicWorkspaceReturn {
   readonly availableSpecies: readonly string[];
   readonly availableOrbitals: readonly string[];
   readonly projectionChannels: readonly ResolvedElectronicProjectionChannel[];
-  /** Pinned electronic tabs for WorkspaceTabBar (max 12). */
+  /** Pinned electronic tabs for WorkspaceTabBar (max 16). */
   readonly electronicTabs: readonly ElectronicTabDisplayItem[];
+  readonly electronicTabGroups: readonly TabGroup[];
   readonly activeElectronicTabId: string | null;
   readonly canAddElectronicTab: boolean;
   readonly switchElectronicTab: (tabId: string) => Promise<boolean>;
   readonly closeElectronicTab: (tabId: string) => void;
+  readonly reorderElectronicTabs: (
+    draggedTabId: string,
+    targetIndex: number,
+    targetGroupId?: string,
+  ) => void;
+  readonly createElectronicTabGroup: (
+    tabId: string,
+    title: string,
+    colorToken?: TabGroupColorToken,
+  ) => TabGroup | null;
+  readonly addElectronicTabToGroup: (tabId: string, groupId: string) => void;
+  readonly removeElectronicTabFromGroup: (tabId: string) => void;
+  readonly toggleElectronicTabGroupCollapsed: (groupId: string) => void;
+  readonly renameElectronicTabGroup: (groupId: string, nextTitle: string) => void;
+  readonly recolorElectronicTabGroup: (
+    groupId: string,
+    colorToken: TabGroupColorToken,
+  ) => void;
+  readonly ungroupElectronicTabGroup: (groupId: string) => void;
   readonly ensureActiveTabHydrated: () => Promise<boolean>;
   readonly captureTabsState: () => ElectronicTabsState;
   readonly restoreTabsState: (
@@ -609,6 +634,14 @@ export interface ElectronicSessionActionsController {
   readonly setManualEFermi: UseElectronicWorkspaceReturn['setManualEFermi'];
   readonly switchElectronicTab: UseElectronicWorkspaceReturn['switchElectronicTab'];
   readonly closeElectronicTab: UseElectronicWorkspaceReturn['closeElectronicTab'];
+  readonly reorderElectronicTabs: UseElectronicWorkspaceReturn['reorderElectronicTabs'];
+  readonly createElectronicTabGroup: UseElectronicWorkspaceReturn['createElectronicTabGroup'];
+  readonly addElectronicTabToGroup: UseElectronicWorkspaceReturn['addElectronicTabToGroup'];
+  readonly removeElectronicTabFromGroup: UseElectronicWorkspaceReturn['removeElectronicTabFromGroup'];
+  readonly toggleElectronicTabGroupCollapsed: UseElectronicWorkspaceReturn['toggleElectronicTabGroupCollapsed'];
+  readonly renameElectronicTabGroup: UseElectronicWorkspaceReturn['renameElectronicTabGroup'];
+  readonly recolorElectronicTabGroup: UseElectronicWorkspaceReturn['recolorElectronicTabGroup'];
+  readonly ungroupElectronicTabGroup: UseElectronicWorkspaceReturn['ungroupElectronicTabGroup'];
   readonly ensureActiveTabHydrated: UseElectronicWorkspaceReturn['ensureActiveTabHydrated'];
   readonly captureTabsState: UseElectronicWorkspaceReturn['captureTabsState'];
   readonly restoreTabsState: UseElectronicWorkspaceReturn['restoreTabsState'];
