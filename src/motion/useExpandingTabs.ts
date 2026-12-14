@@ -117,6 +117,7 @@ export interface UseExpandingTabsOptions {
 export interface UseExpandingTabsReturn {
   readonly scrollRef: RefObject<HTMLDivElement | null>;
   readonly registerTab: (tabId: string, node: HTMLElement | null) => void;
+  readonly seedFlipOffset: (tabId: string, visualDxPx: number) => void;
 }
 
 interface ScrollSpringState {
@@ -140,6 +141,7 @@ export function useExpandingTabs({
   const prevOrderKeyRef = useRef<string>('');
   const prevLeftByIdRef = useRef<Map<string, number>>(new Map());
   const flipStatesRef = useRef<Map<string, SpringState>>(new Map());
+  const pendingSeedFlipRef = useRef<Map<string, number>>(new Map());
   const scaleStatesRef = useRef<Map<string, SpringState>>(new Map());
   const scaleTargetsRef = useRef<Map<string, number>>(new Map());
   const scrollSpringRef = useRef<ScrollSpringState>({
@@ -327,7 +329,7 @@ export function useExpandingTabs({
 
     let needsAnimation = false;
 
-    // FLIP reflow compensation strictly on add / duplicate / close (order or count changed)
+    // FLIP reflow compensation strictly on add / duplicate / close / reorder (order or count changed)
     if (orderChanged && !reducedMotion) {
       for (let i = 0; i < ids.length; i += 1) {
         const id = ids[i]!;
@@ -336,8 +338,9 @@ export function useExpandingTabs({
         if (prevLeft === undefined || nextLeft === undefined) continue;
 
         const existingFlip = flipStatesRef.current.get(id);
+        const seededDx = pendingSeedFlipRef.current.get(id) ?? 0;
         const combinedDx = clampFlipDelta(
-          prevLeft - nextLeft + (existingFlip?.value ?? 0),
+          prevLeft + seededDx - nextLeft + (existingFlip?.value ?? 0),
           TAB_FLIP_MAX_DELTA_PX,
         );
         if (Math.abs(combinedDx) > 0.5) {
@@ -351,6 +354,7 @@ export function useExpandingTabs({
     } else if (reducedMotion) {
       flipStatesRef.current.clear();
     }
+    pendingSeedFlipRef.current.clear();
 
     prevOrderKeyRef.current = orderKey;
     prevLeftByIdRef.current = nextLeftById;
@@ -468,8 +472,14 @@ export function useExpandingTabs({
     }
   }, []);
 
+  const seedFlipOffset = useCallback((tabId: string, visualDxPx: number) => {
+    if (!Number.isFinite(visualDxPx) || Math.abs(visualDxPx) < 0.5) return;
+    pendingSeedFlipRef.current.set(tabId, visualDxPx);
+  }, []);
+
   return {
     scrollRef,
     registerTab,
+    seedFlipOffset,
   };
 }

@@ -110,6 +110,29 @@ export {
 } from './useExpandingTabs';
 
 export {
+  DESKTOP_TAB_DRAG_THRESHOLD_PX,
+  TAB_DRAG_CLICK_SUPPRESS_MS,
+  TAB_DRAG_EDGE_SCROLL_MAX_PX_PER_FRAME,
+  TAB_DRAG_EDGE_SCROLL_ZONE_PX,
+  TOUCH_TAB_DRAG_ARM_MS,
+  TOUCH_TAB_HOLD_TOLERANCE_PX,
+  TOUCH_TAB_MENU_HOLD_MS,
+  classifyTouchHoldProgress,
+  resolveTabDropTarget,
+  useTabDragReorder,
+  type ResolvedTabDropTarget,
+  type TabDragAnchorRect,
+  type TabDragDescriptor,
+  type TabDragGroupHeaderSlot,
+  type TabDragSlot,
+  type TabDragTabSlot,
+  type TabGroupHeaderDescriptor,
+  type TouchHoldClassification,
+  type UseTabDragReorderOptions,
+  type UseTabDragReorderReturn,
+} from './useTabDragReorder';
+
+export {
   SHEET_COLLAPSED_HEIGHT_PX,
   SHEET_DISMISS_FLICK_VELOCITY_PX_PER_SEC,
   SHEET_DRAG_SLOP_PX,
