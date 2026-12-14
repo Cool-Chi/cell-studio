@@ -4,7 +4,6 @@ import {
   Box,
   Camera,
   Download,
-  FolderOpen,
   FolderTree,
   HelpCircle,
   Languages,
@@ -75,7 +74,6 @@ export interface AppHeaderLayoutFlags {
   readonly showInteractionModeInMore: boolean;
   readonly showInlineInspectorToggle: boolean;
   readonly useShortElectronicLabel: boolean;
-  readonly showImportLabel: boolean;
   readonly showExportLabel: boolean;
 }
 
@@ -101,7 +99,6 @@ export function resolveAppHeaderLayout(
     showInlineInspectorToggle:
       inspectorMode === 'docked' || inspectorMode === 'overlay-drawer',
     useShortElectronicLabel: isCompact,
-    showImportLabel: isWide,
     showExportLabel: isWide,
   };
 }
@@ -128,7 +125,6 @@ export interface AppHeaderProps {
   readonly onToggleProjectTree: () => void;
   readonly onToggleZenMode?: () => void;
   readonly onOpenShortcuts?: () => void;
-  readonly onOpenImport: () => void;
   readonly onOpenSnapshot: () => void;
   readonly onOpenExport: () => void;
   readonly onToggleTheme: (
@@ -160,7 +156,6 @@ export function AppHeader({
   onToggleProjectTree,
   onToggleZenMode,
   onOpenShortcuts,
-  onOpenImport,
   onOpenSnapshot,
   onOpenExport,
   onToggleTheme,
@@ -451,7 +446,7 @@ export function AppHeader({
           </div>
         )}
 
-      {/* Right: Fixed-position [3D | Band & DOS] + Import + Export + wide utilities or compact/medium More + inspector toggle */}
+      {/* Right: Fixed-position [3D | Band & DOS] + Export + wide utilities or compact/medium More + inspector toggle */}
       <div
         data-testid="header-right-actions"
         className={`flex shrink-0 items-center ${
@@ -466,29 +461,6 @@ export function AppHeader({
           size="sm"
           className={viewSegmentedClass}
         />
-
-        <Button
-          variant="secondary"
-          size="sm"
-          iconOnly={!layout.showImportLabel}
-          onClick={onOpenImport}
-          aria-label={t('header.importAria')}
-          title={t('header.importAria')}
-          data-testid="header-import-btn"
-          className={
-            layout.showImportLabel
-              ? useTouchTargetSizing
-                ? 'h-9! px-3!'
-                : 'px-3!'
-              : `${iconButtonSizeClass} px-0!`
-          }
-        >
-          <FolderOpen
-            className={layout.showImportLabel ? 'h-3.5 w-3.5 shrink-0' : 'h-4 w-4 shrink-0'}
-            aria-hidden="true"
-          />
-          {layout.showImportLabel && <span>{t('header.import')}</span>}
-        </Button>
 
         <Button
           variant="primary"

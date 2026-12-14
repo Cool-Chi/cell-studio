@@ -128,7 +128,6 @@ function makeBaseHeaderProps(overrides: Partial<AppHeaderProps> = {}): AppHeader
     onToggleProjectTree: vi.fn(),
     onToggleZenMode: vi.fn(),
     onOpenShortcuts: vi.fn(),
-    onOpenImport: vi.fn(),
     onOpenSnapshot: vi.fn(),
     onOpenExport: vi.fn(),
     onToggleTheme: vi.fn(),
@@ -138,7 +137,7 @@ function makeBaseHeaderProps(overrides: Partial<AppHeaderProps> = {}): AppHeader
 }
 
 describe('resolveAppHeaderLayout', () => {
-  it('allocates compact header with always-inline 3D snapshot and icon-only import/export for phone portrait bottom-sheet', () => {
+  it('allocates compact header with always-inline 3D snapshot and icon-only export for phone portrait bottom-sheet', () => {
     const profile = resolveDeviceProfile(
       makeSignals({
         viewportWidth: 390,
@@ -166,7 +165,6 @@ describe('resolveAppHeaderLayout', () => {
       showInteractionModeInMore: true,
       showInlineInspectorToggle: false,
       useShortElectronicLabel: true,
-      showImportLabel: false,
       showExportLabel: false,
     });
   });
@@ -194,7 +192,6 @@ describe('resolveAppHeaderLayout', () => {
     expect(flags.showInlineInteractionMode).toBe(true);
     expect(flags.showInteractionModeInMore).toBe(false);
     expect(flags.showInlineSnapshot).toBe(true);
-    expect(flags.showImportLabel).toBe(false);
     expect(flags.showExportLabel).toBe(false);
   });
 
@@ -215,11 +212,10 @@ describe('resolveAppHeaderLayout', () => {
     expect(flags.showInteractionModeInMore).toBe(true);
     expect(flags.showLeftContext).toBe(false);
     expect(flags.showInlineSnapshot).toBe(true);
-    expect(flags.showImportLabel).toBe(false);
     expect(flags.showExportLabel).toBe(false);
   });
 
-  it('uses medium header with inline snapshot and icon-only import/export on Xiaomi Pad 7 portrait (712x1068)', () => {
+  it('uses medium header with inline snapshot and icon-only export on Xiaomi Pad 7 portrait (712x1068)', () => {
     const profile = resolveDeviceProfile(
       makeSignals({
         viewportWidth: 712,
@@ -247,7 +243,6 @@ describe('resolveAppHeaderLayout', () => {
       showInteractionModeInMore: false,
       showInlineInspectorToggle: false,
       useShortElectronicLabel: false,
-      showImportLabel: false,
       showExportLabel: false,
     });
   });
@@ -274,7 +269,6 @@ describe('resolveAppHeaderLayout', () => {
       showInteractionModeInMore: false,
       showInlineInspectorToggle: true,
       useShortElectronicLabel: false,
-      showImportLabel: false,
       showExportLabel: false,
     });
   });
@@ -315,7 +309,6 @@ describe('resolveAppHeaderLayout', () => {
         showInteractionModeInMore: false,
         showInlineInspectorToggle: true,
         useShortElectronicLabel: false,
-        showImportLabel: true,
         showExportLabel: true,
       });
     }
@@ -368,34 +361,32 @@ describe('AppHeader rendered DOM contracts across headerTier and dual mainView',
       expect(snapshotInCenter!.props?.['aria-label']).toBeTruthy();
       expect(snapshotInCenter!.props?.title).toBeTruthy();
 
-      // Verify Import & Export icon-only in compact/medium vs labeled in wide
-      const importBtn = findByTestId(mounted.container, 'header-import-btn');
+      // Verify duplicate top-right Import button is removed across all tiers, and Export sits directly beside [3D | Band & DOS]
+      expect(findByTestId(mounted.container, 'header-import-btn')).toBeNull();
       const exportBtn = findByTestId(mounted.container, 'header-export-btn');
-      expect(importBtn).not.toBeNull();
       expect(exportBtn).not.toBeNull();
-      expect(importBtn!.props?.['aria-label']).toBeTruthy();
-      expect(importBtn!.props?.title).toBeTruthy();
       expect(exportBtn!.props?.['aria-label']).toBeTruthy();
       expect(exportBtn!.props?.title).toBeTruthy();
+
+      // [3D | Band & DOS] (child 0) sits immediately beside Export (child 1) inside header-right-actions
+      const rightChildren = rightActions!.node.childNodes ?? [];
+      expect(rightChildren[1]).toBe(exportBtn!.node);
 
       const exportClass = String(exportBtn!.props?.className ?? '');
       expect(exportClass).toContain('bg-[var(--color-accent)]');
 
       if (cfg.headerTier === 'wide') {
-        expect(readAllText(importBtn!.node)).toBe('Import');
         expect(readAllText(exportBtn!.node)).toBe('Export');
       } else {
-        expect(readAllText(importBtn!.node)).toBe('');
         expect(readAllText(exportBtn!.node)).toBe('');
         expect(readAllText(snapshotInCenter!.node)).toBe('');
         // Touch-sized icon buttons maintain >= 36px (h-9! min-w-9! w-9!)
         if (cfg.touch) {
-          expect(String(importBtn!.props?.className ?? '')).toContain('h-9! min-w-9! w-9!');
           expect(exportClass).toContain('h-9! min-w-9! w-9!');
           expect(String(snapshotInCenter!.props?.className ?? '')).toContain('h-9! min-w-9! w-9!');
         }
 
-        // Open More menu and assert Snapshot is NOT duplicated inside it
+        // Open More menu and assert neither Snapshot nor Import is duplicated inside it
         const moreBtn = findByTestId(mounted.container, 'header-more-btn');
         expect(moreBtn).not.toBeNull();
         const onClickMore = moreBtn!.props?.onClick as ((e: unknown) => void) | undefined;
@@ -408,6 +399,7 @@ describe('AppHeader rendered DOM contracts across headerTier and dual mainView',
         );
         const menuLabels = menuItems.map((item) => readAllText(item.node));
         expect(menuLabels.some((label) => /snapshot/i.test(label))).toBe(false);
+        expect(menuLabels.some((label) => /import/i.test(label))).toBe(false);
       }
 
       // Switch to Band & DOS (electronic): Snapshot & center 3D tools must hide cleanly (ADR-45 & ADR-57)
@@ -424,7 +416,12 @@ describe('AppHeader rendered DOM contracts across headerTier and dual mainView',
       );
       expect(findByTestId(mounted.container, 'header-center-3d-tools')).toBeNull();
       expect(findByTestId(mounted.container, 'header-snapshot-btn')).toBeNull();
-      expect(findByTestId(mounted.container, 'header-right-actions')).not.toBeNull();
+      expect(findByTestId(mounted.container, 'header-import-btn')).toBeNull();
+      const rightActionsElectronic = findByTestId(mounted.container, 'header-right-actions');
+      expect(rightActionsElectronic).not.toBeNull();
+      expect(rightActionsElectronic!.node.childNodes?.[1]).toBe(
+        findByTestId(mounted.container, 'header-export-btn')!.node,
+      );
 
       await mounted.unmount();
     }
