@@ -286,7 +286,7 @@ export const ElectronicCanvasTopBar = memo(function ElectronicCanvasTopBar({
           <span
             title={fullGroupTitle}
             data-testid="electronic-mobile-group-title"
-            className="max-w-[116px] shrink-0 truncate text-[length:var(--text-sm)] font-semibold leading-[1.4] text-[var(--color-text)]"
+            className="max-w-[168px] shrink-0 truncate text-[length:var(--text-sm)] font-semibold leading-[1.4] text-[var(--color-text)]"
           >
             {displayGroupTitle}
           </span>
