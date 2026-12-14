@@ -77,11 +77,15 @@
 
 ---
 
-## 6. Git、分支保留與雙遠端治理
+## 6. Git、分支治理與雙遠端規則
 - **雙遠端定義**：主儲存庫為 `origin`，AI Studio 同步庫為 `aistudio`（`https://github.com/Cool-Chi/cell-studio-aistudio.git`）。
 - **嚴禁寫入 `aistudio`**：`aistudio` 僅作唯讀同步來源，**嚴禁對 `aistudio` 遠端執行任何 `git push` 或寫入操作**（需新增給 AI Studio 的檔案由使用者手動處理）。
 - **白名單回流**：**禁止**執行 `git merge aistudio/main`；回流一律先審核 Diff，只提取白名單檔案（一般 Phase 僅提取 `src/`、`tests/`；收尾 Phase 另含已更新之 `docs/ARCHITECTURE.md`、`docs/COMPONENTS.md`、`docs/DECISIONS.md`、`PROJECT_STATE.md`），並核對本地修正未被覆寫。
-- **分支治理**：所有功能分支（`feat/*`）、修復分支（`fix/*`）與重構分支（`refactor/*`）合併至 `main` 後**一律保留不刪除**（`.agent/` 已納入 `.gitignore` 僅供本機使用）。
+- **分支治理與合併策略**：
+  - **Minor／Major 版本（`vX.Y.0`）**：自最新 `main` 切出 `feat/vX.Y-<topic>` 開發，完成後一律以 **`--no-ff`** 顯式合併回 `main` 並打 `vX.Y.0` Tag；封版後**凍結並永久保留於本地**，嚴禁再對已封版分支追加提交。
+  - **一般 Patch（`vX.Y.Z`）與文檔／CI／周邊更新**：預計 1–2 筆原子提交者，**直接在 `main`** 線性提交並視需要打 Tag，不另建分支。
+  - **大規模 Patch／重構**：預計跨多 Phase（`>= 3` 筆提交）或觸及核心架構時，自 `main` 切出 `fix/vX.Y-<topic>` 或 `refactor/vX.Y-<topic>`，完成後以 **`--no-ff`** 顯式合併回 `main` 並打 Tag，**合併後立即刪除該分支**（分岔弧線已永久留存於 Merge Commit 歷史中）。
+  - **工具層防呆與遠端邊界**：維持本機 `branch.main.mergeoptions = "--no-ff"` 與 `pull.ff = only`；`origin` **僅常駐 `main` 與 `v*` Tags**，開發分支僅留本地不主動推送（`.agent/` 已納入 `.gitignore` 僅供本機使用）。
 - **回流與發版 SOP**：執行 AI Studio 白名單回流、歷史規格歸檔、合併 `main` 或打標發版前，優先讀取並遵循 `cellstudio-backport-and-release` skill；`.github/workflows/deploy.yml` 採全 Tag（`v*`）驅動部署（推送 `main` 僅備份；Patch `vX.Y.Z` 僅部署 Pages；Minor/Major `vX.Y.0` 另依 `CHANGELOG.md` 自動建立繁體中文 GitHub Release）。
 - **提交與推送節奏**：
   - 採用 Conventional Commits，落實原子化提交、說明「為什麼」並執行敏感關鍵字掃描。
