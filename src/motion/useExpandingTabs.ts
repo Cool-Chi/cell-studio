@@ -109,6 +109,28 @@ export function computeAutoScrollTarget(
   return target;
 }
 
+export function computeCompensatedScrollLeft(
+  currentScrollLeft: number,
+  beforeLeft: number,
+  afterLeft: number,
+  clientWidth: number,
+  scrollWidth: number,
+): number {
+  if (
+    !Number.isFinite(currentScrollLeft) ||
+    !Number.isFinite(beforeLeft) ||
+    !Number.isFinite(afterLeft) ||
+    !Number.isFinite(clientWidth) ||
+    !Number.isFinite(scrollWidth)
+  ) {
+    return 0;
+  }
+  const maxScroll = Math.max(0, scrollWidth - clientWidth);
+  const delta = afterLeft - beforeLeft;
+  const next = currentScrollLeft + delta;
+  return Math.max(0, Math.min(maxScroll, next));
+}
+
 export interface UseExpandingTabsOptions {
   readonly tabIds: readonly string[];
   readonly activeTabId: string | null;
@@ -118,6 +140,7 @@ export interface UseExpandingTabsReturn {
   readonly scrollRef: RefObject<HTMLDivElement | null>;
   readonly registerTab: (tabId: string, node: HTMLElement | null) => void;
   readonly seedFlipOffset: (tabId: string, visualDxPx: number) => void;
+  readonly syncScrollMask: () => void;
 }
 
 interface ScrollSpringState {
@@ -139,6 +162,7 @@ export function useExpandingTabs({
   const tabElementsRef = useRef<Map<string, HTMLElement>>(new Map());
 
   const prevOrderKeyRef = useRef<string>('');
+  const prevActiveTabIdRef = useRef<string | null>(null);
   const prevLeftByIdRef = useRef<Map<string, number>>(new Map());
   const flipStatesRef = useRef<Map<string, SpringState>>(new Map());
   const pendingSeedFlipRef = useRef<Map<string, number>>(new Map());
@@ -326,6 +350,8 @@ export function useExpandingTabs({
 
     const isFirstMeasure = prevOrderKeyRef.current === '';
     const orderChanged = !isFirstMeasure && prevOrderKeyRef.current !== orderKey;
+    const activeTabChanged = isFirstMeasure || prevActiveTabIdRef.current !== activeTabId;
+    prevActiveTabIdRef.current = activeTabId;
 
     let needsAnimation = false;
 
@@ -381,10 +407,10 @@ export function useExpandingTabs({
       writeTabTransform(id, dx, scale);
     }
 
-    // Smoothly scroll active tab into view with 28px breathing margin
+    // Smoothly scroll active tab into view strictly when activeTabId changes (never on group toggle or reorder)
     const scrollEl = scrollRef.current;
     const activeEl = activeTabId ? tabElementsRef.current.get(activeTabId) : null;
-    if (scrollEl && activeEl) {
+    if (activeTabChanged && scrollEl && activeEl) {
       const targetScroll = computeAutoScrollTarget(
         activeEl.offsetLeft,
         activeEl.offsetWidth,
@@ -412,6 +438,8 @@ export function useExpandingTabs({
           needsAnimation = true;
         }
       }
+    } else if (!activeTabChanged && orderChanged) {
+      scrollSpringRef.current.active = false;
     }
 
     updateScrollMask();
@@ -481,5 +509,6 @@ export function useExpandingTabs({
     scrollRef,
     registerTab,
     seedFlipOffset,
+    syncScrollMask: updateScrollMask,
   };
 }

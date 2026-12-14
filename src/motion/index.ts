@@ -102,6 +102,7 @@ export {
   buildScrollMaskImage,
   clampFlipDelta,
   computeAutoScrollTarget,
+  computeCompensatedScrollLeft,
   computeScrollMaskState,
   useExpandingTabs,
   type ScrollMaskState,
