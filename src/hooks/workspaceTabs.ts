@@ -22,7 +22,7 @@ import {
   type ViewerSettings,
 } from '../viewer';
 
-export const MAX_WORKSPACE_TABS = 12;
+export const MAX_WORKSPACE_TABS = 16;
 export const DEFAULT_TAB_SYMPREC = 1e-2;
 export const WORKSPACE_LARGE_STRUCTURE_THRESHOLD = 2000;
 

@@ -7,11 +7,13 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: pages
-  cancel-in-progress: false
+  group: pages-deploy
+  cancel-in-progress: true
 
 jobs:
   deploy:
+    outputs:
+      deployed: ${{ steps.latest_tag.outputs.is_latest }}
     permissions:
       contents: read
       pages: write
@@ -24,8 +26,28 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Check if latest tag
+        id: latest_tag
+        env:
+          TAG: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          if [ "$REF_TYPE" != "tag" ]; then
+            echo "is_latest=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git fetch --tags --force
+          LATEST_TAG=$(git tag --list 'v*' --sort=-v:refname | head -n 1)
+          echo "Current tag: $TAG | Latest tag: $LATEST_TAG"
+          if [ "$TAG" != "$LATEST_TAG" ]; then
+            echo "Skipping build and Pages deploy because $TAG is not the latest tag ($LATEST_TAG)."
+            echo "is_latest=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "is_latest=true" >> "$GITHUB_OUTPUT"
+
       - name: Verify tag matches package.json version
-        if: github.ref_type == 'tag'
+        if: github.ref_type == 'tag' && steps.latest_tag.outputs.is_latest == 'true'
         env:
           TAG: ${{ github.ref_name }}
         run: |
@@ -41,40 +63,48 @@ jobs:
           EOF
 
       - name: Setup Node.js
+        if: steps.latest_tag.outputs.is_latest == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
 
       - name: Install dependencies
+        if: steps.latest_tag.outputs.is_latest == 'true'
         run: npm ci
 
       - name: Typecheck
+        if: steps.latest_tag.outputs.is_latest == 'true'
         run: npm run typecheck
 
       - name: Run unit tests
+        if: steps.latest_tag.outputs.is_latest == 'true'
         run: npm test
 
       - name: Build for GitHub Pages
+        if: steps.latest_tag.outputs.is_latest == 'true'
         env:
           VITE_BASE_PATH: /cell-studio/
         run: npm run build
 
       - name: Configure GitHub Pages
+        if: steps.latest_tag.outputs.is_latest == 'true'
         uses: actions/configure-pages@v5
 
       - name: Upload Pages artifact
+        if: steps.latest_tag.outputs.is_latest == 'true'
         uses: actions/upload-pages-artifact@v3
         with:
           path: ./dist
 
       - name: Deploy to GitHub Pages
+        if: steps.latest_tag.outputs.is_latest == 'true'
         id: deployment
         uses: actions/deploy-pages@v4
 
   release:
     needs: deploy
-    if: github.ref_type == 'tag' && endsWith(github.ref_name, '.0')
+    if: needs.deploy.outputs.deployed == 'true' && github.ref_type == 'tag' && endsWith(github.ref_name, '.0')
     permissions:
       contents: write
     runs-on: ubuntu-latest

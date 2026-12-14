@@ -35,7 +35,7 @@ export const STANDALONE_FILE_CHUNK_BYTES = 256 * 1024;
 export const ELECTRONIC_PLOT_PREFS_STORAGE_KEY = 'cellstudio-electronic-plot-prefs-v1';
 
 /** Maximum number of pinned electronic structure tabs per project workspace (v1.2 Phase 4). */
-export const MAX_ELECTRONIC_TABS = 12;
+export const MAX_ELECTRONIC_TABS = 16;
 
 /** Maximum number of full parsed electronic payloads kept warm in JS Heap LRU pool. */
 export const MAX_ELECTRONIC_HOT_CACHE = 4;
