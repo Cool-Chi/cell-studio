@@ -21,6 +21,7 @@ import type {
   WorkspaceTabAnalysisSource,
 } from '../hooks/useStructureAnalysis';
 import { useCopyFeedback } from '../hooks/useCopyFeedback';
+import { usePersistedSectionState } from '../hooks';
 import { useI18n } from '../i18n';
 import { getElementColor } from '../viewer';
 import { AnalysisBondsSection } from './analysis/AnalysisBondsSection';
@@ -108,9 +109,11 @@ export const AnalysisPanel = memo(function AnalysisPanel({
   const { t, locale } = useI18n();
   const { copied: copiedMarkdown, copy: copyMarkdown } = useCopyFeedback();
   const [copyError, setCopyError] = useState<string | null>(null);
-  const [sectionOverrides, setSectionOverrides] = useState<
-    Partial<Record<AnalysisSectionKey, boolean>>
-  >({});
+  const {
+    overrides: sectionOverrides,
+    toggleSection: togglePersistedSection,
+    setMany: setManySections,
+  } = usePersistedSectionState('analysis', ALL_ANALYSIS_SECTION_KEYS);
 
   const isPoscarSource = useMemo(() => {
     const trimmed = sourceLabel.trim();
@@ -140,12 +143,9 @@ export const AnalysisPanel = memo(function AnalysisPanel({
 
   const toggleSection = useCallback(
     (key: AnalysisSectionKey) => {
-      setSectionOverrides((prev) => ({
-        ...prev,
-        [key]: !(prev[key] ?? smartExpanded[key]),
-      }));
+      togglePersistedSection(key, smartExpanded[key]);
     },
-    [smartExpanded],
+    [smartExpanded, togglePersistedSection],
   );
 
   const handleToggleReference = useCallback(() => toggleSection('reference'), [toggleSection]);
@@ -165,7 +165,7 @@ export const AnalysisPanel = memo(function AnalysisPanel({
 
   const handleToggleAllSections = () => {
     const next = !allExpanded;
-    setSectionOverrides({
+    setManySections({
       reference: next,
       lattice: next,
       perovskite: next,

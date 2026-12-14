@@ -16,10 +16,11 @@ import {
   type EnergySliderTrackMode,
   type PlotLayoutMode,
 } from '../../analysis/electronic';
-import type {
-  ElectronicPlotSettings,
-  InspectorMode,
-  UseElectronicWorkspaceReturn,
+import {
+  usePersistedSectionState,
+  type ElectronicPlotSettings,
+  type InspectorMode,
+  type UseElectronicWorkspaceReturn,
 } from '../../hooks';
 import { useI18n } from '../../i18n';
 import type { SheetAnchorMetrics } from '../../motion';
@@ -73,6 +74,15 @@ export interface ElectronicControlPanelProps {
   readonly onOpenExportModal?: () => void;
 }
 
+type ElectronicSectionKey = 'axes' | 'projection' | 'gap' | 'source';
+
+const ELECTRONIC_SECTION_KEYS: readonly ElectronicSectionKey[] = [
+  'axes',
+  'projection',
+  'gap',
+  'source',
+];
+
 const EMPTY_ELECTRONIC_GROUPS: readonly ElectronicGroup[] = [];
 const EMPTY_GROUP_OVERRIDES: Readonly<Record<string, ElectronicGroupOverride>> = {};
 
@@ -105,11 +115,10 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
   sheetAnimateToRef,
 }: ElectronicControlPanelProps) {
   const { t } = useI18n();
-  const initialHasData = workspace.bandData !== null || workspace.dosData !== null;
-  const [sourceOpen, setSourceOpen] = useState(!initialHasData);
-  const [gapOpen, setGapOpen] = useState(false);
-  const [axesOpen, setAxesOpen] = useState(true);
-  const [projectionOpen, setProjectionOpen] = useState(true);
+  const { overrides: sectionOverrides, toggleSection } = usePersistedSectionState(
+    'electronic',
+    ELECTRONIC_SECTION_KEYS,
+  );
 
   // Instant local drafts for continuous controls so sliders & swatches never feel sluggish
   const [sliderDrafts, setSliderDrafts] = useState<Partial<ElectronicPlotSettings>>({});
@@ -134,13 +143,10 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
   const hasBand = workspace.bandData !== null;
   const hasDos = workspace.dosData !== null;
   const hasData = hasBand || hasDos;
-  const prevHasDataRef = useRef(hasData);
-  useEffect(() => {
-    if (hasData !== prevHasDataRef.current) {
-      prevHasDataRef.current = hasData;
-      setSourceOpen(!hasData);
-    }
-  }, [hasData]);
+  const axesOpen = sectionOverrides.axes ?? true;
+  const projectionOpen = sectionOverrides.projection ?? true;
+  const gapOpen = sectionOverrides.gap ?? false;
+  const sourceOpen = sectionOverrides.source ?? !hasData;
 
   const hasProjectedBand = hasBand && workspace.projectedBand !== null;
   const hasPdos = hasDos && Boolean(workspace.dosData?.hasPartial);
@@ -409,10 +415,16 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
     workspace.resolvedFermi.eFermi,
   ]);
 
-  const handleToggleAxes = useCallback(() => setAxesOpen((prev) => !prev), []);
-  const handleToggleProjection = useCallback(() => setProjectionOpen((prev) => !prev), []);
-  const handleToggleGap = useCallback(() => setGapOpen((prev) => !prev), []);
-  const handleToggleSource = useCallback(() => setSourceOpen((prev) => !prev), []);
+  const handleToggleAxes = useCallback(() => toggleSection('axes', true), [toggleSection]);
+  const handleToggleProjection = useCallback(
+    () => toggleSection('projection', true),
+    [toggleSection],
+  );
+  const handleToggleGap = useCallback(() => toggleSection('gap', false), [toggleSection]);
+  const handleToggleSource = useCallback(
+    () => toggleSection('source', !hasData),
+    [hasData, toggleSection],
+  );
 
   const structureFormula = workspace.structureFormula;
   const groupDisplayTitle = workspace.groupName ?? t('electronic.panelTitle');

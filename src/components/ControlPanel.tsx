@@ -1,5 +1,6 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useMemo } from 'react';
 import { normalizeElementSymbol, type StructureState } from '../core';
+import { usePersistedSectionState } from '../hooks';
 import type { BondSpecPatch } from '../hooks/useViewportSettings';
 import { useI18n } from '../i18n';
 import {
@@ -50,6 +51,16 @@ type DisplaySectionKey =
   | 'latticePlanes'
   | 'vectorField';
 
+const DISPLAY_SECTION_KEYS: readonly DisplaySectionKey[] = [
+  'rendering',
+  'elementColors',
+  'geometry',
+  'bondRules',
+  'polyhedra',
+  'latticePlanes',
+  'vectorField',
+];
+
 const DEFAULT_EXPANDED_SECTIONS: Record<DisplaySectionKey, boolean> = {
   rendering: false,
   elementColors: false,
@@ -86,12 +97,17 @@ export const ControlPanel = memo(function ControlPanel({
   onResetAllElementColors,
 }: ControlPanelProps) {
   const { t } = useI18n();
-  const [expanded, setExpanded] = useState<Record<DisplaySectionKey, boolean>>(
-    DEFAULT_EXPANDED_SECTIONS,
-  );
+  const {
+    overrides: sectionOverrides,
+    setSection,
+    toggleSection: togglePersistedSection,
+  } = usePersistedSectionState('display', DISPLAY_SECTION_KEYS);
+
+  const isSectionExpanded = (key: DisplaySectionKey): boolean =>
+    sectionOverrides[key] ?? DEFAULT_EXPANDED_SECTIONS[key];
 
   const toggleSection = (key: DisplaySectionKey) => {
-    setExpanded((prev) => ({ ...prev, [key]: !prev[key] }));
+    togglePersistedSection(key, DEFAULT_EXPANDED_SECTIONS[key]);
   };
 
   const shadingOptions = useMemo<readonly { readonly value: ShadingStyle; readonly label: string }[]>(
@@ -204,7 +220,7 @@ export const ControlPanel = memo(function ControlPanel({
         testId="display-section-rendering"
         title={t('display.sectionRendering')}
         summary={renderingSummary}
-        expanded={expanded.rendering}
+        expanded={isSectionExpanded('rendering')}
         onToggle={() => toggleSection('rendering')}
       >
         <div className="space-y-2">
@@ -263,7 +279,7 @@ export const ControlPanel = memo(function ControlPanel({
         testId="display-section-element-colors"
         title={t('display.sectionElementColors')}
         summary={elementColorsSummary}
-        expanded={expanded.elementColors}
+        expanded={isSectionExpanded('elementColors')}
         onToggle={() => toggleSection('elementColors')}
       >
         <ElementColorSection
@@ -286,7 +302,7 @@ export const ControlPanel = memo(function ControlPanel({
         testId="display-section-geometry"
         title={t('display.sectionGeometry')}
         summary={geometrySummary}
-        expanded={expanded.geometry}
+        expanded={isSectionExpanded('geometry')}
         onToggle={() => toggleSection('geometry')}
       >
         {/* 4-option 2x2 Display Style */}
@@ -325,7 +341,7 @@ export const ControlPanel = memo(function ControlPanel({
               <p>{t('display.polyhedralEmptyHint')}</p>
               <button
                 type="button"
-                onClick={() => setExpanded((prev) => ({ ...prev, polyhedra: true }))}
+                onClick={() => setSection('polyhedra', true)}
                 className="font-medium text-[var(--color-accent)] underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
               >
                 {t('display.polyhedralExpandAction')}
@@ -392,7 +408,7 @@ export const ControlPanel = memo(function ControlPanel({
         testId="display-section-bond-rules"
         title={t('display.sectionBondRules')}
         summary={bondRulesSummary}
-        expanded={expanded.bondRules}
+        expanded={isSectionExpanded('bondRules')}
         onToggle={() => toggleSection('bondRules')}
       >
         <BondRulesSection
@@ -412,7 +428,7 @@ export const ControlPanel = memo(function ControlPanel({
         testId="display-section-polyhedra"
         title={t('display.sectionPolyhedra')}
         summary={polyhedraSummary}
-        expanded={expanded.polyhedra}
+        expanded={isSectionExpanded('polyhedra')}
         onToggle={() => toggleSection('polyhedra')}
       >
         <PolyhedraSection
@@ -429,7 +445,7 @@ export const ControlPanel = memo(function ControlPanel({
         testId="display-section-lattice-planes"
         title={t('display.sectionLatticePlanes')}
         summary={latticePlaneSummary}
-        expanded={expanded.latticePlanes}
+        expanded={isSectionExpanded('latticePlanes')}
         onToggle={() => toggleSection('latticePlanes')}
       >
         <LatticePlaneSection
@@ -445,7 +461,7 @@ export const ControlPanel = memo(function ControlPanel({
         testId="display-section-vector-field"
         title={t('display.sectionVectorField')}
         summary={vectorFieldSummary}
-        expanded={expanded.vectorField}
+        expanded={isSectionExpanded('vectorField')}
         onToggle={() => toggleSection('vectorField')}
       >
         <VectorOverlaySection
