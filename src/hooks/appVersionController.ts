@@ -1,4 +1,4 @@
-export const FALLBACK_APP_VERSION = '1.2.5';
+export const FALLBACK_APP_VERSION = '1.2.6';
 
 export type AppUpdateStatus =
   | 'idle'

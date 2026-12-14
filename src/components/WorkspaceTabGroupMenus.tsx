@@ -1,5 +1,13 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { Check, FolderPlus, LogOut, Ungroup } from 'lucide-react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactElement,
+} from 'react';
+import { createPortal } from 'react-dom';
+import { Check, Copy, FolderPlus, LogOut, Ungroup } from 'lucide-react';
 import {
   TAB_GROUP_COLOR_TOKENS,
   type TabGroup,
@@ -27,21 +35,35 @@ const COLOR_LABEL_KEYS: Record<TabGroupColorToken, TranslationKey> = {
   'group-6': 'tabs.groupColor6',
 };
 
-function computePopoverCoords(
+export function computePopoverCoords(
   anchor: TabDragAnchorRect,
   popoverWidth: number,
   popoverHeight: number,
+  viewportWidth = typeof window !== 'undefined' && Number.isFinite(window.innerWidth) && window.innerWidth > 0
+    ? window.innerWidth
+    : 1024,
+  viewportHeight = typeof window !== 'undefined' && Number.isFinite(window.innerHeight) && window.innerHeight > 0
+    ? window.innerHeight
+    : 768,
 ): { readonly left: number; readonly top: number } {
   const margin = 8;
-  const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
-  const vh = typeof window !== 'undefined' ? window.innerHeight : 768;
-  const left = Math.max(margin, Math.min(anchor.left, vw - popoverWidth - margin));
+  const maxLeft = Math.max(margin, viewportWidth - popoverWidth - margin);
+  const left = Math.max(margin, Math.min(anchor.left, maxLeft));
   const belowTop = anchor.bottom + 4;
-  const top =
-    belowTop + popoverHeight <= vh - margin
+  const maxTop = Math.max(margin, viewportHeight - popoverHeight - margin);
+  const preferredTop =
+    belowTop + popoverHeight <= viewportHeight - margin
       ? belowTop
-      : Math.max(margin, anchor.top - popoverHeight - 4);
+      : anchor.top - popoverHeight - 4;
+  const top = Math.max(margin, Math.min(preferredTop, maxTop));
   return { left, top };
+}
+
+function renderInBodyPortal(node: ReactElement): ReactElement {
+  if (typeof document !== 'undefined' && document.body) {
+    return createPortal(node, document.body);
+  }
+  return node;
 }
 
 export interface TabContextMenuPopoverProps {
@@ -50,6 +72,7 @@ export interface TabContextMenuPopoverProps {
   readonly groups: readonly TabGroup[];
   readonly anchor: TabDragAnchorRect;
   readonly useTouchTargetSizing: boolean;
+  readonly onDuplicateTab?: (tabId: string) => void;
   readonly onAddToNewGroup: (tabId: string, anchor: TabDragAnchorRect) => void;
   readonly onMoveToGroup: (tabId: string, groupId: string) => void;
   readonly onRemoveFromGroup: (tabId: string) => void;
@@ -62,6 +85,7 @@ export function TabContextMenuPopover({
   groups,
   anchor,
   useTouchTargetSizing,
+  onDuplicateTab,
   onAddToNewGroup,
   onMoveToGroup,
   onRemoveFromGroup,
@@ -69,6 +93,27 @@ export function TabContextMenuPopover({
 }: TabContextMenuPopoverProps) {
   const { t } = useI18n();
   const menuRef = useRef<HTMLDivElement | null>(null);
+
+  const otherGroups = groups.filter((group) => group.id !== currentGroupId);
+  const estimatedHeight =
+    52 +
+    (onDuplicateTab ? 44 : 0) +
+    (otherGroups.length > 0 ? 32 + otherGroups.length * 36 : 0) +
+    (currentGroupId ? 44 : 0);
+  const [coords, setCoords] = useState(() =>
+    computePopoverCoords(anchor, 224, estimatedHeight),
+  );
+
+  useLayoutEffect(() => {
+    const el = menuRef.current;
+    const rect =
+      el && typeof el.getBoundingClientRect === 'function'
+        ? el.getBoundingClientRect()
+        : null;
+    const width = rect && rect.width > 0 ? rect.width : 224;
+    const height = rect && rect.height > 0 ? rect.height : estimatedHeight;
+    setCoords(computePopoverCoords(anchor, width, height));
+  }, [anchor, estimatedHeight]);
 
   useEffect(() => {
     const handlePointerDown = (event: PointerEvent) => {
@@ -93,19 +138,16 @@ export function TabContextMenuPopover({
     };
   }, [onClose]);
 
-  const otherGroups = groups.filter((group) => group.id !== currentGroupId);
-  const estimatedHeight = 52 + otherGroups.length * 36 + (currentGroupId ? 44 : 0);
-  const coords = computePopoverCoords(anchor, 224, estimatedHeight);
   const rowHeightClass = useTouchTargetSizing ? 'min-h-9' : 'min-h-8';
 
-  return (
+  return renderInBodyPortal(
     <div
       ref={menuRef}
       role="menu"
       aria-label={t('tabs.groupMenuAria')}
       data-testid="tab-group-context-menu"
       style={{ left: `${coords.left}px`, top: `${coords.top}px` }}
-      className="fixed z-50 w-56 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-surface)] p-1 text-[length:var(--text-sm)] text-[var(--color-text)] shadow-lg"
+      className="fixed z-[60] w-56 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-surface)] p-1 text-[length:var(--text-sm)] text-[var(--color-text)] shadow-lg"
     >
       <button
         type="button"
@@ -163,7 +205,25 @@ export function TabContextMenuPopover({
           </button>
         </div>
       )}
-    </div>
+
+      {onDuplicateTab && (
+        <div className="mt-1 border-t border-[var(--color-border)] pt-1">
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="tab-menu-duplicate-tab"
+            onClick={() => {
+              onDuplicateTab(tabId);
+              onClose();
+            }}
+            className={`flex w-full ${rowHeightClass} items-center gap-2 rounded-sm px-2.5 text-left text-[var(--color-text)] transition-[background-color] [transition-duration:var(--duration-ui)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]`}
+          >
+            <Copy className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]" aria-hidden="true" />
+            <span className="truncate">{t('tabs.duplicateTabMenu')}</span>
+          </button>
+        </div>
+      )}
+    </div>,
   );
 }
 
@@ -192,10 +252,22 @@ export function TabGroupManagePopover({
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [draftTitle, setDraftTitle] = useState(group.title);
+  const [coords, setCoords] = useState(() => computePopoverCoords(anchor, 248, 196));
 
   useEffect(() => {
     setDraftTitle(group.title);
   }, [group.id, group.title]);
+
+  useLayoutEffect(() => {
+    const el = popoverRef.current;
+    const rect =
+      el && typeof el.getBoundingClientRect === 'function'
+        ? el.getBoundingClientRect()
+        : null;
+    const width = rect && rect.width > 0 ? rect.width : 248;
+    const height = rect && rect.height > 0 ? rect.height : 196;
+    setCoords(computePopoverCoords(anchor, width, height));
+  }, [anchor]);
 
   useEffect(() => {
     if (!autoFocusInput) return;
@@ -255,18 +327,17 @@ export function TabGroupManagePopover({
     }
   };
 
-  const coords = computePopoverCoords(anchor, 248, 184);
   const swatchSizeClass = useTouchTargetSizing ? 'h-9 w-9' : 'h-7 w-7';
   const actionHeightClass = useTouchTargetSizing ? 'min-h-9' : 'min-h-8';
 
-  return (
+  return renderInBodyPortal(
     <div
       ref={popoverRef}
       role="dialog"
       aria-label={t('tabs.groupManageAria', { name: group.title })}
       data-testid="tab-group-manage-popover"
       style={{ left: `${coords.left}px`, top: `${coords.top}px` }}
-      className="fixed z-50 w-62 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-surface)] p-3 text-[length:var(--text-sm)] text-[var(--color-text)] shadow-lg"
+      className="fixed z-[60] w-62 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-surface)] p-3 text-[length:var(--text-sm)] text-[var(--color-text)] shadow-lg"
     >
       <div className="space-y-2.5">
         <label className="block space-y-1">
@@ -342,6 +413,6 @@ export function TabGroupManagePopover({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
   );
 }
