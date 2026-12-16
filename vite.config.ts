@@ -142,4 +142,7 @@ export default defineConfig({
   optimizeDeps: {
     exclude: ['@spglib/moyo-wasm'],
   },
+  worker: {
+    format: 'es',
+  },
 });

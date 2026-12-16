@@ -173,6 +173,7 @@ function getLayer(relPath) {
   if (relPath.startsWith('src/motion/')) return 'motion';
   if (relPath.startsWith('src/components/')) return 'components';
   if (relPath.startsWith('src/i18n/')) return 'i18n';
+  if (relPath.startsWith('src/workers/')) return 'workers';
   return 'root';
 }
 
@@ -265,6 +266,22 @@ function checkImportBoundary(absPath, relPath, specifier, isTypeOnly, line) {
   if (layer === 'renderer') {
     if (isPackageMatch(specifier, 'react') || isPackageMatch(specifier, 'react-dom')) {
       addViolation('arch/renderer-zero-react', absPath, line, `src/renderer/ must not import "${specifier}"`);
+    }
+  }
+
+  // Workers rules
+  if (layer === 'workers') {
+    if (
+      isPackageMatch(specifier, 'react') ||
+      isPackageMatch(specifier, 'react-dom') ||
+      isPackageMatch(specifier, 'three') ||
+      isPackageMatch(specifier, 'lucide-react') ||
+      specifier.startsWith('node:')
+    ) {
+      addViolation('arch/workers-isolation', absPath, line, `src/workers/ must not import "${specifier}"`);
+    }
+    if (targetLayer === 'components' || targetLayer === 'hooks' || targetLayer === 'renderer' || targetLayer === 'motion') {
+      addViolation('arch/workers-isolation', absPath, line, `src/workers/ must not import ${resolvedRel}`);
     }
   }
 
@@ -414,6 +431,27 @@ function checkAstGuards(tsFiles) {
             `Direct host API identifier (${node.text}) forbidden outside src/platform/`,
           );
         }
+      }
+
+      // Headless analysis must not instantiate Web Workers directly
+      if (
+        layer === 'analysis' &&
+        ts.isNewExpression(node) &&
+        ((ts.isIdentifier(node.expression) && node.expression.text === 'Worker') ||
+          (ts.isPropertyAccessExpression(node.expression) &&
+            node.expression.name.text === 'Worker' &&
+            ts.isIdentifier(node.expression.expression) &&
+            (node.expression.expression.text === 'window' ||
+              node.expression.expression.text === 'globalThis' ||
+              node.expression.expression.text === 'self')))
+      ) {
+        const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+        addViolation(
+          'arch/analysis-no-worker',
+          absPath,
+          line + 1,
+          'src/analysis/ must remain headless and must not instantiate new Worker(...)',
+        );
       }
 
       ts.forEachChild(node, visit);
