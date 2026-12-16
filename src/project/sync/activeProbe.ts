@@ -36,6 +36,7 @@ import {
   collectProjectFileFingerprints,
   diffProjectSnapshots,
   hasSnapshotDiffChanges,
+  mergeObserverWavecarChanges,
   toFingerprintMap,
 } from './diffEngine';
 import {
@@ -273,6 +274,7 @@ export interface FullDirectorySyncParams {
   readonly syncedAt: number;
   readonly currentIndex: ProjectIndex | null;
   readonly probePaths: ReadonlySet<string>;
+  readonly observerChangedPaths?: ReadonlySet<string>;
   readonly observedMetaByPath: Map<string, ObservedFileMeta>;
   readonly scanDirectoryFn: (
     dirHandle: FileSystemDirectoryHandleLike,
@@ -297,6 +299,7 @@ export async function executeFullDirectorySync(
     syncedAt,
     currentIndex,
     probePaths,
+    observerChangedPaths,
     observedMetaByPath,
     scanDirectoryFn,
     onScanProgress,
@@ -326,7 +329,12 @@ export async function executeFullDirectorySync(
       };
     });
     const nextFingerprints = collectProjectFileFingerprints(scanned.index);
-    const diff = diffProjectSnapshots(prevFingerprints, nextFingerprints);
+    const baseDiff = diffProjectSnapshots(prevFingerprints, nextFingerprints);
+    const diff = mergeObserverWavecarChanges(
+      baseDiff,
+      observerChangedPaths,
+      scanned.index,
+    );
     const hasChanges = hasSnapshotDiffChanges(diff);
 
     // Keep observed metadata cache aligned with the latest scan

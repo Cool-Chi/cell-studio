@@ -1,15 +1,18 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   HandleStorageError,
   createHandleConcurrencyLimiter,
   isHandlePermissionError,
   isZipSignature,
+  openHandleFile,
   openHandleFileStreamWithMeta,
   pickProjectZipFileWithHandle,
   queryHandlePermission,
   readHandleFileText,
   readZipIndex,
   requestHandlePermission,
+  resolveHandleZipEntry,
+  scanProjectFiles,
   type FileSystemDirectoryHandleLike,
   type FileSystemFileHandleLike,
   type FileSystemFileLike,
@@ -17,6 +20,13 @@ import {
   type FileSystemPickerHost,
   type HandleFileSource,
 } from '../../src/project';
+import { createProjectFileAccessController } from '../../src/hooks/project/projectFileAccess';
+import type {
+  ProjectLiveSyncController,
+  ProjectWorkspaceRefs,
+  ProjectWorkspaceRuntimeContext,
+  ProjectWorkspaceSetters,
+} from '../../src/hooks/project/projectWorkspaceTypes';
 import { createDeferred, flushMicrotasks } from '../helpers/deferred';
 
 // Standard IEEE 802.3 CRC-32 table for constructing valid stored ZIP archives in tests
@@ -635,5 +645,352 @@ describe('project/handleStorage concurrency, stream metadata, ZIP magic, and per
         !isHandlePermissionError(err)
       );
     });
+  });
+
+  it('opens a single File via openHandleFile with strict PERMISSION_DENIED vs ENTRY_NOT_FOUND classification', async () => {
+    const wavecarBytes = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
+    let getFileCalls = 0;
+
+    const wavecarHandle: FileSystemFileHandleLike = {
+      kind: 'file',
+      name: 'WAVECAR',
+      async getFile(): Promise<FileSystemFileLike> {
+        getFileCalls += 1;
+        return makeFakeFile('WAVECAR', wavecarBytes, 1_740_000_000_000);
+      },
+    };
+    const bandDir: FileSystemDirectoryHandleLike = {
+      kind: 'directory',
+      name: 'band',
+      async getDirectoryHandle() {
+        throw new DOMException('Missing', 'NotFoundError');
+      },
+      async getFileHandle(name) {
+        if (name === 'WAVECAR') return wavecarHandle;
+        if (name === 'LOCKED') throw new DOMException('Denied', 'NotAllowedError');
+        throw new DOMException('Missing', 'NotFoundError');
+      },
+      async *entries() {
+        yield ['WAVECAR', wavecarHandle] as [string, FileSystemFileHandleLike];
+      },
+    };
+    const rootDir: FileSystemDirectoryHandleLike = {
+      kind: 'directory',
+      name: 'Study',
+      async getDirectoryHandle(name) {
+        if (name === 'band') return bandDir;
+        throw new DOMException('Missing', 'NotFoundError');
+      },
+      async getFileHandle() {
+        throw new DOMException('Missing', 'NotFoundError');
+      },
+      async *entries() {
+        yield ['band', bandDir] as [string, FileSystemDirectoryHandleLike];
+      },
+    };
+
+    const opened = await openHandleFile(rootDir, 'band/WAVECAR');
+    expect(getFileCalls).toBe(1);
+    expect(opened.size).toBe(8);
+    expect(new Uint8Array(await opened.arrayBuffer())).toEqual(wavecarBytes);
+
+    await expect(openHandleFile(rootDir, 'band/LOCKED')).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof HandleStorageError &&
+        err.code === 'PERMISSION_DENIED' &&
+        isHandlePermissionError(err),
+    );
+
+    await expect(openHandleFile(rootDir, 'band/MISSING')).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof HandleStorageError &&
+        err.code === 'ENTRY_NOT_FOUND' &&
+        !isHandlePermissionError(err),
+    );
+  });
+
+  it('resolves WAVECAR via openProjectBinarySource across directory handle, session folder, and STORE/DEFLATE ZIP sources', async () => {
+    const wavecarPayload = new Uint8Array(256);
+    for (let i = 0; i < wavecarPayload.length; i++) {
+      wavecarPayload[i] = (i * 13 + 5) & 0xff;
+    }
+
+    const index = scanProjectFiles(
+      [
+        { path: 'Study/band/POSCAR', size: 1200 },
+        { path: 'Study/band/EIGENVAL', size: 42_000 },
+        { path: 'Study/band/WAVECAR', size: 0, sizeKnown: false },
+      ],
+      { projectName: 'Study', sourceType: 'folder' },
+    );
+
+    const makeAccessHarness = () => {
+      const downgradeSpy = vi.fn();
+      const refs: ProjectWorkspaceRefs = {
+        tRef: { current: (key: string) => key },
+        storageOptionsRef: { current: undefined },
+        xyzVacuumPaddingRef: { current: 8 },
+        pickerHostRef: { current: undefined },
+        watcherOptionsRef: { current: undefined },
+        watchContextRef: {
+          current: {},
+        },
+        projectIndexRef: { current: index },
+        activeProjectIdRef: { current: index.id },
+        registeredProjectsRef: { current: [] },
+        groupOverridesRef: { current: {} },
+        expandedNodeIdsRef: { current: new Set() },
+        overviewExpandedFolderIdsRef: { current: new Set() },
+        overviewExpandedByProjectRef: { current: new Map() },
+        isMountedRef: { current: true },
+        memoryTextCacheRef: { current: new Map() },
+        folderFilesBySourcePathRef: { current: new Map() },
+        activeZipSessionRef: { current: null },
+        persistedHandleRecordRef: { current: null },
+        activeHandleSourceRef: { current: null },
+        handlePermissionRef: { current: 'granted' },
+        handleReadLimiterRef: { current: createHandleConcurrencyLimiter(4) },
+        watcherRef: { current: null },
+        importSeqRef: { current: 1 },
+        cacheMutationEpochRef: { current: 0 },
+        pathMutationEpochMapRef: { current: new Map() },
+        dirtyInvalidatedPathsRef: { current: new Set() },
+        onProjectPathsInvalidatedRef: { current: undefined },
+        onProjectCacheClearedRef: { current: undefined },
+      };
+
+      const noop = () => {};
+      const setters = new Proxy({} as ProjectWorkspaceSetters, {
+        get: () => noop,
+      });
+
+      const ctx: ProjectWorkspaceRuntimeContext = {
+        refs,
+        setters,
+        resetElectronicCacheGuard: noop,
+        persistUiPatch: noop,
+        refreshRegistryAndQuota: async () => [],
+      };
+      const liveSync: ProjectLiveSyncController = {
+        stopActiveWatcher: noop,
+        stopStaleWatcher: noop,
+        handlePermissionDowngradeToPrompt: downgradeSpy,
+        handleZipRestoreFailure: noop,
+        startLiveWatcher: async () => {
+          throw new Error('unused');
+        },
+        syncNow: async () => null,
+      };
+      const accessors = createProjectFileAccessController(ctx, liveSync);
+      return { refs, accessors, downgradeSpy };
+    };
+
+    // 1. Native directory handle source -> kind: 'file'
+    const dirHarness = makeAccessHarness();
+    const realWavecarFile = new File([wavecarPayload], 'WAVECAR');
+    const bandDir: FileSystemDirectoryHandleLike = {
+      kind: 'directory',
+      name: 'band',
+      async getDirectoryHandle() {
+        throw new DOMException('Missing', 'NotFoundError');
+      },
+      async getFileHandle(name) {
+        if (name === 'WAVECAR') {
+          return {
+            kind: 'file',
+            name: 'WAVECAR',
+            async getFile() {
+              return realWavecarFile as unknown as FileSystemFileLike;
+            },
+          };
+        }
+        throw new DOMException('Missing', 'NotFoundError');
+      },
+      async *entries() {
+        // empty
+      },
+    };
+    const rootDir: FileSystemDirectoryHandleLike = {
+      kind: 'directory',
+      name: 'Study',
+      async getDirectoryHandle(name) {
+        if (name === 'Study') return rootDir;
+        if (name === 'band') return bandDir;
+        throw new DOMException('Missing', 'NotFoundError');
+      },
+      async getFileHandle() {
+        throw new DOMException('Missing', 'NotFoundError');
+      },
+      async *entries() {
+        // empty
+      },
+    };
+    dirHarness.refs.activeHandleSourceRef.current = { kind: 'directory', handle: rootDir };
+
+    const dirResult = await dirHarness.accessors.openProjectBinarySource('band', 'band/WAVECAR');
+    expect(dirResult.ok).toBe(true);
+    if (dirResult.ok) {
+      expect(dirResult.kind).toBe('file');
+      expect(dirResult.size).toBe(wavecarPayload.byteLength);
+      if (dirResult.kind === 'file') {
+        expect(new Uint8Array(await dirResult.file.arrayBuffer())).toEqual(wavecarPayload);
+      }
+    }
+
+    // 2. Session folder source -> kind: 'file'
+    const folderHarness = makeAccessHarness();
+    folderHarness.refs.folderFilesBySourcePathRef.current.set('Study/band/WAVECAR', realWavecarFile);
+    const folderResult = await folderHarness.accessors.openProjectBinarySource(
+      'band',
+      'band/WAVECAR',
+    );
+    expect(folderResult.ok).toBe(true);
+    if (folderResult.ok) {
+      expect(folderResult.kind).toBe('file');
+      expect(folderResult.size).toBe(wavecarPayload.byteLength);
+    }
+
+    // 3A. Session ZIP METHOD_STORE (0) -> kind: 'zip-store-slice' with O(1) bit-exact Blob slice
+    const storeZipBytes = buildStoredZipBytes([
+      { name: 'Study/band/WAVECAR', content: new TextDecoder('latin1').decode(wavecarPayload) },
+    ]);
+    // Build raw binary STORE ZIP directly so bytes >= 128 stay exact
+    const encoder = new TextEncoder();
+    const nameBytes = encoder.encode('Study/band/WAVECAR');
+    const checksum = crc32(wavecarPayload);
+    const localHeader = new Uint8Array(30 + nameBytes.length);
+    const lv = new DataView(localHeader.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, 0x0800, true);
+    lv.setUint16(8, 0, true);
+    lv.setUint32(14, checksum, true);
+    lv.setUint32(18, wavecarPayload.byteLength, true);
+    lv.setUint32(22, wavecarPayload.byteLength, true);
+    lv.setUint16(26, nameBytes.length, true);
+    localHeader.set(nameBytes, 30);
+    const cdHeader = new Uint8Array(46 + nameBytes.length);
+    const cv = new DataView(cdHeader.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0x0800, true);
+    cv.setUint16(10, 0, true);
+    cv.setUint32(16, checksum, true);
+    cv.setUint32(20, wavecarPayload.byteLength, true);
+    cv.setUint32(24, wavecarPayload.byteLength, true);
+    cv.setUint16(28, nameBytes.length, true);
+    cv.setUint32(42, 0, true);
+    cdHeader.set(nameBytes, 46);
+    const eocd = new Uint8Array(22);
+    const ev = new DataView(eocd.buffer);
+    ev.setUint32(0, 0x06054b50, true);
+    ev.setUint16(8, 1, true);
+    ev.setUint16(10, 1, true);
+    ev.setUint32(12, cdHeader.byteLength, true);
+    ev.setUint32(16, localHeader.byteLength + wavecarPayload.byteLength, true);
+    const rawZipBytes = new Uint8Array(
+      localHeader.byteLength + wavecarPayload.byteLength + cdHeader.byteLength + eocd.byteLength,
+    );
+    let pos = 0;
+    for (const part of [localHeader, wavecarPayload, cdHeader, eocd]) {
+      rawZipBytes.set(part, pos);
+      pos += part.byteLength;
+    }
+    expect(storeZipBytes.byteLength).toBeGreaterThan(0);
+
+    const zipFile = new File([rawZipBytes.buffer as ArrayBuffer], 'study.zip');
+    const zipIndex = await readZipIndex(zipFile);
+    const zipEntriesByPath = new Map(zipIndex.entries.map((e) => [e.path, e]));
+
+    const zipHarness = makeAccessHarness();
+    zipHarness.refs.activeZipSessionRef.current = {
+      file: zipFile,
+      entryBySourcePath: zipEntriesByPath,
+    };
+
+    const storeResult = await zipHarness.accessors.openProjectBinarySource('band', 'band/WAVECAR');
+    expect(storeResult.ok).toBe(true);
+    if (storeResult.ok) {
+      expect(storeResult.kind).toBe('zip-store-slice');
+      expect(storeResult.size).toBe(wavecarPayload.byteLength);
+      if (storeResult.kind === 'zip-store-slice') {
+        expect(new Uint8Array(await storeResult.blob.arrayBuffer())).toEqual(wavecarPayload);
+      }
+    }
+
+    // Also verify resolveHandleZipEntry resolves the entry from a zip-file handle source
+    const zipFileHandle: FileSystemFileHandleLike = {
+      kind: 'file',
+      name: 'study.zip',
+      async getFile() {
+        return makeFakeFile('study.zip', rawZipBytes);
+      },
+    };
+    const resolvedEntry = await resolveHandleZipEntry(
+      {
+        kind: 'zip-file',
+        handle: zipFileHandle,
+        cachedFile: zipFile as unknown as FileSystemFileLike,
+        zipEntriesByPath,
+      },
+      'Study/band/WAVECAR',
+    );
+    expect(resolvedEntry.entry.compressionMethod).toBe(0);
+    expect(resolvedEntry.entry.uncompressedSize).toBe(wavecarPayload.byteLength);
+
+    // 3B. Session ZIP DEFLATE (8) entry -> explicit zip-deflate-unsupported rejection
+    const deflateEntry = {
+      ...zipEntriesByPath.get('Study/band/WAVECAR')!,
+      compressionMethod: 8,
+    };
+    zipHarness.refs.activeZipSessionRef.current = {
+      file: zipFile,
+      entryBySourcePath: new Map([['Study/band/WAVECAR', deflateEntry]]),
+    };
+    const deflateResult = await zipHarness.accessors.openProjectBinarySource(
+      'band',
+      'band/WAVECAR',
+    );
+    expect(deflateResult.ok).toBe(false);
+    if (!deflateResult.ok) {
+      expect(deflateResult.reason).toBe('zip-deflate-unsupported');
+    }
+
+    // 4. Permission-denied handle triggers permission-required + downgrade callback
+    const deniedHarness = makeAccessHarness();
+    const deniedRoot: FileSystemDirectoryHandleLike = {
+      kind: 'directory',
+      name: 'Study',
+      async getDirectoryHandle() {
+        throw new DOMException('Access denied', 'NotAllowedError');
+      },
+      async getFileHandle() {
+        throw new DOMException('Access denied', 'NotAllowedError');
+      },
+      async *entries() {
+        // empty
+      },
+    };
+    deniedHarness.refs.activeHandleSourceRef.current = { kind: 'directory', handle: deniedRoot };
+    const deniedResult = await deniedHarness.accessors.openProjectBinarySource(
+      'band',
+      'band/WAVECAR',
+    );
+    expect(deniedResult.ok).toBe(false);
+    if (!deniedResult.ok) {
+      expect(deniedResult.reason).toBe('permission-required');
+    }
+    expect(deniedHarness.downgradeSpy).toHaveBeenCalledTimes(1);
+
+    // 5. Missing file returns not-found
+    const missingResult = await folderHarness.accessors.openProjectBinarySource(
+      'band',
+      'band/NON_EXISTENT',
+    );
+    expect(missingResult.ok).toBe(false);
+    if (!missingResult.ok) {
+      expect(missingResult.reason).toBe('not-found');
+    }
   });
 });

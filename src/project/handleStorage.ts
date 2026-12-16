@@ -371,6 +371,37 @@ export async function resolveFileHandleByRelativePath(
   }
 }
 
+/**
+ * Open a single `File` handle directly from a mounted `FileSystemDirectoryHandle`
+ * along a safe normalized relative path. Classifies permission revocations as
+ * `PERMISSION_DENIED` and missing entries as `ENTRY_NOT_FOUND`.
+ */
+export async function openHandleFile(
+  dirHandle: FileSystemDirectoryHandleLike,
+  relativePath: string,
+): Promise<FileSystemFileLike> {
+  const fileHandle = await resolveFileHandleByRelativePath(dirHandle, relativePath);
+  try {
+    return await fileHandle.getFile();
+  } catch (err) {
+    if (err instanceof HandleStorageError) throw err;
+    if (isHandlePermissionError(err)) {
+      throw new HandleStorageError(
+        'PERMISSION_DENIED',
+        `Permission denied while opening "${relativePath}" inside directory "${dirHandle.name}": ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
+    throw new HandleStorageError(
+      'ENTRY_NOT_FOUND',
+      `Unable to open "${relativePath}" inside directory "${dirHandle.name}": ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+    );
+  }
+}
+
 function stripLeadingBom(text: string): string {
   return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
 }
@@ -444,6 +475,32 @@ async function resolveZipEntryFromHandle(
   }
 
   return { file, entry };
+}
+
+/**
+ * Resolve the backing `File` snapshot and `ZipEntryRecord` for a mounted local `.zip`
+ * handle, retrying once with a fresh `handle.getFile()` when a cached snapshot is stale.
+ */
+export async function resolveHandleZipEntry(
+  source: Extract<HandleFileSource, { readonly kind: 'zip-file' }>,
+  relativePath: string,
+): Promise<{ readonly file: FileSystemFileLike; readonly entry: ZipEntryRecord }> {
+  try {
+    return await resolveZipEntryFromHandle(source, relativePath, false);
+  } catch (err) {
+    if (isHandlePermissionError(err)) {
+      throw new HandleStorageError(
+        'PERMISSION_DENIED',
+        `Permission denied while reading "${relativePath}" from "${source.handle.name}": ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
+    if (!source.cachedFile || err instanceof HandleStorageError) {
+      throw err;
+    }
+    return await resolveZipEntryFromHandle(source, relativePath, true);
+  }
 }
 
 export interface HandleTextReadWithMetaResult {

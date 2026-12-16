@@ -138,6 +138,36 @@ export type OpenProjectFileStreamResult =
       readonly message: string;
     };
 
+export type OpenProjectBinarySourceFailureReason =
+  | 'not-found'
+  | 'permission-required'
+  | 'zip-deflate-unsupported'
+  | 'zip64-unsupported'
+  | 'read-error';
+
+export type OpenProjectBinarySourceResult =
+  | {
+      readonly ok: true;
+      readonly kind: 'file';
+      readonly file: File | FileSystemFileLike;
+      readonly size: number;
+      readonly node: ProjectTreeNode;
+      readonly fileEntry: ProjectFileEntry;
+    }
+  | {
+      readonly ok: true;
+      readonly kind: 'zip-store-slice';
+      readonly blob: Blob;
+      readonly size: number;
+      readonly node: ProjectTreeNode;
+      readonly fileEntry: ProjectFileEntry;
+    }
+  | {
+      readonly ok: false;
+      readonly reason: OpenProjectBinarySourceFailureReason;
+      readonly message: string;
+    };
+
 export type ProjectFilePreviewMode = 'full' | 'head' | 'tail';
 export type ProjectFilePreviewRequestMode = 'auto' | 'head' | 'tail';
 export type ProjectFilePreviewSourceKind =
@@ -340,6 +370,10 @@ export interface UseProjectWorkspaceReturn {
     nodeId: string,
     fileRelativePath: string,
   ) => Promise<OpenProjectFileStreamResult>;
+  readonly openProjectBinarySource: (
+    nodeId: string,
+    fileRelativePath: string,
+  ) => Promise<OpenProjectBinarySourceResult>;
   readonly readProjectFilePreview: (
     fileEntry: ProjectFileEntry,
     options?: ReadProjectFilePreviewOptions,

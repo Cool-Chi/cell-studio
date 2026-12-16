@@ -20,7 +20,11 @@ import type {
   ProjectOverviewTree,
   ProjectTreeNode,
 } from '../types';
-import { hasAnyNonEmptyStructure, hasNonEmptyFile } from './groupAssembly';
+import {
+  hasAnyNonEmptyStructure,
+  hasNonEmptyFile,
+  hasNonEmptyWavecar,
+} from './groupAssembly';
 import { buildElectronicGroups } from './groupBuilder';
 import { findPrimaryStructureNodeForElectronicGroup } from './materialLookup';
 import {
@@ -225,16 +229,19 @@ function buildMaterialCapabilities(
       hasBand: group.capabilities.hasBand,
       hasDos: group.capabilities.hasDos,
       hasProcar: group.capabilities.hasProcar,
+      ...(group.capabilities.hasWavecar ? { hasWavecar: true } : {}),
     };
   }
   const hasProcar = hasNonEmptyFile(node, 'procar');
   const hasBand = hasNonEmptyFile(node, 'eigenval') || hasProcar;
   const hasDos = hasNonEmptyFile(node, 'doscar');
+  const hasWavecar = hasBand && hasNonEmptyWavecar(node);
   return {
     has3D: structurePath !== null,
     hasBand,
     hasDos,
     hasProcar,
+    ...(hasWavecar ? { hasWavecar: true } : {}),
   };
 }
 

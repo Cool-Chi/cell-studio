@@ -1,5 +1,7 @@
 import type { TranslationKey } from '../../i18n';
 import {
+  HandleStorageError,
+  ZipReaderError,
   cacheSingleProjectFile,
   extractZipEntryStream,
   extractZipEntryTailText,
@@ -8,13 +10,18 @@ import {
   isContcarName,
   isHandlePermissionError,
   loadCachedProjectFile,
+  openHandleFile,
   openHandleFileStreamWithMeta,
   readHandleFileTailTextWithMeta,
   readHandleFileTextWithMeta,
+  resolveHandleZipEntry,
+  resolveLocalEntryDataRange,
   updatePersistedProjectUiState,
+  type FileSystemFileLike,
   type HandleFileSource,
   type ProjectFileEntry,
   type ProjectTreeNode,
+  type ZipEntryRecord,
 } from '../../project';
 import {
   findFallbackPoscarEntry,
@@ -25,6 +32,7 @@ import {
 import type {
   LoadNodeStructureErrorCode,
   LoadNodeStructureResult,
+  OpenProjectBinarySourceResult,
   OpenProjectFileStreamResult,
   ProjectLiveSyncController,
   ProjectWorkspaceRefs,
@@ -161,6 +169,64 @@ function createSessionFileAsyncStream(file: File): AsyncIterable<Uint8Array> {
   })();
 }
 
+const ZIP_METHOD_STORE = 0;
+const ZIP_METHOD_DEFLATE = 8;
+
+async function openZipStoreBinarySlice(
+  zipFile: File | FileSystemFileLike,
+  zipEntry: ZipEntryRecord,
+  node: ProjectTreeNode,
+  fileEntry: ProjectFileEntry,
+): Promise<OpenProjectBinarySourceResult> {
+  if (zipEntry.unreadableReason === 'zip64-entry') {
+    return {
+      ok: false,
+      reason: 'zip64-unsupported',
+      message: `ZIP entry "${zipEntry.path}" uses ZIP64 offsets or sizes which are not supported for random slicing.`,
+    };
+  }
+  if (zipEntry.compressionMethod === ZIP_METHOD_DEFLATE) {
+    return {
+      ok: false,
+      reason: 'zip-deflate-unsupported',
+      message: `ZIP entry "${zipEntry.path}" is Deflate-compressed; store-only (uncompressed) ZIP or a mounted folder is required for O(1) random slicing.`,
+    };
+  }
+  if (zipEntry.compressionMethod !== ZIP_METHOD_STORE || !zipEntry.readable) {
+    return {
+      ok: false,
+      reason: 'read-error',
+      message: `ZIP entry "${zipEntry.path}" is not readable with store-only random access (method ${zipEntry.compressionMethod}).`,
+    };
+  }
+
+  try {
+    const { dataStart, dataEnd } = await resolveLocalEntryDataRange(zipFile, zipEntry);
+    const sliced = zipFile.slice(dataStart, dataEnd) as Blob;
+    return {
+      ok: true,
+      kind: 'zip-store-slice',
+      blob: sliced,
+      size: Math.max(0, dataEnd - dataStart),
+      node,
+      fileEntry,
+    };
+  } catch (err) {
+    if (err instanceof ZipReaderError && err.code === 'ZIP64_UNSUPPORTED') {
+      return {
+        ok: false,
+        reason: 'zip64-unsupported',
+        message: err.message,
+      };
+    }
+    return {
+      ok: false,
+      reason: 'read-error',
+      message: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
 export interface ProjectFileAccessController {
   readonly readNodeFileText: (
     nodeId: string,
@@ -175,6 +241,10 @@ export interface ProjectFileAccessController {
     nodeId: string,
     fileRelativePath: string,
   ) => Promise<OpenProjectFileStreamResult>;
+  readonly openProjectBinarySource: (
+    nodeId: string,
+    fileRelativePath: string,
+  ) => Promise<OpenProjectBinarySourceResult>;
   readonly loadNodeStructure: (
     nodeId: string,
     overrideFilePath?: string,
@@ -429,6 +499,173 @@ export function createProjectFileAccessController(
     return makeUncachedFailure(refs, fileEntry.relativePath, true);
   };
 
+  const openProjectBinarySource = async (
+    nodeId: string,
+    fileRelativePath: string,
+  ): Promise<OpenProjectBinarySourceResult> => {
+    const index = refs.projectIndexRef.current;
+    if (!index) {
+      return {
+        ok: false,
+        reason: 'not-found',
+        message: refs.tRef.current('runtime.projectNoActive'),
+      };
+    }
+
+    const node = findProjectNodeById(index.rootNodes, nodeId);
+    if (!node || !node.calculation) {
+      return {
+        ok: false,
+        reason: 'not-found',
+        message: refs.tRef.current('runtime.projectNodeNotFound', { nodeId }),
+      };
+    }
+
+    const wavecarFile = node.calculation.wavecarFile ?? null;
+    const fileEntry =
+      (wavecarFile && wavecarFile.relativePath === fileRelativePath ? wavecarFile : null) ??
+      node.calculation.files.find((f) => f.relativePath === fileRelativePath) ??
+      null;
+
+    if (!fileEntry) {
+      return {
+        ok: false,
+        reason: 'not-found',
+        message: refs.tRef.current('runtime.projectFileNotFound', {
+          path: fileRelativePath,
+          name: node.name,
+        }),
+      };
+    }
+
+    // 1. Live mounted native handle (directory or local ZIP handle)
+    const handleSource = refs.activeHandleSourceRef.current;
+    if (handleSource) {
+      if (handleSource.kind === 'directory') {
+        try {
+          const file = await refs.handleReadLimiterRef.current.run(() =>
+            openHandleFile(handleSource.handle, fileEntry.sourcePath),
+          );
+          const safeSize = Number.isFinite(file.size) && file.size >= 0 ? file.size : 0;
+          const safeLastModified =
+            Number.isFinite(file.lastModified) && file.lastModified >= 0
+              ? file.lastModified
+              : undefined;
+          return {
+            ok: true,
+            kind: 'file',
+            file,
+            size: safeSize,
+            node,
+            fileEntry: resolveObservedEntryStat(fileEntry, safeSize, safeLastModified, false),
+          };
+        } catch (err) {
+          if (
+            isHandlePermissionError(err) ||
+            (err instanceof HandleStorageError && err.code === 'PERMISSION_DENIED')
+          ) {
+            liveSync.handlePermissionDowngradeToPrompt();
+            return {
+              ok: false,
+              reason: 'permission-required',
+              message: err instanceof Error ? err.message : String(err),
+            };
+          }
+          if (
+            err instanceof HandleStorageError &&
+            (err.code === 'ENTRY_NOT_FOUND' || err.code === 'INVALID_PATH')
+          ) {
+            return {
+              ok: false,
+              reason: 'not-found',
+              message: err.message,
+            };
+          }
+          return {
+            ok: false,
+            reason: 'read-error',
+            message: err instanceof Error ? err.message : String(err),
+          };
+        }
+      }
+
+      // Mounted local `.zip` file handle: resolve entry and allow O(1) METHOD_STORE slicing only
+      try {
+        const { file, entry } = await refs.handleReadLimiterRef.current.run(() =>
+          resolveHandleZipEntry(handleSource, fileEntry.sourcePath),
+        );
+        return await openZipStoreBinarySlice(file, entry, node, fileEntry);
+      } catch (err) {
+        if (
+          isHandlePermissionError(err) ||
+          (err instanceof HandleStorageError && err.code === 'PERMISSION_DENIED')
+        ) {
+          liveSync.handlePermissionDowngradeToPrompt();
+          return {
+            ok: false,
+            reason: 'permission-required',
+            message: err instanceof Error ? err.message : String(err),
+          };
+        }
+        if (
+          err instanceof HandleStorageError &&
+          (err.code === 'ENTRY_NOT_FOUND' || err.code === 'INVALID_PATH')
+        ) {
+          return {
+            ok: false,
+            reason: 'not-found',
+            message: err.message,
+          };
+        }
+        return {
+          ok: false,
+          reason: 'read-error',
+          message: err instanceof Error ? err.message : String(err),
+        };
+      }
+    }
+
+    // 2. Session folder upload File map
+    const sessionFolderFile = refs.folderFilesBySourcePathRef.current.get(fileEntry.sourcePath);
+    if (sessionFolderFile) {
+      return {
+        ok: true,
+        kind: 'file',
+        file: sessionFolderFile,
+        size: sessionFolderFile.size,
+        node,
+        fileEntry,
+      };
+    }
+
+    // 3. Session ZIP upload archive (O(1) METHOD_STORE slice only)
+    const zipSession = refs.activeZipSessionRef.current;
+    const zipEntry = zipSession?.entryBySourcePath.get(fileEntry.sourcePath);
+    if (zipSession && zipEntry) {
+      return await openZipStoreBinarySlice(zipSession.file, zipEntry, node, fileEntry);
+    }
+
+    if (
+      refs.persistedHandleRecordRef.current !== null &&
+      refs.handlePermissionRef.current !== 'granted'
+    ) {
+      return {
+        ok: false,
+        reason: 'permission-required',
+        message: refs.tRef.current('runtime.projectReadHandleFailed', { name: fileEntry.name }),
+      };
+    }
+
+    return {
+      ok: false,
+      reason: 'not-found',
+      message: refs.tRef.current('runtime.projectFileNotFound', {
+        path: fileRelativePath,
+        name: node.name,
+      }),
+    };
+  };
+
   const loadNodeStructure = async (
     nodeId: string,
     overrideFilePath?: string,
@@ -512,6 +749,7 @@ export function createProjectFileAccessController(
     readNodeFileText,
     readProjectFileTailText,
     openProjectFileStream,
+    openProjectBinarySource,
     loadNodeStructure,
   };
 }

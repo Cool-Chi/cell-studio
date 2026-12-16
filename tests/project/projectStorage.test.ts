@@ -1339,8 +1339,8 @@ describe('M10.5 Phase 2: IndexedDB v2/v3 upgrade, handles, LRU electronic cache,
 
     // Fast default scan skips getFile() across explicit band/scf folders
     const scanResult = await scanDirectoryHandle(rootDir);
-    expect(scanResult.ignoredLargeFileCount).toBe(2);
-    expect(scanResult.index.ignoredLargeFileCount).toBe(2);
+    expect(scanResult.ignoredLargeFileCount).toBe(1);
+    expect(scanResult.index.ignoredLargeFileCount).toBe(1);
     expect(scanResult.skippedErrorCount).toBe(1);
     expect(wavecarHandle.getFileSpy).not.toHaveBeenCalled();
     expect(chgcarHandle.getFileSpy).not.toHaveBeenCalled();
@@ -1349,6 +1349,10 @@ describe('M10.5 Phase 2: IndexedDB v2/v3 upgrade, handles, LRU electronic cache,
     expect(scfKpointsHandle.getFileSpy).not.toHaveBeenCalled();
 
     const bandNode = findProjectNodeById(scanResult.index.rootNodes, 'band')!;
+    expect(bandNode.calculation?.roleFlags.hasWavecar).toBe(true);
+    expect(bandNode.calculation?.wavecarFile?.relativePath).toBe('band/WAVECAR');
+    expect(bandNode.calculation?.wavecarFile?.sizeKnown).toBe(false);
+    expect(bandNode.calculation?.files.some((f) => f.name === 'WAVECAR')).toBe(false);
     const bandKpoints = bandNode.calculation?.files.find((f) => f.name === 'KPOINTS');
     expect(bandKpoints?.sizeKnown).toBe(false);
     expect(bandKpoints?.size).toBe(0);

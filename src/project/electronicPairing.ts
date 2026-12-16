@@ -26,6 +26,8 @@ export interface ElectronicFileSource {
   readonly isSibling: boolean;
 }
 
+export type PairedProjectFile = ElectronicFileSource;
+
 export interface ElectronicFermiCandidate {
   readonly kind: 'doscar' | 'outcar';
   readonly stage: ElectronicStageKind | 'local';
@@ -44,6 +46,8 @@ export interface ResolvedElectronicBundle {
   readonly procar: ElectronicFileSource | null;
   readonly kpoints: ElectronicFileSource | null;
   readonly doscar: ElectronicFileSource | null;
+  /** Isolated `WAVECAR` binary source bound strictly from a band-semantic node. */
+  readonly wavecar?: PairedProjectFile | null;
   readonly bandStructureFile: ElectronicFileSource | null;
   readonly dosStructureFile: ElectronicFileSource | null;
   readonly fermiCandidates: readonly ElectronicFermiCandidate[];
@@ -187,6 +191,12 @@ function findExactFile(
     }
   }
   return null;
+}
+
+function findWavecarFile(node: ProjectTreeNode | null): ProjectFileEntry | null {
+  const wavecar = node?.calculation?.wavecarFile ?? null;
+  if (!wavecar || !isPotentiallyNonEmptyFile(wavecar)) return null;
+  return wavecar;
 }
 
 function findPrimaryStructureFile(node: ProjectTreeNode | null): ProjectFileEntry | null {
@@ -517,6 +527,9 @@ export function resolveElectronicBundle(
 
   const hasBand = eigenval !== null || procar !== null;
   const hasDos = doscar !== null;
+  const wavecarEntry = hasBand ? findWavecarFile(bandNode) : null;
+  const wavecar =
+    bandNode && wavecarEntry ? makeSource(bandNode, wavecarEntry, bandNodeId) : null;
 
   return {
     groupId,
@@ -530,6 +543,7 @@ export function resolveElectronicBundle(
     procar,
     kpoints,
     doscar,
+    wavecar,
     bandStructureFile,
     dosStructureFile,
     fermiCandidates,
@@ -717,6 +731,11 @@ export function resolveElectronicBundleForGroup(
   const targetNodeId =
     group.containerNodeId ?? bandNodeId ?? dosNodeId ?? fermiNode?.id ?? group.id;
 
+  const hasBand = eigenval !== null || procar !== null;
+  const wavecarEntry = hasBand ? findWavecarFile(bandNode) : null;
+  const wavecar =
+    bandNode && wavecarEntry ? makeSource(bandNode, wavecarEntry, bandNodeId) : null;
+
   return {
     groupId: group.id,
     groupName: group.displayName,
@@ -729,11 +748,12 @@ export function resolveElectronicBundleForGroup(
     procar,
     kpoints,
     doscar,
+    wavecar,
     bandStructureFile,
     dosStructureFile,
     fermiCandidates,
     primaryFermiCandidate: fermiCandidates[0] ?? null,
-    hasBand: eigenval !== null || procar !== null,
+    hasBand,
     hasDos: doscar !== null,
     pairedFiles,
   };

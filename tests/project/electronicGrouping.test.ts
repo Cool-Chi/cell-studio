@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   applyManualGroupOverride,
   buildElectronicGroups,
+  buildProjectOverviewTree,
   classifyCalculationStage,
   classifyStageName,
   extractStageVariantSuffix,
@@ -646,5 +647,93 @@ describe('electronicGrouping (stage-semantic two-tier VASP electronic structure 
     expect(findPrimaryStructureNodeForElectronicGroup(matchedVariant, variantIndex)?.id).toBe(
       'Sn/relax',
     );
+  });
+
+  it('decouples hasWavecar from hasBand, prevents scf/relax WAVECAR promotion, and binds ResolvedElectronicBundle.wavecar strictly on band groups', () => {
+    const index = scanProjectFiles(
+      [
+        // Material A: scf + relax with WAVECAR only -> must NOT be promoted to Primary band group
+        { path: 'UnfoldStudy/ScfOnly/relax/CONTCAR', size: 1200 },
+        { path: 'UnfoldStudy/ScfOnly/relax/WAVECAR', size: 300_000_000 },
+        { path: 'UnfoldStudy/ScfOnly/scf/POSCAR', size: 1200 },
+        { path: 'UnfoldStudy/ScfOnly/scf/OUTCAR', size: 180_000 },
+        { path: 'UnfoldStudy/ScfOnly/scf/WAVECAR', size: 400_000_000 },
+
+        // Material B: full band calculation with WAVECAR alongside scf/WAVECAR
+        { path: 'UnfoldStudy/SuperBand/relax/CONTCAR', size: 1200 },
+        { path: 'UnfoldStudy/SuperBand/scf/POSCAR', size: 1200 },
+        { path: 'UnfoldStudy/SuperBand/scf/OUTCAR', size: 180_000 },
+        { path: 'UnfoldStudy/SuperBand/scf/WAVECAR', size: 400_000_000 },
+        { path: 'UnfoldStudy/SuperBand/band/POSCAR', size: 1200 },
+        { path: 'UnfoldStudy/SuperBand/band/EIGENVAL', size: 80_000 },
+        { path: 'UnfoldStudy/SuperBand/band/KPOINTS', size: 400, kpointsLineMode: true },
+        { path: 'UnfoldStudy/SuperBand/band/WAVECAR', size: 650_000_000 },
+        { path: 'UnfoldStudy/SuperBand/dos/DOSCAR', size: 220_000 },
+
+        // Material C: band with known 0-byte WAVECAR -> must not report hasWavecar
+        { path: 'UnfoldStudy/EmptyWavecar/band/POSCAR', size: 1200 },
+        { path: 'UnfoldStudy/EmptyWavecar/band/EIGENVAL', size: 80_000 },
+        { path: 'UnfoldStudy/EmptyWavecar/band/WAVECAR', size: 0, sizeKnown: true },
+
+        // Material D: fast-scan band with unknown-size WAVECAR (size: 0, sizeKnown: false) -> valid
+        { path: 'UnfoldStudy/FastScanBand/band/POSCAR', size: 0, sizeKnown: false },
+        { path: 'UnfoldStudy/FastScanBand/band/EIGENVAL', size: 0, sizeKnown: false },
+        { path: 'UnfoldStudy/FastScanBand/band/WAVECAR', size: 0, sizeKnown: false },
+      ],
+      { projectName: 'UnfoldStudy', sourceType: 'folder' },
+    );
+
+    const groups = buildElectronicGroups(index);
+
+    // ScfOnly has WAVECAR in scf/ and relax/, but zero Primary band group
+    const scfOnlyGroups = groups.filter((g) => g.displayName.includes('ScfOnly'));
+    expect(scfOnlyGroups.every((g) => g.tier !== 'primary')).toBe(true);
+    expect(scfOnlyGroups.every((g) => !g.capabilities.hasBand)).toBe(true);
+    expect(scfOnlyGroups.every((g) => !g.capabilities.hasWavecar)).toBe(true);
+
+    // SuperBand binds band/WAVECAR (not scf/WAVECAR) and never leaks WAVECAR into pairedFiles
+    const superBand = groups.find((g) => g.displayName === 'SuperBand')!;
+    expect(superBand.tier).toBe('primary');
+    expect(superBand.capabilities.hasBand).toBe(true);
+    expect(superBand.capabilities.hasWavecar).toBe(true);
+
+    const superBundle = resolveElectronicBundleForGroup(index, superBand)!;
+    expect(superBundle.wavecar?.nodeId).toBe('SuperBand/band');
+    expect(superBundle.wavecar?.entry.relativePath).toBe('SuperBand/band/WAVECAR');
+    expect(superBundle.pairedFiles.some((f) => f.entry.name === 'WAVECAR')).toBe(false);
+
+    // Manual override preserves band WAVECAR capability
+    const overridden = applyManualGroupOverride(
+      superBand,
+      { fermiNodeId: 'SuperBand/scf' },
+      index,
+    );
+    expect(overridden.capabilities.hasWavecar).toBe(true);
+
+    // EmptyWavecar rejects known 0-byte WAVECAR
+    const emptyWavecarGroup = groups.find((g) => g.displayName === 'EmptyWavecar')!;
+    expect(emptyWavecarGroup.capabilities.hasBand).toBe(true);
+    expect(emptyWavecarGroup.capabilities.hasWavecar).toBeUndefined();
+    const emptyBundle = resolveElectronicBundleForGroup(index, emptyWavecarGroup)!;
+    expect(emptyBundle.wavecar).toBeNull();
+
+    // FastScanBand accepts sizeKnown === false WAVECAR
+    const fastScanGroup = groups.find((g) => g.displayName === 'FastScanBand')!;
+    expect(fastScanGroup.capabilities.hasBand).toBe(true);
+    expect(fastScanGroup.capabilities.hasWavecar).toBe(true);
+    const fastBundle = resolveElectronicBundleForGroup(index, fastScanGroup)!;
+    expect(fastBundle.wavecar?.entry.relativePath).toBe('FastScanBand/band/WAVECAR');
+
+    // Overview tree propagates hasWavecar only on materials whose band group has WAVECAR
+    const overview = buildProjectOverviewTree(index, groups);
+    const overviewByName = new Map(
+      overview.rootNodes
+        .filter((node) => node.kind === 'material')
+        .map((node) => [node.displayName, node]),
+    );
+    expect(overviewByName.get('SuperBand')?.capabilities.hasWavecar).toBe(true);
+    expect(overviewByName.get('FastScanBand')?.capabilities.hasWavecar).toBe(true);
+    expect(overviewByName.get('EmptyWavecar')?.capabilities.hasWavecar).toBeUndefined();
+    expect(overviewByName.get('ScfOnly')?.capabilities.hasWavecar).toBeUndefined();
   });
 });

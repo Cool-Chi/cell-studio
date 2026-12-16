@@ -9,6 +9,7 @@ import {
   isIgnoredObserverRecord,
   loadCachedProjectFile,
   loadPersistedProject,
+  mergeObserverWavecarChanges,
   savePersistedProject,
   scanProjectFiles,
   updatePersistedProjectUiState,
@@ -307,8 +308,10 @@ describe('liveFolderSync', () => {
   });
 
   it('filters blacklisted observer records and coalesces valid burst changes with 400ms debounce', async () => {
-    expect(isIgnoredObserverRecord({ type: 'modified', relativePathComponents: ['Sn', 'scf', 'WAVECAR'] })).toBe(true);
+    // WAVECAR is intentionally allowed through observer filtering so disk overwrites invalidate unfolding cache
+    expect(isIgnoredObserverRecord({ type: 'modified', relativePathComponents: ['Sn', 'scf', 'WAVECAR'] })).toBe(false);
     expect(isIgnoredObserverRecord({ type: 'modified', relativePathComponents: ['Sn', 'scf', 'CHGCAR'] })).toBe(true);
+    expect(isIgnoredObserverRecord({ type: 'modified', relativePathComponents: ['Sn', 'scf', 'LOCPOT'] })).toBe(true);
     expect(isIgnoredObserverRecord({ type: 'modified', relativePathComponents: ['Sn', 'scf', 'AECCAR0'] })).toBe(true);
     expect(isIgnoredObserverRecord({ type: 'modified', relativePathComponents: ['.git', 'HEAD'] })).toBe(true);
     expect(isIgnoredObserverRecord({ type: 'modified', relativePathComponents: ['node_modules', 'a', 'b.js'] })).toBe(true);
@@ -369,10 +372,10 @@ describe('liveFolderSync', () => {
     expect(observeCallCount).toBe(1);
     expect(observerCallback).not.toBeNull();
 
-    // Emit blacklisted changes (WAVECAR / CHGCAR / .git) -> zero timers, zero scans
+    // Emit blacklisted changes (LOCPOT / CHGCAR / .git) -> zero timers, zero scans
     observerCallback!(
       [
-        { type: 'modified', relativePathComponents: ['Sn', 'scf', 'WAVECAR'] },
+        { type: 'modified', relativePathComponents: ['Sn', 'scf', 'LOCPOT'] },
         { type: 'modified', relativePathComponents: ['Sn', 'scf', 'CHGCAR'] },
         { type: 'modified', relativePathComponents: ['.git', 'index'] },
       ],
@@ -1451,6 +1454,89 @@ describe('liveFolderSync', () => {
     expect(syncEvents).toHaveLength(2);
     expect(syncEvents[1]!.nextIndex).toBe(thirdIndex);
 
+    watcher.stop();
+  });
+
+  it('propagates FileSystemObserver WAVECAR overwrites into diff.modifiedPaths with zero false positives on sizeKnown === false scans', async () => {
+    // 1. Two fast-scan snapshots with sizeKnown: false WAVECAR produce zero false-positive changes
+    const prevIndex = scanProjectFiles(
+      [
+        { path: 'Study/Sn/band/POSCAR', size: 0, sizeKnown: false },
+        { path: 'Study/Sn/band/EIGENVAL', size: 0, sizeKnown: false },
+        { path: 'Study/Sn/band/WAVECAR', size: 0, sizeKnown: false },
+      ],
+      { projectName: 'Study', sourceType: 'folder', projectId: 'wavecar-sync-1', importedAt: 1000 },
+    );
+    const nextIndex = scanProjectFiles(
+      [
+        { path: 'Study/Sn/band/POSCAR', size: 0, sizeKnown: false },
+        { path: 'Study/Sn/band/EIGENVAL', size: 0, sizeKnown: false },
+        { path: 'Study/Sn/band/WAVECAR', size: 0, sizeKnown: false },
+      ],
+      { projectName: 'Study', sourceType: 'folder', projectId: 'wavecar-sync-1', importedAt: 2000 },
+    );
+
+    const baseDiff = diffProjectSnapshots(prevIndex, nextIndex);
+    expect(baseDiff.addedPaths).toEqual([]);
+    expect(baseDiff.removedPaths).toEqual([]);
+    expect(baseDiff.modifiedPaths).toEqual([]);
+    expect(baseDiff.hasTreeStructuralChange).toBe(false);
+
+    // 2. mergeObserverWavecarChanges resolves both unwrapped relativePath and raw sourcePath
+    const mergedFromSourcePath = mergeObserverWavecarChanges(
+      baseDiff,
+      new Set(['Study/Sn/band/WAVECAR']),
+      nextIndex,
+    );
+    expect(mergedFromSourcePath.hasTreeStructuralChange).toBe(false);
+    expect(mergedFromSourcePath.modifiedPaths).toEqual(['Sn/band/WAVECAR']);
+
+    // 3. End-to-end watcher emits WAVECAR in diff.modifiedPaths on observer overwrite with zero getFile() calls
+    const clock = new FakeClock(3000);
+    let observerCallback: FileSystemObserverCallbackLike | null = null;
+    class MockObserver implements FileSystemObserverInstanceLike {
+      constructor(cb: FileSystemObserverCallbackLike) {
+        observerCallback = cb;
+      }
+      async observe(): Promise<void> {}
+      disconnect(): void {}
+    }
+
+    const syncEvents: LiveFolderSyncEvent[] = [];
+    const seenProbePaths: Array<Iterable<string> | undefined> = [];
+    const watcher = new ProjectFolderWatcher({
+      source: { kind: 'directory', handle: makeFakeDirHandle('Study') },
+      projectName: 'Study',
+      initialIndex: prevIndex,
+      clock,
+      observerHost: { FileSystemObserver: MockObserver },
+      windowTarget: null,
+      documentTarget: null,
+      scanDirectory: async (_handle, options) => {
+        seenProbePaths.push(options?.probePaths);
+        return {
+          index: nextIndex,
+          rawFiles: [],
+          skippedErrorCount: 0,
+          ignoredLargeFileCount: 0,
+        };
+      },
+      onSync: (ev) => syncEvents.push(ev),
+    });
+
+    await watcher.start();
+    observerCallback!(
+      [{ type: 'modified', relativePathComponents: ['Study', 'Sn', 'band', 'WAVECAR'] }],
+      {} as FileSystemObserverInstanceLike,
+    );
+    clock.advanceBy(DEFAULT_OBSERVER_DEBOUNCE_MS);
+    await flushMicrotasks(4);
+
+    expect(syncEvents).toHaveLength(1);
+    expect(syncEvents[0]!.diff.hasTreeStructuralChange).toBe(false);
+    expect(syncEvents[0]!.diff.modifiedPaths).toEqual(['Sn/band/WAVECAR']);
+    // Even if passed to scanDirectory, directoryWalker never calls getFile() on WAVECAR
+    expect(seenProbePaths).toHaveLength(1);
     watcher.stop();
   });
 });

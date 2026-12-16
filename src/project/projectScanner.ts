@@ -20,6 +20,7 @@ export {
   isPoscarName,
   isPotentiallyNonEmptyFile,
   isTextViewableFileName,
+  isWavecarFile,
   stripZipExtension,
   type ProjectFileMetadataClassification,
 } from './scanner/fileClassifier';

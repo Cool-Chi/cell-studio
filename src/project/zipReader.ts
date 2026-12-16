@@ -460,7 +460,7 @@ const DEFAULT_STREAM_CHUNK_BYTES = 256 * 1024;
 const DEFAULT_HEAD_TEXT_BYTES = 128 * 1024;
 const DEFAULT_TAIL_TEXT_BYTES = 256 * 1024;
 
-interface LocalEntryDataRange {
+export interface LocalEntryDataRange {
   readonly dataStart: number;
   readonly dataEnd: number;
 }
@@ -485,7 +485,12 @@ function assertEntryReadable(entry: ZipEntryRecord): void {
   );
 }
 
-async function resolveLocalEntryDataRange(
+/**
+ * Resolve the exact payload byte range `[dataStart, dataEnd)` inside a ZIP archive
+ * by reading only the 30-byte Local File Header. Enables O(1) `blob.slice(dataStart, dataEnd)`
+ * random access for uncompressed `METHOD_STORE (0)` entries such as `WAVECAR`.
+ */
+export async function resolveLocalEntryDataRange(
   blob: ZipBlobLike,
   entry: ZipEntryRecord,
 ): Promise<LocalEntryDataRange> {

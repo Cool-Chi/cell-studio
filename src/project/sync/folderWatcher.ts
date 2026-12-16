@@ -517,9 +517,11 @@ export class ProjectFolderWatcher {
 
     if (this.source.kind === 'directory') {
       const probePaths = new Set<string>(normalizeActivePaths(this.getActivePaths?.()));
+      const observerChangedPaths = new Set<string>();
       if (trigger === 'observer' || trigger === 'observer-recovery') {
         for (const changedPath of this.pendingObserverChangedPaths) {
           probePaths.add(changedPath);
+          observerChangedPaths.add(changedPath);
         }
         this.pendingObserverChangedPaths.clear();
       }
@@ -532,6 +534,7 @@ export class ProjectFolderWatcher {
         syncedAt,
         currentIndex: this.currentIndex,
         probePaths,
+        ...(observerChangedPaths.size > 0 ? { observerChangedPaths } : {}),
         observedMetaByPath: this.observedMetaByPath,
         scanDirectoryFn: this.scanDirectoryFn,
         onScanProgress: this.onScanProgress,

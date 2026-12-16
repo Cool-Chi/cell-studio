@@ -20,6 +20,10 @@ import type {
   ResolvedFermiResult,
   SpinMode,
 } from '../analysis/electronic/types';
+import type {
+  GammaHalfAxis,
+  UnfoldedBandData,
+} from '../analysis/electronic/unfolding/types';
 
 export const ELECTRONIC_CACHE_CODEC_VERSION = 1;
 
@@ -28,6 +32,7 @@ export interface ElectronicCacheInput {
   readonly projected: ProjectedBandData | null;
   readonly dos: DosData | null;
   readonly fermi: ResolvedFermiResult | null;
+  readonly unfolded?: UnfoldedBandData | null;
   readonly structureFormula?: string | null;
   readonly savedAt?: number;
 }
@@ -93,6 +98,31 @@ export interface SerializedFermiResult {
   readonly nonScfWarning: boolean;
 }
 
+export interface SerializedUnfoldedBand {
+  readonly spinMode: SpinMode;
+  readonly isSpinorSoc: boolean;
+  readonly isGammaOnly: boolean;
+  readonly gammaHalfAxis?: GammaHalfAxis;
+  readonly nPrimKpoints: number;
+  readonly nSuperBands: number;
+  readonly transformMatrix: readonly [
+    readonly [number, number, number],
+    readonly [number, number, number],
+    readonly [number, number, number],
+  ];
+  readonly kDistances: Float64Array;
+  readonly kPointsPrimFrac: Float64Array;
+  readonly segmentBreaks: readonly number[];
+  readonly ticks: readonly KPathTick[];
+  readonly primToSuperKIndex: Int32Array;
+  readonly energiesUp: Float64Array;
+  readonly energiesDown: Float64Array | null;
+  readonly weightsUp: Float32Array;
+  readonly weightsDown: Float32Array | null;
+  readonly eFermiFromWavecar: number | null;
+  readonly computedEnergyWindowRel: readonly [number, number] | null;
+}
+
 export interface SerializedElectronicCachePayload {
   readonly version: number;
   readonly savedAt: number;
@@ -100,6 +130,7 @@ export interface SerializedElectronicCachePayload {
   readonly projected: SerializedProjectedBand | null;
   readonly dos: SerializedDos | null;
   readonly fermi: SerializedFermiResult | null;
+  readonly unfolded?: SerializedUnfoldedBand | null;
   readonly structureFormula?: string | null;
 }
 
@@ -110,6 +141,7 @@ export interface DecodedElectronicCachePayload {
   readonly projected: ProjectedBandData | null;
   readonly dos: DosData | null;
   readonly fermi: ResolvedFermiResult | null;
+  readonly unfolded: UnfoldedBandData | null;
   readonly structureFormula?: string | null;
 }
 
@@ -131,12 +163,88 @@ export function buildElectronicCacheKey(groupId: string, signature: string): str
   return `${groupId}::${signature}`;
 }
 
+export type UnfoldedTransformMatrixInput =
+  | readonly [
+      readonly [number, number, number],
+      readonly [number, number, number],
+      readonly [number, number, number],
+    ]
+  | readonly number[];
+
+function normalizeMatrixNumber(value: number): string {
+  if (!Number.isFinite(value)) return 'NaN';
+  const cleaned = Object.is(value, -0) || Math.abs(value) === 0 ? 0 : value;
+  return Number.isInteger(cleaned) ? String(cleaned) : cleaned.toFixed(6).replace(/\.?0+$/, '');
+}
+
+function serializeTransformMatrixKey(matrix: UnfoldedTransformMatrixInput): string {
+  if (matrix.length === 3 && Array.isArray(matrix[0])) {
+    const m = matrix as readonly [
+      readonly [number, number, number],
+      readonly [number, number, number],
+      readonly [number, number, number],
+    ];
+    return [
+      `${normalizeMatrixNumber(m[0][0])},${normalizeMatrixNumber(m[0][1])},${normalizeMatrixNumber(m[0][2])}`,
+      `${normalizeMatrixNumber(m[1][0])},${normalizeMatrixNumber(m[1][1])},${normalizeMatrixNumber(m[1][2])}`,
+      `${normalizeMatrixNumber(m[2][0])},${normalizeMatrixNumber(m[2][1])},${normalizeMatrixNumber(m[2][2])}`,
+    ].join(';');
+  }
+  const flat = matrix as readonly number[];
+  const rows: string[] = [];
+  for (let r = 0; r < 3; r++) {
+    rows.push(
+      `${normalizeMatrixNumber(flat[r * 3] ?? NaN)},${normalizeMatrixNumber(flat[r * 3 + 1] ?? NaN)},${normalizeMatrixNumber(flat[r * 3 + 2] ?? NaN)}`,
+    );
+  }
+  return rows.join(';');
+}
+
+/**
+ * Construct a deterministic `electronic_cache` key for compressed unfolded band weights.
+ * Incorporates the base group key, 3x3 supercell transformation matrix, primitive k-path
+ * hash, normalized `WAVECAR` path, and energy window key.
+ */
+export function computeUnfoldedCacheKey(
+  baseKey: string,
+  transformMatrix: UnfoldedTransformMatrixInput,
+  pathHash: string,
+  wavecarPath: string,
+  energyWindowKey: string,
+): string {
+  const normalizedWavecarPath = wavecarPath.replace(/\\/g, '/').trim();
+  const matrixKey = serializeTransformMatrixKey(transformMatrix);
+  return `${baseKey}::unfold::m=${matrixKey}::p=${pathHash.trim()}::w=${normalizedWavecarPath}::e=${energyWindowKey.trim()}`;
+}
+
 function cloneFloat64(arr: Float64Array): Float64Array {
   return new Float64Array(arr);
 }
 
 function cloneFloat32(arr: Float32Array): Float32Array {
   return new Float32Array(arr);
+}
+
+function cloneInt32(arr: Int32Array): Int32Array {
+  return new Int32Array(arr);
+}
+
+function cloneTransformMatrix(
+  matrix: readonly [
+    readonly [number, number, number],
+    readonly [number, number, number],
+    readonly [number, number, number],
+  ],
+): readonly [
+  readonly [number, number, number],
+  readonly [number, number, number],
+  readonly [number, number, number],
+] {
+  return [
+    [matrix[0][0], matrix[0][1], matrix[0][2]],
+    [matrix[1][0], matrix[1][1], matrix[1][2]],
+    [matrix[2][0], matrix[2][1], matrix[2][2]],
+  ];
 }
 
 function cloneOrbitalBasis(basis: OrbitalBasis): SerializedOrbitalBasis {
@@ -243,6 +351,51 @@ export function encodeElectronicCachePayload(
       }
     : null;
 
+  const unfolded: SerializedUnfoldedBand | null | undefined =
+    input.unfolded === undefined
+      ? undefined
+      : input.unfolded === null
+        ? null
+        : {
+            spinMode: input.unfolded.spinMode,
+            isSpinorSoc: Boolean(input.unfolded.isSpinorSoc),
+            isGammaOnly: Boolean(input.unfolded.isGammaOnly),
+            ...(input.unfolded.gammaHalfAxis !== undefined
+              ? { gammaHalfAxis: input.unfolded.gammaHalfAxis }
+              : {}),
+            nPrimKpoints: input.unfolded.nPrimKpoints,
+            nSuperBands: input.unfolded.nSuperBands,
+            transformMatrix: cloneTransformMatrix(input.unfolded.transformMatrix),
+            kDistances: cloneFloat64(input.unfolded.kDistances),
+            kPointsPrimFrac: cloneFloat64(input.unfolded.kPointsPrimFrac),
+            segmentBreaks: [...input.unfolded.segmentBreaks],
+            ticks: input.unfolded.ticks.map((tick) => ({
+              kDist: tick.kDist,
+              label: tick.label,
+              isDiscontinuity: tick.isDiscontinuity,
+            })),
+            primToSuperKIndex: cloneInt32(input.unfolded.primToSuperKIndex),
+            energiesUp: cloneFloat64(input.unfolded.energiesUp),
+            energiesDown: input.unfolded.energiesDown
+              ? cloneFloat64(input.unfolded.energiesDown)
+              : null,
+            weightsUp: cloneFloat32(input.unfolded.weightsUp),
+            weightsDown: input.unfolded.weightsDown
+              ? cloneFloat32(input.unfolded.weightsDown)
+              : null,
+            eFermiFromWavecar:
+              typeof input.unfolded.eFermiFromWavecar === 'number' &&
+              Number.isFinite(input.unfolded.eFermiFromWavecar)
+                ? input.unfolded.eFermiFromWavecar
+                : null,
+            computedEnergyWindowRel: input.unfolded.computedEnergyWindowRel
+              ? [
+                  input.unfolded.computedEnergyWindowRel[0],
+                  input.unfolded.computedEnergyWindowRel[1],
+                ]
+              : null,
+          };
+
   const structureFormula =
     typeof input.structureFormula === 'string' && input.structureFormula.trim().length > 0
       ? input.structureFormula.trim()
@@ -257,6 +410,7 @@ export function encodeElectronicCachePayload(
     projected,
     dos,
     fermi,
+    ...(unfolded !== undefined ? { unfolded } : {}),
     ...(structureFormula !== undefined ? { structureFormula } : {}),
   };
 }
@@ -326,6 +480,21 @@ export function estimateElectronicCacheBytes(
     bytes += 64 + (payload.fermi.sourceLabel?.length ?? 0) * 2;
   }
 
+  if (payload.unfolded) {
+    bytes += 192;
+    bytes += payload.unfolded.kDistances.byteLength;
+    bytes += payload.unfolded.kPointsPrimFrac.byteLength;
+    bytes += payload.unfolded.primToSuperKIndex.byteLength;
+    bytes += payload.unfolded.energiesUp.byteLength;
+    bytes += payload.unfolded.energiesDown?.byteLength ?? 0;
+    bytes += payload.unfolded.weightsUp.byteLength;
+    bytes += payload.unfolded.weightsDown?.byteLength ?? 0;
+    bytes += payload.unfolded.segmentBreaks.length * 8;
+    for (const tick of payload.unfolded.ticks) {
+      bytes += 32 + tick.label.length * 2;
+    }
+  }
+
   if (typeof payload.structureFormula === 'string') {
     bytes += 16 + payload.structureFormula.length * 2;
   }
@@ -377,6 +546,24 @@ function toFloat32Array(value: unknown, expectedLength: number): Float32Array | 
       value.byteLength / Float32Array.BYTES_PER_ELEMENT,
     );
     return view.length === expectedLength ? new Float32Array(view) : null;
+  }
+  return null;
+}
+
+function toInt32Array(value: unknown, expectedLength: number): Int32Array | null {
+  if (value instanceof Int32Array) {
+    return value.length === expectedLength ? new Int32Array(value) : null;
+  }
+  if (
+    ArrayBuffer.isView(value) &&
+    Object.prototype.toString.call(value) === '[object Int32Array]'
+  ) {
+    const view = new Int32Array(
+      value.buffer,
+      value.byteOffset,
+      value.byteLength / Int32Array.BYTES_PER_ELEMENT,
+    );
+    return view.length === expectedLength ? new Int32Array(view) : null;
   }
   return null;
 }
@@ -606,9 +793,156 @@ function decodeFermi(raw: unknown): ResolvedFermiResult | null {
   };
 }
 
+function decodeTransformMatrix(
+  raw: unknown,
+):
+  | readonly [
+      readonly [number, number, number],
+      readonly [number, number, number],
+      readonly [number, number, number],
+    ]
+  | null {
+  if (!Array.isArray(raw) || raw.length !== 3) return null;
+  const rows: [number, number, number][] = [];
+  for (let r = 0; r < 3; r++) {
+    const row = raw[r];
+    if (!Array.isArray(row) || row.length !== 3) return null;
+    const a = row[0];
+    const b = row[1];
+    const c = row[2];
+    if (
+      typeof a !== 'number' ||
+      !Number.isFinite(a) ||
+      typeof b !== 'number' ||
+      !Number.isFinite(b) ||
+      typeof c !== 'number' ||
+      !Number.isFinite(c)
+    ) {
+      return null;
+    }
+    rows.push([a, b, c]);
+  }
+  return [rows[0]!, rows[1]!, rows[2]!];
+}
+
+function decodeUnfolded(raw: unknown): UnfoldedBandData | null {
+  if (!isRecord(raw)) return null;
+  if (!isSpinMode(raw.spinMode)) return null;
+  if (typeof raw.isSpinorSoc !== 'boolean') return null;
+  if (typeof raw.isGammaOnly !== 'boolean') return null;
+  if (
+    raw.gammaHalfAxis !== undefined &&
+    raw.gammaHalfAxis !== 'x' &&
+    raw.gammaHalfAxis !== 'z'
+  ) {
+    return null;
+  }
+  if (!isNonNegativeInt(raw.nPrimKpoints) || !isNonNegativeInt(raw.nSuperBands)) {
+    return null;
+  }
+
+  const transformMatrix = decodeTransformMatrix(raw.transformMatrix);
+  if (!transformMatrix) return null;
+
+  const totalSlots = raw.nPrimKpoints * raw.nSuperBands;
+  const kDistances = toFloat64Array(raw.kDistances, raw.nPrimKpoints);
+  const kPointsPrimFrac = toFloat64Array(raw.kPointsPrimFrac, raw.nPrimKpoints * 3);
+  const primToSuperKIndex = toInt32Array(raw.primToSuperKIndex, raw.nPrimKpoints);
+  const energiesUp = toFloat64Array(raw.energiesUp, totalSlots);
+  const weightsUp = toFloat32Array(raw.weightsUp, totalSlots);
+  if (!kDistances || !kPointsPrimFrac || !primToSuperKIndex || !energiesUp || !weightsUp) {
+    return null;
+  }
+
+  const energiesDown =
+    raw.energiesDown === null ? null : toFloat64Array(raw.energiesDown, totalSlots);
+  if (raw.energiesDown !== null && !energiesDown) return null;
+
+  const weightsDown =
+    raw.weightsDown === null ? null : toFloat32Array(raw.weightsDown, totalSlots);
+  if (raw.weightsDown !== null && !weightsDown) return null;
+
+  if (raw.spinMode === 2 && (!energiesDown || !weightsDown)) return null;
+  if (raw.spinMode === 1 && (energiesDown !== null || weightsDown !== null)) return null;
+
+  if (!Array.isArray(raw.segmentBreaks)) return null;
+  const segmentBreaks: number[] = [];
+  for (const item of raw.segmentBreaks) {
+    if (!isNonNegativeInt(item)) return null;
+    segmentBreaks.push(item);
+  }
+
+  if (!Array.isArray(raw.ticks)) return null;
+  const ticks: KPathTick[] = [];
+  for (const item of raw.ticks) {
+    if (!isRecord(item)) return null;
+    if (
+      typeof item.kDist !== 'number' ||
+      !Number.isFinite(item.kDist) ||
+      typeof item.label !== 'string' ||
+      typeof item.isDiscontinuity !== 'boolean'
+    ) {
+      return null;
+    }
+    ticks.push({
+      kDist: item.kDist,
+      label: item.label,
+      isDiscontinuity: item.isDiscontinuity,
+    });
+  }
+
+  if (
+    raw.eFermiFromWavecar !== null &&
+    (typeof raw.eFermiFromWavecar !== 'number' || !Number.isFinite(raw.eFermiFromWavecar))
+  ) {
+    return null;
+  }
+
+  let computedEnergyWindowRel: readonly [number, number] | null = null;
+  if (raw.computedEnergyWindowRel !== null) {
+    if (
+      !Array.isArray(raw.computedEnergyWindowRel) ||
+      raw.computedEnergyWindowRel.length !== 2 ||
+      typeof raw.computedEnergyWindowRel[0] !== 'number' ||
+      !Number.isFinite(raw.computedEnergyWindowRel[0]) ||
+      typeof raw.computedEnergyWindowRel[1] !== 'number' ||
+      !Number.isFinite(raw.computedEnergyWindowRel[1]) ||
+      raw.computedEnergyWindowRel[0] > raw.computedEnergyWindowRel[1]
+    ) {
+      return null;
+    }
+    computedEnergyWindowRel = [
+      raw.computedEnergyWindowRel[0],
+      raw.computedEnergyWindowRel[1],
+    ];
+  }
+
+  return {
+    spinMode: raw.spinMode,
+    isSpinorSoc: raw.isSpinorSoc,
+    isGammaOnly: raw.isGammaOnly,
+    ...(raw.gammaHalfAxis !== undefined ? { gammaHalfAxis: raw.gammaHalfAxis } : {}),
+    nPrimKpoints: raw.nPrimKpoints,
+    nSuperBands: raw.nSuperBands,
+    transformMatrix,
+    kDistances,
+    kPointsPrimFrac,
+    segmentBreaks,
+    ticks,
+    primToSuperKIndex,
+    energiesUp,
+    energiesDown,
+    weightsUp,
+    weightsDown,
+    eFermiFromWavecar: raw.eFermiFromWavecar,
+    computedEnergyWindowRel,
+  };
+}
+
 /**
  * Validate and decode a persisted electronic cache payload back into immutable
  * typed domain objects. Returns `null` if the payload is corrupted or incompatible.
+ * Backward compatible with v1 records omitting `unfolded` (decoded as `null`).
  */
 export function decodeElectronicCachePayload(
   raw: unknown,
@@ -628,6 +962,10 @@ export function decodeElectronicCachePayload(
 
   const fermi = raw.fermi === null ? null : decodeFermi(raw.fermi);
   if (raw.fermi !== null && !fermi) return null;
+
+  const hasRawUnfolded = raw.unfolded !== undefined && raw.unfolded !== null;
+  const unfolded = hasRawUnfolded ? decodeUnfolded(raw.unfolded) : null;
+  if (hasRawUnfolded && !unfolded) return null;
 
   if (
     raw.structureFormula !== undefined &&
@@ -650,6 +988,7 @@ export function decodeElectronicCachePayload(
     projected,
     dos,
     fermi,
+    unfolded,
     ...(structureFormula !== undefined ? { structureFormula } : {}),
   };
 }

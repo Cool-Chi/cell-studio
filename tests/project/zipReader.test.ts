@@ -9,6 +9,7 @@ import {
   isZipSignature,
   normalizeArchivePath,
   readZipIndex,
+  resolveLocalEntryDataRange,
   type ZipBlobLike,
 } from '../../src/project';
 
@@ -617,5 +618,58 @@ describe('zipReader (zero-dependency lazy ZIP reader)', () => {
     } finally {
       vi.stubGlobal('DecompressionStream', origDecompressionStream);
     }
+  });
+
+  it('resolves exact local data ranges in O(1) for METHOD_STORE entries so callers can slice binary payloads directly', async () => {
+    const wavecarPayload = new Uint8Array(4096);
+    for (let i = 0; i < wavecarPayload.length; i++) {
+      wavecarPayload[i] = (i * 31 + 7) & 0xff;
+    }
+    const deflatePayload = new TextEncoder().encode('DEFLATE_WAVECAR_SAMPLE_'.repeat(32));
+
+    const { bytes, payloadRanges } = await buildTestZip([
+      {
+        name: 'study/band/WAVECAR',
+        content: wavecarPayload,
+        method: 0,
+        localExtraLength: 24,
+        cdExtraLength: 8,
+      },
+      {
+        name: 'study/band_deflate/WAVECAR',
+        content: deflatePayload,
+        method: 8,
+        localExtraLength: 12,
+      },
+    ]);
+
+    const trackingBlob = new TrackingZipBlob(bytes);
+    const index = await readZipIndex(trackingBlob);
+    const storeEntry = index.entries.find((e) => e.path === 'study/band/WAVECAR')!;
+    const deflateEntry = index.entries.find((e) => e.path === 'study/band_deflate/WAVECAR')!;
+
+    trackingBlob.slices.length = 0;
+    const storeRange = await resolveLocalEntryDataRange(trackingBlob, storeEntry);
+    const expectedStoreRange = payloadRanges.get('study/band/WAVECAR')!;
+
+    expect(storeRange.dataStart).toBe(expectedStoreRange.start);
+    expect(storeRange.dataEnd).toBe(expectedStoreRange.end);
+    expect(storeRange.dataEnd - storeRange.dataStart).toBe(wavecarPayload.byteLength);
+    // Resolving the range must only read the 30-byte Local File Header, never the payload itself
+    expect(trackingBlob.slices).toHaveLength(1);
+    expect(trackingBlob.slices[0]!.end - trackingBlob.slices[0]!.start).toBe(30);
+
+    // Direct O(1) Blob slice produces bit-exact payload bytes
+    const realBlob = new Blob([bytes.buffer as ArrayBuffer]);
+    const slicedBlob = realBlob.slice(storeRange.dataStart, storeRange.dataEnd);
+    const slicedBytes = new Uint8Array(await slicedBlob.arrayBuffer());
+    expect(slicedBytes).toEqual(wavecarPayload);
+
+    // Also resolves compressed byte range for DEFLATE entries (callers inspect entry.compressionMethod)
+    const deflateRange = await resolveLocalEntryDataRange(trackingBlob, deflateEntry);
+    const expectedDeflateRange = payloadRanges.get('study/band_deflate/WAVECAR')!;
+    expect(deflateRange.dataStart).toBe(expectedDeflateRange.start);
+    expect(deflateRange.dataEnd).toBe(expectedDeflateRange.end);
+    expect(deflateEntry.compressionMethod).toBe(8);
   });
 });

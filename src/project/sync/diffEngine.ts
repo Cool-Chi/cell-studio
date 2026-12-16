@@ -11,6 +11,7 @@ import {
   isBlacklistedDirSegment,
   isIgnoredLargeVaspFile,
   isIgnoredNoiseFile,
+  isWavecarFile,
 } from '../projectScanner';
 import type { ProjectIndex } from '../types';
 import { normalizeArchivePath } from '../zipReader';
@@ -39,6 +40,9 @@ export function buildRelativeToSourcePathMap(index: ProjectIndex | null): Map<st
         map.set(file.relativePath, file.sourcePath);
       }
     }
+    if (bundle.wavecarFile && !map.has(bundle.wavecarFile.relativePath)) {
+      map.set(bundle.wavecarFile.relativePath, bundle.wavecarFile.sourcePath);
+    }
   }
   return map;
 }
@@ -52,13 +56,15 @@ function isIgnoredPathComponents(components: readonly string[] | null | undefine
   }
   const leaf = components[components.length - 1];
   if (!leaf) return false;
+  if (isWavecarFile(leaf)) return false;
   return isIgnoredNoiseFile(leaf) || isIgnoredLargeVaspFile(leaf);
 }
 
 /**
  * Return `true` when a `FileSystemObserver` change record refers exclusively to
- * blacklisted directories (`.git`, `node_modules`, `__MACOSX`), OS noise, or giant
- * VASP binary files (`WAVECAR`, `CHGCAR`, `AECCAR*`, etc.).
+ * blacklisted directories (`.git`, `node_modules`, `__MACOSX`), OS noise, or ignored
+ * giant VASP binary files (`CHGCAR`, `AECCAR*`, `LOCPOT`, etc.).
+ * `WAVECAR` is explicitly passed through so disk overwrites invalidate `electronic_cache`.
  */
 export function isIgnoredObserverRecord(record: FileSystemChangeRecordLike): boolean {
   if (record.type === 'errored' || record.type === 'unknown') {
@@ -150,6 +156,16 @@ export function collectProjectFileFingerprints(
         ...(file.lastModified !== undefined ? { lastModified: file.lastModified } : {}),
       });
     }
+    if (bundle.wavecarFile && !seen.has(bundle.wavecarFile.relativePath)) {
+      const wf = bundle.wavecarFile;
+      seen.add(wf.relativePath);
+      fingerprints.push({
+        relativePath: wf.relativePath,
+        size: wf.size,
+        ...(wf.sizeKnown !== undefined ? { sizeKnown: wf.sizeKnown } : {}),
+        ...(wf.lastModified !== undefined ? { lastModified: wf.lastModified } : {}),
+      });
+    }
   }
 
   return fingerprints;
@@ -228,6 +244,60 @@ export function diffProjectSnapshots(
     removedPaths,
     modifiedPaths,
     hasTreeStructuralChange: addedPaths.length > 0 || removedPaths.length > 0,
+  };
+}
+
+/**
+ * Merge `FileSystemObserver`-reported `WAVECAR` overwrite paths directly into
+ * `diff.modifiedPaths` without ever calling `fileHandle.getFile()` on `WAVECAR`.
+ * Supports both unwrapped `relativePath` and original `sourcePath` resolution.
+ */
+export function mergeObserverWavecarChanges(
+  diff: ProjectSnapshotDiff,
+  observerChangedPaths: ReadonlySet<string> | undefined,
+  nextIndex: ProjectIndex | null | undefined,
+): ProjectSnapshotDiff {
+  if (!observerChangedPaths || observerChangedPaths.size === 0 || !nextIndex) {
+    return diff;
+  }
+
+  const wavecarPathToRel = new Map<string, string>();
+  for (const node of collectCalculationNodes(nextIndex.rootNodes)) {
+    const wf = node.calculation?.wavecarFile;
+    if (!wf) continue;
+    wavecarPathToRel.set(wf.relativePath, wf.relativePath);
+    if (wf.sourcePath) {
+      wavecarPathToRel.set(wf.sourcePath, wf.relativePath);
+    }
+  }
+  if (wavecarPathToRel.size === 0) {
+    return diff;
+  }
+
+  const addedSet = new Set(diff.addedPaths);
+  const removedSet = new Set(diff.removedPaths);
+  const modifiedSet = new Set(diff.modifiedPaths);
+  let mutated = false;
+
+  for (const rawPath of observerChangedPaths) {
+    const normalized = normalizeArchivePath(rawPath) ?? rawPath.trim();
+    if (!normalized || !isWavecarFile(normalized)) continue;
+    const relPath = wavecarPathToRel.get(normalized);
+    if (!relPath || addedSet.has(relPath) || removedSet.has(relPath) || modifiedSet.has(relPath)) {
+      continue;
+    }
+    modifiedSet.add(relPath);
+    mutated = true;
+  }
+
+  if (!mutated) {
+    return diff;
+  }
+
+  const nextModifiedPaths = Array.from(modifiedSet).sort();
+  return {
+    ...diff,
+    modifiedPaths: nextModifiedPaths,
   };
 }
 
