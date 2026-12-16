@@ -22,12 +22,29 @@ export interface BandGapOptions {
   readonly directTolerance?: number;
   /** Energy tolerance (eV) for collecting degenerate VBM / CBM extrema across the k-path. Default 1e-3. */
   readonly degeneracyTolerance?: number;
+  /** Optional unfolded spectral weights for spin-up channel ([k * nBands + b]). */
+  readonly spectralWeightsUp?: Float32Array | null;
+  /** Optional unfolded spectral weights for spin-down channel ([k * nBands + b]). */
+  readonly spectralWeightsDown?: Float32Array | null;
+  /** Minimum spectral weight P to include a state when spectral weights are supplied. Default 0.05. */
+  readonly minSpectralWeight?: number;
 }
 
 const DEFAULT_OCC_THRESHOLD = 0.5;
 const DEFAULT_DIRECT_TOLERANCE = 1e-4;
 const DEFAULT_DEGENERACY_TOLERANCE = 1e-3;
+const DEFAULT_MIN_SPECTRAL_WEIGHT = 0.05;
 const MAX_DEGENERATE_PAIRS = 16;
+
+function isStateVisible(
+  spectralWeights: Float32Array | null,
+  idx: number,
+  minSpectralWeight: number,
+): boolean {
+  if (!spectralWeights) return true;
+  const weight = spectralWeights[idx] ?? 0;
+  return Number.isFinite(weight) && weight >= minSpectralWeight;
+}
 
 function emptySpinGapInfo(
   isMetal: boolean,
@@ -195,11 +212,16 @@ function buildDegeneratePairs(
 function hasInformativeOccupations(
   occupations: Float32Array | null,
   occThreshold: number,
+  spectralWeights: Float32Array | null,
+  minSpectralWeight: number,
 ): boolean {
   if (!occupations || occupations.length === 0) return false;
   let hasOccupied = false;
   let hasUnoccupied = false;
   for (let i = 0; i < occupations.length; i++) {
+    if (spectralWeights && !isStateVisible(spectralWeights, i, minSpectralWeight)) {
+      continue;
+    }
     const occ = occupations[i] ?? 0;
     if (occ >= occThreshold) {
       hasOccupied = true;
@@ -216,6 +238,7 @@ function evaluateSpinChannel(
   spin: 'up' | 'down',
   energies: Float64Array,
   occupations: Float32Array | null,
+  spectralWeights: Float32Array | null,
   eFermi: number | null | undefined,
   options: BandGapOptions,
 ): SpinGapInfo {
@@ -229,6 +252,8 @@ function evaluateSpinChannel(
   const directTolerance = options.directTolerance ?? DEFAULT_DIRECT_TOLERANCE;
   const degeneracyTolerance =
     options.degeneracyTolerance ?? DEFAULT_DEGENERACY_TOLERANCE;
+  const minSpectralWeight =
+    options.minSpectralWeight ?? DEFAULT_MIN_SPECTRAL_WEIGHT;
   const finiteFermi =
     eFermi !== null && eFermi !== undefined && Number.isFinite(eFermi) ? eFermi : null;
 
@@ -239,7 +264,14 @@ function evaluateSpinChannel(
     useOccupation = false;
   } else {
     // 'auto': prefer informative occupations, otherwise fall back to eFermi
-    if (hasInformativeOccupations(occupations, occThreshold)) {
+    if (
+      hasInformativeOccupations(
+        occupations,
+        occThreshold,
+        spectralWeights,
+        minSpectralWeight,
+      )
+    ) {
       useOccupation = true;
     } else if (finiteFermi !== null) {
       useOccupation = false;
@@ -271,10 +303,18 @@ function evaluateSpinChannel(
     let bandMaxK = -1;
     let hasOcc = false;
     let hasUnocc = false;
+    let hasValidState = false;
 
     for (let k = 0; k < nKpoints; k++) {
       const idx = getBandValueIndex(k, b, nBands);
+      if (spectralWeights && !isStateVisible(spectralWeights, idx, minSpectralWeight)) {
+        continue;
+      }
       const energy = energies[idx] ?? 0;
+      if (spectralWeights && !Number.isFinite(energy)) {
+        continue;
+      }
+      hasValidState = true;
 
       if (energy < bandMinE) {
         bandMinE = energy;
@@ -293,6 +333,10 @@ function evaluateSpinChannel(
           hasUnocc = true;
         }
       }
+    }
+
+    if (!hasValidState) {
+      continue;
     }
 
     if (useOccupation) {
@@ -379,21 +423,38 @@ function evaluateSpinChannel(
   for (const b of valenceBands) {
     for (const [runStart, runEnd] of kRuns) {
       for (let k = runStart; k <= runEnd; k++) {
-        const energy = energies[getBandValueIndex(k, b, nBands)] ?? 0;
+        const idx = getBandValueIndex(k, b, nBands);
+        if (spectralWeights && !isStateVisible(spectralWeights, idx, minSpectralWeight)) {
+          continue;
+        }
+        const energy = energies[idx] ?? 0;
+        if (spectralWeights && !Number.isFinite(energy)) continue;
         if (vbmEnergy - energy > degeneracyTolerance) continue;
         const kDist = kDistances[k] ?? 0;
 
         let prevK = k - 1;
         while (
           prevK >= runStart &&
-          Math.abs((kDistances[prevK] ?? 0) - kDist) <= directTolerance
+          (Math.abs((kDistances[prevK] ?? 0) - kDist) <= directTolerance ||
+            (spectralWeights !== null &&
+              !isStateVisible(
+                spectralWeights,
+                getBandValueIndex(prevK, b, nBands),
+                minSpectralWeight,
+              )))
         ) {
           prevK--;
         }
         let nextK = k + 1;
         while (
           nextK <= runEnd &&
-          Math.abs((kDistances[nextK] ?? 0) - kDist) <= directTolerance
+          (Math.abs((kDistances[nextK] ?? 0) - kDist) <= directTolerance ||
+            (spectralWeights !== null &&
+              !isStateVisible(
+                spectralWeights,
+                getBandValueIndex(nextK, b, nBands),
+                minSpectralWeight,
+              )))
         ) {
           nextK++;
         }
@@ -425,21 +486,38 @@ function evaluateSpinChannel(
   for (const b of conductionBands) {
     for (const [runStart, runEnd] of kRuns) {
       for (let k = runStart; k <= runEnd; k++) {
-        const energy = energies[getBandValueIndex(k, b, nBands)] ?? 0;
+        const idx = getBandValueIndex(k, b, nBands);
+        if (spectralWeights && !isStateVisible(spectralWeights, idx, minSpectralWeight)) {
+          continue;
+        }
+        const energy = energies[idx] ?? 0;
+        if (spectralWeights && !Number.isFinite(energy)) continue;
         if (energy - cbmEnergy > degeneracyTolerance) continue;
         const kDist = kDistances[k] ?? 0;
 
         let prevK = k - 1;
         while (
           prevK >= runStart &&
-          Math.abs((kDistances[prevK] ?? 0) - kDist) <= directTolerance
+          (Math.abs((kDistances[prevK] ?? 0) - kDist) <= directTolerance ||
+            (spectralWeights !== null &&
+              !isStateVisible(
+                spectralWeights,
+                getBandValueIndex(prevK, b, nBands),
+                minSpectralWeight,
+              )))
         ) {
           prevK--;
         }
         let nextK = k + 1;
         while (
           nextK <= runEnd &&
-          Math.abs((kDistances[nextK] ?? 0) - kDist) <= directTolerance
+          (Math.abs((kDistances[nextK] ?? 0) - kDist) <= directTolerance ||
+            (spectralWeights !== null &&
+              !isStateVisible(
+                spectralWeights,
+                getBandValueIndex(nextK, b, nBands),
+                minSpectralWeight,
+              )))
         ) {
           nextK++;
         }
@@ -527,6 +605,7 @@ export function computeBandGap(
     'up',
     bandData.energiesUp,
     bandData.occupationsUp,
+    options.spectralWeightsUp ?? null,
     eFermi,
     options,
   );
@@ -544,6 +623,7 @@ export function computeBandGap(
     'down',
     bandData.energiesDown,
     bandData.occupationsDown,
+    options.spectralWeightsDown ?? null,
     eFermi,
     options,
   );
