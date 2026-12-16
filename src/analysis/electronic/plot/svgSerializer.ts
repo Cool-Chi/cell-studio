@@ -193,6 +193,15 @@ export function buildStandaloneSvgString(layout: PlotLayoutResult): string {
       );
     }
 
+    // Unfolded band scatter dots (quantized double-arc compound paths, low -> high opacity)
+    if (bp.batchedUnfoldDots) {
+      for (const batch of bp.batchedUnfoldDots) {
+        parts.push(
+          `<path d="${escapeXml(batch.d)}" fill="${escapeXml(batch.fill)}" fill-opacity="${fmt2(batch.fillOpacity)}" stroke="none" />`,
+        );
+      }
+    }
+
     parts.push('</g>');
 
     // VBM / CBM markers and Band Gap arrow (clipped only to outer frame so arrow crosses axis break cleanly)

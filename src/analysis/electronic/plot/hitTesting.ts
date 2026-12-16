@@ -12,9 +12,11 @@ import {
   getProjectedWeightIndex,
   type BandStructureData,
   type DosData,
+  type KPathTick,
   type OrbitalShell,
   type ProjectedBandData,
 } from '../types';
+import type { UnfoldedBandData } from '../unfolding/types';
 import { matchChannelsToDataset } from './paletteAndStyle';
 import {
   activeSpinsFor,
@@ -24,6 +26,7 @@ import {
   mapEnergyToAxisCoord,
   round2,
 } from './scalesAndTicks';
+import { DEFAULT_UNFOLD_MIN_WEIGHT } from './unfoldGeometry';
 import type {
   CrosshairOrbitalContribution,
   ElectronicPlotDataCache,
@@ -33,6 +36,13 @@ import type {
   PlotRect,
   SpinDisplayFilter,
 } from './types';
+
+/**
+ * When multiple unfolded bands at the same primitive k-point lie within this vertical
+ * SVG distance of the closest band, prefer the higher spectral weight state so principal
+ * bands win over near-degenerate weak background states.
+ */
+const UNFOLD_CROSSHAIR_PROXIMITY_TIE_PX = 6;
 
 function binarySearchNearest(arr: Float64Array, target: number): number {
   const n = arr.length;
@@ -56,10 +66,9 @@ function binarySearchNearest(arr: Float64Array, target: number): number {
 }
 
 function resolveKSegmentLabel(
-  bandData: BandStructureData,
+  ticks: readonly KPathTick[],
   kDist: number,
 ): string | null {
-  const ticks = bandData.ticks;
   if (ticks.length === 0) return null;
   if (ticks.length === 1) return ticks[0]!.label;
 
@@ -94,6 +103,101 @@ function isPointInsideRect(x: number, y: number, rect: PlotRect): boolean {
   );
 }
 
+function computeTopBandOrbitalContributions(
+  proj: ProjectedBandData | null,
+  projKIndex: number,
+  bestBand: number,
+  bestSpin: 'up' | 'down',
+  channels: readonly PlotProjectionChannel[],
+  fallbackColor: string,
+): CrosshairOrbitalContribution[] {
+  const topContributions: CrosshairOrbitalContribution[] = [];
+  if (
+    !proj ||
+    projKIndex < 0 ||
+    projKIndex >= proj.nKpoints ||
+    bestBand < 0 ||
+    bestBand >= proj.nBands
+  ) {
+    return topContributions;
+  }
+
+  const weights =
+    bestSpin === 'down' && proj.weightsDown ? proj.weightsDown : proj.weightsUp;
+  const nOrb = proj.orbitalLabels.length;
+
+  let totalStateWeight = 0;
+  for (let sp = 0; sp < proj.speciesNames.length; sp++) {
+    for (let orb = 0; orb < nOrb; orb++) {
+      const idx = getProjectedWeightIndex(
+        sp,
+        orb,
+        projKIndex,
+        bestBand,
+        nOrb,
+        proj.nKpoints,
+        proj.nBands,
+      );
+      totalStateWeight += Math.max(0, weights[idx] ?? 0);
+    }
+  }
+
+  if (totalStateWeight <= 1e-6) {
+    return topContributions;
+  }
+
+  const shells: readonly OrbitalShell[] = ['s', 'p', 'd', 'f'];
+  const colorBySpecies = new Map<string, string>();
+  for (const ch of channels) {
+    if (!colorBySpecies.has(ch.species)) {
+      colorBySpecies.set(ch.species, ch.color);
+    }
+  }
+  const rawEntries: Array<{ label: string; color: string; weight: number }> = [];
+
+  for (let sp = 0; sp < proj.speciesNames.length; sp++) {
+    const spName = proj.speciesNames[sp]!;
+    const spColor = colorBySpecies.get(spName) ?? fallbackColor;
+    for (const shell of shells) {
+      const indices = getOrbitalIndicesForShell(proj.orbitalLabels, shell);
+      if (indices.length === 0) continue;
+      let wSum = 0;
+      for (const orbIdx of indices) {
+        const idx = getProjectedWeightIndex(
+          sp,
+          orbIdx,
+          projKIndex,
+          bestBand,
+          nOrb,
+          proj.nKpoints,
+          proj.nBands,
+        );
+        wSum += Math.max(0, weights[idx] ?? 0);
+      }
+      if (wSum > 1e-5) {
+        rawEntries.push({
+          label: `${spName}-${shell}`,
+          color: spColor,
+          weight: wSum,
+        });
+      }
+    }
+  }
+
+  rawEntries.sort((a, b) => b.weight - a.weight);
+  for (let i = 0; i < Math.min(3, rawEntries.length); i++) {
+    const entry = rawEntries[i]!;
+    topContributions.push({
+      label: entry.label,
+      color: entry.color,
+      value: entry.weight,
+      percent: round2((entry.weight / totalStateWeight) * 100),
+    });
+  }
+
+  return topContributions;
+}
+
 /**
  * Evaluate interactive crosshair snapping and Top-3 orbital/element contribution
  * readouts for a pointer position in SVG viewBox coordinates.
@@ -110,13 +214,167 @@ export function evaluatePlotCrosshair(
     readonly spinDisplay?: SpinDisplayFilter;
     readonly dosSmearing?: number;
     readonly dataCache?: ElectronicPlotDataCache | null;
+    readonly unfoldedBand?: UnfoldedBandData | null;
+    readonly showUnfolded?: boolean;
+    readonly unfoldMinWeight?: number;
   },
 ): PlotCrosshairHit | null {
   const [eMin, eMax] = layout.energyRange;
   const spinDisplay = data.spinDisplay ?? 'both';
   const axisBreak = layout.axisBreak;
 
-  // 1. Band panel snap
+  const unfoldedBand = data.unfoldedBand ?? null;
+  const isUnfoldedBandHit =
+    Boolean(layout.bandPanel?.isUnfolded || data.showUnfolded) &&
+    unfoldedBand !== null &&
+    unfoldedBand.nPrimKpoints > 0 &&
+    unfoldedBand.nSuperBands > 0;
+
+  // 1a. Unfolded band panel snap (ghost-state culling + near-degenerate weight preference)
+  if (
+    layout.bandPanel &&
+    isUnfoldedBandHit &&
+    unfoldedBand &&
+    isPointInsideRect(svgX, svgY, layout.bandPanel.frame)
+  ) {
+    if (
+      axisBreak.enabled &&
+      svgY > axisBreak.breakCoordStart &&
+      svgY < axisBreak.breakCoordEnd
+    ) {
+      return null;
+    }
+
+    const { frame, kMin, kMax } = layout.bandPanel;
+    const kSpan = Math.max(1e-9, kMax - kMin);
+    const targetK = kMin + ((svgX - frame.x) / frame.width) * kSpan;
+    const kIndex = binarySearchNearest(unfoldedBand.kDistances, targetK);
+    const snappedKDist = unfoldedBand.kDistances[kIndex] ?? 0;
+    const snappedX = round2(frame.x + ((snappedKDist - kMin) / kSpan) * frame.width);
+
+    const energyToY = (eRel: number): number =>
+      mapEnergyToAxisCoord(eRel, frame, true, layout.energyRange, axisBreak);
+
+    const minWeight = clamp(
+      data.unfoldMinWeight ?? DEFAULT_UNFOLD_MIN_WEIGHT,
+      0,
+      1,
+    );
+    const bandSpins = activeSpinsFor(unfoldedBand.spinMode, spinDisplay);
+    const nSuperBands = unfoldedBand.nSuperBands;
+
+    interface UnfoldSnapCandidate {
+      readonly band: number;
+      readonly spin: 'up' | 'down';
+      readonly energyRel: number;
+      readonly y: number;
+      readonly distY: number;
+      readonly weight: number;
+    }
+
+    const candidates: UnfoldSnapCandidate[] = [];
+    let minDistY = Number.POSITIVE_INFINITY;
+
+    for (const spin of bandSpins) {
+      const energies =
+        spin === 'down' && unfoldedBand.energiesDown
+          ? unfoldedBand.energiesDown
+          : unfoldedBand.energiesUp;
+      const weights =
+        spin === 'down' && unfoldedBand.weightsDown
+          ? unfoldedBand.weightsDown
+          : unfoldedBand.weightsUp;
+
+      for (let b = 0; b < nSuperBands; b++) {
+        const idx = getBandValueIndex(kIndex, b, nSuperBands);
+        const rawWeight = weights[idx] ?? 0;
+        if (!Number.isFinite(rawWeight) || rawWeight < minWeight) {
+          continue;
+        }
+        const eRel = (energies[idx] ?? 0) - layout.eFermi;
+        if (
+          !Number.isFinite(eRel) ||
+          eRel < eMin - BAND_CULL_MARGIN_EV ||
+          eRel > eMax + BAND_CULL_MARGIN_EV
+        ) {
+          continue;
+        }
+        if (
+          axisBreak.enabled &&
+          eRel > axisBreak.lowCutEv &&
+          eRel < axisBreak.highCutEv
+        ) {
+          continue;
+        }
+        const y = energyToY(eRel);
+        const distY = Math.abs(y - svgY);
+        if (distY < minDistY) {
+          minDistY = distY;
+        }
+        candidates.push({
+          band: b,
+          spin,
+          energyRel: eRel,
+          y: round2(clamp(y, frame.y, frame.y + frame.height)),
+          distY,
+          weight: clamp(rawWeight, 0, 1),
+        });
+      }
+    }
+
+    if (candidates.length === 0 || !Number.isFinite(minDistY)) {
+      return null;
+    }
+
+    // Order-independent tie-breaker: within proximity band of closest state, pick highest P
+    const tieCutoff = minDistY + UNFOLD_CROSSHAIR_PROXIMITY_TIE_PX;
+    let best: UnfoldSnapCandidate | null = null;
+    for (let i = 0; i < candidates.length; i++) {
+      const cand = candidates[i]!;
+      if (cand.distY > tieCutoff) continue;
+      if (
+        !best ||
+        cand.weight > best.weight + 1e-6 ||
+        (Math.abs(cand.weight - best.weight) <= 1e-6 && cand.distY < best.distY)
+      ) {
+        best = cand;
+      }
+    }
+
+    if (!best) {
+      return null;
+    }
+
+    const superK = unfoldedBand.primToSuperKIndex[kIndex] ?? -1;
+    const proj = data.projectedBand;
+    const topContributions =
+      proj && proj.nBands === unfoldedBand.nSuperBands && superK >= 0 && superK < proj.nKpoints
+        ? computeTopBandOrbitalContributions(
+            proj,
+            superK,
+            best.band,
+            best.spin,
+            data.channels,
+            layout.colors.bandUpStroke,
+          )
+        : [];
+
+    return {
+      kind: 'band',
+      svgX: snappedX,
+      svgY: best.y,
+      kIndex,
+      kDist: snappedKDist,
+      bandIndex: best.band + 1,
+      spin: best.spin,
+      energyRelEv: best.energyRel,
+      kSegmentLabel: resolveKSegmentLabel(unfoldedBand.ticks, snappedKDist),
+      spectralWeight: best.weight,
+      topContributions,
+    };
+  }
+
+  // 1b. Folded band panel snap
   if (layout.bandPanel && data.bandData && isPointInsideRect(svgX, svgY, layout.bandPanel.frame)) {
     if (
       axisBreak.enabled &&
@@ -175,86 +433,20 @@ export function evaluatePlotCrosshair(
     }
 
     // Top-3 orbital contributions from PROCAR
-    const topContributions: CrosshairOrbitalContribution[] = [];
     const proj = data.projectedBand;
-    if (
+    const topContributions =
       proj &&
       proj.nKpoints === data.bandData.nKpoints &&
       proj.nBands === data.bandData.nBands
-    ) {
-      const weights =
-        bestSpin === 'down' && proj.weightsDown ? proj.weightsDown : proj.weightsUp;
-      const nOrb = proj.orbitalLabels.length;
-
-      // Compute total site-projected weight at (kIndex, bestBand) for percentage denominator
-      let totalStateWeight = 0;
-      for (let sp = 0; sp < proj.speciesNames.length; sp++) {
-        for (let orb = 0; orb < nOrb; orb++) {
-          const idx = getProjectedWeightIndex(
-            sp,
-            orb,
+        ? computeTopBandOrbitalContributions(
+            proj,
             kIndex,
             bestBand,
-            nOrb,
-            proj.nKpoints,
-            proj.nBands,
-          );
-          totalStateWeight += Math.max(0, weights[idx] ?? 0);
-        }
-      }
-
-      if (totalStateWeight > 1e-6) {
-        // Evaluate per-(species, shell) breakdown so users always see orbital detail (e.g. Br-p, Pb-s)
-        const shells: readonly OrbitalShell[] = ['s', 'p', 'd', 'f'];
-        const colorBySpecies = new Map<string, string>();
-        for (const ch of data.channels) {
-          if (!colorBySpecies.has(ch.species)) {
-            colorBySpecies.set(ch.species, ch.color);
-          }
-        }
-        const rawEntries: Array<{ label: string; color: string; weight: number }> = [];
-
-        for (let sp = 0; sp < proj.speciesNames.length; sp++) {
-          const spName = proj.speciesNames[sp]!;
-          const spColor = colorBySpecies.get(spName) ?? layout.colors.bandUpStroke;
-          for (const shell of shells) {
-            const indices = getOrbitalIndicesForShell(proj.orbitalLabels, shell);
-            if (indices.length === 0) continue;
-            let wSum = 0;
-            for (const orbIdx of indices) {
-              const idx = getProjectedWeightIndex(
-                sp,
-                orbIdx,
-                kIndex,
-                bestBand,
-                nOrb,
-                proj.nKpoints,
-                proj.nBands,
-              );
-              wSum += Math.max(0, weights[idx] ?? 0);
-            }
-            if (wSum > 1e-5) {
-              rawEntries.push({
-                label: `${spName}-${shell}`,
-                color: spColor,
-                weight: wSum,
-              });
-            }
-          }
-        }
-
-        rawEntries.sort((a, b) => b.weight - a.weight);
-        for (let i = 0; i < Math.min(3, rawEntries.length); i++) {
-          const entry = rawEntries[i]!;
-          topContributions.push({
-            label: entry.label,
-            color: entry.color,
-            value: entry.weight,
-            percent: round2((entry.weight / totalStateWeight) * 100),
-          });
-        }
-      }
-    }
+            bestSpin,
+            data.channels,
+            layout.colors.bandUpStroke,
+          )
+        : [];
 
     return {
       kind: 'band',
@@ -265,7 +457,7 @@ export function evaluatePlotCrosshair(
       bandIndex: bestBand + 1,
       spin: bestSpin,
       energyRelEv: bestEnergyRel,
-      kSegmentLabel: resolveKSegmentLabel(data.bandData, snappedKDist),
+      kSegmentLabel: resolveKSegmentLabel(data.bandData.ticks, snappedKDist),
       topContributions,
     };
   }

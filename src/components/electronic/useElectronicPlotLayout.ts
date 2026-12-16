@@ -11,16 +11,157 @@ import {
   computeElectronicPlotLayout,
   evaluatePlotCrosshair,
   prepareElectronicPlotDataCache,
+  type ElectronicPlotDataCache,
+  type ElectronicPlotInput,
+  type ElectronicPlotOptions,
   type PlotCrosshairHit,
   type PlotLayoutResult,
   type PlotProjectionChannel,
+  type PlotThemeMode,
+  type ResolvedPlotLayoutMode,
+  type UnfoldedBandData,
+  type UnfoldingColorMode,
 } from '../../analysis/electronic';
 import type { UseElectronicWorkspaceReturn } from '../../hooks';
 import { useI18n } from '../../i18n';
 
+export interface ElectronicUnfoldingPlotOverrides {
+  readonly unfoldedBand?: UnfoldedBandData | null;
+  readonly showUnfolded?: boolean;
+  readonly unfoldMinWeight?: number;
+  readonly unfoldPointScale?: number;
+  readonly unfoldColorMode?: UnfoldingColorMode;
+}
+
+export interface BuildElectronicPlotParams {
+  readonly workspace: Pick<
+    UseElectronicWorkspaceReturn,
+    | 'bandData'
+    | 'projectedBand'
+    | 'dosData'
+    | 'bandGap'
+    | 'resolvedFermi'
+    | 'plotSettings'
+    | 'previewContainerSize'
+  >;
+  readonly theme: PlotThemeMode;
+  readonly channels: readonly PlotProjectionChannel[];
+  readonly labels: NonNullable<ElectronicPlotOptions['labels']>;
+  readonly dataCache?: ElectronicPlotDataCache | null;
+  readonly unfolding?: ElectronicUnfoldingPlotOverrides;
+}
+
+export interface BuiltElectronicPlotConfig {
+  readonly input: ElectronicPlotInput;
+  readonly options: ElectronicPlotOptions;
+}
+
+/**
+ * Pure stateless single-source builder shared by ElectronicPlotCanvas (live interactive
+ * preview) and ElectronicExportModal (lossless SVG / 300-600 DPI PNG publication export),
+ * guaranteeing zero parameter drift between live canvas and offline export (ADR-35, ADR-39).
+ */
+export function buildElectronicPlotInputsAndOptions({
+  workspace,
+  theme,
+  channels,
+  labels,
+  dataCache = null,
+  unfolding,
+}: BuildElectronicPlotParams): BuiltElectronicPlotConfig {
+  const { plotSettings } = workspace;
+  const effectiveContainerSize =
+    plotSettings.aspectRatioPreset === 'auto'
+      ? workspace.previewContainerSize
+      : null;
+
+  return {
+    input: {
+      bandData: workspace.bandData,
+      projectedBand: workspace.projectedBand,
+      dosData: workspace.dosData,
+      bandGap: workspace.bandGap,
+      eFermi: workspace.resolvedFermi.eFermi,
+    },
+    options: {
+      layoutMode: plotSettings.layoutMode,
+      dosOrientation: plotSettings.dosOrientation,
+      energyWindow: plotSettings.energyWindow ?? undefined,
+      dosMax: plotSettings.dosMax,
+      dosSmearing: plotSettings.dosSmearing,
+      dosFillOpacity: plotSettings.dosFillOpacity,
+      projectionStyle: plotSettings.projectionStyle,
+      fatbandScale: plotSettings.fatbandScale,
+      lineWidth: plotSettings.lineWidth,
+      spinDisplay: plotSettings.spinDisplay,
+      spinDownDashed: plotSettings.spinDownDashed,
+      aspectRatioPreset: plotSettings.aspectRatioPreset,
+      containerSize: effectiveContainerSize,
+      showGapMarkers: plotSettings.showGapMarkers,
+      activeGapPairIndex: plotSettings.activeGapPairIndex,
+      skipBandGap: plotSettings.skipBandGap,
+      showLegend: plotSettings.showLegend,
+      fontScale: plotSettings.fontScale,
+      theme,
+      channels,
+      dataCache,
+      unfoldedBand: unfolding?.unfoldedBand ?? null,
+      showUnfolded: unfolding?.showUnfolded ?? false,
+      unfoldMinWeight: unfolding?.unfoldMinWeight,
+      unfoldPointScale: unfolding?.unfoldPointScale,
+      unfoldColorMode: unfolding?.unfoldColorMode,
+      labels,
+    },
+  };
+}
+
+function sanitizeExportFileStem(label: string): string {
+  const stem = label
+    .replace(/\.[^.]+$/, '')
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return stem || 'cellstudio';
+}
+
+export interface BuildElectronicExportFilenameParams {
+  readonly groupName: string | null;
+  readonly resolvedLayout: ResolvedPlotLayoutMode | undefined;
+  readonly isUnfolded: boolean;
+  readonly format: 'svg' | 'png';
+  readonly dpiPreset?: '300' | '600';
+}
+
+/**
+ * Pure publication export filename resolver supporting folded and unfolded band suffixes
+ * (`_unfolded_band` / `_unfolded_band_dos`).
+ */
+export function buildElectronicExportFilename({
+  groupName,
+  resolvedLayout,
+  isUnfolded,
+  format,
+  dpiPreset = '300',
+}: BuildElectronicExportFilenameParams): string {
+  const fileStem = sanitizeExportFileStem(groupName ?? 'electronic');
+  const layoutSuffix =
+    resolvedLayout === 'linked'
+      ? isUnfolded
+        ? 'unfolded_band_dos'
+        : 'band_dos'
+      : resolvedLayout === 'band'
+        ? isUnfolded
+          ? 'unfolded_band'
+          : 'band'
+        : 'dos';
+  return format === 'svg'
+    ? `${fileStem}_${layoutSuffix}.svg`
+    : `${fileStem}_${layoutSuffix}_${dpiPreset}dpi.png`;
+}
+
 export interface UseElectronicPlotLayoutOptions {
   readonly workspace: UseElectronicWorkspaceReturn;
   readonly theme: 'light' | 'dark';
+  readonly unfolding?: ElectronicUnfoldingPlotOverrides;
 }
 
 /**
@@ -30,6 +171,7 @@ export interface UseElectronicPlotLayoutOptions {
 export function useElectronicPlotLayout({
   workspace,
   theme,
+  unfolding,
 }: UseElectronicPlotLayoutOptions) {
   const { t } = useI18n();
 
@@ -69,7 +211,13 @@ export function useElectronicPlotLayout({
     [channelTopologyKey],
   );
 
-  const hasBand = workspace.bandData !== null;
+  const hasUnfoldedBand = Boolean(
+    unfolding?.showUnfolded &&
+      unfolding.unfoldedBand &&
+      unfolding.unfoldedBand.nPrimKpoints > 0 &&
+      unfolding.unfoldedBand.nSuperBands > 0,
+  );
+  const hasBand = workspace.bandData !== null || hasUnfoldedBand;
   const hasDos = workspace.dosData !== null;
   const hasData = hasBand || hasDos;
 
@@ -95,67 +243,43 @@ export function useElectronicPlotLayout({
     ],
   );
 
-  const effectiveContainerSize =
-    workspace.plotSettings.aspectRatioPreset === 'auto'
-      ? workspace.previewContainerSize
-      : null;
+  const plotLabels = useMemo<NonNullable<ElectronicPlotOptions['labels']>>(
+    () => ({
+      energyAxisTitle: t('electronic.energyAxisTitle'),
+      dosAxisTitle: t('electronic.dosAxisTitle'),
+      totalDosLabel: t('electronic.totalDosLabel'),
+      spinUpLabel: t('electronic.gapSpinUp'),
+      spinDownLabel: t('electronic.gapSpinDown'),
+      directLabel: t('electronic.gapDirect'),
+      indirectLabel: t('electronic.gapIndirect'),
+    }),
+    [t],
+  );
 
   // Stage B (Lightweight Style & Geometry Layout): reuses Stage A smeared arrays on color drags
   const layout = useMemo<PlotLayoutResult | null>(() => {
     if (!hasData) return null;
-    const { plotSettings } = workspace;
-    return computeElectronicPlotLayout(
-      {
-        bandData: workspace.bandData,
-        projectedBand: workspace.projectedBand,
-        dosData: workspace.dosData,
-        bandGap: workspace.bandGap,
-        eFermi: workspace.resolvedFermi.eFermi,
-      },
-      {
-        layoutMode: plotSettings.layoutMode,
-        dosOrientation: plotSettings.dosOrientation,
-        energyWindow: plotSettings.energyWindow ?? undefined,
-        dosMax: plotSettings.dosMax,
-        dosSmearing: plotSettings.dosSmearing,
-        dosFillOpacity: plotSettings.dosFillOpacity,
-        projectionStyle: plotSettings.projectionStyle,
-        fatbandScale: plotSettings.fatbandScale,
-        lineWidth: plotSettings.lineWidth,
-        spinDisplay: plotSettings.spinDisplay,
-        spinDownDashed: plotSettings.spinDownDashed,
-        aspectRatioPreset: plotSettings.aspectRatioPreset,
-        containerSize: effectiveContainerSize,
-        showGapMarkers: plotSettings.showGapMarkers,
-        activeGapPairIndex: plotSettings.activeGapPairIndex,
-        skipBandGap: plotSettings.skipBandGap,
-        showLegend: plotSettings.showLegend,
-        fontScale: plotSettings.fontScale,
-        theme,
-        channels: plotChannels,
-        dataCache,
-        labels: {
-          energyAxisTitle: t('electronic.energyAxisTitle'),
-          dosAxisTitle: t('electronic.dosAxisTitle'),
-          totalDosLabel: t('electronic.totalDosLabel'),
-          spinUpLabel: t('electronic.gapSpinUp'),
-          spinDownLabel: t('electronic.gapSpinDown'),
-          directLabel: t('electronic.gapDirect'),
-          indirectLabel: t('electronic.gapIndirect'),
-        },
-      },
-    );
+    const { input, options } = buildElectronicPlotInputsAndOptions({
+      workspace,
+      theme,
+      channels: plotChannels,
+      labels: plotLabels,
+      dataCache,
+      unfolding,
+    });
+    return computeElectronicPlotLayout(input, options);
   }, [
     dataCache,
-    effectiveContainerSize,
     hasData,
     plotChannels,
-    t,
+    plotLabels,
     theme,
+    unfolding,
     workspace.bandData,
     workspace.bandGap,
     workspace.dosData,
     workspace.plotSettings,
+    workspace.previewContainerSize,
     workspace.projectedBand,
     workspace.resolvedFermi.eFermi,
   ]);
@@ -171,12 +295,18 @@ export function useElectronicPlotLayout({
         spinDisplay: workspace.plotSettings.spinDisplay,
         dosSmearing: workspace.plotSettings.dosSmearing,
         dataCache,
+        unfoldedBand: unfolding?.unfoldedBand ?? null,
+        showUnfolded: unfolding?.showUnfolded ?? false,
+        unfoldMinWeight: unfolding?.unfoldMinWeight,
       });
     },
     [
       dataCache,
       layout,
       plotChannels,
+      unfolding?.showUnfolded,
+      unfolding?.unfoldMinWeight,
+      unfolding?.unfoldedBand,
       workspace.bandData,
       workspace.dosData,
       workspace.plotSettings.dosSmearing,
@@ -186,7 +316,9 @@ export function useElectronicPlotLayout({
   );
 
   const isSpinPolarized =
-    workspace.bandData?.spinMode === 2 || workspace.dosData?.spinMode === 2;
+    (hasUnfoldedBand && unfolding?.unfoldedBand?.spinMode === 2) ||
+    workspace.bandData?.spinMode === 2 ||
+    workspace.dosData?.spinMode === 2;
   const activeSpinGap =
     isSpinPolarized &&
     workspace.plotSettings.spinDisplay === 'up' &&

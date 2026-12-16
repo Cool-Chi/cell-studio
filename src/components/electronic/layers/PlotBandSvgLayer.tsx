@@ -106,6 +106,17 @@ export const PlotBandSvgLayer = memo(function PlotBandSvgLayer({
             strokeOpacity={batch.opacity}
           />
         ))}
+
+        {/* Batched quantized unfolded band scatter dots (low -> high opacity Z-order) */}
+        {bandPanel.batchedUnfoldDots?.map((batch) => (
+          <path
+            key={batch.id}
+            d={batch.d}
+            fill={batch.fill}
+            fillOpacity={batch.fillOpacity}
+            stroke="none"
+          />
+        ))}
       </g>
 
       {/* VBM / CBM markers and Band Gap arrow (clipped to outer frame so arrow crosses axis break) */}

@@ -6,6 +6,7 @@
  * Pure TypeScript: zero React, DOM, Three.js, Node, or WASM dependencies.
  */
 import type { BandGapResult, BandStructureData, DosData } from '../types';
+import type { UnfoldedBandData } from '../unfolding/types';
 import type {
   AxisBreakStatusReason,
   EnergySliderTrackMode,
@@ -135,6 +136,7 @@ export function resolveEnergyRange(
   bandData: BandStructureData | null,
   dosData: DosData | null,
   eFermi: number,
+  unfoldedBand?: UnfoldedBandData | null,
 ): readonly [number, number] {
   const reqMin = requested ? Math.min(requested[0], requested[1]) : -4;
   const reqMax = requested ? Math.max(requested[0], requested[1]) : 4;
@@ -153,21 +155,22 @@ export function resolveEnergyRange(
   let dataMax = Number.NEGATIVE_INFINITY;
   let hasPointInDefault = false;
 
-  if (bandData) {
-    for (let i = 0; i < bandData.energiesUp.length; i++) {
-      const e = (bandData.energiesUp[i] ?? 0) - eFermi;
+  const scanEnergies = (arr: Float64Array | null | undefined) => {
+    if (!arr) return;
+    for (let i = 0; i < arr.length; i++) {
+      const e = (arr[i] ?? 0) - eFermi;
       if (e < dataMin) dataMin = e;
       if (e > dataMax) dataMax = e;
       if (e >= safeReq[0] && e <= safeReq[1]) hasPointInDefault = true;
     }
-    if (bandData.energiesDown) {
-      for (let i = 0; i < bandData.energiesDown.length; i++) {
-        const e = (bandData.energiesDown[i] ?? 0) - eFermi;
-        if (e < dataMin) dataMin = e;
-        if (e > dataMax) dataMax = e;
-        if (e >= safeReq[0] && e <= safeReq[1]) hasPointInDefault = true;
-      }
-    }
+  };
+
+  if (unfoldedBand && unfoldedBand.nPrimKpoints > 0 && unfoldedBand.nSuperBands > 0) {
+    scanEnergies(unfoldedBand.energiesUp);
+    scanEnergies(unfoldedBand.energiesDown);
+  } else if (bandData) {
+    scanEnergies(bandData.energiesUp);
+    scanEnergies(bandData.energiesDown);
   }
 
   if (dosData) {

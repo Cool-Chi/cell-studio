@@ -79,7 +79,7 @@ function buildBandRuns(
   return runs;
 }
 
-function sumProjectedWeight(
+export function sumProjectedWeight(
   weights: Float32Array,
   matcher: ResolvedChannelMatcher,
   kIndex: number,
@@ -103,6 +103,108 @@ function sumProjectedWeight(
     sum += weights[idx] ?? 0;
   }
   return Math.max(0, sum);
+}
+
+export interface BuildBandGapAnnotationParams {
+  readonly showGapMarkers: boolean;
+  readonly activeGap: BandGapResult['overall'] | null;
+  readonly eFermi: number;
+  readonly energyRange: readonly [number, number];
+  readonly kToX: (kDist: number) => number;
+  readonly energyToVerticalY: (eRel: number) => number;
+  readonly bandFrame: PlotRect;
+  readonly labels: ResolvedPlotLabels;
+  readonly fontScale: number;
+  readonly activeGapPairIndex: number;
+}
+
+export function buildBandGapAnnotation(
+  params: BuildBandGapAnnotationParams,
+): PlotGapAnnotation | null {
+  const {
+    showGapMarkers,
+    activeGap,
+    eFermi,
+    energyRange,
+    kToX,
+    energyToVerticalY,
+    bandFrame,
+    labels,
+    fontScale,
+    activeGapPairIndex,
+  } = params;
+
+  if (!showGapMarkers || !activeGap || activeGap.isMetal || !activeGap.vbm || !activeGap.cbm) {
+    return null;
+  }
+
+  const [eMin, eMax] = energyRange;
+  const pairs = activeGap.degeneratePairs;
+  const totalPairs = Math.max(1, pairs.length);
+  const requestedPairIdx = Math.max(0, Math.floor(activeGapPairIndex));
+  const resolvedPairIndex = requestedPairIdx % totalPairs;
+  const selectedPair = pairs[resolvedPairIndex];
+
+  const selectedVbm = selectedPair?.vbm ?? activeGap.vbm;
+  const selectedCbm = selectedPair?.cbm ?? activeGap.cbm;
+  const selectedGapEv = selectedPair?.gapEv ?? activeGap.gapEv;
+  const selectedIsDirect = selectedPair?.isDirect ?? activeGap.isDirect;
+
+  const vbmRel = selectedVbm.energy - eFermi;
+  const cbmRel = selectedCbm.energy - eFermi;
+  const vbmInWindow = vbmRel >= eMin - 0.15 && vbmRel <= eMax + 0.15;
+  const cbmInWindow = cbmRel >= eMin - 0.15 && cbmRel <= eMax + 0.15;
+
+  if (!vbmInWindow || !cbmInWindow) {
+    return null;
+  }
+
+  const vbmX = round2(kToX(selectedVbm.kDist));
+  const vbmY = round2(energyToVerticalY(vbmRel));
+  const cbmX = round2(kToX(selectedCbm.kDist));
+  const cbmY = round2(energyToVerticalY(cbmRel));
+
+  const midX = (vbmX + cbmX) * 0.5;
+  const midY = (vbmY + cbmY) * 0.5;
+  const kindText = selectedIsDirect ? labels.directLabel : labels.indirectLabel;
+  const labelText = `Eg = ${selectedGapEv.toFixed(2)} eV (${kindText})`;
+  const estimatedLabelWidth = Math.max(180, Math.ceil(labelText.length * 7.6 * fontScale));
+  const spaceRight = bandFrame.x + bandFrame.width - (midX + 10);
+  const spaceLeft = midX - 10 - bandFrame.x;
+  const nearRightEdge = spaceRight < estimatedLabelWidth && spaceLeft > spaceRight;
+  const labelX = round2(nearRightEdge ? midX - 10 : midX + 10);
+  const labelAnchor: 'start' | 'middle' | 'end' = nearRightEdge ? 'end' : 'start';
+
+  return {
+    vbm: {
+      kind: 'vbm',
+      x: vbmX,
+      y: vbmY,
+      energyRel: vbmRel,
+      kLabel: selectedVbm.kLabel,
+      spin: selectedVbm.spin,
+    },
+    cbm: {
+      kind: 'cbm',
+      x: cbmX,
+      y: cbmY,
+      energyRel: cbmRel,
+      kLabel: selectedCbm.kLabel,
+      spin: selectedCbm.spin,
+    },
+    arrowX1: vbmX,
+    arrowY1: vbmY,
+    arrowX2: cbmX,
+    arrowY2: cbmY,
+    labelX,
+    labelY: round2(clamp(midY + 4, bandFrame.y + 18, bandFrame.y + bandFrame.height - 12)),
+    labelAnchor,
+    labelText,
+    gapEv: selectedGapEv,
+    isDirect: selectedIsDirect,
+    activePairIndex: resolvedPairIndex,
+    totalPairs,
+  };
 }
 
 export interface BuildBandPanelParams {
@@ -507,73 +609,18 @@ export function buildBandPanelLayout(
   }
 
   // VBM / CBM markers & Band Gap arrow (using active degenerate pair)
-  let gapAnnotation: PlotGapAnnotation | null = null;
-  if (showGapMarkers && activeGap && !activeGap.isMetal && activeGap.vbm && activeGap.cbm) {
-    const pairs = activeGap.degeneratePairs;
-    const totalPairs = Math.max(1, pairs.length);
-    const requestedPairIdx = Math.max(0, Math.floor(activeGapPairIndex));
-    const resolvedPairIndex = requestedPairIdx % totalPairs;
-    const selectedPair = pairs[resolvedPairIndex];
-
-    const selectedVbm = selectedPair?.vbm ?? activeGap.vbm;
-    const selectedCbm = selectedPair?.cbm ?? activeGap.cbm;
-    const selectedGapEv = selectedPair?.gapEv ?? activeGap.gapEv;
-    const selectedIsDirect = selectedPair?.isDirect ?? activeGap.isDirect;
-
-    const vbmRel = selectedVbm.energy - eFermi;
-    const cbmRel = selectedCbm.energy - eFermi;
-    const vbmInWindow = vbmRel >= eMin - 0.15 && vbmRel <= eMax + 0.15;
-    const cbmInWindow = cbmRel >= eMin - 0.15 && cbmRel <= eMax + 0.15;
-
-    if (vbmInWindow && cbmInWindow) {
-      const vbmX = round2(kToX(selectedVbm.kDist));
-      const vbmY = round2(energyToVerticalY(vbmRel));
-      const cbmX = round2(kToX(selectedCbm.kDist));
-      const cbmY = round2(energyToVerticalY(cbmRel));
-
-      const midX = (vbmX + cbmX) * 0.5;
-      const midY = (vbmY + cbmY) * 0.5;
-      const kindText = selectedIsDirect ? labels.directLabel : labels.indirectLabel;
-      const labelText = `Eg = ${selectedGapEv.toFixed(2)} eV (${kindText})`;
-      const estimatedLabelWidth = Math.max(180, Math.ceil(labelText.length * 7.6 * fontScale));
-      const spaceRight = bandFrame.x + bandFrame.width - (midX + 10);
-      const spaceLeft = midX - 10 - bandFrame.x;
-      const nearRightEdge = spaceRight < estimatedLabelWidth && spaceLeft > spaceRight;
-      const labelX = round2(nearRightEdge ? midX - 10 : midX + 10);
-      const labelAnchor: 'start' | 'middle' | 'end' = nearRightEdge ? 'end' : 'start';
-
-      gapAnnotation = {
-        vbm: {
-          kind: 'vbm',
-          x: vbmX,
-          y: vbmY,
-          energyRel: vbmRel,
-          kLabel: selectedVbm.kLabel,
-          spin: selectedVbm.spin,
-        },
-        cbm: {
-          kind: 'cbm',
-          x: cbmX,
-          y: cbmY,
-          energyRel: cbmRel,
-          kLabel: selectedCbm.kLabel,
-          spin: selectedCbm.spin,
-        },
-        arrowX1: vbmX,
-        arrowY1: vbmY,
-        arrowX2: cbmX,
-        arrowY2: cbmY,
-        labelX,
-        labelY: round2(clamp(midY + 4, bandFrame.y + 18, bandFrame.y + bandFrame.height - 12)),
-        labelAnchor,
-        labelText,
-        gapEv: selectedGapEv,
-        isDirect: selectedIsDirect,
-        activePairIndex: resolvedPairIndex,
-        totalPairs,
-      };
-    }
-  }
+  const gapAnnotation = buildBandGapAnnotation({
+    showGapMarkers,
+    activeGap,
+    eFermi,
+    energyRange,
+    kToX,
+    energyToVerticalY,
+    bandFrame,
+    labels,
+    fontScale,
+    activeGapPairIndex,
+  });
 
   // Merge same-style plain/base band curves into minimal <path> elements
   const curveBatchMap = new Map<

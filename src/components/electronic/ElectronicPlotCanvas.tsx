@@ -4,6 +4,8 @@ import type {
   BandProjectionStyle,
   PlotCrosshairHit,
   PlotLayoutMode,
+  UnfoldedBandData,
+  UnfoldingColorMode,
 } from '../../analysis/electronic';
 import type {
   ElectronicPlotPipeline,
@@ -30,6 +32,7 @@ import { PlotCrosshairHud } from './PlotCrosshairHud';
 import {
   useCanvasFileDrop,
   useElectronicPlotLayout,
+  type ElectronicUnfoldingPlotOverrides,
 } from './useElectronicPlotLayout';
 import { usePlotMobileFlip } from './usePlotMobileFlip';
 import {
@@ -65,6 +68,11 @@ export interface ElectronicPlotCanvasProps {
     listener: ((insetPx: number, phase?: 'frame' | 'commit') => void) | null,
   ) => void;
   readonly zenMode?: boolean;
+  readonly unfoldedBand?: UnfoldedBandData | null;
+  readonly showUnfolded?: boolean;
+  readonly unfoldMinWeight?: number;
+  readonly unfoldPointScale?: number;
+  readonly unfoldColorMode?: UnfoldingColorMode;
 }
 
 /**
@@ -91,6 +99,11 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
   getInitialBottomInset,
   registerBottomInsetListener,
   zenMode = false,
+  unfoldedBand,
+  showUnfolded,
+  unfoldMinWeight,
+  unfoldPointScale,
+  unfoldColorMode,
 }: ElectronicPlotCanvasProps) {
   const { t } = useI18n();
   const isMobileSheetFlip = plotPipeline
@@ -153,6 +166,23 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
 
   const isLoading = workspace.status === 'loading' || workspace.progress.active;
 
+  const unfoldingOverrides = useMemo<ElectronicUnfoldingPlotOverrides>(
+    () => ({
+      unfoldedBand,
+      showUnfolded,
+      unfoldMinWeight,
+      unfoldPointScale,
+      unfoldColorMode,
+    }),
+    [
+      unfoldedBand,
+      showUnfolded,
+      unfoldMinWeight,
+      unfoldPointScale,
+      unfoldColorMode,
+    ],
+  );
+
   const {
     hasBand,
     hasDos,
@@ -163,9 +193,13 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     totalGapPairs,
     activeGapPairIdx,
     evaluateCrosshairAt,
-  } = useElectronicPlotLayout({ workspace, theme });
+  } = useElectronicPlotLayout({
+    workspace,
+    theme,
+    unfolding: unfoldingOverrides,
+  });
 
-  // Clear stale crosshair whenever active electronic tab, dataset, or layout mode changes
+  // Clear stale crosshair whenever active electronic tab, dataset, unfolding mode, or layout changes
   useEffect(() => {
     setCrosshair(null);
   }, [
@@ -173,6 +207,8 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     workspace.groupId,
     workspace.bandData,
     workspace.dosData,
+    unfoldedBand,
+    showUnfolded,
     layout?.resolvedLayout,
   ]);
 
