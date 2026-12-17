@@ -28,7 +28,8 @@ import {
 } from './lib/versionRules.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SENSITIVE_RE = 'password|secret|api_key|token';
+const VERIFY_TIMEOUT_MS = 300_000;
+const SENSITIVE_SCAN_TIMEOUT_MS = 60_000;
 const RELEASE_FILE_PREFIXES = [
   'package.json',
   'package-lock.json',
@@ -78,10 +79,20 @@ function runNpmCheck(label, env) {
     log(`  [skipped] ${label}: npm run check (pass --verify or --execute to run)`);
     return true;
   }
-  log(`  running ${label}: npm run check ...`);
+  log(`  running ${label}: npm run check (timeout ${VERIFY_TIMEOUT_MS / 1000}s) ...`);
   const childEnv = { ...process.env, ...env };
   for (const [k, v] of Object.entries(env)) if (v === undefined) delete childEnv[k];
-  const r = spawnSync('npm run check', { cwd: ROOT, stdio: 'inherit', shell: true, env: childEnv });
+  const r = spawnSync('npm run check', {
+    cwd: ROOT,
+    stdio: 'inherit',
+    shell: true,
+    env: childEnv,
+    timeout: VERIFY_TIMEOUT_MS,
+  });
+  if (r.error && r.error.code === 'ETIMEDOUT') {
+    log(`  [timeout] ${label}: npm run check exceeded ${VERIFY_TIMEOUT_MS / 1000}s`);
+    return false;
+  }
   return r.status === 0;
 }
 
@@ -150,12 +161,33 @@ async function main() {
     if (stale.length > 0) log(`  note: un-archived spec(s) in docs/: ${stale.join(', ')} (move to docs/archive/ before release if finished)`);
   }
 
-  // 2. Sensitive keyword scan (read-only; false positives need a human decision)
+  // 2. Sensitive keyword scan (delegated to single-authority scripts/test-sensitive-words.ps1)
   const lastTag = git(['describe', '--tags', '--abbrev=0', '--match', 'v*'], { allowFail: true }).out;
-  const scanArgs = lastTag ? ['diff', lastTag, '-i', `-G${SENSITIVE_RE}`, '--name-only'] : ['diff', '-i', `-G${SENSITIVE_RE}`, '--name-only'];
-  const hits = git(scanArgs).out;
-  log(`  sensitive scan vs ${lastTag || 'working tree'}: ${hits ? `${hits.split('\n').length} file(s) to review` : 'no hits'}`);
-  if (hits) hits.split('\n').forEach((f) => log(`    - ${f}`));
+  const scanScript = path.join(ROOT, 'scripts', 'test-sensitive-words.ps1');
+  const psArgs = [
+    '-NoProfile',
+    '-NonInteractive',
+    '-ExecutionPolicy',
+    'Bypass',
+    '-File',
+    scanScript,
+  ];
+  if (lastTag) psArgs.push('-SinceRef', lastTag);
+  const scanRes = spawnSync('powershell', psArgs, {
+    cwd: ROOT,
+    encoding: 'utf8',
+    timeout: SENSITIVE_SCAN_TIMEOUT_MS,
+  });
+  const scanOut = (scanRes.stdout || scanRes.stderr || '').trim();
+  if (scanRes.error && scanRes.error.code === 'ETIMEDOUT') {
+    fail(`sensitive scan timed out after ${SENSITIVE_SCAN_TIMEOUT_MS / 1000}s`);
+  } else if (scanRes.status !== 0) {
+    log(`  sensitive scan vs ${lastTag || 'working tree'}: FAIL`);
+    if (scanOut) scanOut.split('\n').forEach((line) => log(`    ${line.trimEnd()}`));
+    fail('sensitive-word scan reported unwhitelisted hits (update code or scripts/sensitive-scan-whitelist.txt)');
+  } else {
+    log(`  sensitive scan vs ${lastTag || 'working tree'}: ${scanOut || 'PASS'}`);
+  }
 
   log(`  version ${version} | tag ${tag} | dirty release files: ${dirty.length}`);
   if (problems.length > 0) {
@@ -172,15 +204,6 @@ async function main() {
     fail('npm run check failed in the verification matrix');
     finish();
     return;
-  }
-
-  if (EXECUTE && hits) {
-    const answer = await ask('Sensitive-keyword hits listed above. Reviewed and benign? (type "yes" to continue): ');
-    if (answer !== 'yes') {
-      fail('aborted at sensitive scan confirmation');
-      finish();
-      return;
-    }
   }
 
   // 4. Atomic commit, tiered merge, annotated tag
