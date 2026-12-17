@@ -26,7 +26,10 @@
 - [ ] **專案樹配對、動態同步與手機效能（`src/project/` + `src/hooks/project/`）**：若調整 `src/project/grouping/`（門面 `src/project/electronicGrouping.ts`）、`src/project/scanner/`（門面 `src/project/projectScanner.ts`）或 `src/project/sync/`（含 `activeProbe.ts`、`folderWatcher.ts`、`diffEngine.ts`，門面 `src/project/liveFolderSync.ts`），確認不破壞非對稱目錄樹黃金測試集、維持黑名單短路不呼叫 `getFile()` 與 Android 前景 `'active-only'` 輕量探測，並同步維護 `src/hooks/project/` 零 React 控制器與 `src/hooks/useProjectWorkspace.ts`；若涉及定量結構分析區段擴充，同步遵循 `src/analysis/structure/`、`src/hooks/analysis/`、`src/hooks/useStructureAnalysis.ts` 與 `src/components/analysis/` 分層。
 - [ ] **單元測試與驗證**：補齊 `tests/analysis/electronic/`、`tests/project/` 或 `tests/hooks/` 測試並依 `AGENTS.md` 完成驗證。
 
-## 4. 新增 UI Modal、側欄面板或互動控制
+## 4. 分支治理、提交與唯讀盤點引用驗證
+- [ ] **唯讀盤點報告引用驗證（`scripts/check-audit-refs.mjs`）**：AI Studio 唯讀盤點報告白名單回流後，於本機執行 `node scripts/check-audit-refs.mjs <報告.md>`，機械驗證報告內 `file:line`（含 `12-30` 區間與 `12,34,50-60` 同檔多行、無目錄的唯一檔名解析與歧義偵測）、`ADR-XX`（對照 `docs/DECISIONS.md` 表格列）與 `Guard N`（對照 `docs/DESIGN_SYSTEM.md` 第 3 節編號掃描）；僅輸出失敗項與統計（總引用數、通過、失敗、歧義、無法機械驗證、不重複檔案數），失敗數須為 `0`（有失敗時以非 `0` 結束）。此腳本為獨立工具，**不**接入 `npm run guard` 或 `npm run check`。
+
+## 5. 新增 UI Modal、側欄面板或互動控制
 - [ ] **設計系統、平台邊界與原語（`src/components/ui/` + `src/platform/`）**：Modal 一律使用 `src/components/ui/ModalShell.tsx`（輸入型 Modal 標記 `isTextInput` 啟用行動端 IME 首幀定錨，數值欄位加 `inputMode="decimal"` / `"numeric"`）；表單優先採用 `src/components/ui/` 原語（`Button.tsx`、`SegmentedControl.tsx`、`Switch.tsx`、`SliderField.tsx`、`DualRangeSlider.tsx`、`SectionHeader.tsx` 含 `CollapsibleSection`）；頂部列與 Modal Footer 至多保留 1 個 `variant="primary"` 主 CTA；右側面板沿用 `src/components/RightPanelShell.tsx`（分析區段置於 `src/components/analysis/`，電子面板區段置於 `src/components/electronic/sections/`，專案樹子模組置於 `src/components/project/`）；剪貼簿、Blob 下載、檔案與目錄挑選器及鍵值儲存一律經 `src/platform/`（`src/platform/index.ts`）與 `src/hooks/useCopyFeedback.ts` 呼叫。
 - [ ] **動效、手勢與容錯（`src/motion/`、`src/components/ErrorBoundary.tsx`）**：自訂互動按鈕接入 `src/motion/useTactilePress.ts`（指標捕獲共用 `src/motion/pointerCapture.ts`）；新增連續動畫或抽屜手勢一律以 DOM `ref` 操作合成屬性（零 React `setState`），並實作 `prefers-reduced-motion: reduce` 降級；新增獨立高風險視圖須納入 `src/components/ErrorBoundary.tsx` 保護。
 - [ ] **紅線檢查**：確認只使用 `src/index.css` 語意 Token（零 `slate-*`/`sky-*`/`emerald-*`）、字號 `>= 13px`、零 `transition-all`、零 em-dash (`U+2014`) 與帶空白 en-dash (`U+2013`)、零巢狀卡片與裝飾膠囊；全站檔案選擇器嚴禁加 `accept=`；若新增鍵盤快捷鍵須於 `src/hooks/useKeyboardShortcuts.ts` 確保 `3D` 與 `Band & DOS` 雙視圖嚴格隔離並補入 `src/components/ShortcutsModal.tsx`。
@@ -34,7 +37,7 @@
 - [ ] **掛載、重繪隔離與文件同步**：元件依實際模組路徑直接匯入（不建立頂層元件桶檔）；新增 Modal 透過 `React.lazy` 掛載於 `src/components/WorkspaceModalsHost.tsx` 並於 `src/hooks/useWorkspaceModalControls.ts` 管理開關狀態；大型面板新增屬性納入 `src/components/useWorkspacePanelSlices.ts` 維持 `React.memo` 切片隔離；補齊 `tests/components/` 必要測試並於 `docs/COMPONENTS.md` 補上正式中英文名稱、檔案路徑、入口觸發點與一句話職責。
 - [ ] **靜態掃描與驗證**：確認 `docs/DESIGN_SYSTEM.md` 第 3 節之 6 項靜態掃描全數 0 命中且 `npm run check` 通過。
 
-## 5. 白名單回流、規格歸檔與 GitHub Pages PWA 發版流程
+## 6. 白名單回流、規格歸檔與 GitHub Pages PWA 發版流程
 - [ ] **AI Studio 驗證與白名單回流**：確認 AI Studio 端已完成 `npm run check` 與 6 項靜態掃描（收尾 Phase 須確認 4 份基準文檔 `docs/ARCHITECTURE.md`、`docs/COMPONENTS.md`、`docs/DECISIONS.md`、`PROJECT_STATE.md` 已同步）；先審核 `aistudio` Diff，僅提取白名單路徑至本地倉庫並核對本機修正未被覆寫（**嚴禁 `git merge aistudio/main` 或推送 `aistudio`**；不重複於本機跑測試建置）。
 - [ ] **規格書歸檔與文檔檢查**：里程碑結案後，將已完成的規格書 `docs/M*_SPEC.md` 以 `git mv` 移入 `docs/archive/`，必要時同步 `README.md` 與 `PROJECT_STATE.md` 檔案樹。
 - [ ] **提交、合併與保留分支**：依 `git-workflow-and-versioning` 執行原子提交，合併功能／修復分支至 `main`（**合併後一律保留原分支不刪除**）。若需本機模擬子路徑建置（僅純本地改碼或明確要求時）：
