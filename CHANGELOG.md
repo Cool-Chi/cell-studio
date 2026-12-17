@@ -2,6 +2,20 @@
 
 本文件記錄 CellStudio 自 `v1.1.0` 起的重大功能與架構里程碑變更。每次 `vX.Y.0` 發布時，GitHub Actions 會自動擷取對應版本區段建立繁體中文 GitHub Release。
 
+## [v1.3.0] - 2026-12-17
+
+本版本新增 VASP 超胞能帶反折疊（Band Unfolding）工作流，涵蓋原胞路徑 `KPOINTS` 前處理、`WAVECAR` 本機 O(1) 隨機切片與 Web Worker 反折疊計算，以及 100% 向量權重散點繪圖與出版匯出，讓使用者在瀏覽器內即可分析超胞有效能帶結構。
+
+### 新功能
+- **反折疊 `KPOINTS` 前處理彈窗（`UnfoldingKpointsModal`）**：可從 `SupercellModal`（自動預帶 $3\times 3$ 轉換矩陣）、3D 編輯工具列或電子結構控制面板開啟。支援從目前 3D 分頁或專案 `POSCAR` 選取原胞、手動輸入或自動反推 $3\times 3$ 整數轉換矩陣 $M$（非整數殘差 `> 0.05` 時提示警示）、套用 Bravais 高對稱路徑預設並調整頂點與段點數，同時支援 PBE `Reciprocal`（自動去重）與 Hybrid HSE06（貼上或匯入 `IBZKPT` SCF 網格）。輸出的 `KPOINTS` 內嵌 `# CellStudio-Unfold v1` 中繼註解，固定採 Unix `LF`、無 BOM 格式下載並提供一鍵複製。
+- **無頭反折疊核心與 ES Module Web Worker**：新增獨立無頭演算模組與背景執行緒 `bandUnfolding.worker.ts`（無 Worker 環境自動降級至主執行緒），支援 VASP `WAVECAR`（`45200`／`45210`、`ISPIN=1/2`、非共線 `SOC` 旋量與 `Gamma-only` 半網格）。演算法採零 3D 網格反轉迴圈以 $O(N_{\text{pw}})$ 計算光譜權重 $P_{\mathbf{K}m}(\mathbf{k})$，並透過 `primToSuperKIndex` 對齊 `PROCAR` 軌域投影。
+- **三源 O(1) `WAVECAR` 讀取與壓縮快取**：支援原生資料夾句柄、獨立 `WAVECAR` 拖放或補掛，以及無壓縮（Store）`.zip` 三種隨機切片來源（遇 Deflate 或 ZIP64 壓縮檔時顯示明確引導訊息）。專案掃描期間對 `WAVECAR` 零次 `getFile()`，也不將原始檔寫入 IndexedDB；計算完成後僅將壓縮後的 `UnfoldedBandData` 寫穿 `electronic_cache`，支援 Cache-First 查詢、4 槽位 RAM 熱快取，以及磁碟覆寫自動失效。
+- **向量權重散點繪圖、幽靈能帶過濾與出版匯出**：在電子結構控制面板新增 `ElectronicUnfoldingSection`（無 `WAVECAR` 時預設收合），支援折疊原圖／反折疊切換、最小權重門檻、點大小倍率與 `monochrome` / `weight-colormap` / `projected` 三種著色模式。畫布以量化雙弧複合 `<path>` 繪製（`< 60` 個 DOM 節點），與 `2.5×` 放大鏡、Crosshair 權重讀數（`P 0.xx`）及 `.svg`／300、600 DPI `.png` 匯出共用同一份幾何資料；帶隙計算會依 `unfoldMinWeight` 自動排除幽靈能帶，相關介面文案也同步補齊 `en` / `zh-TW` 雙語。
+
+### 架構與效能優化
+- **工作區競態防護與執行緒生命週期**：於反折疊運算、切換分頁、切換專案與重載過期資源時接入 `AbortController` 中止與狀態回滾機制，避免過期結果寫回目前分頁；維持 `WorkspaceModalsHost` 等主面板 `React.memo` 與工作區 Hooks `useMemo` 參照穩定，`UnfoldingKpointsModal` 採 `React.lazy` 獨立分包。
+- **靜態守門與基準文檔同步**：於 `scripts/verify-guards.mjs` 新增 `src/workers/` 分層隔離規則，維持全站 0 循環依賴與 0 分層違規；同步更新 `docs/ARCHITECTURE.md`、`docs/COMPONENTS.md`、`docs/DECISIONS.md`（增補 `ADR-75` 至 `ADR-77`）並歸檔 `docs/archive/V1_3_SPEC.md`，自動化回歸測試擴充至 87 個測試檔 / 763 項測試。
+
 ## [v1.2.0] - 2026-12-14
 
 本版本全面重構專案樹工作區與電子結構多分頁體驗，導入多專案即時切換、雙軌側欄、零依賴唯讀檔案檢視器與每專案獨立工作區快照，大幅降低大型多材料 VASP 專案的瀏覽與比對摩擦。
