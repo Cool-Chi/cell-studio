@@ -131,6 +131,9 @@ try {
         }
     }
 
+    $labelCached = -join ([char[]]@(0x6CBF, 0x7528, 0x5FEB, 0x53D6))
+    $labelRealRun = -join ([char[]]@(0x5BE6, 0x8DD1))
+
     if ($canReuseCache) {
         $guardRes = Invoke-TimedProcess -FilePath "cmd.exe" -Arguments "/c npm.cmd run guard" -TimeoutSec 90 -LogFile $verifyLog
         if ($guardRes.ExitCode -ne 0) {
@@ -138,7 +141,7 @@ try {
             exit $guardRes.ExitCode
         }
         $shortBase = $cachedRecord.commit.Substring(0, [Math]::Min(7, $cachedRecord.commit.Length))
-        $summaryLines.Add(("3. Verify: 沿用快取 (guard 實跑通過; src/ 無差異自 {0}) | tests={1} failed={2}" -f $shortBase, $cachedRecord.testsPassed, $cachedRecord.testsFailed))
+        $summaryLines.Add(("3. Verify: {0} (guard PASS; src/ unchanged since {1}) | tests={2} failed={3}" -f $labelCached, $shortBase, $cachedRecord.testsPassed, $cachedRecord.testsFailed))
     } else {
         $checkRes = Invoke-TimedProcess -FilePath "cmd.exe" -Arguments "/c npm.cmd run check" -TimeoutSec $VerifyTimeoutSeconds -LogFile $verifyLog
         if ($checkRes.ExitCode -ne 0) {
@@ -158,7 +161,7 @@ try {
             testsFailed = $failedTests
             updatedAt   = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
         }
-        $summaryLines.Add(("3. Verify: 實跑通過 | tests={0} failed={1}" -f $passedTests, $failedTests))
+        $summaryLines.Add(("3. Verify: {0} | tests={1} failed={2}" -f $labelRealRun, $passedTests, $failedTests))
     }
 
     # 4. Determine explicit target paths and run sensitive scan

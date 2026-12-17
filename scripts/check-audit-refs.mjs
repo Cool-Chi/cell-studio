@@ -104,6 +104,13 @@ function resolveFile(rawPath) {
 }
 
 function main() {
+  const TIMEOUT_MS = 60_000;
+  const timeoutTimer = setTimeout(() => {
+    console.error(`[check-audit-refs] ERROR: timed out after ${TIMEOUT_MS / 1000}s`);
+    process.exit(124);
+  }, TIMEOUT_MS);
+  timeoutTimer.unref();
+
   const targets = process.argv.slice(2).filter((a) => !a.startsWith('--'));
   if (targets.length === 0) {
     console.error('Usage: node scripts/check-audit-refs.mjs <report.md> [more.md ...]');
