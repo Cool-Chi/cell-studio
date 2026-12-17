@@ -34,4 +34,5 @@ desktop.ini
 .aistudio-relay.json
 .aistudio/
 .bridge_tmp/
+.local-plans/
 metadata.json
