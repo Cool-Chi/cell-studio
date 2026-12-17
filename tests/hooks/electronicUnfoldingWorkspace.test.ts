@@ -1344,4 +1344,159 @@ describe('hooks/useElectronicWorkspace band unfolding lifecycle, caching, ghost-
 
     await mounted.unmount();
   });
+
+  it('aborts in-flight Worker on switchElectronicTab and closeElectronicTab without cross-tab result leakage', async () => {
+    const { kpathSpec, wavecarBuffer } = makeKPathAndWavecar(0.0);
+    const fixture = buildProjectFixtureWithWavecar(['matA', 'matB'], wavecarBuffer);
+    const { backend, savedRecords } = createSpyElectronicBackend();
+    const workerHarness = createMockUnfoldingWorkerFactory();
+
+    const mounted = await renderHook<UseElectronicWorkspaceReturn, UseElectronicWorkspaceOptions>(
+      (props) => useElectronicWorkspace(props),
+      {
+        initialProps: {
+          projectIndex: fixture.projectIndex,
+          electronicGroups: fixture.groups,
+          readNodeFileText: fixture.readNodeFileText,
+          readProjectFileTailText: async () => ({
+            ok: false,
+            code: 'file-not-found',
+            message: 'no outcar',
+          }),
+          openProjectFileStream: fixture.openProjectFileStream,
+          openProjectBinarySource: fixture.openProjectBinarySource,
+          resolveEffectiveElementColor: DEFAULT_COLOR_RESOLVER,
+          electronicCacheOptions: { backend },
+          plotPrefsStorage: null,
+          unfoldingWorkerFactory: workerHarness.factory,
+        },
+      },
+    );
+
+    const groupA = fixture.groups.find((g) => g.displayName === 'matA')!;
+    const groupB = fixture.groups.find((g) => g.displayName === 'matB')!;
+
+    await act(async () => {
+      expect(await mounted.result.current.loadElectronicFromGroup(groupA)).toBe(true);
+      await flushMicrotasks(12);
+    });
+    const tabAId = mounted.result.current.activeElectronicTabId!;
+
+    await act(async () => {
+      expect(await mounted.result.current.loadElectronicFromGroup(groupB)).toBe(true);
+      await flushMicrotasks(12);
+    });
+    const tabBId = mounted.result.current.activeElectronicTabId!;
+
+    // Switch back to tab A and kick off in-flight Worker run #1
+    await act(async () => {
+      expect(await mounted.result.current.switchElectronicTab(tabAId)).toBe(true);
+      await flushMicrotasks(12);
+    });
+
+    let run1Promise!: Promise<boolean>;
+    await act(async () => {
+      run1Promise = mounted.result.current.runBandUnfolding({
+        matrix: M_2X2X2,
+        kpathSpec,
+        energyWindowRel: [-6, 6],
+        forceRecompute: true,
+      });
+      await flushMicrotasks(12);
+    });
+    expect(workerHarness.spawned).toHaveLength(1);
+    const w1 = workerHarness.spawned[0]!;
+    const seq1 = w1.posted[0]!.seq;
+    expect(mounted.result.current.unfoldingStatus).toBe('computing');
+
+    const putsBeforeAbort = savedRecords.length;
+
+    // 1. Switching to tab B aborts Worker #1 immediately and blocks late results
+    await act(async () => {
+      expect(await mounted.result.current.switchElectronicTab(tabBId)).toBe(true);
+      expect(await run1Promise).toBe(false);
+      await flushMicrotasks(8);
+    });
+    expect(w1.terminateSpy).toHaveBeenCalledTimes(1);
+    expect(mounted.result.current.activeElectronicTabId).toBe(tabBId);
+    expect(mounted.result.current.unfoldedBand).toBeNull();
+    expect(mounted.result.current.unfoldingStatus).toBe('idle');
+
+    // Late message from aborted Worker #1 must not mutate tab B or write to IDB
+    await act(async () => {
+      w1.emit({
+        type: 'result',
+        seq: seq1,
+        result: {
+          unfolded: makeDummyUnfoldedBand({ eFermi: 0.42 }),
+          header: makeDummyWavecarHeader(0.42),
+          warnings: [],
+          matchedKpoints: 2,
+          missingKpoints: 0,
+          timeReversalKpoints: 0,
+        },
+      });
+      await flushMicrotasks(8);
+    });
+    expect(mounted.result.current.activeElectronicTabId).toBe(tabBId);
+    expect(mounted.result.current.unfoldedBand).toBeNull();
+    expect(mounted.result.current.unfoldingStatus).toBe('idle');
+    expect(savedRecords.length).toBe(putsBeforeAbort);
+
+    // 2. Switch back to tab A, start Worker run #2, and close tab A while computing
+    await act(async () => {
+      expect(await mounted.result.current.switchElectronicTab(tabAId)).toBe(true);
+      await flushMicrotasks(12);
+    });
+    expect(mounted.result.current.unfoldedBand).toBeNull();
+
+    let run2Promise!: Promise<boolean>;
+    await act(async () => {
+      run2Promise = mounted.result.current.runBandUnfolding({
+        matrix: M_2X2X2,
+        kpathSpec,
+        energyWindowRel: [-6, 6],
+        forceRecompute: true,
+      });
+      await flushMicrotasks(12);
+    });
+    expect(workerHarness.spawned).toHaveLength(2);
+    const w2 = workerHarness.spawned[1]!;
+    const seq2 = w2.posted[0]!.seq;
+    expect(mounted.result.current.unfoldingStatus).toBe('computing');
+
+    await act(async () => {
+      mounted.result.current.closeElectronicTab(tabAId);
+      expect(await run2Promise).toBe(false);
+      await flushMicrotasks(12);
+    });
+    expect(w2.terminateSpy).toHaveBeenCalledTimes(1);
+    expect(mounted.result.current.electronicTabs.map((t) => t.id)).toEqual([tabBId]);
+    expect(mounted.result.current.activeElectronicTabId).toBe(tabBId);
+    expect(mounted.result.current.unfoldedBand).toBeNull();
+    expect(mounted.result.current.unfoldingStatus).toBe('idle');
+
+    // Late message from closed tab's Worker #2 must not leak onto surviving tab B or IDB
+    await act(async () => {
+      w2.emit({
+        type: 'result',
+        seq: seq2,
+        result: {
+          unfolded: makeDummyUnfoldedBand({ eFermi: 0.77 }),
+          header: makeDummyWavecarHeader(0.77),
+          warnings: [],
+          matchedKpoints: 2,
+          missingKpoints: 0,
+          timeReversalKpoints: 0,
+        },
+      });
+      await flushMicrotasks(8);
+    });
+    expect(mounted.result.current.activeElectronicTabId).toBe(tabBId);
+    expect(mounted.result.current.unfoldedBand).toBeNull();
+    expect(mounted.result.current.unfoldingStatus).toBe('idle');
+    expect(savedRecords.length).toBe(putsBeforeAbort);
+
+    await mounted.unmount();
+  });
 });
