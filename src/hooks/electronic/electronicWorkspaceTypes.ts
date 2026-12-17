@@ -4,13 +4,17 @@ import type {
   BandStructureData,
   DosData,
   DosOrientation,
+  GammaHalfAxis,
   PlotAspectRatioPreset,
   PlotLayoutMode,
   ProjectedBandData,
   ResolvedFermiResult,
   SpinDisplayFilter,
+  UnfoldedBandData,
+  UnfoldingColorMode,
+  UnfoldingKPathVertex,
 } from '../../analysis/electronic';
-import type { StructureState } from '../../core';
+import type { Mat3, StructureState } from '../../core';
 import type { TranslateFn } from '../../i18n';
 import type {
   ElectronicCacheOptions,
@@ -24,12 +28,17 @@ import type {
 import type {
   ElectronicCacheGuard,
   MutableBox,
+  OpenProjectBinarySourceResult,
   OpenProjectFileStreamResult,
   ReadNodeFileTextResult,
   StateSetter,
 } from '../project/projectWorkspaceTypes';
 import type { TabGroup, TabGroupColorToken } from '../tabGroups';
 import type { StorageLike } from '../useViewportSettings';
+import type {
+  BandUnfoldingWorkerClient,
+  UnfoldingWorkerFactory,
+} from './unfoldingWorkerClient';
 
 export const OUTCAR_TAIL_BYTES = 256 * 1024;
 export const STANDALONE_FILE_CHUNK_BYTES = 256 * 1024;
@@ -45,6 +54,7 @@ export const MAX_ELECTRONIC_HOT_CACHE = 4;
 export const STANDALONE_ELECTRONIC_CACHE_PROJECT_ID = '__standalone__';
 
 export type ElectronicWorkspaceStatus = 'idle' | 'loading' | 'ready' | 'error';
+export type UnfoldingStatus = 'idle' | 'computing' | 'ready' | 'error';
 export type ElectronicSourceMode = 'none' | 'project' | 'standalone';
 export type ElectronicTabSourceMode = Exclude<ElectronicSourceMode, 'none'>;
 export type ElectronicFermiMode = 'auto' | 'vbm' | 'manual';
@@ -54,7 +64,8 @@ export type ElectronicFileRoleKey =
   | 'kpoints'
   | 'doscar'
   | 'structure'
-  | 'outcar';
+  | 'outcar'
+  | 'wavecar';
 
 export interface ElectronicLoadedFileItem {
   readonly role: ElectronicFileRoleKey;
@@ -68,7 +79,7 @@ export interface ElectronicLoadedFileItem {
 
 export interface ElectronicParseProgress {
   readonly active: boolean;
-  readonly phase: 'pairing' | 'reading' | 'procar' | 'analyzing';
+  readonly phase: 'pairing' | 'reading' | 'procar' | 'analyzing' | 'unfolding';
   readonly fileName: string | null;
   readonly bytesRead: number;
   readonly totalBytes: number | null;
@@ -128,6 +139,10 @@ export interface ElectronicPlotSettings {
   readonly skipBandGap: boolean;
   readonly showLegend: boolean;
   readonly fontScale: number;
+  readonly showUnfolded: boolean;
+  readonly unfoldMinWeight: number;
+  readonly unfoldPointScale: number;
+  readonly unfoldColorMode: UnfoldingColorMode;
 }
 
 export const DEFAULT_ELECTRONIC_PLOT_SETTINGS: ElectronicPlotSettings = {
@@ -149,6 +164,10 @@ export const DEFAULT_ELECTRONIC_PLOT_SETTINGS: ElectronicPlotSettings = {
   skipBandGap: false,
   showLegend: true,
   fontScale: 1.0,
+  showUnfolded: false,
+  unfoldMinWeight: 0.03,
+  unfoldPointScale: 1.0,
+  unfoldColorMode: 'projected',
 };
 
 export interface PersistedElectronicPlotPrefs {
@@ -163,6 +182,38 @@ export interface PersistedElectronicPlotPrefs {
   readonly spinDownDashed: boolean;
   readonly skipBandGap: boolean;
   readonly lockEnergyWindow: boolean;
+  readonly showUnfolded: boolean;
+  readonly unfoldMinWeight: number;
+  readonly unfoldPointScale: number;
+  readonly unfoldColorMode: UnfoldingColorMode;
+}
+
+export interface UnfoldingKPathSpec {
+  readonly vertices: readonly UnfoldingKPathVertex[];
+  readonly pointsPerSegment: number;
+  readonly energyWindowRel?: readonly [number, number] | null;
+  readonly gammaHalfAxis?: 'auto' | GammaHalfAxis;
+  readonly scfKpointOffset?: number;
+}
+
+export interface ElectronicTabUnfoldingConfig {
+  readonly enabled: boolean;
+  readonly matrix: Mat3;
+  readonly kpathSpec: UnfoldingKPathSpec | null;
+  readonly wavecarPath: string | null;
+  readonly unfoldedCacheKey: string | null;
+}
+
+export interface RunBandUnfoldingInput {
+  readonly matrix?: Mat3;
+  readonly kpathSpec?: UnfoldingKPathSpec | null;
+  readonly wavecarPath?: string | null;
+  readonly wavecarNodeId?: string | null;
+  readonly wavecarFile?: File | null;
+  readonly energyWindowRel?: readonly [number, number] | null;
+  readonly gammaHalfAxis?: 'auto' | GammaHalfAxis;
+  readonly scfKpointOffset?: number;
+  readonly forceRecompute?: boolean;
 }
 
 export interface ElectronicTabFermiOverride {
@@ -211,6 +262,8 @@ export interface ElectronicTab {
   readonly errorMessage: string | null;
   readonly activeGroup: ElectronicGroup | null;
   readonly activeBundle: ResolvedElectronicBundle | null;
+  /** Lightweight immutable band-unfolding configuration (never stores heavy typed arrays). */
+  readonly unfoldingConfig: ElectronicTabUnfoldingConfig | null;
 }
 
 export interface ElectronicTabsState {
@@ -271,6 +324,9 @@ export interface ElectronicRawStash {
   procarBandStructure: BandStructureData | null;
   /** Tracks whether PROCAR must be re-parsed (e.g. structure or KPOINTS changed). */
   procarContextKey: string | null;
+  /** Standalone RAM-only WAVECAR File reference (never persisted to IndexedDB). */
+  wavecarFile: File | null;
+  wavecarMeta: ElectronicLoadedFileItem | null;
 }
 
 export interface ElectronicHotCacheEntry {
@@ -282,6 +338,7 @@ export interface ElectronicHotCacheEntry {
   readonly bandData: BandStructureData | null;
   readonly projectedBand: ProjectedBandData | null;
   readonly dosData: DosData | null;
+  readonly unfoldedBand: UnfoldedBandData | null;
   readonly rawFermiInputs: RawFermiInputs;
   readonly structureFormula: string | null;
   readonly stash: ElectronicRawStash;
@@ -324,6 +381,11 @@ export interface UseElectronicWorkspaceOptions {
     nodeId: string,
     fileRelativePath: string,
   ) => Promise<OpenProjectFileStreamResult>;
+  /** Optional random-access binary slice opener for project WAVECAR band unfolding. */
+  readonly openProjectBinarySource?: (
+    nodeId: string,
+    fileRelativePath: string,
+  ) => Promise<OpenProjectBinarySourceResult>;
   /** M9.5 live element color resolver (`resolveEffectiveElementColor`). */
   readonly resolveEffectiveElementColor: (symbol: string) => string;
   /** Optional stage-semantic electronic groups from `useProjectWorkspace`. */
@@ -346,6 +408,10 @@ export interface UseElectronicWorkspaceOptions {
   readonly electronicCacheOptions?: ElectronicCacheOptions;
   /** Optional storage override for persisted plot style preferences (primarily for testing). */
   readonly plotPrefsStorage?: StorageLike | null;
+  /** Optional Web Worker factory override for band unfolding (primarily for deterministic tests). */
+  readonly unfoldingWorkerFactory?: UnfoldingWorkerFactory;
+  /** Optional flag forcing main-thread async unfolding fallback (primarily for tests). */
+  readonly forceUnfoldingFallback?: boolean;
   /** Optional non-blocking notice handler (e.g. 12 electronic tab limit). */
   readonly onInfoNotice?: (message: string) => void;
 }
@@ -380,6 +446,10 @@ export interface UseElectronicWorkspaceReturn {
   readonly bandData: BandStructureData | null;
   readonly projectedBand: ProjectedBandData | null;
   readonly dosData: DosData | null;
+  readonly unfoldedBand: UnfoldedBandData | null;
+  readonly unfoldingStatus: UnfoldingStatus;
+  readonly unfoldingError: string | null;
+  readonly unfoldingConfig: ElectronicTabUnfoldingConfig | null;
   readonly bandGap: BandGapResult | null;
   readonly fermiMode: ElectronicFermiMode;
   readonly setFermiMode: (mode: ElectronicFermiMode) => void;
@@ -439,6 +509,11 @@ export interface UseElectronicWorkspaceReturn {
     files: FileList | readonly File[],
     options?: LoadStandaloneElectronicOptions,
   ) => Promise<boolean>;
+  readonly runBandUnfolding: (input?: RunBandUnfoldingInput) => Promise<boolean>;
+  readonly cancelBandUnfolding: () => void;
+  readonly clearBandUnfolding: () => void;
+  readonly attachStandaloneWavecar: (file: File) => void;
+  readonly setUnfoldingConfig: (config: ElectronicTabUnfoldingConfig | null) => void;
   readonly cancelElectronicLoad: () => void;
   readonly clearElectronicWorkspace: () => void;
   readonly toggleProjectionChannel: (channelId: string) => void;
@@ -534,6 +609,11 @@ export interface ElectronicWorkspaceRefs {
   readonly openProjectFileStreamRef: MutableBox<
     UseElectronicWorkspaceOptions['openProjectFileStream']
   >;
+  readonly openProjectBinarySourceRef: MutableBox<
+    UseElectronicWorkspaceOptions['openProjectBinarySource']
+  >;
+  readonly unfoldingWorkerFactoryRef: MutableBox<UnfoldingWorkerFactory | undefined>;
+  readonly forceUnfoldingFallbackRef: MutableBox<boolean>;
   readonly isHandleMountedRef: MutableBox<boolean>;
   readonly mountedHandleKindRef: MutableBox<PersistedHandleKind | null>;
   readonly handlePermissionRef: MutableBox<HandlePermissionState>;
@@ -554,6 +634,10 @@ export interface ElectronicWorkspaceRefs {
   readonly committedSessionSnapshotRef: MutableBox<CommittedSessionSnapshot | null>;
   readonly abortControllerRef: MutableBox<AbortController | null>;
   readonly requestSeqRef: MutableBox<number>;
+  readonly unfoldingAbortControllerRef: MutableBox<AbortController | null>;
+  readonly unfoldingSeqRef: MutableBox<number>;
+  readonly unfoldingWorkerClientRef: MutableBox<BandUnfoldingWorkerClient | null>;
+  readonly committedUnfoldingSnapshotRef: MutableBox<CommittedUnfoldingSnapshot | null>;
   readonly statusRef: MutableBox<ElectronicWorkspaceStatus>;
   readonly sourceModeRef: MutableBox<ElectronicSourceMode>;
   readonly groupIdRef: MutableBox<string | null>;
@@ -563,11 +647,16 @@ export interface ElectronicWorkspaceRefs {
   readonly bandDataRef: MutableBox<BandStructureData | null>;
   readonly projectedBandRef: MutableBox<ProjectedBandData | null>;
   readonly dosDataRef: MutableBox<DosData | null>;
+  readonly unfoldedBandRef: MutableBox<UnfoldedBandData | null>;
+  readonly unfoldingStatusRef: MutableBox<UnfoldingStatus>;
+  readonly unfoldingErrorRef: MutableBox<string | null>;
+  readonly unfoldingConfigRef: MutableBox<ElectronicTabUnfoldingConfig | null>;
   readonly rawFermiInputsRef: MutableBox<RawFermiInputs>;
   readonly structureFormulaRef: MutableBox<string | null>;
   readonly channelsStateRef: MutableBox<readonly ElectronicProjectionChannel[]>;
   readonly colorOverridesRef: MutableBox<ElectronicColorOverrides>;
   readonly bandGapRef: MutableBox<BandGapResult | null>;
+  readonly loadedFilesRef: MutableBox<readonly ElectronicLoadedFileItem[]>;
   readonly uncachedFilesRef: MutableBox<readonly ElectronicLoadedFileItem[]>;
   readonly availableSpeciesRef: MutableBox<readonly string[]>;
   readonly availableOrbitalsRef: MutableBox<readonly string[]>;
@@ -593,6 +682,10 @@ export interface ElectronicWorkspaceSetters {
   readonly setBandData: StateSetter<BandStructureData | null>;
   readonly setProjectedBand: StateSetter<ProjectedBandData | null>;
   readonly setDosData: StateSetter<DosData | null>;
+  readonly setUnfoldedBand: StateSetter<UnfoldedBandData | null>;
+  readonly setUnfoldingStatus: StateSetter<UnfoldingStatus>;
+  readonly setUnfoldingError: StateSetter<string | null>;
+  readonly setUnfoldingConfig: StateSetter<ElectronicTabUnfoldingConfig | null>;
   readonly setFermiMode: StateSetter<ElectronicFermiMode>;
   readonly setManualEFermi: StateSetter<number | null>;
   readonly setRawFermiInputs: StateSetter<RawFermiInputs>;
@@ -661,11 +754,30 @@ export interface ElectronicSessionActionsController {
   readonly setPreviewContainerSize: UseElectronicWorkspaceReturn['setPreviewContainerSize'];
 }
 
+export interface CommittedUnfoldingSnapshot {
+  readonly tabId: string | null;
+  readonly unfoldedBand: UnfoldedBandData | null;
+  readonly unfoldingStatus: UnfoldingStatus;
+  readonly unfoldingError: string | null;
+  readonly unfoldingConfig: ElectronicTabUnfoldingConfig | null;
+}
+
+export interface ElectronicUnfoldingActionsController {
+  readonly abortInFlightUnfolding: (options?: { readonly restoreCommitted?: boolean }) => void;
+  readonly runBandUnfolding: UseElectronicWorkspaceReturn['runBandUnfolding'];
+  readonly cancelBandUnfolding: UseElectronicWorkspaceReturn['cancelBandUnfolding'];
+  readonly clearBandUnfolding: UseElectronicWorkspaceReturn['clearBandUnfolding'];
+  readonly attachStandaloneWavecar: UseElectronicWorkspaceReturn['attachStandaloneWavecar'];
+  readonly setUnfoldingConfig: UseElectronicWorkspaceReturn['setUnfoldingConfig'];
+}
+
 export interface CommitElectronicPayloadParams {
   readonly targetTabId?: string | null;
   readonly band: BandStructureData | null;
   readonly projected: ProjectedBandData | null;
   readonly dos: DosData | null;
+  readonly unfoldedBand?: UnfoldedBandData | null;
+  readonly unfoldingConfig?: ElectronicTabUnfoldingConfig | null;
   readonly rawFermiInputs: RawFermiInputs;
   readonly structureFormula: string | null;
   readonly loadedFromBinaryCache: boolean;

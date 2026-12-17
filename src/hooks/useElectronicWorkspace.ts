@@ -5,11 +5,13 @@ import {
   type BandStructureData,
   type DosData,
   type ProjectedBandData,
+  type UnfoldedBandData,
 } from '../analysis/electronic';
 import { useI18n } from '../i18n';
 import type { ElectronicGroup, ResolvedElectronicBundle } from '../project';
 import { createElectronicGroupLoaderController } from './electronic/electronicGroupLoader';
 import {
+  buildUnfoldedBandGapAdapter,
   collectBundleSourcePaths,
   createEmptyStash,
   extractAvailableOrbitals,
@@ -28,6 +30,7 @@ import {
   createEmptyElectronicTabsState,
   toElectronicTabDisplayItems,
 } from './electronic/electronicTabs';
+import { createElectronicUnfoldingActionsController } from './electronic/electronicUnfoldingActions';
 import {
   DEFAULT_ELECTRONIC_PLOT_SETTINGS,
   EMPTY_ELECTRONIC_COLOR_OVERRIDES,
@@ -37,6 +40,7 @@ import {
   MAX_ELECTRONIC_TABS,
   type ActiveProjectTarget,
   type CommittedSessionSnapshot,
+  type CommittedUnfoldingSnapshot,
   type ElectronicColorOverrides,
   type ElectronicFermiMode,
   type ElectronicHotCachePool,
@@ -46,14 +50,17 @@ import {
   type ElectronicProjectionChannel,
   type ElectronicRawStash,
   type ElectronicSourceMode,
+  type ElectronicTabUnfoldingConfig,
   type ElectronicTabsState,
   type ElectronicWorkspaceRuntimeContext,
   type ElectronicWorkspaceStatus,
   type PreviewContainerSize,
   type RawFermiInputs,
+  type UnfoldingStatus,
   type UseElectronicWorkspaceOptions,
   type UseElectronicWorkspaceReturn,
 } from './electronic/electronicWorkspaceTypes';
+import type { BandUnfoldingWorkerClient } from './electronic/unfoldingWorkerClient';
 
 export { computeBundleCacheKey } from './electronic/electronicLoadHelpers';
 export {
@@ -126,11 +133,15 @@ export type {
   ElectronicTabFermiOverride,
   ElectronicTabsState,
   ElectronicTabSourceMode,
+  ElectronicTabUnfoldingConfig,
   ElectronicWorkspaceStatus,
   LoadStandaloneElectronicOptions,
   PersistedElectronicPlotPrefs,
   ResolvedElectronicProjectionChannel,
   RestoreElectronicTabsOptions,
+  RunBandUnfoldingInput,
+  UnfoldingKPathSpec,
+  UnfoldingStatus,
   UseElectronicWorkspaceOptions,
   UseElectronicWorkspaceReturn,
 } from './electronic/electronicWorkspaceTypes';
@@ -158,6 +169,7 @@ export function useElectronicWorkspace(
     readNodeFileText,
     readProjectFileTailText,
     openProjectFileStream,
+    openProjectBinarySource,
     resolveEffectiveElementColor,
     electronicGroups: providedElectronicGroups,
     groupOverrides,
@@ -167,6 +179,8 @@ export function useElectronicWorkspace(
     handlePermission = 'none',
     electronicCacheOptions,
     plotPrefsStorage,
+    unfoldingWorkerFactory,
+    forceUnfoldingFallback = false,
     onInfoNotice,
   } = options;
 
@@ -177,6 +191,9 @@ export function useElectronicWorkspace(
   const readNodeFileTextRef = useLatestRef(readNodeFileText);
   const readProjectFileTailTextRef = useLatestRef(readProjectFileTailText);
   const openProjectFileStreamRef = useLatestRef(openProjectFileStream);
+  const openProjectBinarySourceRef = useLatestRef(openProjectBinarySource);
+  const unfoldingWorkerFactoryRef = useLatestRef(unfoldingWorkerFactory);
+  const forceUnfoldingFallbackRef = useLatestRef(forceUnfoldingFallback);
   const isHandleMountedRef = useLatestRef(isHandleMounted);
   const mountedHandleKindRef = useLatestRef(mountedHandleKind);
   const handlePermissionRef = useLatestRef(handlePermission);
@@ -214,6 +231,11 @@ export function useElectronicWorkspace(
   const [bandData, setBandData] = useState<BandStructureData | null>(null);
   const [projectedBand, setProjectedBand] = useState<ProjectedBandData | null>(null);
   const [dosData, setDosData] = useState<DosData | null>(null);
+  const [unfoldedBand, setUnfoldedBand] = useState<UnfoldedBandData | null>(null);
+  const [unfoldingStatus, setUnfoldingStatus] = useState<UnfoldingStatus>('idle');
+  const [unfoldingError, setUnfoldingError] = useState<string | null>(null);
+  const [unfoldingConfig, setUnfoldingConfigState] =
+    useState<ElectronicTabUnfoldingConfig | null>(null);
 
   const [fermiMode, setFermiModeState] = useState<ElectronicFermiMode>('auto');
   const [manualEFermi, setManualEFermiState] = useState<number | null>(null);
@@ -247,18 +269,40 @@ export function useElectronicWorkspace(
   const committedSessionSnapshotRef = useRef<CommittedSessionSnapshot | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const requestSeqRef = useRef(0);
+  const unfoldingAbortControllerRef = useRef<AbortController | null>(null);
+  const unfoldingSeqRef = useRef(0);
+  const unfoldingWorkerClientRef = useRef<BandUnfoldingWorkerClient | null>(null);
+  const committedUnfoldingSnapshotRef = useRef<CommittedUnfoldingSnapshot | null>(null);
 
-  // Abort any in-flight stream parse on unmount
+  // Abort any in-flight stream parse or band unfolding Worker on unmount
   useEffect(() => {
     return () => {
       abortControllerRef.current?.abort();
+      unfoldingAbortControllerRef.current?.abort();
+      unfoldingWorkerClientRef.current?.dispose();
+      unfoldingWorkerClientRef.current = null;
     };
   }, []);
 
-  const activeSourcePaths = useMemo<readonly string[]>(
-    () => (sourceMode !== 'project' ? [] : collectBundleSourcePaths(activeBundle)),
-    [sourceMode, activeBundle],
-  );
+  const activeSourcePaths = useMemo<readonly string[]>(() => {
+    if (sourceMode !== 'project') return [];
+    const base = collectBundleSourcePaths(activeBundle);
+    const wavecarPaths = [
+      activeBundle?.wavecar?.entry.relativePath,
+      unfoldingConfig?.wavecarPath,
+    ].filter((p): p is string => Boolean(p && p.trim().length > 0));
+    if (wavecarPaths.length === 0) return base;
+    const seen = new Set(base);
+    const next = [...base];
+    for (const p of wavecarPaths) {
+      if (!seen.has(p)) {
+        seen.add(p);
+        next.push(p);
+      }
+    }
+    return next;
+  }, [sourceMode, activeBundle, unfoldingConfig?.wavecarPath]);
+
   const availableSpecies = useMemo(
     () => extractSpeciesForChannels(projectedBand, dosData),
     [projectedBand, dosData],
@@ -268,28 +312,69 @@ export function useElectronicWorkspace(
     [projectedBand, dosData],
   );
 
-  // Compute preliminary band gap to obtain VBM energy when user selects `vbm` Fermi mode
-  const autoFermiForGap = useMemo(
-    () => resolveReferenceFermi({ ...rawFermiInputs, preferredMode: 'auto' }),
-    [rawFermiInputs],
+  // When unfolded view is active and unfolded data is ready, evaluate band gap on
+  // the primitive k-path with Popescu-Zunger spectral weights to filter ghost states.
+  const useUnfoldedForGap = plotSettings.showUnfolded && unfoldedBand !== null;
+  const effectiveBandForGap = useMemo(
+    () => (useUnfoldedForGap ? buildUnfoldedBandGapAdapter(unfoldedBand) : bandData),
+    [useUnfoldedForGap, unfoldedBand, bandData],
   );
-  const preliminaryBandGap = useMemo(
-    () => (bandData ? computeBandGap(bandData, autoFermiForGap.eFermi) : null),
-    [bandData, autoFermiForGap.eFermi],
-  );
-  const resolvedFermi = useMemo(
+  const gapOptions = useMemo(
     () =>
-      resolveWorkspaceFermi(
-        rawFermiInputs,
-        preliminaryBandGap?.overall.vbm?.energy ?? null,
-        manualEFermi,
-        fermiMode,
-      ),
-    [rawFermiInputs, preliminaryBandGap, manualEFermi, fermiMode],
+      useUnfoldedForGap
+        ? {
+            spectralWeightsUp: unfoldedBand.weightsUp,
+            spectralWeightsDown: unfoldedBand.weightsDown,
+            minSpectralWeight: plotSettings.unfoldMinWeight,
+          }
+        : undefined,
+    [useUnfoldedForGap, unfoldedBand, plotSettings.unfoldMinWeight],
   );
+
+  // Compute preliminary band gap to obtain VBM energy when user selects `vbm` Fermi mode
+  const autoFermiForGap = useMemo(() => {
+    const resolved = resolveReferenceFermi({ ...rawFermiInputs, preferredMode: 'auto' });
+    if (resolved.eFermi !== null) return resolved;
+    if (useUnfoldedForGap && unfoldedBand.eFermiFromWavecar !== null) {
+      return {
+        eFermi: unfoldedBand.eFermiFromWavecar,
+        source: 'local-outcar' as const,
+        sourceLabel: unfoldingConfig?.wavecarPath ?? 'WAVECAR',
+        nonScfWarning: false,
+      };
+    }
+    return resolved;
+  }, [rawFermiInputs, useUnfoldedForGap, unfoldedBand, unfoldingConfig?.wavecarPath]);
+
+  const preliminaryBandGap = useMemo(
+    () =>
+      effectiveBandForGap
+        ? computeBandGap(effectiveBandForGap, autoFermiForGap.eFermi, gapOptions)
+        : null,
+    [effectiveBandForGap, autoFermiForGap.eFermi, gapOptions],
+  );
+  const resolvedFermi = useMemo(() => {
+    const resolved = resolveWorkspaceFermi(
+      rawFermiInputs,
+      preliminaryBandGap?.overall.vbm?.energy ?? null,
+      manualEFermi,
+      fermiMode,
+    );
+    if (
+      resolved.eFermi === null &&
+      fermiMode === 'auto' &&
+      autoFermiForGap.eFermi !== null
+    ) {
+      return autoFermiForGap;
+    }
+    return resolved;
+  }, [rawFermiInputs, preliminaryBandGap, manualEFermi, fermiMode, autoFermiForGap]);
   const bandGap = useMemo(
-    () => (bandData ? computeBandGap(bandData, resolvedFermi.eFermi) : null),
-    [bandData, resolvedFermi.eFermi],
+    () =>
+      effectiveBandForGap
+        ? computeBandGap(effectiveBandForGap, resolvedFermi.eFermi, gapOptions)
+        : null,
+    [effectiveBandForGap, resolvedFermi.eFermi, gapOptions],
   );
 
   const statusRef = useLatestRef(status);
@@ -301,11 +386,16 @@ export function useElectronicWorkspace(
   const bandDataRef = useLatestRef(bandData);
   const projectedBandRef = useLatestRef(projectedBand);
   const dosDataRef = useLatestRef(dosData);
+  const unfoldedBandRef = useLatestRef(unfoldedBand);
+  const unfoldingStatusRef = useLatestRef(unfoldingStatus);
+  const unfoldingErrorRef = useLatestRef(unfoldingError);
+  const unfoldingConfigRef = useLatestRef(unfoldingConfig);
   const rawFermiInputsRef = useLatestRef(rawFermiInputs);
   const structureFormulaRef = useLatestRef(structureFormula);
   const channelsStateRef = useLatestRef(channelsState);
   const colorOverridesRef = useLatestRef(colorOverrides);
   const bandGapRef = useLatestRef(bandGap);
+  const loadedFilesRef = useLatestRef(loadedFiles);
   const uncachedFilesRef = useLatestRef(uncachedFiles);
   const availableSpeciesRef = useLatestRef(availableSpecies);
   const availableOrbitalsRef = useLatestRef(availableOrbitals);
@@ -340,6 +430,9 @@ export function useElectronicWorkspace(
         readNodeFileTextRef,
         readProjectFileTailTextRef,
         openProjectFileStreamRef,
+        openProjectBinarySourceRef,
+        unfoldingWorkerFactoryRef,
+        forceUnfoldingFallbackRef,
         isHandleMountedRef,
         mountedHandleKindRef,
         handlePermissionRef,
@@ -358,6 +451,10 @@ export function useElectronicWorkspace(
         committedSessionSnapshotRef,
         abortControllerRef,
         requestSeqRef,
+        unfoldingAbortControllerRef,
+        unfoldingSeqRef,
+        unfoldingWorkerClientRef,
+        committedUnfoldingSnapshotRef,
         statusRef,
         sourceModeRef,
         groupIdRef,
@@ -367,11 +464,16 @@ export function useElectronicWorkspace(
         bandDataRef,
         projectedBandRef,
         dosDataRef,
+        unfoldedBandRef,
+        unfoldingStatusRef,
+        unfoldingErrorRef,
+        unfoldingConfigRef,
         rawFermiInputsRef,
         structureFormulaRef,
         channelsStateRef,
         colorOverridesRef,
         bandGapRef,
+        loadedFilesRef,
         uncachedFilesRef,
         availableSpeciesRef,
         availableOrbitalsRef,
@@ -395,6 +497,10 @@ export function useElectronicWorkspace(
         setBandData,
         setProjectedBand,
         setDosData,
+        setUnfoldedBand,
+        setUnfoldingStatus,
+        setUnfoldingError,
+        setUnfoldingConfig: setUnfoldingConfigState,
         setFermiMode: setFermiModeState,
         setManualEFermi: setManualEFermiState,
         setRawFermiInputs,
@@ -404,9 +510,14 @@ export function useElectronicWorkspace(
         setPreviewContainerSizeState,
       },
     };
-    const groupLoader = createElectronicGroupLoaderController(runtimeCtx);
-    const sessionActions = createElectronicSessionActionsController(runtimeCtx, groupLoader);
-    return { groupLoader, sessionActions };
+    const unfoldingActions = createElectronicUnfoldingActionsController(runtimeCtx);
+    const groupLoader = createElectronicGroupLoaderController(runtimeCtx, unfoldingActions);
+    const sessionActions = createElectronicSessionActionsController(
+      runtimeCtx,
+      groupLoader,
+      unfoldingActions,
+    );
+    return { groupLoader, sessionActions, unfoldingActions };
   }, []);
 
   return useMemo(
@@ -429,6 +540,10 @@ export function useElectronicWorkspace(
       bandData,
       projectedBand,
       dosData,
+      unfoldedBand,
+      unfoldingStatus,
+      unfoldingError,
+      unfoldingConfig,
       bandGap,
       fermiMode,
       setFermiMode: controllers.sessionActions.setFermiMode,
@@ -462,6 +577,11 @@ export function useElectronicWorkspace(
       loadElectronicFromGroup: controllers.groupLoader.loadElectronicFromGroup,
       reloadActiveElectronic: controllers.groupLoader.reloadActiveElectronic,
       loadStandaloneElectronicFiles: controllers.sessionActions.loadStandaloneElectronicFiles,
+      runBandUnfolding: controllers.unfoldingActions.runBandUnfolding,
+      cancelBandUnfolding: controllers.unfoldingActions.cancelBandUnfolding,
+      clearBandUnfolding: controllers.unfoldingActions.clearBandUnfolding,
+      attachStandaloneWavecar: controllers.unfoldingActions.attachStandaloneWavecar,
+      setUnfoldingConfig: controllers.unfoldingActions.setUnfoldingConfig,
       cancelElectronicLoad: controllers.groupLoader.cancelElectronicLoad,
       clearElectronicWorkspace: controllers.sessionActions.clearElectronicWorkspace,
       toggleProjectionChannel: controllers.sessionActions.toggleProjectionChannel,
@@ -482,7 +602,9 @@ export function useElectronicWorkspace(
       activeGroup, activeBundle, activeSourcePaths,
       loadedFromBinaryCache, needsHandleReconnect, loadedFiles, uncachedFiles,
       progress, errorMessage, warningMessages,
-      bandData, projectedBand, dosData, bandGap,
+      bandData, projectedBand, dosData,
+      unfoldedBand, unfoldingStatus, unfoldingError, unfoldingConfig,
+      bandGap,
       fermiMode, manualEFermi, resolvedFermi,
       availableSpecies, availableOrbitals, projectionChannels,
       electronicTabs, electronicTabGroups, activeElectronicTabId, canAddElectronicTab,

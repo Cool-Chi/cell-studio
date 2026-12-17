@@ -4,6 +4,7 @@ import type {
   BandStructureData,
   DosData,
   PlotAspectRatioPreset,
+  UnfoldingColorMode,
 } from '../../analysis/electronic';
 import { PLATFORM_STORAGE_ADAPTER } from '../../platform';
 import type { StorageLike } from '../useViewportSettings';
@@ -19,6 +20,11 @@ import {
 
 const VALID_ASPECT_RATIO_PRESETS = new Set<PlotAspectRatioPreset>(['auto', '16:9', '4:3']);
 const VALID_PROJECTION_STYLES = new Set<BandProjectionStyle>(['plain', 'colorline', 'fatband']);
+const VALID_UNFOLD_COLOR_MODES = new Set<UnfoldingColorMode>([
+  'monochrome',
+  'weight-colormap',
+  'projected',
+]);
 
 const FALLBACK_CHANNEL_PALETTE = [
   '#2563EB',
@@ -65,6 +71,10 @@ export function extractPersistedElectronicPlotPrefs(
     spinDownDashed: settings.spinDownDashed,
     skipBandGap: settings.skipBandGap,
     lockEnergyWindow: settings.lockEnergyWindow,
+    showUnfolded: settings.showUnfolded,
+    unfoldMinWeight: settings.unfoldMinWeight,
+    unfoldPointScale: settings.unfoldPointScale,
+    unfoldColorMode: settings.unfoldColorMode,
   };
 }
 
@@ -78,6 +88,7 @@ export function sanitizePersistedElectronicPlotPrefs(
   const obj = raw as Record<string, unknown>;
   const aspectRaw = obj.aspectRatioPreset;
   const projRaw = obj.projectionStyle;
+  const unfoldColorRaw = obj.unfoldColorMode;
 
   return {
     dosSmearing: validateNumberInRange(obj.dosSmearing, 0, 0.3, defaults.dosSmearing),
@@ -99,6 +110,24 @@ export function sanitizePersistedElectronicPlotPrefs(
     spinDownDashed: validateBoolean(obj.spinDownDashed, defaults.spinDownDashed),
     skipBandGap: validateBoolean(obj.skipBandGap, defaults.skipBandGap),
     lockEnergyWindow: validateBoolean(obj.lockEnergyWindow, defaults.lockEnergyWindow),
+    showUnfolded: validateBoolean(obj.showUnfolded, defaults.showUnfolded),
+    unfoldMinWeight: validateNumberInRange(
+      obj.unfoldMinWeight,
+      0,
+      1,
+      defaults.unfoldMinWeight,
+    ),
+    unfoldPointScale: validateNumberInRange(
+      obj.unfoldPointScale,
+      0.3,
+      3.0,
+      defaults.unfoldPointScale,
+    ),
+    unfoldColorMode:
+      typeof unfoldColorRaw === 'string' &&
+      VALID_UNFOLD_COLOR_MODES.has(unfoldColorRaw as UnfoldingColorMode)
+        ? (unfoldColorRaw as UnfoldingColorMode)
+        : defaults.unfoldColorMode,
   };
 }
 

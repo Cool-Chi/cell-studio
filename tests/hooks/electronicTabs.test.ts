@@ -28,6 +28,7 @@ import {
   type ElectronicHotCacheEntry,
 } from '../../src/hooks/useElectronicWorkspace';
 
+import type { UnfoldedBandData } from '../../src/analysis/electronic/unfolding';
 import {
   EMPTY_ELECTRONIC_COLOR_OVERRIDES,
   EMPTY_RAW_FERMI_INPUTS,
@@ -37,6 +38,7 @@ function makeDummyHotEntry(
   tabId: string,
   projectId: string | null,
   sourcePaths: readonly string[],
+  unfoldedBand: UnfoldedBandData | null = null,
 ): ElectronicHotCacheEntry {
   return {
     tabId,
@@ -47,6 +49,7 @@ function makeDummyHotEntry(
     bandData: null,
     projectedBand: null,
     dosData: null,
+    unfoldedBand,
     rawFermiInputs: EMPTY_RAW_FERMI_INPUTS,
     structureFormula: 'CsPbBr3',
     stash: {
@@ -68,6 +71,8 @@ function makeDummyHotEntry(
       procarProjected: null,
       procarBandStructure: null,
       procarContextKey: null,
+      wavecarFile: null,
+      wavecarMeta: null,
     },
     channelsState: [],
     colorOverrides: EMPTY_ELECTRONIC_COLOR_OVERRIDES,
@@ -264,10 +269,59 @@ describe('hooks/electronic/electronicTabs pure state machine', () => {
       resolveStandaloneDropAction(readyProjectTab, [{ name: 'EIGENVAL' }]),
     ).toBe('create-new');
 
-    // 5. Q3: Complete project tab receiving only auxiliary files (KPOINTS/POSCAR/OUTCAR) merges supplement
+    // 5. Q3: Complete project tab receiving only auxiliary files (KPOINTS/POSCAR/OUTCAR/WAVECAR) merges supplement
     expect(
       resolveStandaloneDropAction(readyProjectTab, [{ name: 'KPOINTS' }]),
     ).toBe('merge-active');
+    expect(
+      resolveStandaloneDropAction(readyProjectTab, [{ name: 'WAVECAR' }]),
+    ).toBe('merge-active');
+    expect(
+      resolveStandaloneDropAction(null, [{ name: 'WAVECAR' }]),
+    ).toBe('create-new');
+  });
+
+  it('initializes unfoldingConfig to null and immutably deep-clones unfoldingConfig updates', () => {
+    const opened = openElectronicGroupTab(createEmptyElectronicTabsState(), {
+      id: 'tab-uf',
+      projectId: 'proj-1',
+      groupId: 'grp-1',
+      projectTarget: { kind: 'group', groupId: 'grp-1' },
+      title: 'Mat1',
+      fullPath: 'Mat1',
+    });
+    if (!opened.ok) throw new Error('expected ok');
+    expect(opened.tab.unfoldingConfig).toBeNull();
+
+    const matrix: [[number, number, number], [number, number, number], [number, number, number]] = [
+      [2, 0, 0],
+      [0, 2, 0],
+      [0, 0, 2],
+    ];
+    const vertices = [
+      { label: 'Γ', frac: [0, 0, 0] as [number, number, number] },
+      { label: 'X', frac: [0.5, 0, 0] as [number, number, number] },
+    ];
+    const updated = updateElectronicTab(opened.state, 'tab-uf', {
+      unfoldingConfig: {
+        enabled: true,
+        matrix,
+        kpathSpec: { vertices, pointsPerSegment: 10 },
+        wavecarPath: 'Mat1/band/WAVECAR',
+        unfoldedCacheKey: 'uf-key-1',
+      },
+    });
+    // Mutating caller inputs must not affect persisted tab snapshot
+    matrix[0][0] = 9;
+    vertices[0]!.frac[0] = 0.25;
+
+    const stored = updated.tabs[0]?.unfoldingConfig;
+    expect(stored).not.toBeNull();
+    expect(stored?.enabled).toBe(true);
+    expect(stored?.matrix[0][0]).toBe(2);
+    expect(stored?.kpathSpec?.vertices[0]?.frac[0]).toBe(0);
+    expect(stored?.wavecarPath).toBe('Mat1/band/WAVECAR');
+    expect(stored?.unfoldedCacheKey).toBe('uf-key-1');
   });
 
   it('preserves global visual plot settings across tab switches while respecting lockEnergyWindow', () => {
@@ -425,5 +479,40 @@ describe('hooks/electronic/electronicTabs 4-slot RAM LRU hot cache pool', () => 
     expect(pool.has('p1-b')).toBe(false);
     expect(pool.has('p2-a')).toBe(true);
     expect(pool.has('solo-1')).toBe(true);
+  });
+
+  it('retains unfoldedBand payload on hot cache entries cleanly across set/get', () => {
+    const pool = createElectronicHotCachePool(4);
+    const dummyUnfolded: UnfoldedBandData = {
+      spinMode: 1,
+      isSpinorSoc: false,
+      isGammaOnly: false,
+      nPrimKpoints: 2,
+      nSuperBands: 2,
+      transformMatrix: [
+        [2, 0, 0],
+        [0, 2, 0],
+        [0, 0, 2],
+      ],
+      kDistances: new Float64Array([0, 1]),
+      kPointsPrimFrac: new Float64Array([0, 0, 0, 0.5, 0, 0]),
+      energiesUp: new Float64Array([-0.5, 1.2, -0.3, 1.4]),
+      weightsUp: new Float32Array([0.9, 0.85, 0.88, 0.92]),
+      energiesDown: null,
+      weightsDown: null,
+      ticks: [
+        { kDist: 0, label: 'Γ', isDiscontinuity: false },
+        { kDist: 1, label: 'X', isDiscontinuity: false },
+      ],
+      segmentBreaks: [],
+      primToSuperKIndex: new Int32Array([0, 1]),
+      eFermiFromWavecar: 0.0,
+      computedEnergyWindowRel: [-6, 6],
+    };
+
+    pool.set('t-uf', makeDummyHotEntry('t-uf', 'proj-1', ['matA/band/WAVECAR'], dummyUnfolded));
+    const fetched = pool.get('t-uf');
+    expect(fetched?.unfoldedBand).toBe(dummyUnfolded);
+    expect(fetched?.unfoldedBand?.nPrimKpoints).toBe(2);
   });
 });

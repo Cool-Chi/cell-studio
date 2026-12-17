@@ -114,6 +114,10 @@ describe('Electronic plot single-source builder & unfolded export filename helpe
     skipBandGap: false,
     showLegend: true,
     fontScale: 1,
+    showUnfolded: false,
+    unfoldMinWeight: 0.03,
+    unfoldPointScale: 1.0,
+    unfoldColorMode: 'projected',
   };
 
   const minimalUnfoldedBand: UnfoldedBandData = {

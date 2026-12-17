@@ -144,6 +144,7 @@ export function useProjectElectronicBridge({
     captureTabsState: captureElectronicTabsState,
     restoreTabsState: restoreElectronicTabsState,
     evictHotCacheForProject,
+    cancelBandUnfolding,
   } = electronicWorkspace;
 
   const reloadStaleSeqRef = useRef<number>(0);
@@ -280,6 +281,7 @@ export function useProjectElectronicBridge({
       const outgoingKey = activeSessionKeyRef.current;
       const nextKey = resolveProjectSessionKey(index.id);
       if (nextKey !== outgoingKey) {
+        cancelBandUnfolding?.();
         const outgoingSnapshot = captureActiveSession(outgoingKey);
         sessionsMapRef.current = saveProjectSession(sessionsMapRef.current, outgoingSnapshot);
         activateSessionForKey(nextKey, { infoNotice: importNotice });
@@ -292,6 +294,7 @@ export function useProjectElectronicBridge({
       onCloseImportModal,
       revealProjectTreePanel,
       t,
+      cancelBandUnfolding,
       captureActiveSession,
       activateSessionForKey,
       onInfoNotice,
@@ -501,6 +504,7 @@ export function useProjectElectronicBridge({
     const seq = ++reloadStaleSeqRef.current;
 
     if (stale.target === 'electronic') {
+      cancelBandUnfolding?.();
       clearStaleActiveResourceForTarget('electronic');
       await reloadActiveElectronic();
       return;
@@ -540,6 +544,7 @@ export function useProjectElectronicBridge({
   }, [
     projectWorkspace.staleActiveResource,
     projectWorkspace.activeNodeId,
+    cancelBandUnfolding,
     clearStaleActiveResourceForTarget,
     reloadActiveElectronic,
     loadProjectNodeStructure,
@@ -557,6 +562,7 @@ export function useProjectElectronicBridge({
       const seq = ++projectSwitchSeqRef.current;
       reloadStaleSeqRef.current += 1;
       openNodeSeqRef.current += 1;
+      cancelBandUnfolding?.();
       onCloseFileViewer?.();
       onOperationError(null);
 
@@ -591,6 +597,7 @@ export function useProjectElectronicBridge({
     [
       projectWorkspace.activeProjectId,
       projectWorkspace.registeredProjects,
+      cancelBandUnfolding,
       onCloseFileViewer,
       onOperationError,
       captureActiveSession,
@@ -639,6 +646,7 @@ export function useProjectElectronicBridge({
         projectSwitchSeqRef.current += 1;
         reloadStaleSeqRef.current += 1;
         openNodeSeqRef.current += 1;
+        cancelBandUnfolding?.();
         onCloseFileViewer?.();
       }
 
@@ -670,6 +678,7 @@ export function useProjectElectronicBridge({
     [
       projectWorkspace.activeProjectId,
       projectWorkspace.registeredProjects,
+      cancelBandUnfolding,
       onCloseFileViewer,
       removeProject,
       evictHotCacheForProject,
@@ -736,6 +745,7 @@ export function useProjectElectronicBridge({
     }
     reloadStaleSeqRef.current += 1;
     openNodeSeqRef.current += 1;
+    cancelBandUnfolding?.();
     onCloseFileViewer?.();
     void clearProject();
     closeProjectTreePanels();
@@ -743,6 +753,7 @@ export function useProjectElectronicBridge({
     projectWorkspace.activeProjectId,
     projectWorkspace.projectIndex?.id,
     handleRemoveProject,
+    cancelBandUnfolding,
     onCloseFileViewer,
     clearProject,
     closeProjectTreePanels,

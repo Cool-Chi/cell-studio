@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
-import type { Vec3 } from '../core';
+import type { Mat3, Vec3 } from '../core';
 import type { ProjectFileEntry } from '../project';
 import type { PendingRemoveProjectInfo } from './project/projectWorkspaceSessions';
 import type { ImportTarget } from './useWorkspaceTabs';
@@ -25,6 +25,9 @@ export function useWorkspaceModalControls() {
   const [pendingUpdateConfirm, setPendingUpdateConfirm] = useState<boolean>(false);
   const [pendingRemoveProject, setPendingRemoveProject] =
     useState<PendingRemoveProjectInfo | null>(null);
+  const [unfoldingKpointsModalOpen, setUnfoldingKpointsModalOpen] = useState<boolean>(false);
+  const [unfoldingKpointsInitialMatrix, setUnfoldingKpointsInitialMatrix] =
+    useState<Mat3 | null>(null);
 
   const openImportReplace = useCallback(() => {
     setImportTarget('replace');
@@ -95,6 +98,24 @@ export function useWorkspaceModalControls() {
     setPendingRemoveProject(null);
   }, []);
 
+  const openUnfoldingKpointsModal = useCallback((initialMatrix?: Mat3 | null) => {
+    setUnfoldingKpointsInitialMatrix(
+      initialMatrix
+        ? [
+            [initialMatrix[0][0], initialMatrix[0][1], initialMatrix[0][2]],
+            [initialMatrix[1][0], initialMatrix[1][1], initialMatrix[1][2]],
+            [initialMatrix[2][0], initialMatrix[2][1], initialMatrix[2][2]],
+          ]
+        : null,
+    );
+    setUnfoldingKpointsModalOpen(true);
+  }, []);
+
+  const closeUnfoldingKpointsModal = useCallback(() => {
+    setUnfoldingKpointsModalOpen(false);
+    setUnfoldingKpointsInitialMatrix(null);
+  }, []);
+
   const hasAnyPrimaryModalOpen =
     importOpen ||
     batchSelectOpen ||
@@ -104,6 +125,7 @@ export function useWorkspaceModalControls() {
     exportOpen ||
     snapshotOpen ||
     electronicExportOpen ||
+    unfoldingKpointsModalOpen ||
     batchAnalysisOpen ||
     shortcutsOpen ||
     fileViewerTarget !== null;
@@ -127,6 +149,8 @@ export function useWorkspaceModalControls() {
       fileViewerTarget,
       pendingUpdateConfirm,
       pendingRemoveProject,
+      unfoldingKpointsModalOpen,
+      unfoldingKpointsInitialMatrix,
       hasAnyPrimaryModalOpen,
       openImportReplace,
       openImportWithTarget,
@@ -146,6 +170,8 @@ export function useWorkspaceModalControls() {
       closeSnapshot,
       openElectronicExport,
       closeElectronicExport,
+      openUnfoldingKpointsModal,
+      closeUnfoldingKpointsModal,
       openBatchAnalysis,
       closeBatchAnalysis,
       openShortcuts,
@@ -174,6 +200,8 @@ export function useWorkspaceModalControls() {
       fileViewerTarget,
       pendingUpdateConfirm,
       pendingRemoveProject,
+      unfoldingKpointsModalOpen,
+      unfoldingKpointsInitialMatrix,
       hasAnyPrimaryModalOpen,
       openImportReplace,
       openImportWithTarget,
@@ -193,6 +221,8 @@ export function useWorkspaceModalControls() {
       closeSnapshot,
       openElectronicExport,
       closeElectronicExport,
+      openUnfoldingKpointsModal,
+      closeUnfoldingKpointsModal,
       openBatchAnalysis,
       closeBatchAnalysis,
       openShortcuts,

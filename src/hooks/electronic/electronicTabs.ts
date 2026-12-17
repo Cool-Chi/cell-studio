@@ -37,6 +37,7 @@ import {
   type ElectronicTab,
   type ElectronicTabDisplayItem,
   type ElectronicTabFermiOverride,
+  type ElectronicTabUnfoldingConfig,
   type ElectronicTabsState,
 } from './electronicWorkspaceTypes';
 
@@ -83,6 +84,7 @@ export interface OpenElectronicGroupTabInput {
   readonly groupOverride?: ElectronicGroupOverride | null;
   readonly activeGroup?: ElectronicGroup | null;
   readonly activeBundle?: ResolvedElectronicBundle | null;
+  readonly unfoldingConfig?: ElectronicTabUnfoldingConfig | null;
 }
 
 export interface OpenStandaloneElectronicTabInput {
@@ -91,6 +93,49 @@ export interface OpenStandaloneElectronicTabInput {
   readonly title?: string;
   readonly structureFormula?: string | null;
   readonly sourcePaths?: readonly string[];
+  readonly unfoldingConfig?: ElectronicTabUnfoldingConfig | null;
+}
+
+export function cloneUnfoldingConfig(
+  config: ElectronicTabUnfoldingConfig | null | undefined,
+): ElectronicTabUnfoldingConfig | null {
+  if (!config) return null;
+  return {
+    enabled: config.enabled,
+    matrix: [
+      [config.matrix[0][0], config.matrix[0][1], config.matrix[0][2]],
+      [config.matrix[1][0], config.matrix[1][1], config.matrix[1][2]],
+      [config.matrix[2][0], config.matrix[2][1], config.matrix[2][2]],
+    ],
+    kpathSpec: config.kpathSpec
+      ? {
+          vertices: config.kpathSpec.vertices.map((v) => ({
+            label: v.label,
+            frac: [v.frac[0], v.frac[1], v.frac[2]],
+            ...(v.breakBefore ? { breakBefore: true } : {}),
+          })),
+          pointsPerSegment: config.kpathSpec.pointsPerSegment,
+          ...(config.kpathSpec.energyWindowRel !== undefined
+            ? {
+                energyWindowRel: config.kpathSpec.energyWindowRel
+                  ? [
+                      config.kpathSpec.energyWindowRel[0],
+                      config.kpathSpec.energyWindowRel[1],
+                    ]
+                  : null,
+              }
+            : {}),
+          ...(config.kpathSpec.gammaHalfAxis !== undefined
+            ? { gammaHalfAxis: config.kpathSpec.gammaHalfAxis }
+            : {}),
+          ...(config.kpathSpec.scfKpointOffset !== undefined
+            ? { scfKpointOffset: config.kpathSpec.scfKpointOffset }
+            : {}),
+        }
+      : null,
+    wavecarPath: config.wavecarPath,
+    unfoldedCacheKey: config.unfoldedCacheKey,
+  };
 }
 
 export type OpenElectronicTabOutcome = 'switched-existing' | 'created';
@@ -196,6 +241,9 @@ export function openElectronicGroupTab(
       ...(input.groupOverride !== undefined ? { groupOverride: input.groupOverride } : {}),
       ...(input.activeGroup !== undefined ? { activeGroup: input.activeGroup } : {}),
       ...(input.activeBundle !== undefined ? { activeBundle: input.activeBundle } : {}),
+      ...(input.unfoldingConfig !== undefined
+        ? { unfoldingConfig: cloneUnfoldingConfig(input.unfoldingConfig) }
+        : {}),
     };
     const nextTabs = state.tabs.map((tab) => (tab.id === existing.id ? updatedTab : tab));
     const expanded = expandTabGroup(
@@ -250,6 +298,7 @@ export function openElectronicGroupTab(
     errorMessage: null,
     activeGroup: input.activeGroup ?? null,
     activeBundle: input.activeBundle ?? null,
+    unfoldingConfig: cloneUnfoldingConfig(input.unfoldingConfig),
   };
 
   return {
@@ -307,6 +356,7 @@ export function openStandaloneElectronicTab(
     errorMessage: null,
     activeGroup: null,
     activeBundle: null,
+    unfoldingConfig: cloneUnfoldingConfig(input.unfoldingConfig),
   };
 
   return {
@@ -355,6 +405,9 @@ export function updateElectronicTab(
         : {}),
       ...(patch.fermiOverride !== undefined
         ? { fermiOverride: { ...patch.fermiOverride } }
+        : {}),
+      ...(patch.unfoldingConfig !== undefined
+        ? { unfoldingConfig: cloneUnfoldingConfig(patch.unfoldingConfig) }
         : {}),
     };
   });
