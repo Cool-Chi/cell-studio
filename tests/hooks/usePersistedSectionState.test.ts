@@ -407,37 +407,72 @@ describe('hooks/usePersistedSectionState (ADR-68 pure storage & sparse manual ov
         onChangeMobileSheetSnap: NOOP,
       });
 
-    // Empty workspace: only Source section renders and smart-defaults to expanded (!hasData === true)
+    // Empty workspace: Unfolding (index 0, default false when !hasWavecar) and Source (index 1, smart default true when !hasData)
     const emptyTree = await renderReactTree(makePanel(false));
     const emptyBtns = findElectronicToggleButtons(emptyTree.container);
-    expect(emptyBtns).toHaveLength(1);
-    expect(emptyBtns[0]!.getAttribute('aria-expanded')).toBe('true');
+    expect(emptyBtns).toHaveLength(2);
+    expect(emptyBtns[0]!.getAttribute('aria-expanded')).toBe('false');
+    expect(emptyBtns[1]!.getAttribute('aria-expanded')).toBe('true');
     await emptyTree.unmount();
 
-    // Loaded workspace (Source untouched): Axes (index 0) defaults to expanded, Source (index 1) smart-defaults to collapsed
+    // Loaded workspace (Unfolding & Source untouched): Axes (0 -> true), Unfolding (1 -> false), Source (2 -> false)
     const loadedTree = await renderReactTree(makePanel(true));
     const loadedBtns = findElectronicToggleButtons(loadedTree.container);
-    expect(loadedBtns).toHaveLength(2);
+    expect(loadedBtns).toHaveLength(3);
     expect(loadedBtns[0]!.getAttribute('aria-expanded')).toBe('true');
     expect(loadedBtns[1]!.getAttribute('aria-expanded')).toBe('false');
+    expect(loadedBtns[2]!.getAttribute('aria-expanded')).toBe('false');
 
-    // User manually collapses Axes and manually expands Source
+    // User manually collapses Axes (0) and manually expands Source (2); leave Unfolding (1) untouched
     await act(async () => {
       (getElementReactProps(loadedBtns[0])?.onClick as (() => void) | undefined)?.();
     });
     await act(async () => {
-      (getElementReactProps(loadedBtns[1])?.onClick as (() => void) | undefined)?.();
+      (getElementReactProps(loadedBtns[2])?.onClick as (() => void) | undefined)?.();
     });
     expect(loadedBtns[0]!.getAttribute('aria-expanded')).toBe('false');
-    expect(loadedBtns[1]!.getAttribute('aria-expanded')).toBe('true');
+    expect(loadedBtns[1]!.getAttribute('aria-expanded')).toBe('false');
+    expect(loadedBtns[2]!.getAttribute('aria-expanded')).toBe('true');
     await loadedTree.unmount();
 
-    // Remounting loaded workspace remembers both manual choices
+    // Remounting loaded workspace remembers both manual choices while untouched Unfolding stays collapsed
     const remountedTree = await renderReactTree(makePanel(true));
     const remountedBtns = findElectronicToggleButtons(remountedTree.container);
-    expect(remountedBtns).toHaveLength(2);
+    expect(remountedBtns).toHaveLength(3);
     expect(remountedBtns[0]!.getAttribute('aria-expanded')).toBe('false');
-    expect(remountedBtns[1]!.getAttribute('aria-expanded')).toBe('true');
+    expect(remountedBtns[1]!.getAttribute('aria-expanded')).toBe('false');
+    expect(remountedBtns[2]!.getAttribute('aria-expanded')).toBe('true');
     await remountedTree.unmount();
+
+    // Legacy persisted electronic section overrides (without 'unfolding' key) preserve old choices & default Unfolding to hasWavecar
+    writePersistedSectionOverrides('electronic', { axes: false, source: true }, storageMock.storage);
+    const wavecarWs = {
+      ...makeMinimalElectronicWorkspace(true),
+      loadedFiles: [
+        {
+          role: 'wavecar' as const,
+          name: 'WAVECAR',
+          path: 'band/WAVECAR',
+          size: 1024,
+          status: 'loaded' as const,
+        },
+      ],
+    };
+    const wavecarTree = await renderReactTree(
+      createElement(ElectronicControlPanel, {
+        workspace: wavecarWs,
+        inspectorMode: 'docked',
+        open: true,
+        onCloseOverlay: NOOP,
+        mobileSheetSnap: 'collapsed',
+        onChangeMobileSheetSnap: NOOP,
+      }),
+    );
+    const wavecarBtns = findElectronicToggleButtons(wavecarTree.container);
+    expect(wavecarBtns).toHaveLength(3);
+    expect(wavecarBtns[0]!.getAttribute('aria-expanded')).toBe('false');
+    expect(wavecarBtns[1]!.getAttribute('aria-expanded')).toBe('true');
+    expect(wavecarBtns[2]!.getAttribute('aria-expanded')).toBe('true');
+    await wavecarTree.unmount();
   });
 });

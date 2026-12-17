@@ -94,6 +94,9 @@ export const enProject = {
   'projectTree.capBandTitle': 'Band structure available',
   'projectTree.capDosTitle': 'Density of states available',
   'projectTree.capProcarTitle': 'Orbital projections (PROCAR) available',
+  'projectTree.roleWavecarTitle': 'WAVECAR wavefunction binary indexed for band unfolding',
+  'projectTree.capWavecarTitle': 'WAVECAR available for band unfolding',
+  'projectTree.zipStoreWavecarHint': 'Uncompressed ZIP (Store) entries slice WAVECAR in O(1); Deflate/ZIP64 requires folder access or manual attachment.',
   'projectTree.manualOverrideMarker': 'Custom',
 
   // Disk File Change Banner

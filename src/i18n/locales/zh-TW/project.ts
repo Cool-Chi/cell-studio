@@ -96,6 +96,9 @@ export const zhTWProject = {
   'projectTree.capBandTitle': '包含能帶結構資料',
   'projectTree.capDosTitle': '包含態密度資料',
   'projectTree.capProcarTitle': '包含軌域投影資料 (PROCAR)',
+  'projectTree.roleWavecarTitle': '已索引 WAVECAR 波函數檔（可用於能帶反折疊）',
+  'projectTree.capWavecarTitle': '包含 WAVECAR（支援超胞能帶反折疊）',
+  'projectTree.zipStoreWavecarHint': '無壓縮 ZIP (Store) 條目支援 O(1) 切片讀取 WAVECAR；Deflate 或 ZIP64 請改用資料夾存取或手動補掛載。',
   'projectTree.manualOverrideMarker': '自訂配對',
 
   // Disk File Change Banner

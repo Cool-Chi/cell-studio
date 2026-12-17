@@ -164,22 +164,44 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     [onSelectElectronicGroup, onSelectProjectGroup, projectIndex, workspace.loadElectronicFromGroup],
   );
 
-  const isLoading = workspace.status === 'loading' || workspace.progress.active;
+  const isUnfoldingRunning =
+    workspace.unfoldingStatus === 'computing' || workspace.progress.phase === 'unfolding';
+  const isLoading =
+    workspace.status === 'loading' ||
+    workspace.progress.active ||
+    workspace.unfoldingStatus === 'computing';
+
+  const resolvedUnfoldedBand =
+    unfoldedBand !== undefined ? unfoldedBand : workspace.unfoldedBand;
+  const resolvedShowUnfolded =
+    showUnfolded !== undefined ? showUnfolded : workspace.plotSettings.showUnfolded;
+  const resolvedUnfoldMinWeight =
+    unfoldMinWeight !== undefined
+      ? unfoldMinWeight
+      : workspace.plotSettings.unfoldMinWeight;
+  const resolvedUnfoldPointScale =
+    unfoldPointScale !== undefined
+      ? unfoldPointScale
+      : workspace.plotSettings.unfoldPointScale;
+  const resolvedUnfoldColorMode =
+    unfoldColorMode !== undefined
+      ? unfoldColorMode
+      : workspace.plotSettings.unfoldColorMode;
 
   const unfoldingOverrides = useMemo<ElectronicUnfoldingPlotOverrides>(
     () => ({
-      unfoldedBand,
-      showUnfolded,
-      unfoldMinWeight,
-      unfoldPointScale,
-      unfoldColorMode,
+      unfoldedBand: resolvedUnfoldedBand,
+      showUnfolded: resolvedShowUnfolded,
+      unfoldMinWeight: resolvedUnfoldMinWeight,
+      unfoldPointScale: resolvedUnfoldPointScale,
+      unfoldColorMode: resolvedUnfoldColorMode,
     }),
     [
-      unfoldedBand,
-      showUnfolded,
-      unfoldMinWeight,
-      unfoldPointScale,
-      unfoldColorMode,
+      resolvedUnfoldedBand,
+      resolvedShowUnfolded,
+      resolvedUnfoldMinWeight,
+      resolvedUnfoldPointScale,
+      resolvedUnfoldColorMode,
     ],
   );
 
@@ -207,8 +229,8 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     workspace.groupId,
     workspace.bandData,
     workspace.dosData,
-    unfoldedBand,
-    showUnfolded,
+    resolvedUnfoldedBand,
+    resolvedShowUnfolded,
     layout?.resolvedLayout,
   ]);
 
@@ -276,7 +298,9 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     showGapMarkers: workspace.plotSettings.showGapMarkers,
     activeGapPairIdx,
     totalGapPairs,
-    onCancelLoad: workspace.cancelElectronicLoad,
+    onCancelLoad: isUnfoldingRunning
+      ? workspace.cancelBandUnfolding
+      : workspace.cancelElectronicLoad,
     onChangeLayoutMode: handleChangeLayoutMode,
     onChangeProjectionStyle: handleChangeProjectionStyle,
     onCycleGapMarkerPair: workspace.cycleGapMarkerPair,

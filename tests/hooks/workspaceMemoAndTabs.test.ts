@@ -461,6 +461,8 @@ describe('hooks/workspaceMemoAndTabs (A3-03 memo stability, DW-06 dirty ref sync
     let triggerUnrelatedUpdate!: () => void;
     let triggerZenModeToggle!: () => void;
     let triggerModalTargetUpdate!: () => void;
+    let triggerOpenUnfoldingKpoints!: () => void;
+    let triggerCloseUnfoldingKpoints!: () => void;
 
     let latestRefs!: {
       appVersion: UseAppVersionCheckResult;
@@ -468,6 +470,7 @@ describe('hooks/workspaceMemoAndTabs (A3-03 memo stability, DW-06 dirty ref sync
       bridge: ReturnType<typeof useProjectElectronicBridge>;
       handleRequestApplyUpdate: () => void;
       handleConfirmDiscardAndUpdate: () => void;
+      openUnfoldingKpointsModal: WorkspaceModalControls['openUnfoldingKpointsModal'];
     };
 
     const getTabLimitNotice = (max: number): string => `Limit ${max}`;
@@ -488,6 +491,13 @@ describe('hooks/workspaceMemoAndTabs (A3-03 memo stability, DW-06 dirty ref sync
       const appVersion = useAppVersionCheck();
       const modals = useWorkspaceModalControls();
       triggerModalTargetUpdate = () => modals.setImportTarget('new-tab');
+      triggerOpenUnfoldingKpoints = () =>
+        modals.openUnfoldingKpointsModal([
+          [2, 0, 0],
+          [0, 2, 0],
+          [0, 0, 1],
+        ]);
+      triggerCloseUnfoldingKpoints = () => modals.closeUnfoldingKpointsModal();
 
       const editorSession = useEditorSession({
         initialEditor: initialTab.editor,
@@ -641,6 +651,7 @@ describe('hooks/workspaceMemoAndTabs (A3-03 memo stability, DW-06 dirty ref sync
         bridge,
         handleRequestApplyUpdate,
         handleConfirmDiscardAndUpdate,
+        openUnfoldingKpointsModal: modals.openUnfoldingKpointsModal,
       };
 
       return React.createElement(
@@ -725,6 +736,9 @@ describe('hooks/workspaceMemoAndTabs (A3-03 memo stability, DW-06 dirty ref sync
         latestRefs.handleConfirmDiscardAndUpdate,
       ),
     ).toBe(true);
+    expect(
+      Object.is(baselineRefs.openUnfoldingKpointsModal, latestRefs.openUnfoldingKpointsModal),
+    ).toBe(true);
     expect(profilerCommits).toEqual(commitsBefore);
 
     // Negative control 1: targeted WorkspaceBannerStack prop update increments ONLY bannerStack (+1)
@@ -740,6 +754,38 @@ describe('hooks/workspaceMemoAndTabs (A3-03 memo stability, DW-06 dirty ref sync
     });
     expect(profilerCommits.bannerStack).toBe(commitsBefore.bannerStack + 1);
     expect(profilerCommits.modalsHost).toBe(commitsBefore.modalsHost + 1);
+
+    // Negative control 3: opening & closing UnfoldingKpointsModal increments ONLY modalsHost while keeping callback identity & bannerStack untouched
+    const modalsBeforeOpen = profilerCommits.modalsHost;
+    await act(async () => {
+      triggerOpenUnfoldingKpoints();
+    });
+    expect(latestRefs.modals.unfoldingKpointsModalOpen).toBe(true);
+    expect(latestRefs.modals.unfoldingKpointsInitialMatrix).toEqual([
+      [2, 0, 0],
+      [0, 2, 0],
+      [0, 0, 1],
+    ]);
+    expect(profilerCommits.bannerStack).toBe(commitsBefore.bannerStack + 1);
+    expect(profilerCommits.modalsHost).toBeGreaterThanOrEqual(modalsBeforeOpen + 1);
+    expect(
+      Object.is(baselineRefs.openUnfoldingKpointsModal, latestRefs.openUnfoldingKpointsModal),
+    ).toBe(true);
+
+    // Unrelated parent updates while modal state stays unchanged produce 0 redundant commits
+    const modalsAfterOpen = profilerCommits.modalsHost;
+    await act(async () => {
+      triggerUnrelatedUpdate();
+    });
+    expect(profilerCommits.bannerStack).toBe(commitsBefore.bannerStack + 1);
+    expect(profilerCommits.modalsHost).toBe(modalsAfterOpen);
+
+    await act(async () => {
+      triggerCloseUnfoldingKpoints();
+    });
+    expect(latestRefs.modals.unfoldingKpointsModalOpen).toBe(false);
+    expect(latestRefs.modals.unfoldingKpointsInitialMatrix).toBeNull();
+    expect(profilerCommits.bannerStack).toBe(commitsBefore.bannerStack + 1);
 
     await tree.unmount();
   });

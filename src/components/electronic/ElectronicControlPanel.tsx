@@ -20,8 +20,10 @@ import {
   usePersistedSectionState,
   type ElectronicPlotSettings,
   type InspectorMode,
+  type LoadNodeStructureResult,
   type UseElectronicWorkspaceReturn,
 } from '../../hooks';
+import type { Mat3 } from '../../core';
 import { useI18n } from '../../i18n';
 import type { SheetAnchorMetrics } from '../../motion';
 import type {
@@ -41,6 +43,11 @@ import {
 import { ElectronicBandGapSection } from './sections/ElectronicBandGapSection';
 import { ElectronicProjectionSection } from './sections/ElectronicProjectionSection';
 import { ElectronicSourceFermiSection } from './sections/ElectronicSourceFermiSection';
+import {
+  ElectronicUnfoldingSection,
+  resolveUnfoldingSectionDefaultExpanded,
+  resolveWavecarSourceStatus,
+} from './sections/ElectronicUnfoldingSection';
 
 export {
   DOS_MAX_SLIDER_MIN,
@@ -72,12 +79,19 @@ export interface ElectronicControlPanelProps {
   ) => void;
   readonly sheetAnimateToRef?: MutableRefObject<((next: MobileSheetSnap) => void) | null>;
   readonly onOpenExportModal?: () => void;
+  readonly activeStructureLattice?: Mat3 | null;
+  readonly loadNodeStructure?: (
+    nodeId: string,
+    overrideFilePath?: string,
+  ) => Promise<LoadNodeStructureResult>;
+  readonly onOpenUnfoldingKpoints?: (initialMatrix?: Mat3 | null) => void;
 }
 
-type ElectronicSectionKey = 'axes' | 'projection' | 'gap' | 'source';
+type ElectronicSectionKey = 'axes' | 'unfolding' | 'projection' | 'gap' | 'source';
 
 const ELECTRONIC_SECTION_KEYS: readonly ElectronicSectionKey[] = [
   'axes',
+  'unfolding',
   'projection',
   'gap',
   'source',
@@ -113,6 +127,9 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
   onChangeMobileSheetSnap,
   onMobileSheetVisualHeightChange,
   sheetAnimateToRef,
+  activeStructureLattice = null,
+  loadNodeStructure,
+  onOpenUnfoldingKpoints,
 }: ElectronicControlPanelProps) {
   const { t } = useI18n();
   const { overrides: sectionOverrides, toggleSection } = usePersistedSectionState(
@@ -140,18 +157,46 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
   const setProjectionChannelColorRef = useRef(workspace.setProjectionChannelColor);
   setProjectionChannelColorRef.current = workspace.setProjectionChannelColor;
 
-  const hasBand = workspace.bandData !== null;
+  const hasWavecar = useMemo(
+    () =>
+      resolveWavecarSourceStatus(
+        workspace.activeBundle,
+        workspace.loadedFiles,
+        workspace.unfoldingConfig,
+      ).hasWavecar || workspace.unfoldedBand !== null,
+    [
+      workspace.activeBundle,
+      workspace.loadedFiles,
+      workspace.unfoldingConfig,
+      workspace.unfoldedBand,
+    ],
+  );
+  const hasUnfoldedBand = Boolean(
+    workspace.plotSettings.showUnfolded &&
+      workspace.unfoldedBand &&
+      workspace.unfoldedBand.nPrimKpoints > 0 &&
+      workspace.unfoldedBand.nSuperBands > 0,
+  );
+  const hasBand = workspace.bandData !== null || hasUnfoldedBand;
   const hasDos = workspace.dosData !== null;
   const hasData = hasBand || hasDos;
   const axesOpen = sectionOverrides.axes ?? true;
+  const unfoldingOpen = resolveUnfoldingSectionDefaultExpanded(
+    sectionOverrides.unfolding,
+    hasWavecar,
+  );
   const projectionOpen = sectionOverrides.projection ?? true;
   const gapOpen = sectionOverrides.gap ?? false;
   const sourceOpen = sectionOverrides.source ?? !hasData;
 
-  const hasProjectedBand = hasBand && workspace.projectedBand !== null;
+  const hasProjectedBand =
+    (workspace.bandData !== null || workspace.unfoldedBand !== null) &&
+    workspace.projectedBand !== null;
   const hasPdos = hasDos && Boolean(workspace.dosData?.hasPartial);
   const isSpinPolarized =
-    workspace.bandData?.spinMode === 2 || workspace.dosData?.spinMode === 2;
+    workspace.bandData?.spinMode === 2 ||
+    workspace.dosData?.spinMode === 2 ||
+    workspace.unfoldedBand?.spinMode === 2;
   const showProjectionSection = hasProjectedBand || hasPdos || isSpinPolarized;
   const resolvedLayout = resolveCurrentLayout(
     workspace.plotSettings.layoutMode,
@@ -162,14 +207,23 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
     hasProjectedBand && workspace.plotSettings.projectionStyle === 'colorline';
 
   // Cached dataset energy bounds & smeared Total DOS for fast DOS Max auto-range
+  const activeUnfoldedForBounds = workspace.plotSettings.showUnfolded
+    ? workspace.unfoldedBand
+    : null;
   const dataBounds = useMemo(
     () =>
       computeElectronicDataBounds(
         workspace.bandData,
         workspace.dosData,
         workspace.resolvedFermi.eFermi,
+        activeUnfoldedForBounds,
       ),
-    [workspace.bandData, workspace.dosData, workspace.resolvedFermi.eFermi],
+    [
+      workspace.bandData,
+      workspace.dosData,
+      workspace.resolvedFermi.eFermi,
+      activeUnfoldedForBounds,
+    ],
   );
 
   const totalDosCache = useMemo(
@@ -369,6 +423,10 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
   const activeFontScale = sliderDrafts.fontScale ?? workspace.plotSettings.fontScale;
   const activeFatbandScale =
     sliderDrafts.fatbandScale ?? workspace.plotSettings.fatbandScale;
+  const activeUnfoldMinWeight =
+    sliderDrafts.unfoldMinWeight ?? workspace.plotSettings.unfoldMinWeight;
+  const activeUnfoldPointScale =
+    sliderDrafts.unfoldPointScale ?? workspace.plotSettings.unfoldPointScale;
 
   const activeSpinGap =
     isSpinPolarized &&
@@ -416,6 +474,10 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
   ]);
 
   const handleToggleAxes = useCallback(() => toggleSection('axes', true), [toggleSection]);
+  const handleToggleUnfolding = useCallback(
+    () => toggleSection('unfolding', hasWavecar),
+    [hasWavecar, toggleSection],
+  );
   const handleToggleProjection = useCallback(
     () => toggleSection('projection', true),
     [toggleSection],
@@ -595,6 +657,33 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
               onResetAllPlotSettings={handleResetAllPlotSettings}
             />
           )}
+
+          <ElectronicUnfoldingSection
+            expanded={unfoldingOpen}
+            onToggle={handleToggleUnfolding}
+            activeBundle={workspace.activeBundle}
+            loadedFiles={workspace.loadedFiles}
+            projectIndex={projectIndex}
+            activeStructureLattice={activeStructureLattice}
+            hasProjectedBand={hasProjectedBand}
+            unfoldedBand={workspace.unfoldedBand}
+            unfoldingStatus={workspace.unfoldingStatus}
+            unfoldingError={workspace.unfoldingError}
+            unfoldingConfig={workspace.unfoldingConfig}
+            progress={workspace.progress}
+            plotSettings={workspace.plotSettings}
+            activeUnfoldMinWeight={activeUnfoldMinWeight}
+            activeUnfoldPointScale={activeUnfoldPointScale}
+            loadNodeStructure={loadNodeStructure}
+            onAttachWavecar={workspace.attachStandaloneWavecar}
+            onSetUnfoldingConfig={workspace.setUnfoldingConfig}
+            onRunUnfolding={workspace.runBandUnfolding}
+            onCancelUnfolding={workspace.cancelBandUnfolding}
+            onClearUnfolding={workspace.clearBandUnfolding}
+            onSchedulePlotSettingsPatch={schedulePlotSettingsPatch}
+            onUpdatePlotSettings={workspace.updatePlotSettings}
+            onOpenUnfoldingKpoints={onOpenUnfoldingKpoints}
+          />
 
           {showProjectionSection && (
             <ElectronicProjectionSection

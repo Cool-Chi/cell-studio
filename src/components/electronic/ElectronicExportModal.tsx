@@ -143,11 +143,28 @@ export function ElectronicExportModal({
     }
   }, [open]);
 
+  const resolvedUnfoldedBand =
+    unfoldedBand !== undefined ? unfoldedBand : workspace.unfoldedBand;
+  const resolvedShowUnfolded =
+    showUnfolded !== undefined ? showUnfolded : workspace.plotSettings.showUnfolded;
+  const resolvedUnfoldMinWeight =
+    unfoldMinWeight !== undefined
+      ? unfoldMinWeight
+      : workspace.plotSettings.unfoldMinWeight;
+  const resolvedUnfoldPointScale =
+    unfoldPointScale !== undefined
+      ? unfoldPointScale
+      : workspace.plotSettings.unfoldPointScale;
+  const resolvedUnfoldColorMode =
+    unfoldColorMode !== undefined
+      ? unfoldColorMode
+      : workspace.plotSettings.unfoldColorMode;
+
   const hasUnfoldedBand = Boolean(
-    showUnfolded &&
-      unfoldedBand &&
-      unfoldedBand.nPrimKpoints > 0 &&
-      unfoldedBand.nSuperBands > 0,
+    resolvedShowUnfolded &&
+      resolvedUnfoldedBand &&
+      resolvedUnfoldedBand.nPrimKpoints > 0 &&
+      resolvedUnfoldedBand.nSuperBands > 0,
   );
   const hasData =
     workspace.bandData !== null || workspace.dosData !== null || hasUnfoldedBand;
@@ -185,18 +202,18 @@ export function ElectronicExportModal({
 
   const unfoldingOverrides = useMemo<ElectronicUnfoldingPlotOverrides>(
     () => ({
-      unfoldedBand,
-      showUnfolded,
-      unfoldMinWeight,
-      unfoldPointScale,
-      unfoldColorMode,
+      unfoldedBand: resolvedUnfoldedBand,
+      showUnfolded: resolvedShowUnfolded,
+      unfoldMinWeight: resolvedUnfoldMinWeight,
+      unfoldPointScale: resolvedUnfoldPointScale,
+      unfoldColorMode: resolvedUnfoldColorMode,
     }),
     [
-      unfoldedBand,
-      showUnfolded,
-      unfoldMinWeight,
-      unfoldPointScale,
-      unfoldColorMode,
+      resolvedUnfoldedBand,
+      resolvedShowUnfolded,
+      resolvedUnfoldMinWeight,
+      resolvedUnfoldPointScale,
+      resolvedUnfoldColorMode,
     ],
   );
 

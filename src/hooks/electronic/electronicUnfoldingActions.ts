@@ -185,6 +185,49 @@ function isAbortLikeError(err: unknown): boolean {
   return false;
 }
 
+export type UnfoldingErrorGuidanceKind = 'zip-deflate' | 'zip64' | 'permission' | 'generic';
+
+export function classifyUnfoldingErrorMessage(
+  message: string | null | undefined,
+): UnfoldingErrorGuidanceKind | null {
+  if (!message) return null;
+  const lower = message.toLowerCase();
+  if (lower.includes('deflate') || lower.includes('zip -0')) {
+    return 'zip-deflate';
+  }
+  if (lower.includes('zip64')) {
+    return 'zip64';
+  }
+  if (
+    lower.includes('permission') ||
+    lower.includes('權限') ||
+    lower.includes('授權')
+  ) {
+    return 'permission';
+  }
+  return 'generic';
+}
+
+function localizeUnfoldingError(err: unknown, t: (key: any, params?: any) => string): string {
+  if (err instanceof UnfoldingError) {
+    switch (err.code) {
+      case 'UNSUPPORTED_VASP5_RTAG':
+        return t('runtime.unfoldingUnsupportedVasp5');
+      case 'INVALID_WAVECAR_HEADER':
+        return t('runtime.unfoldingInvalidWavecarHeader');
+      case 'NPLW_MISMATCH':
+        return t('runtime.unfoldingNplwMismatch');
+      case 'MATRIX_SINGULAR':
+        return t('runtime.unfoldingMatrixSingular');
+      case 'INVALID_KPATH':
+        return t('runtime.unfoldingInvalidKpath');
+      default:
+        return err.message || t('runtime.unfoldingFailedFallback');
+    }
+  }
+  return err instanceof Error ? err.message : t('runtime.unfoldingFailedFallback');
+}
+
 export function createElectronicUnfoldingActionsController(
   ctx: ElectronicWorkspaceRuntimeContext,
 ): ElectronicUnfoldingActionsController {
@@ -576,9 +619,7 @@ export function createElectronicUnfoldingActionsController(
     };
 
     if (!effectiveMatrix || !effectiveKpathSpec || effectiveKpathSpec.vertices.length < 2) {
-      return failImmediate(
-        'Missing valid supercell transformation matrix or primitive k-path specification.',
-      );
+      return failImmediate(refs.tRef.current('runtime.unfoldingMissingConfig'));
     }
 
     // Resolve WAVECAR source without calling getFile() yet so Cache-First can hit at O(1)
@@ -631,7 +672,7 @@ export function createElectronicUnfoldingActionsController(
     }
 
     if (!standaloneFile && !projectWavecar) {
-      return failImmediate('No WAVECAR source is available for band unfolding.');
+      return failImmediate(refs.tRef.current('runtime.unfoldingNoWavecar'));
     }
 
     const isProjectWavecar = !standaloneFile && projectWavecar !== null;
@@ -756,7 +797,7 @@ export function createElectronicUnfoldingActionsController(
         if (refs.unfoldingAbortControllerRef.current === controller) {
           refs.unfoldingAbortControllerRef.current = null;
         }
-        return failImmediate('Project binary source opener is unavailable.');
+        return failImmediate(refs.tRef.current('runtime.unfoldingNoBinaryOpener'));
       }
       const openResult = await openBinary(
         projectWavecar!.nodeId,
@@ -767,7 +808,19 @@ export function createElectronicUnfoldingActionsController(
         if (refs.unfoldingAbortControllerRef.current === controller) {
           refs.unfoldingAbortControllerRef.current = null;
         }
-        return failImmediate(openResult.message);
+        const localizedOpenError =
+          openResult.reason === 'zip-deflate-unsupported'
+            ? refs.tRef.current('runtime.unfoldingZipDeflateError', {
+                name: projectWavecar!.relativePath,
+              })
+            : openResult.reason === 'zip64-unsupported'
+              ? refs.tRef.current('runtime.unfoldingZip64Error', {
+                  name: projectWavecar!.relativePath,
+                })
+              : openResult.reason === 'permission-required'
+                ? refs.tRef.current('runtime.unfoldingPermissionError')
+                : openResult.message;
+        return failImmediate(localizedOpenError);
       }
       binarySource = openResult.kind === 'file' ? openResult.file : openResult.blob;
     }
@@ -849,8 +902,7 @@ export function createElectronicUnfoldingActionsController(
       if (isRunStale() || isAbortLikeError(err)) {
         return false;
       }
-      const message = err instanceof Error ? err.message : String(err);
-      return failImmediate(message);
+      return failImmediate(localizeUnfoldingError(err, refs.tRef.current));
     }
   };
 

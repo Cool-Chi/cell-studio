@@ -200,29 +200,32 @@ export function computeElectronicDataBounds(
   bandData: BandStructureData | null,
   dosData: DosData | null,
   eFermi: number | null,
+  unfoldedBand?: UnfoldedBandData | null,
 ): {
   readonly energyBounds: readonly [number, number];
   readonly defaultEnergyRange: readonly [number, number];
 } {
   const ef = eFermi ?? dosData?.eFermi ?? 0;
-  const defaultEnergyRange = resolveEnergyRange(undefined, bandData, dosData, ef);
+  const defaultEnergyRange = resolveEnergyRange(undefined, bandData, dosData, ef, unfoldedBand);
 
   let rawMin = Number.POSITIVE_INFINITY;
   let rawMax = Number.NEGATIVE_INFINITY;
 
-  if (bandData && bandData.nKpoints > 0 && bandData.nBands > 0) {
-    for (let i = 0; i < bandData.energiesUp.length; i++) {
-      const e = (bandData.energiesUp[i] ?? 0) - ef;
+  const scanArr = (arr: Float64Array | null | undefined) => {
+    if (!arr) return;
+    for (let i = 0; i < arr.length; i++) {
+      const e = (arr[i] ?? 0) - ef;
       if (e < rawMin) rawMin = e;
       if (e > rawMax) rawMax = e;
     }
-    if (bandData.energiesDown) {
-      for (let i = 0; i < bandData.energiesDown.length; i++) {
-        const e = (bandData.energiesDown[i] ?? 0) - ef;
-        if (e < rawMin) rawMin = e;
-        if (e > rawMax) rawMax = e;
-      }
-    }
+  };
+
+  if (unfoldedBand && unfoldedBand.nPrimKpoints > 0 && unfoldedBand.nSuperBands > 0) {
+    scanArr(unfoldedBand.energiesUp);
+    scanArr(unfoldedBand.energiesDown);
+  } else if (bandData && bandData.nKpoints > 0 && bandData.nBands > 0) {
+    scanArr(bandData.energiesUp);
+    scanArr(bandData.energiesDown);
   }
 
   if (dosData && dosData.nGrid > 0) {

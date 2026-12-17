@@ -11,6 +11,7 @@ import {
   Plus,
   Redo2,
   RotateCcw,
+  Route,
   Sparkles,
   Trash2,
   Undo2,
@@ -77,6 +78,7 @@ export interface EditorToolbarProps {
   readonly onOpenBatchSelect: () => void;
   readonly onOpenSupercell: () => void;
   readonly onOpenSlab: () => void;
+  readonly onOpenUnfoldingKpoints?: () => void;
   readonly onOpenAddAtom: () => void;
   readonly onWrapCoordinates: () => void;
 }
@@ -129,6 +131,7 @@ export function ViewportEditorBars({
   onOpenBatchSelect,
   onOpenSupercell,
   onOpenSlab,
+  onOpenUnfoldingKpoints,
   onOpenAddAtom,
   onWrapCoordinates,
   isSelectingEquivalent,
@@ -545,6 +548,21 @@ export function ViewportEditorBars({
               <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>{t('toolbar.slab')}</span>
             </Button>
+
+            {onOpenUnfoldingKpoints && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={onOpenUnfoldingKpoints}
+                title={t('toolbar.unfoldingKpointsTitle')}
+                data-testid="toolbar-unfolding-kpoints-btn"
+                className={`${dockBtnMinH} gap-1! px-1.5! text-[var(--color-text)] 2xl:px-2!`}
+              >
+                <Route className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="hidden md:inline">{t('toolbar.unfoldingKpoints')}</span>
+                <span className="md:hidden">{t('toolbar.unfoldingKpointsShort')}</span>
+              </Button>
+            )}
 
             <Button
               variant="ghost"

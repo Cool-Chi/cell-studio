@@ -68,6 +68,11 @@ const ProjectFileViewerModal = lazy(() =>
     default: m.ProjectFileViewerModal,
   })),
 );
+const UnfoldingKpointsModal = lazy(() =>
+  import('./UnfoldingKpointsModal').then((m) => ({
+    default: m.UnfoldingKpointsModal,
+  })),
+);
 
 export interface WorkspaceModalProjectHandlers {
   readonly handleImportProjectZip: (file: File) => Promise<boolean>;
@@ -160,6 +165,10 @@ export const WorkspaceModalsHost = memo(function WorkspaceModalsHost({
     closeShortcuts: onCloseShortcuts,
     fileViewerTarget,
     closeFileViewer: onCloseFileViewer,
+    unfoldingKpointsModalOpen,
+    unfoldingKpointsInitialMatrix,
+    openUnfoldingKpointsModal,
+    closeUnfoldingKpointsModal: onCloseUnfoldingKpointsModal,
     pendingUpdateConfirm,
     closePendingUpdateConfirm: onCancelPendingUpdate,
     pendingRemoveProject,
@@ -174,6 +183,7 @@ export const WorkspaceModalsHost = memo(function WorkspaceModalsHost({
   const exportPresent = useExitPresence(exportOpen, exitDurationMs);
   const snapshotPresent = useExitPresence(snapshotOpen, exitDurationMs);
   const electronicExportPresent = useExitPresence(electronicExportOpen, exitDurationMs);
+  const unfoldingKpointsPresent = useExitPresence(unfoldingKpointsModalOpen, exitDurationMs);
   const batchAnalysisPresent = useExitPresence(batchAnalysisOpen, exitDurationMs);
   const shortcutsPresent = useExitPresence(shortcutsOpen, exitDurationMs);
   const fileViewerOpen = fileViewerTarget !== null;
@@ -304,6 +314,7 @@ export const WorkspaceModalsHost = memo(function WorkspaceModalsHost({
             open={supercellOpen}
             structure={editorSession.structure}
             onConfirm={editorSession.handleSupercellConfirm}
+            onOpenUnfoldingKpoints={openUnfoldingKpointsModal}
             onClose={onCloseSupercell}
           />
         </Suspense>
@@ -360,7 +371,28 @@ export const WorkspaceModalsHost = memo(function WorkspaceModalsHost({
             open={electronicExportOpen}
             workspace={electronicWorkspace}
             appTheme={viewportState.settings.theme}
+            unfoldedBand={electronicWorkspace.unfoldedBand}
+            showUnfolded={electronicWorkspace.plotSettings.showUnfolded}
+            unfoldMinWeight={electronicWorkspace.plotSettings.unfoldMinWeight}
+            unfoldPointScale={electronicWorkspace.plotSettings.unfoldPointScale}
+            unfoldColorMode={electronicWorkspace.plotSettings.unfoldColorMode}
             onClose={onCloseElectronicExport}
+          />
+        </Suspense>
+      )}
+
+      {unfoldingKpointsPresent && (
+        <Suspense fallback={null}>
+          <UnfoldingKpointsModal
+            open={unfoldingKpointsModalOpen}
+            initialMatrix={unfoldingKpointsInitialMatrix}
+            activeStructure={editorSession.structure}
+            activeSourceLabel={editorSession.sourceLabel}
+            symmetryAnalysis={symmetryState.symmetryAnalysis}
+            projectIndex={projectWorkspace.projectIndex}
+            loadNodeStructure={projectWorkspace.loadNodeStructure}
+            readNodeFileText={projectWorkspace.readNodeFileText}
+            onClose={onCloseUnfoldingKpointsModal}
           />
         </Suspense>
       )}

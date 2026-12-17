@@ -117,6 +117,10 @@ export {
   MAX_ELECTRONIC_TABS,
   STANDALONE_ELECTRONIC_CACHE_PROJECT_ID,
 } from './electronic/electronicWorkspaceTypes';
+export {
+  classifyUnfoldingErrorMessage,
+  type UnfoldingErrorGuidanceKind,
+} from './electronic/electronicUnfoldingActions';
 export type {
   ElectronicColorOverrides,
   ElectronicFermiMode,
