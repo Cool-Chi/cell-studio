@@ -1,6 +1,6 @@
 # CellStudio 專案治理憲法 (`AGENTS.md`)
 
-> **基準版本**: `v1.2.12` (`v1.3.0` 開發中) | **平台與技術棧**: Web / PWA (TypeScript 5.7 `strict` + React 19 + Three.js + Tailwind CSS v4 + `lucide-react` + `@spglib/moyo-wasm` v0.22.3 + Vite 6 + `vite-plugin-pwa` + Vitest 3) | **不可變識別符**: Repo `cell-studio` / GitHub Pages 子路徑 `/cell-studio/`
+> **平台與技術棧**: Web / PWA (TypeScript 5.7 `strict` + React 19 + Three.js + Tailwind CSS v4 + `lucide-react` + `@spglib/moyo-wasm` v0.22.3 + Vite 6 + `vite-plugin-pwa` + Vitest 3) | **不可變識別符**: Repo `cell-studio` / GitHub Pages 子路徑 `/cell-studio/` | **現行版號與統計基準**: 見 `PROJECT_STATE.md`
 
 > **規則不重述原則 (Prompt Deduplication Rule)**
 > 凡本文件已明確記載之通用規範 (含按需讀檔, 雙端寫入邊界, AI Studio 自動審核與提問分流, 零新增套件, 文案與語系通則, 設計系統紅線, 雙遠端隔離, 分級分支治理與全域 Skill 銜接), 後續每輪任務提示詞不再重複詳述; Agent 執行任何任務時仍須自動全數遵守, 僅於使用者明確指定例外覆寫時才可調整.
@@ -77,12 +77,8 @@
 - **工具鏈模式**: **Mode A (雲端可驗證)**
   - AI Studio 端負責完整執行 `npm run check` (`tsc --noEmit && npm run guard && vitest run && vite build`) 確認 0 錯誤, 0 守門違規, 全數測試通過且建置成功後交付.
   - 經中繼交付且已於雲端通過 `npm run check` 之一般 Phase, **本機嚴禁重複執行測試或建置**以節省 Token; 僅於「純本地改碼」, 「使用者明確要求」或「正式發版前」才於本機執行 `npm.cmd run check`.
-- **單一總驗證指令與基準**: `npm.cmd run check` (`v1.2.12` 封版基準: 83 測試檔 / 713 測試, 0 守門違規, 0 循環依賴).
-- **發版前本機最終驗證矩陣 (升版 `vX.Y.Z` 必跑)**: 依序執行子路徑與預設 `/` 雙重 `npm.cmd run check` (最後以預設 `/` 收尾恢復工作區建置狀態):
-  ```powershell
-  $env:VITE_BASE_PATH = '/cell-studio/'; npm.cmd run check
-  Remove-Item Env:VITE_BASE_PATH -ErrorAction SilentlyContinue; npm.cmd run check
-  ```
+- **單一總驗證指令與基準**: `npm.cmd run check` *(實測基準與易變統計數統一見 `PROJECT_STATE.md`)*.
+- **發版, 產物建置與分發流程**: 統一見 `docs/PLAYBOOKS.md` SOP 6 (含升版前本機子路徑與預設 `/` 雙重 `npm.cmd run check` 驗證矩陣; 優先呼叫 `scripts/release.mjs`).
 
 ### 5.2 AI Studio 中繼與自動決策授權
 - **預設派工規格**: 程式碼實作任務預設透過全域 `aistudio-plan-relay` Skill 派發至 AI Studio (開新對話, 規劃 `<Plan Mode>` 模型 `<4 Neon>`, 實作強制切換 `<Max Mode>`, 配額不足時回報並依指示切換備援模型).
@@ -106,23 +102,6 @@
 - **回流, 歸檔與發版 SOP**: 執行唯讀遠端白名單回流審查, 里程碑規格歸檔 (`docs/*_SPEC.md` -> `docs/archive/`), 分支合併與發版檢核時, 一律遵循全域 `backport-and-release` Skill.
 - **提交與版本號契約**: 同一對話視窗首次執行 `commit`, `merge` 或 `tag` 前, 必須先載入一次全域 `git-workflow-and-versioning` Skill (英文 Conventional Commits / Annotated Tag, 繁體中文 `CHANGELOG.md`).
 
-### 6.2 雙遠端嚴格邊界
-- 主遠端 `origin` (`https://github.com/Cool-Chi/cell-studio.git`): 僅常駐 `main` 與 `v*` Tags (`.agent/` 僅供本機使用且不入庫).
-- 同步遠端 `aistudio` (`https://github.com/Cool-Chi/cell-studio-aistudio.git`): **僅作唯讀 `git fetch` 來源, 嚴禁對 `aistudio` 執行任何 `git push` 或 `git merge aistudio/main`**.
-
-### 6.3 分級分支治理預設
-- **Minor / Major 版本 (`vX.Y.0`)**: 自最新 `main` 切出 `feat/vX.Y-<topic>` 開發, 驗收後一律以 `--no-ff` 顯式合併回 `main` 並打 `vX.Y.0` Tag; **封版後凍結並永久保留於本地**, 嚴禁刪除或追加提交.
-- **大規模 Patch / 重構 (`>= 3` 筆提交或觸及核心架構)**: 自 `main` 切出 `fix/vX.Y-<topic>` 或 `refactor/vX.Y-<topic>`, 驗收後以 `--no-ff` 合併回 `main` 並打 Tag; **合併確認無誤後立即刪除該本地分支**.
-- **一般小 Patch (`1-2` 筆原子提交) 與文檔 / CI 更新**: 直接在 `main` 線性提交, 不另建分支.
-- **工具層防呆**: 維持本機 `branch.main.mergeoptions = "--no-ff"` 與 `pull.ff = only`.
-
-### 6.4 提交紀律, 版號同步與兩段式推送
-- **顯式路徑原子提交與敏感字掃描**: 一律顯式指定路徑 `git add`, 每次提交前執行敏感關鍵字掃描 (`password|secret|api_key|token`), 嚴禁於派工單寫死 commit 訊息.
-- **發版前強制同步之版號位置**:
-  1. `package.json` 頂層 `"version"`
-  2. `vite.config.ts` 之 `__APP_VERSION__`
-  3. `src/hooks/appVersionController.ts` 之 `FALLBACK_APP_VERSION` (並核對 `tests/hooks/appVersionController.test.ts`)
-  4. `PROJECT_STATE.md` (頂部版本狀態與里程碑表)
-  5. `CHANGELOG.md` (Minor / Major 必填 `## [vX.Y.0] - YYYY-MM-DD` 繁中發版說明)
-  6. Git Annotated Tag (`git tag -a vX.Y.Z -m "..."`)
-- **部署與推送紀律**: `.github/workflows/deploy.yml` 採全 Tag (`v*`) 驅動部署 (推 `main` 僅備份; Patch `vX.Y.Z` 部署 Pages; Minor / Major `vX.Y.0` 另依 `CHANGELOG.md` 自動建立繁體中文 GitHub Release). 開發期預設不主動推送; 僅於使用者明確指示發版時, 採「先推 `main`, 再單獨推 Tag」兩段式推送至 `origin`.
+### 6.2 雙遠端, 分支治理, 提交紀律與版號同步 (指標)
+- **雙遠端單行紅線**: 同步遠端 `aistudio` **僅作唯讀 `git fetch` 來源, 嚴禁對其執行任何 `git push` 或 `git merge aistudio/main`**; 主遠端 `origin` 僅常駐 `main` 與 `v*` Tags.
+- 分級分支治理 (`vX.Y.0` 凍結保留 / 大規模 Patch 合併後刪除 / 小 Patch 與文檔直接線性提交), 顯式路徑原子提交與敏感字掃描, 發版前六處版號同步, 本機雙路徑最終驗證矩陣與兩段式推送細節, 統一見 `docs/PLAYBOOKS.md` SOP 4 / SOP 6 (發版優先呼叫 `scripts/release.mjs`, 預設 `--dry-run`).

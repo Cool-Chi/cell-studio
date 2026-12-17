@@ -27,6 +27,21 @@
 - [ ] **單元測試與驗證**：補齊 `tests/analysis/electronic/`、`tests/project/` 或 `tests/hooks/` 測試並依 `AGENTS.md` 完成驗證。
 
 ## 4. 分支治理、提交與唯讀盤點引用驗證
+- [ ] **雙遠端嚴格邊界**：主遠端 `origin`（`https://github.com/Cool-Chi/cell-studio.git`）僅常駐 `main` 與 `v*` Tags（`.agent/` 僅供本機使用且不入庫）；同步遠端 `aistudio`（`https://github.com/Cool-Chi/cell-studio-aistudio.git`）**僅作唯讀 `git fetch` 來源，嚴禁對 `aistudio` 執行任何 `git push` 或 `git merge aistudio/main`**。
+- [ ] **分級分支治理預設**：
+  - **Minor / Major 版本（`vX.Y.0`）**：自最新 `main` 切出 `feat/vX.Y-<topic>` 開發，驗收後一律以 `--no-ff` 顯式合併回 `main` 並打 `vX.Y.0` Tag；**封版後凍結並永久保留於本地**，嚴禁刪除或追加提交。
+  - **大規模 Patch / 重構（`>= 3` 筆提交或觸及核心架構）**：自 `main` 切出 `fix/vX.Y-<topic>` 或 `refactor/vX.Y-<topic>`，驗收後以 `--no-ff` 合併回 `main` 並打 Tag；**合併確認無誤後立即刪除該本地分支**。
+  - **一般小 Patch（`1-2` 筆原子提交）與文檔 / CI 更新**：直接在 `main` 線性提交，不另建分支。
+  - **工具層防呆**：維持本機 `branch.main.mergeoptions = "--no-ff"` 與 `pull.ff = only`。
+- [ ] **顯式路徑原子提交與敏感字掃描**：一律顯式指定路徑 `git add`（必要時以 `git commit -m ... -- <路徑>` 限定 pathspec），每次提交前執行敏感關鍵字掃描（`password|secret|api_key|token`），嚴禁於派工單寫死 commit 訊息。
+- [ ] **發版前強制同步之版號位置**（`scripts/lib/versionRules.mjs` 為宣告檔與 `CHANGELOG.md` 標題格式之唯一規則權威，`npm run guard` 與 `scripts/release.mjs` 皆引用；版號僅存於以下位置，嚴禁於 `AGENTS.md` 或其他 `docs/*.md` 複製版本標頭）：
+  1. `package.json` 頂層 `"version"`
+  2. `vite.config.ts` 之 `__APP_VERSION__`
+  3. `src/hooks/appVersionController.ts` 之 `FALLBACK_APP_VERSION`（並核對 `tests/hooks/appVersionController.test.ts`）
+  4. `PROJECT_STATE.md`（頂部版本狀態與里程碑表；易變統計數字如檔案數、測試數亦僅集中於此）
+  5. `CHANGELOG.md`（Minor / Major 必填 `## [vX.Y.0] - YYYY-MM-DD` 繁中發版說明）
+  6. Git Annotated Tag（`git tag -a vX.Y.Z -m "..."`，Tag 訊息一律英文）
+- [ ] **部署與推送紀律**：`.github/workflows/deploy.yml` 採全 Tag（`v*`）驅動部署（推 `main` 僅備份；Patch `vX.Y.Z` 部署 Pages；Minor / Major `vX.Y.0` 另依 `CHANGELOG.md` 自動建立繁體中文 GitHub Release）。開發期預設不主動推送；僅於使用者明確指示發版時，採「先推 `main`，再單獨推 Tag」兩段式推送至 `origin`。
 - [ ] **唯讀盤點報告引用驗證（`scripts/check-audit-refs.mjs`）**：AI Studio 唯讀盤點報告白名單回流後，於本機執行 `node scripts/check-audit-refs.mjs <報告.md>`，機械驗證報告內 `file:line`（含 `12-30` 區間與 `12,34,50-60` 同檔多行、無目錄的唯一檔名解析與歧義偵測）、`ADR-XX`（對照 `docs/DECISIONS.md` 表格列）與 `Guard N`（對照 `docs/DESIGN_SYSTEM.md` 第 3 節編號掃描）；僅輸出失敗項與統計（總引用數、通過、失敗、歧義、無法機械驗證、不重複檔案數），失敗數須為 `0`（有失敗時以非 `0` 結束）。此腳本為獨立工具，**不**接入 `npm run guard` 或 `npm run check`。
 
 ## 5. 新增 UI Modal、側欄面板或互動控制
@@ -39,7 +54,12 @@
 
 ## 6. 白名單回流、規格歸檔與 GitHub Pages PWA 發版流程
 - [ ] **優先呼叫發版腳本（`scripts/release.mjs`）**：版號宣告檔、`PROJECT_STATE.md` 與 `CHANGELOG.md` 手動更新後，先執行 `node scripts/release.mjs`（預設 `--dry-run`，僅唯讀前置檢查與計畫預覽，版號與 `CHANGELOG.md` 標題規則統一取自 `scripts/lib/versionRules.mjs`，同一模組亦由 `npm run guard` 引用）；確認後加 `--execute` 才依序執行：前置檢查（工作區僅含發版檔、分支合規、版號一致、Tag 未存在）、子路徑與預設 `/` 雙重 `npm run check`、敏感字掃描（命中須人工回覆 `yes`）、顯式路徑原子提交、分級分支 `--no-ff` 合併、附註 Tag，並於 `git push origin main` 與 `git push origin vX.Y.Z` 前強制停下，需輸入 Tag 名稱確認（`--no-push` 可於推送前停止）；腳本不處理規格歸檔、Pages 部署監看與線上驗收，亦永不推送 `aistudio`。以下條目為腳本不涵蓋或手動備援之步驟。
-- [ ] **AI Studio 驗證與白名單回流**：確認 AI Studio 端已完成 `npm run check` 與 6 項靜態掃描（收尾 Phase 須確認 4 份基準文檔 `docs/ARCHITECTURE.md`、`docs/COMPONENTS.md`、`docs/DECISIONS.md`、`PROJECT_STATE.md` 已同步）；先審核 `aistudio` Diff，僅提取白名單路徑至本地倉庫並核對本機修正未被覆寫（**嚴禁 `git merge aistudio/main` 或推送 `aistudio`**；不重複於本機跑測試建置）。
+- [ ] **發版前本機最終驗證矩陣（升版 `vX.Y.Z` 必跑；`scripts/release.mjs --execute` 已內建）**：依序執行子路徑與預設 `/` 雙重 `npm.cmd run check`（最後以預設 `/` 收尾恢復工作區建置狀態）：
+  ```powershell
+  $env:VITE_BASE_PATH = '/cell-studio/'; npm.cmd run check
+  Remove-Item Env:VITE_BASE_PATH -ErrorAction SilentlyContinue; npm.cmd run check
+  ```
+- [ ] **白名單回流與 AI Studio 驗證**：確認 AI Studio 端已完成 `npm run check` 與 6 項靜態掃描（收尾 Phase 須確認 4 份基準文檔 `docs/ARCHITECTURE.md`、`docs/COMPONENTS.md`、`docs/DECISIONS.md`、`PROJECT_STATE.md` 已同步）；先審核 `aistudio` Diff，僅提取白名單路徑至本地倉庫並核對本機修正未被覆寫（**嚴禁 `git merge aistudio/main` 或推送 `aistudio`**；不重複於本機跑測試建置）。
 - [ ] **規格書歸檔與文檔檢查**：里程碑結案後，將已完成的規格書 `docs/M*_SPEC.md` 以 `git mv` 移入 `docs/archive/`，必要時同步 `README.md` 與 `PROJECT_STATE.md` 檔案樹。
 - [ ] **提交、合併與保留分支**：依 `git-workflow-and-versioning` 執行原子提交，合併功能／修復分支至 `main`（**合併後一律保留原分支不刪除**）。若需本機模擬子路徑建置（僅純本地改碼或明確要求時）：
   ```powershell
