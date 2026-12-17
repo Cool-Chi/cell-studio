@@ -38,6 +38,7 @@
 - [ ] **靜態掃描與驗證**：確認 `docs/DESIGN_SYSTEM.md` 第 3 節之 6 項靜態掃描全數 0 命中且 `npm run check` 通過。
 
 ## 6. 白名單回流、規格歸檔與 GitHub Pages PWA 發版流程
+- [ ] **優先呼叫發版腳本（`scripts/release.mjs`）**：版號宣告檔、`PROJECT_STATE.md` 與 `CHANGELOG.md` 手動更新後，先執行 `node scripts/release.mjs`（預設 `--dry-run`，僅唯讀前置檢查與計畫預覽，版號與 `CHANGELOG.md` 標題規則統一取自 `scripts/lib/versionRules.mjs`，同一模組亦由 `npm run guard` 引用）；確認後加 `--execute` 才依序執行：前置檢查（工作區僅含發版檔、分支合規、版號一致、Tag 未存在）、子路徑與預設 `/` 雙重 `npm run check`、敏感字掃描（命中須人工回覆 `yes`）、顯式路徑原子提交、分級分支 `--no-ff` 合併、附註 Tag，並於 `git push origin main` 與 `git push origin vX.Y.Z` 前強制停下，需輸入 Tag 名稱確認（`--no-push` 可於推送前停止）；腳本不處理規格歸檔、Pages 部署監看與線上驗收，亦永不推送 `aistudio`。以下條目為腳本不涵蓋或手動備援之步驟。
 - [ ] **AI Studio 驗證與白名單回流**：確認 AI Studio 端已完成 `npm run check` 與 6 項靜態掃描（收尾 Phase 須確認 4 份基準文檔 `docs/ARCHITECTURE.md`、`docs/COMPONENTS.md`、`docs/DECISIONS.md`、`PROJECT_STATE.md` 已同步）；先審核 `aistudio` Diff，僅提取白名單路徑至本地倉庫並核對本機修正未被覆寫（**嚴禁 `git merge aistudio/main` 或推送 `aistudio`**；不重複於本機跑測試建置）。
 - [ ] **規格書歸檔與文檔檢查**：里程碑結案後，將已完成的規格書 `docs/M*_SPEC.md` 以 `git mv` 移入 `docs/archive/`，必要時同步 `README.md` 與 `PROJECT_STATE.md` 檔案樹。
 - [ ] **提交、合併與保留分支**：依 `git-workflow-and-versioning` 執行原子提交，合併功能／修復分支至 `main`（**合併後一律保留原分支不刪除**）。若需本機模擬子路徑建置（僅純本地改碼或明確要求時）：

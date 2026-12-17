@@ -93,7 +93,7 @@
   - 實作或規劃問答中, **技術類且無重大歧異的問題** (架構, 型別, 效能, 演算法, 邊界容錯等) 由本機 Agent 依工程專業直接答覆; 僅**產品取捨, 視覺風格, 互動習慣或個人偏好問題**才經 `/grill-me` (`ask_question`) 交由使用者決策.
 
 ### 5.3 雙端檔案寫入邊界與 Milestone 收尾
-- **本機專屬檔 (嚴禁 AI Studio 修改或回流覆蓋)**: `'package.json'`, `'package-lock.json'`, `'vite.config.ts'`, `'tsconfig.json'`, `'scripts/verify-guards.mjs'`, `'src/hooks/appVersionController.ts'`, `'tests/hooks/appVersionController.test.ts'`, `'.github/'`, `'PROJECT_STATE.md'`, `'CHANGELOG.md'`.
+- **本機專屬檔 (嚴禁 AI Studio 修改或回流覆蓋)**: `'package.json'`, `'package-lock.json'`, `'vite.config.ts'`, `'tsconfig.json'`, `'scripts/verify-guards.mjs'`, `'scripts/check-audit-refs.mjs'`, `'scripts/release.mjs'`, `'scripts/lib/'`, `'src/hooks/appVersionController.ts'`, `'tests/hooks/appVersionController.test.ts'`, `'.github/'`, `'PROJECT_STATE.md'`, `'CHANGELOG.md'`.
 - **AI Studio 負責範圍**: 業務程式碼 (`src/` 排除上述版號檔), 單元測試 (`tests/` 排除上述版號測試), 以及收尾 Phase 受影響之 `'docs/'` 基準分冊 (`'docs/ARCHITECTURE.md'`, `'docs/COMPONENTS.md'`, `'docs/DECISIONS.md'`, 排除 `'docs/archive/'` 且不改版號字樣).
 - **收尾 Phase 數據包契約**: 因 `'PROJECT_STATE.md'` 屬本機專屬檔, AI Studio 於收尾 Phase 回覆末段提供最新檔數, 測試總數與索引更新摘要 (數據包), 由本機回流時統一寫入 `'PROJECT_STATE.md'`, 徹底避免雲端舊基準覆寫本機進度與版號.
 

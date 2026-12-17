@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { checkChangelog, checkVersionDeclarations } from './lib/versionRules.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -547,6 +548,14 @@ for (const cycle of fullCycles) {
     1,
     `Circular dependency (${cycle.length} modules): ${cycle.join(' -> ')}`,
   );
+}
+
+// Version declarations and CHANGELOG heading format (single authority: scripts/lib/versionRules.mjs)
+for (const message of checkVersionDeclarations(ROOT_DIR).errors) {
+  addViolation('version/declaration', path.join(ROOT_DIR, 'package.json'), 1, message);
+}
+for (const message of checkChangelog(ROOT_DIR)) {
+  addViolation('version/changelog', path.join(ROOT_DIR, 'CHANGELOG.md'), 1, message);
 }
 
 const elapsedMs = Math.round(performance.now() - START_MS);
