@@ -3,7 +3,7 @@
     Capture baseline git and version-file snapshot before a /goal run.
 .DESCRIPTION
     Records current branch, all refs/remotes/origin refs, git tag list, and SHA-256
-    hashes of all 6 version declaration files into .local-plans/goal-snapshot.json.
+    hashes of all 7 version declaration files into .local-plans/goal-snapshot.json.
 #>
 [CmdletBinding()]
 param(
@@ -47,6 +47,7 @@ try {
         "vite.config.ts",
         "src/hooks/appVersionController.ts",
         "tests/hooks/appVersionController.test.ts",
+        "CITATION.cff",
         "PROJECT_STATE.md",
         "CHANGELOG.md"
     )

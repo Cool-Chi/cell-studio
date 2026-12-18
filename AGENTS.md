@@ -105,5 +105,5 @@
 
 ### 6.2 雙遠端, 分支治理, 提交紀律與版號同步 (指標)
 - **雙遠端單行紅線**: 同步遠端 `aistudio` **僅作唯讀 `git fetch` 來源, 嚴禁對其執行任何 `git push` 或 `git merge aistudio/main`**; 主遠端 `origin` 僅常駐 `main` 與 `v*` Tags.
-- 分級分支治理 (`vX.Y.0` 凍結保留 / 大規模 Patch 合併後刪除 / 小 Patch 與文檔直接線性提交), 顯式路徑原子提交與敏感字掃描, 發版前六處版號同步, 本機雙路徑最終驗證矩陣與兩段式推送細節, 統一見 `docs/PLAYBOOKS.md` SOP 4 / SOP 6 (發版優先呼叫 `scripts/release.mjs`, 預設 `--dry-run`).
+- 分級分支治理 (`vX.Y.0` 凍結保留 / 大規模 Patch 合併後刪除 / 小 Patch 與文檔直接線性提交), 顯式路徑原子提交與敏感字掃描, 發版前七處版號同步, 本機雙路徑最終驗證矩陣與兩段式推送細節, 統一見 `docs/PLAYBOOKS.md` SOP 4 / SOP 6 (發版優先呼叫 `scripts/release.mjs`, 預設 `--dry-run`).
 - **敏感字掃描規則**: 敏感字樣式僅定義於 `scripts/test-sensitive-words.ps1` (搭配 `scripts/sensitive-scan-whitelist.txt`), 全域 Skill 樣式不適用.

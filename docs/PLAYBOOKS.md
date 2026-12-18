@@ -38,9 +38,10 @@
   1. `package.json` 頂層 `"version"`
   2. `vite.config.ts` 之 `__APP_VERSION__`
   3. `src/hooks/appVersionController.ts` 之 `FALLBACK_APP_VERSION`（並核對 `tests/hooks/appVersionController.test.ts`）
-  4. `PROJECT_STATE.md`（頂部版本狀態與里程碑表；易變統計數字如檔案數、測試數亦僅集中於此）
-  5. `CHANGELOG.md`（Minor / Major 必填 `## [vX.Y.0] - YYYY-MM-DD` 繁中發版說明）
-  6. Git Annotated Tag（`git tag -a vX.Y.Z -m "..."`，Tag 訊息一律英文）
+  4. `CITATION.cff`（`version` 與 `date-released`）
+  5. `PROJECT_STATE.md`（頂部版本狀態與里程碑表；易變統計數字如檔案數、測試數亦僅集中於此）
+  6. `CHANGELOG.md`（Minor / Major 必填 `## [vX.Y.0] - YYYY-MM-DD` 繁中發版說明）
+  7. Git Annotated Tag（`git tag -a vX.Y.Z -m "..."`，Tag 訊息一律英文）
 - [ ] **部署與推送紀律**：`.github/workflows/deploy.yml` 採全 Tag（`v*`）驅動部署（推 `main` 僅備份；Patch `vX.Y.Z` 部署 Pages；Minor / Major `vX.Y.0` 另依 `CHANGELOG.md` 自動建立繁體中文 GitHub Release）。開發期預設不主動推送；僅於使用者明確指示發版時，採「先推 `main`，再單獨推 Tag」兩段式推送至 `origin`。
 - [ ] **唯讀盤點報告引用驗證（`scripts/check-audit-refs.mjs`）**：AI Studio 唯讀盤點報告白名單回流後，於本機執行 `node scripts/check-audit-refs.mjs <報告.md>`，機械驗證報告內 `file:line`（含 `12-30` 區間與 `12,34,50-60` 同檔多行、無目錄的唯一檔名解析與歧義偵測）、`ADR-XX`（對照 `docs/DECISIONS.md` 表格列）與 `Guard N`（對照 `docs/DESIGN_SYSTEM.md` 第 3 節編號掃描）；僅輸出失敗項與統計（總引用數、通過、失敗、歧義、無法機械驗證、不重複檔案數），失敗數須為 `0`（有失敗時以非 `0` 結束）。此腳本為獨立工具，**不**接入 `npm run guard` 或 `npm run check`。
 

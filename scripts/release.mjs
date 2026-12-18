@@ -36,6 +36,7 @@ const RELEASE_FILE_PREFIXES = [
   'vite.config.ts',
   'src/hooks/appVersionController.ts',
   'tests/hooks/appVersionController.test.ts',
+  'CITATION.cff',
   'PROJECT_STATE.md',
   'CHANGELOG.md',
   'README.md',

@@ -20,6 +20,7 @@ export const VERSION_SITES = [
   { file: 'vite.config.ts', label: '__APP_VERSION__', re: /__APP_VERSION__:\s*JSON\.stringify\('([^']+)'\)/, releaseOnly: false },
   { file: 'src/hooks/appVersionController.ts', label: 'FALLBACK_APP_VERSION', re: /FALLBACK_APP_VERSION\s*=\s*'([^']+)'/, releaseOnly: false },
   { file: 'tests/hooks/appVersionController.test.ts', label: 'appVersionController test', re: /expect\(FALLBACK_APP_VERSION\)\.toBe\('([^']+)'\)/, releaseOnly: false },
+  { file: 'CITATION.cff', label: 'CITATION.cff version', re: /^version:\s*["']?([^"'\r\n]+)["']?/m, releaseOnly: false },
   { file: 'PROJECT_STATE.md', label: 'PROJECT_STATE current version', re: /\*\*[^*\n]*\*\*[:\uFF1A]\s*`v(\d+\.\d+\.\d+)`/, releaseOnly: true, lineHint: /\u76EE\u524D\u7248\u672C|Current/ },
 ];
 
