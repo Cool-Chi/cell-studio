@@ -511,6 +511,39 @@ for (const cycle of fullCycles) {
   );
 }
 
+function checkCitationVersion() {
+  const pkgPath = path.join(ROOT_DIR, 'package.json');
+  const cffPath = path.join(ROOT_DIR, 'CITATION.cff');
+  let pkgVersion;
+  try {
+    pkgVersion = JSON.parse(fs.readFileSync(pkgPath, 'utf8')).version;
+  } catch {
+    addViolation('version/citation', pkgPath, 1, 'Failed to read package.json version.');
+    return;
+  }
+  let cffText;
+  try {
+    cffText = fs.readFileSync(cffPath, 'utf8').replace(/\r\n/g, '\n');
+  } catch {
+    addViolation('version/citation', cffPath, 1, 'CITATION.cff not found.');
+    return;
+  }
+  const m = /^version:\s*["']?([^"'\r\n]+)["']?/m.exec(cffText);
+  if (!m) {
+    addViolation('version/citation', cffPath, 1, 'CITATION.cff: version field not found.');
+  } else if (m[1] !== pkgVersion) {
+    const line = cffText.slice(0, m.index).split('\n').length;
+    addViolation(
+      'version/citation',
+      cffPath,
+      line,
+      `CITATION.cff version (${m[1]}) does not match package.json (${pkgVersion}).`,
+    );
+  }
+}
+
+checkCitationVersion();
+
 const elapsedMs = Math.round(performance.now() - START_MS);
 
 if (violations.length > 0) {
