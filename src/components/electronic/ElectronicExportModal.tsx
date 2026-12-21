@@ -3,10 +3,13 @@ import { AlertCircle, Download, Loader2 } from 'lucide-react';
 import {
   buildStandaloneSvgString,
   computeElectronicPlotLayout,
+  type ElectronicPlotOptions,
   type PlotAspectRatioPreset,
   type PlotLayoutResult,
   type PlotProjectionChannel,
   type PlotThemeMode,
+  type UnfoldedBandData,
+  type UnfoldingColorMode,
 } from '../../analysis/electronic';
 import type { UseElectronicWorkspaceReturn } from '../../hooks';
 import { useI18n } from '../../i18n';
@@ -18,12 +21,22 @@ import {
   SegmentedControl,
   type SegmentedControlOption,
 } from '../ui';
+import {
+  buildElectronicExportFilename,
+  buildElectronicPlotInputsAndOptions,
+  type ElectronicUnfoldingPlotOverrides,
+} from './useElectronicPlotLayout';
 
 export interface ElectronicExportModalProps {
   readonly open?: boolean;
   readonly workspace: UseElectronicWorkspaceReturn;
   readonly appTheme: 'light' | 'dark';
   readonly onClose: () => void;
+  readonly unfoldedBand?: UnfoldedBandData | null;
+  readonly showUnfolded?: boolean;
+  readonly unfoldMinWeight?: number;
+  readonly unfoldPointScale?: number;
+  readonly unfoldColorMode?: UnfoldingColorMode;
 }
 
 type ExportFormat = 'svg' | 'png';
@@ -34,14 +47,6 @@ const DPI_TARGET_WIDTH: Record<PngDpiPreset, number> = {
   '300': 2400,
   '600': 4800,
 };
-
-function sanitizeFileStem(label: string): string {
-  const stem = label
-    .replace(/\.[^.]+$/, '')
-    .replace(/[^a-zA-Z0-9_-]+/g, '_')
-    .replace(/^_+|_+$/g, '');
-  return stem || 'cellstudio';
-}
 
 async function rasterizeSvgToPngBlob(
   svgString: string,
@@ -102,6 +107,11 @@ export function ElectronicExportModal({
   workspace,
   appTheme,
   onClose,
+  unfoldedBand,
+  showUnfolded,
+  unfoldMinWeight,
+  unfoldPointScale,
+  unfoldColorMode,
 }: ElectronicExportModalProps) {
   const { t } = useI18n();
   const [format, setFormat] = useState<ExportFormat>('svg');
@@ -133,7 +143,31 @@ export function ElectronicExportModal({
     }
   }, [open]);
 
-  const hasData = workspace.bandData !== null || workspace.dosData !== null;
+  const resolvedUnfoldedBand =
+    unfoldedBand !== undefined ? unfoldedBand : workspace.unfoldedBand;
+  const resolvedShowUnfolded =
+    showUnfolded !== undefined ? showUnfolded : workspace.plotSettings.showUnfolded;
+  const resolvedUnfoldMinWeight =
+    unfoldMinWeight !== undefined
+      ? unfoldMinWeight
+      : workspace.plotSettings.unfoldMinWeight;
+  const resolvedUnfoldPointScale =
+    unfoldPointScale !== undefined
+      ? unfoldPointScale
+      : workspace.plotSettings.unfoldPointScale;
+  const resolvedUnfoldColorMode =
+    unfoldColorMode !== undefined
+      ? unfoldColorMode
+      : workspace.plotSettings.unfoldColorMode;
+
+  const hasUnfoldedBand = Boolean(
+    resolvedShowUnfolded &&
+      resolvedUnfoldedBand &&
+      resolvedUnfoldedBand.nPrimKpoints > 0 &&
+      resolvedUnfoldedBand.nSuperBands > 0,
+  );
+  const hasData =
+    workspace.bandData !== null || workspace.dosData !== null || hasUnfoldedBand;
 
   const plotChannels = useMemo<readonly PlotProjectionChannel[]>(() => {
     return workspace.projectionChannels.map((ch) => ({
@@ -153,54 +187,52 @@ export function ElectronicExportModal({
         ? 'transparent'
         : appTheme;
 
+  const plotLabels = useMemo<NonNullable<ElectronicPlotOptions['labels']>>(
+    () => ({
+      energyAxisTitle: t('electronic.energyAxisTitle'),
+      dosAxisTitle: t('electronic.dosAxisTitle'),
+      totalDosLabel: t('electronic.totalDosLabel'),
+      spinUpLabel: t('electronic.gapSpinUp'),
+      spinDownLabel: t('electronic.gapSpinDown'),
+      directLabel: t('electronic.gapDirect'),
+      indirectLabel: t('electronic.gapIndirect'),
+    }),
+    [t],
+  );
+
+  const unfoldingOverrides = useMemo<ElectronicUnfoldingPlotOverrides>(
+    () => ({
+      unfoldedBand: resolvedUnfoldedBand,
+      showUnfolded: resolvedShowUnfolded,
+      unfoldMinWeight: resolvedUnfoldMinWeight,
+      unfoldPointScale: resolvedUnfoldPointScale,
+      unfoldColorMode: resolvedUnfoldColorMode,
+    }),
+    [
+      resolvedUnfoldedBand,
+      resolvedShowUnfolded,
+      resolvedUnfoldMinWeight,
+      resolvedUnfoldPointScale,
+      resolvedUnfoldColorMode,
+    ],
+  );
+
   const exportLayout = useMemo<PlotLayoutResult | null>(() => {
     if (!hasData) return null;
-    const { plotSettings } = workspace;
-    return computeElectronicPlotLayout(
-      {
-        bandData: workspace.bandData,
-        projectedBand: workspace.projectedBand,
-        dosData: workspace.dosData,
-        bandGap: workspace.bandGap,
-        eFermi: workspace.resolvedFermi.eFermi,
-      },
-      {
-        layoutMode: plotSettings.layoutMode,
-        dosOrientation: plotSettings.dosOrientation,
-        energyWindow: plotSettings.energyWindow ?? undefined,
-        dosMax: plotSettings.dosMax,
-        dosSmearing: plotSettings.dosSmearing,
-        dosFillOpacity: plotSettings.dosFillOpacity,
-        projectionStyle: plotSettings.projectionStyle,
-        fatbandScale: plotSettings.fatbandScale,
-        lineWidth: plotSettings.lineWidth,
-        spinDisplay: plotSettings.spinDisplay,
-        spinDownDashed: plotSettings.spinDownDashed,
-        aspectRatioPreset: plotSettings.aspectRatioPreset,
-        containerSize: workspace.previewContainerSize,
-        showGapMarkers: plotSettings.showGapMarkers,
-        activeGapPairIndex: plotSettings.activeGapPairIndex,
-        skipBandGap: plotSettings.skipBandGap,
-        showLegend: plotSettings.showLegend,
-        fontScale: plotSettings.fontScale,
-        theme: resolvedPlotTheme,
-        channels: plotChannels,
-        labels: {
-          energyAxisTitle: t('electronic.energyAxisTitle'),
-          dosAxisTitle: t('electronic.dosAxisTitle'),
-          totalDosLabel: t('electronic.totalDosLabel'),
-          spinUpLabel: t('electronic.gapSpinUp'),
-          spinDownLabel: t('electronic.gapSpinDown'),
-          directLabel: t('electronic.gapDirect'),
-          indirectLabel: t('electronic.gapIndirect'),
-        },
-      },
-    );
+    const { input, options } = buildElectronicPlotInputsAndOptions({
+      workspace,
+      theme: resolvedPlotTheme,
+      channels: plotChannels,
+      labels: plotLabels,
+      unfolding: unfoldingOverrides,
+    });
+    return computeElectronicPlotLayout(input, options);
   }, [
     hasData,
     plotChannels,
+    plotLabels,
     resolvedPlotTheme,
-    t,
+    unfoldingOverrides,
     workspace.bandData,
     workspace.bandGap,
     workspace.dosData,
@@ -253,17 +285,13 @@ export function ElectronicExportModal({
     };
   }, [dpiPreset, exportLayout]);
 
-  const fileStem = sanitizeFileStem(workspace.groupName ?? 'electronic');
-  const layoutSuffix =
-    exportLayout?.resolvedLayout === 'linked'
-      ? 'band_dos'
-      : exportLayout?.resolvedLayout === 'band'
-        ? 'band'
-        : 'dos';
-  const outputFilename =
-    format === 'svg'
-      ? `${fileStem}_${layoutSuffix}.svg`
-      : `${fileStem}_${layoutSuffix}_${dpiPreset}dpi.png`;
+  const outputFilename = buildElectronicExportFilename({
+    groupName: workspace.groupName,
+    resolvedLayout: exportLayout?.resolvedLayout,
+    isUnfolded: Boolean(exportLayout?.bandPanel?.isUnfolded),
+    format,
+    dpiPreset,
+  });
 
   const formatOptions = useMemo<readonly SegmentedControlOption<ExportFormat>[]>(
     () => [

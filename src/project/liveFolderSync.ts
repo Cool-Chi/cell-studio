@@ -39,6 +39,7 @@ export {
   detectStaleActiveResource,
   diffProjectSnapshots,
   isIgnoredObserverRecord,
+  mergeObserverWavecarChanges,
 } from './sync/diffEngine';
 
 export { ProjectFolderWatcher } from './sync/folderWatcher';

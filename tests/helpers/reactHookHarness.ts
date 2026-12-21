@@ -202,6 +202,10 @@ class FakeElement extends FakeNode {
     return this.attributes.has(name);
   }
 
+  getAttributeNames(): string[] {
+    return Array.from(this.attributes.keys());
+  }
+
   contains(target: FakeNode | null): boolean {
     let cursor = target;
     while (cursor) {

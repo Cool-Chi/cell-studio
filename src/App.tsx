@@ -409,6 +409,7 @@ export function App() {
     readNodeFileText: projectWorkspace.readNodeFileText,
     readProjectFileTailText: projectWorkspace.readProjectFileTailText,
     openProjectFileStream: projectWorkspace.openProjectFileStream,
+    openProjectBinarySource: projectWorkspace.openProjectBinarySource,
     resolveEffectiveElementColor: viewportState.resolveEffectiveElementColor,
     electronicGroups: projectWorkspace.electronicGroups,
     groupOverrides: projectWorkspace.groupOverrides,
@@ -727,7 +728,18 @@ export function App() {
   );
 
   const hasElectronicData =
-    electronicWorkspace.bandData !== null || electronicWorkspace.dosData !== null;
+    electronicWorkspace.bandData !== null ||
+    electronicWorkspace.dosData !== null ||
+    Boolean(
+      electronicWorkspace.plotSettings.showUnfolded &&
+        electronicWorkspace.unfoldedBand &&
+        electronicWorkspace.unfoldedBand.nPrimKpoints > 0 &&
+        electronicWorkspace.unfoldedBand.nSuperBands > 0,
+    );
+
+  const handleOpenUnfoldingKpointsFromToolbar = useCallback(() => {
+    modals.openUnfoldingKpointsModal();
+  }, [modals.openUnfoldingKpointsModal]);
 
   const handleHeaderExport = useCallback(() => {
     if (mainView === 'electronic') {
@@ -1042,6 +1054,7 @@ export function App() {
                 onOpenSupercell={modals.openSupercell}
                 onOpenSlab={modals.openSlab}
                 onOpenAddAtom={modals.openAddAtom}
+                onOpenUnfoldingKpoints={handleOpenUnfoldingKpointsFromToolbar}
                 onWrapCoordinates={editorSession.handleWrapCoordinates}
                 interactionMode={viewportState.interactionMode}
                 selectedAtomIds={editorSession.editor.selectedAtomIds}
@@ -1096,6 +1109,11 @@ export function App() {
                       chrome.handleRegisterElectronicBottomInsetListener
                     }
                     zenMode={chrome.zenMode}
+                    unfoldedBand={electronicWorkspace.unfoldedBand}
+                    showUnfolded={electronicWorkspace.plotSettings.showUnfolded}
+                    unfoldMinWeight={electronicWorkspace.plotSettings.unfoldMinWeight}
+                    unfoldPointScale={electronicWorkspace.plotSettings.unfoldPointScale}
+                    unfoldColorMode={electronicWorkspace.plotSettings.unfoldColorMode}
                   />
                 </Suspense>
               </ErrorBoundary>
@@ -1153,6 +1171,9 @@ export function App() {
                   onMobileSheetVisualHeightChange={chrome.handleMobileSheetVisualHeightChange}
                   sheetAnimateToRef={chrome.mobileSheetAnimateToRef}
                   onOpenExportModal={modals.openElectronicExport}
+                  activeStructureLattice={editorSession.structure.lattice}
+                  loadNodeStructure={projectWorkspace.loadNodeStructure}
+                  onOpenUnfoldingKpoints={modals.openUnfoldingKpointsModal}
                 />
               </Suspense>
             )}

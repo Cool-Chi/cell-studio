@@ -10,6 +10,10 @@ import type {
   DosData,
   ProjectedBandData,
 } from '../types';
+import type {
+  UnfoldedBandData,
+  UnfoldingColorMode,
+} from '../unfolding/types';
 
 export type PlotLayoutMode = 'auto' | 'linked' | 'band' | 'dos';
 export type ResolvedPlotLayoutMode = 'linked' | 'band' | 'dos';
@@ -121,6 +125,16 @@ export interface ElectronicPlotOptions {
   readonly channels?: readonly PlotProjectionChannel[];
   /** Optional Stage A precomputed data cache to skip redundant DOS Gaussian smearing on style/color updates. */
   readonly dataCache?: ElectronicPlotDataCache | null;
+  /** Optional band unfolding payload (Popescu & Zunger spectral weights). */
+  readonly unfoldedBand?: UnfoldedBandData | null;
+  /** When true and `unfoldedBand` is provided, renders unfolded spectral-weight scatter instead of folded curves. */
+  readonly showUnfolded?: boolean;
+  /** Minimum spectral weight P threshold for unfolded dot culling (default 0.03). */
+  readonly unfoldMinWeight?: number;
+  /** Multiplier for unfolded scatter dot radius scaling (default 1.0). */
+  readonly unfoldPointScale?: number;
+  /** Color mode for unfolded scatter dots (defaults to 'projected' when compatible PROCAR is active, else 'monochrome'). */
+  readonly unfoldColorMode?: UnfoldingColorMode;
   /** Axis title strings (optional, defaults to standard physics journal English). */
   readonly labels?: {
     readonly energyAxisTitle?: string;
@@ -206,6 +220,13 @@ export interface PlotBatchedPath {
   readonly strokeWidth: number;
   readonly dashed: boolean;
   readonly opacity: number;
+}
+
+export interface PlotBatchedFillPath {
+  readonly id: string;
+  readonly d: string;
+  readonly fill: string;
+  readonly fillOpacity: number;
 }
 
 export interface PreparedSmearedPdosEntry {
@@ -305,6 +326,8 @@ export interface PlotBandPanelLayout {
   readonly colorlineSegments: readonly PlotColorlineSegment[];
   readonly batchedColorlinePaths: readonly PlotBatchedPath[];
   readonly fatbandRibbons: readonly PlotFatbandRibbon[];
+  readonly isUnfolded?: boolean;
+  readonly batchedUnfoldDots?: readonly PlotBatchedFillPath[];
   readonly gapAnnotation: PlotGapAnnotation | null;
   readonly energyAxisTitle: string;
   readonly energyTitleX: number;
@@ -407,6 +430,7 @@ export interface BandCrosshairHit {
   readonly spin: 'up' | 'down';
   readonly energyRelEv: number;
   readonly kSegmentLabel: string | null;
+  readonly spectralWeight?: number;
   readonly topContributions: readonly CrosshairOrbitalContribution[];
 }
 

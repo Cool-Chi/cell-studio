@@ -1,9 +1,10 @@
 # PROJECT_STATE.md: CellStudio
 
 - **專案名稱**：CellStudio（Repo：`cell-studio`）
-- **目前版本**：`v1.2.12`（`v1.2.*` 收尾：多專案管理與動態快取配額、`Overview / Files` 雙軌側欄、唯讀檔案檢視器、能帶／DOS 多分頁工作區、16 分頁拖動排序／索引標籤群組、Portal 彈窗、設置面板折疊記憶與頂部列末兩層路徑／空間優先外顯）
-- **當前階段**：`v1.2.12` 封版（完成 `v1.2.*` 全部 UX 與頂部列優化及基準文檔同步，準備進入 `v1.3.0`）
-- **最後更新**：2026-12-14
+- **目前版本**：`v1.3.0`（尚未打標推送，待基準文檔遷移與發版前內容調整完成後正式發布）
+- **當前階段**：`v1.3.0` Phase 0 至 Phase 5 與第二輪治理工具升級已完成並併入 `main`（分支 `feat/v1.3-band-unfolding` 凍結保留，待基準文檔遷移與正式發版）
+- **現行實測基準（易變統計數字唯一彙整處，其餘文件僅引用此處）**：`src/` **284 檔**、`tests/` **109 檔**（`vitest run` **87 個測試檔、763 項測試**全數通過，`npm run guard` 0 違規 / 0 循環依賴，主包 `< 500 kB` 且 0 警告）
+- **最後更新**：2026-12-17
 
 ---
 
@@ -85,6 +86,16 @@
 - [x] **頂部列路徑雙層顯示與四級空間優先外顯**：將 `formatLeafStructureFolder`（剝離結構檔名後取末兩層資料夾）與 `formatLeafGroupName`（取末兩層群組路徑，同步用於 `AppHeader` 與 `ElectronicCanvasTopBar`，完整路徑留存於 `title`）升級為末兩層顯示並解除桌面直屏路徑隱藏限制；將 `deviceProfile.ts` `headerTier` 擴充為四級斷點（`compact < 520` / `narrow 520–679` / `medium 680–999` / `wide >= 1000`），在桌面直屏（`720×1280`）與平板直向以精簡 `3D | Band` 騰出空間使化學式、末兩層路徑與全數工具鈕直接外顯且不渲染空的 `More` 按鈕，同時維持極窄手機零溢位、`ADR-51` `>= 36px` 觸控熱區與 `ADR-57` 雙視圖切換右側 `0px` 位移
 - [x] **實測驗證規模**：`src/` 共 **269 檔**、`tests/` 共 **105 檔**（`vitest run` 實測 **83 個測試檔、713 項測試**全數通過，`npm run guard` 0 違規、`vite build` 主包 `< 500 kB` 且 0 警告）
 
+### `v1.3.0` 超胞能帶反折疊（Band Unfolding，Phase 0 至 Phase 5）`[開發與文檔同步完成 · 待本地治理優化後封版]`
+- 規格書：`docs/V1_3_SPEC.md`（暫留待正式封版歸檔至 `docs/archive/`）
+- [x] **Phase 0（架構整備）**：建立 `feat/v1.3-band-unfolding` 分支與 `docs/V1_3_SPEC.md`，配置 Vite ES Module Worker（`worker: { format: 'es' }`）與 `scripts/verify-guards.mjs` `src/workers/` 隔離守門規則
+- [x] **Phase 1（無頭反折疊核心與幽靈態過濾）**：實作 `src/analysis/electronic/unfolding/*`（支援 VASP `WAVECAR` `45200/45210`、`ISPIN=1/2`、`SOC`、`Gamma-only` `x/z` 實半網格切片、反轉迴圈零 3D 網格 $O(N_{\text{pw}})$ 展開、$\mathbf{M}$ 自動偵測／反推、前後處理 `KPOINTS` 含 `# CellStudio-Unfold v1` 註解與 Hybrid `IBZKPT` 拼接及 Bravais 高對稱預設），並於 `bandGap.ts` 加入光譜權重門檻過濾幽靈能帶
+- [x] **Phase 2（專案 `WAVECAR` 隔離、三源切片與 Web Worker）**：建立 `CalculationBundle.wavecarFile`（掃描期零 `getFile()`、不進 `bundle.files`／`rawRootNodes`／IDB `files`、防止 `scf`/`relax` 誤升 Primary）；擴充 `openProjectBinarySource` 三源 $O(1)$ 切片（含 ZIP `METHOD_STORE` `resolveLocalEntryDataRange`）、`diffEngine.ts` `WAVECAR` 失效放行與 `electronicCacheCodec.ts` 向後相容壓縮權重快取；實作 `src/workers/bandUnfolding.worker.ts` 搭配 `unfoldingWorkerClient.ts`（`collectUnfoldingTransferables` 零複製傳輸、完成／取消即 `terminate()`、無 Worker 自動降級）
+- [x] **Phase 3（100% 向量 SVG 散點與單源同構匯出）**：實作 `plot/unfoldGeometry.ts` 量化雙弧複合 `<path>` 分桶（`MAX_UNFOLD_PATH_BUCKETS = 56 < 60` 節點）、三色模式（含 `primToSuperKIndex` 對齊超胞 `PROCAR` 投影混色）、`buildElectronicPlotInputsAndOptions` 單源同構驅動即時 2.5x 放大鏡與出版白底匯出，以及 `hitTesting.ts` 幽靈能帶過濾吸附與 `PlotCrosshairHud` 單行 `P` 值顯示
+- [x] **Phase 4（工作區整合、雙 UI 入口與全雙語同步）**：串接 `useElectronicWorkspace` / `electronicTabs`（16 分頁與 4 槽 RAM 熱池）／IDB Cache-First 秒開、切換專案／分頁安全取消；新增前處理 `UnfoldingKpointsModal`（`WorkspaceModalsHost` 12 延遲對話框之一，聯動 `SupercellModal` 與 `ViewportEditorBars`）與後處理 `ElectronicUnfoldingSection`（納入 `ElectronicControlPanel` 五大摺疊區段），並同步 `en` / `zh-TW` 各 4 支語系檔（`electronic`、`modals`、`project`、`runtime`）
+- [x] **Phase 5（收尾驗證與基準文檔同步）**：補齊電子分頁切換／關閉即時中止 Worker 防跨分頁寫入回歸測試，完成 `docs/ARCHITECTURE.md`、`docs/COMPONENTS.md` 與 `docs/DECISIONS.md`（增補 `ADR-75` 至 `ADR-77`）基準文檔同步
+- [x] **實測驗證規模**：`src/` 共 **284 檔**、`tests/` 共 **109 檔**（`vitest run` 實測 **87 個測試檔、763 項測試**全數通過，`npm run guard` 0 違規）
+
 ---
 
 ## 3. 目前檔案結構
@@ -115,40 +126,41 @@ cell-studio/
 │   ├── DECISIONS.md
 │   ├── DESIGN_SYSTEM.md
 │   ├── PLAYBOOKS.md
-│   ├── V1_2_SPEC.md
-│   └── archive/    (M1_SPEC.md~M10_8_SPEC.md, V1_0_HARDENING_SPEC.md, V1_AUDIT_LEDGER.md, PHASE0_AUDIT_REPORT.md, PRE_PHASE6_AUDIT_REPORT.md)
+│   ├── V1_3_SPEC.md
+│   └── archive/    (M1_SPEC.md~M10_8_SPEC.md, V1_0_HARDENING_SPEC.md, V1_AUDIT_LEDGER.md, V1_2_SPEC.md, PHASE0_AUDIT_REPORT.md, PRE_PHASE6_AUDIT_REPORT.md)
 ├── public/
 │   └── icons/ (app-icon-192x192.png, app-icon-512x512.png, app-icon-maskable-512x512.png)
-├── src/            (269 files)
+├── src/            (284 files)
 │   ├── App.tsx
 │   ├── index.css
 │   ├── main.tsx
 │   ├── vite-env.d.ts
-│   ├── analysis/   (26 files: structure/ 9 檔含 MAX_ANALYSIS_SHELL_HALF_WIDTH=24 + electronic/ 16 檔含 plot/ 8 支無頭 SVG 繪圖子模組與 OOM/截斷防呆 + index.ts)
+│   ├── analysis/   (35 files: structure/ 9 檔含 MAX_ANALYSIS_SHELL_HALF_WIDTH=24 + electronic/ 25 檔含 unfolding/ 8 支無頭反折疊核心、plot/ 9 支無頭 SVG 繪圖子模組與 OOM/截斷防呆 + index.ts)
 │   ├── core/       (8 files: M1 無頭核心引擎，唯讀穩定)
 │   ├── editor/     (6 files: 純 TS 編輯狀態、Undo/Redo、批次選取、輔助與 Slab Builder)
-│   ├── hooks/      (44 files: 7 大核心＋3 大輔助參照穩定 Hooks、四大零 React 控制器子目錄 project/ 8 檔（含 projectFileReader、projectWorkspaceSessions）・electronic/ 7 檔（含 electronicTabs）・viewport/ 4 檔・analysis/ 4 檔、tabGroups 無頭群組與重排引擎、usePersistedSectionState 折疊區段持久化、deviceProfile/useDeviceProfile、appVersionController/useAppVersionCheck、warningBannerLogic、useCopyFeedback、workspaceTabs 與雙視圖隔離快捷鍵；零匯入 src/components/)
+│   ├── hooks/      (46 files: 7 大核心＋3 大輔助參照穩定 Hooks、四大零 React 控制器子目錄 project/ 8 檔（含 projectFileReader、projectWorkspaceSessions）・electronic/ 9 檔（含 electronicTabs、unfoldingWorkerClient、electronicUnfoldingActions）・viewport/ 4 檔・analysis/ 4 檔、tabGroups 無頭群組與重排引擎、usePersistedSectionState 折疊區段持久化、deviceProfile/useDeviceProfile、appVersionController/useAppVersionCheck、warningBannerLogic、useCopyFeedback、workspaceTabs 與雙視圖隔離快捷鍵；零匯入 src/components/)
 │   ├── i18n/       (19 files: locales/{en,zh-TW}/ 各 7 支領域子字典＋en/zh-TW 門面、I18nContext（經 src/platform/ 儲存）、types 與 index)
 │   ├── io/         (10 files: 純 TS 多格式 CIF/XYZ/.cellstudio.json 互通、專案存檔與 formatHelpers.ts)
 │   ├── motion/     (13 files: 零 Re-render 物理彈簧、pointerCapture.ts、useTabDragReorder（拖動排序與觸控雙階段長按）、行動端可逆觸控按壓與真實捲動取消 useTactilePress、液態切換、圓形主題擴散、IME 定錨、底部磁吸抽屜與雙向 useSwipeDismissDrawer)
 │   ├── platform/   (6 files: handleTypes, handleErrors, types, webTypes, webPlatform, index 含 PlatformStorage / PLATFORM_STORAGE_ADAPTER；零反向依賴 src/project/，全專案 0 循環依賴)
-│   ├── project/    (29 files: storage/ 6 檔（IDB v3 多專案註冊表＋動態配額三階段 LRU）＋sync/ 4 檔＋grouping/ 6 檔（含 overviewTreeBuilder）＋scanner/ 3 檔（含 rawRootNodes）＋對應相容門面、zipReader（256 MB 保護）、handleStorage、electronicPairing、electronicCacheCodec、types 與 index)
+│   ├── project/    (29 files: storage/ 6 檔（IDB v3 多專案註冊表＋動態配額三階段 LRU）＋sync/ 4 檔（diffEngine 放行 WAVECAR）＋grouping/ 6 檔（含 overviewTreeBuilder）＋scanner/ 3 檔（含 rawRootNodes 與 CalculationBundle.wavecarFile 隔離）＋對應相容門面、zipReader（256 MB 保護＋METHOD_STORE 偏移切片）、handleStorage、electronicPairing、electronicCacheCodec（向後相容壓縮反折疊權重）、types 與 index)
 │   ├── symmetry/   (4 files: @spglib/moyo-wasm 唯一隔離適配、動態 WASM 載入與對稱操作)
 │   ├── viewer/     (13 files: 純 TS 三層混合鍵結引擎、Boundary Mode 2 補齊、三套色盤、多面體優先篩選、3D 凸包、配位多面體、(hkl) 晶面與向量場)
+│   ├── workers/    (2 files: bandUnfolding.worker.ts 薄 ES Module 執行緒封裝與專屬型別／傳輸契約；零 UI/Three.js 依賴)
 │   ├── renderer/   (15 files: CrystalViewport 協調器＋8 支無環 Viewport*.ts 子模組（CameraController, SceneMeshes, SceneVisuals, MeasurementOverlay, Picking, RenderLoop, Materials, SnapshotExporter）、三大圖層（Polyhedra, LatticePlane, VectorField）、renderingMath 與 AxisGizmo)
-│   └── components/ (72 files: RightPanelShell、React.memo WorkspaceBannerStack 與 WorkspaceModalsHost（11 個 React.lazy Modals 含 ProjectFileViewerModal）、useWorkspacePanelSlices、AppHeader、WorkspaceTabBar（雙視圖共用＋鍵盤導覽＋拖動排序＋分頁群組）與 WorkspaceTabGroupMenus、ErrorBoundary、React.memo InspectorPanel（5 Slices）與 ProjectTreeSidebar（4 Slices＋project/ 4 檔：ProjectConnectionBar、ProjectOverviewTreeView、ProjectTreeFileView、ProjectFileViewerContent）、analysis/ 7 檔、electronic/ 18 檔、ui/ 8 檔含 DualRangeSlider)
-└── tests/          (105 files: 83 test files / 713 tests + 3 helpers + 19 fixtures)
-    ├── analysis/   (10 test files, 65 tests: structure 3 files/15 tests + electronic 6 files/45 tests + physicsBoundaries 1 file/5 tests)
-    ├── components/ (6 test files, 51 tests: appHeaderLayout, electronicPlotInteraction, exportModal, phase2aComponentGuards, projectPhase3UiLogic, warningBannerLogic)
-    ├── core/       (4 test files, 75 tests, 1 helper, 11 fixtures)
+│   └── components/ (74 files: RightPanelShell、React.memo WorkspaceBannerStack 與 WorkspaceModalsHost（12 個 React.lazy Modals 含 UnfoldingKpointsModal 與 ProjectFileViewerModal）、useWorkspacePanelSlices、AppHeader、WorkspaceTabBar（雙視圖共用＋鍵盤導覽＋拖動排序＋分頁群組）與 WorkspaceTabGroupMenus、ErrorBoundary、React.memo InspectorPanel（5 Slices）與 ProjectTreeSidebar（4 Slices＋project/ 4 檔：ProjectConnectionBar、ProjectOverviewTreeView、ProjectTreeFileView、ProjectFileViewerContent）、analysis/ 7 檔、electronic/ 19 檔（含 ElectronicUnfoldingSection）、ui/ 8 檔含 DualRangeSlider)
+└── tests/          (109 files: 87 test files / 763 tests + 2 helpers + 20 fixtures)
+    ├── analysis/   (12 test files, 85 tests: structure 3 files/15 tests + electronic 8 files/65 tests 含 unfolding 與 unfoldGeometry + physicsBoundaries 1 file/5 tests)
+    ├── components/ (6 test files, 61 tests: appHeaderLayout, electronicPlotInteraction, exportModal, phase2aComponentGuards, projectPhase3UiLogic, warningBannerLogic)
+    ├── core/       (4 test files, 75 tests, 12 fixtures)
     ├── editor/     (4 test files, 28 tests: helpers, history, selection, slabBuilder)
     ├── helpers/    (2 utility files: deferred.ts, reactHookHarness.ts)
-    ├── hooks/      (17 test files, 149 tests: appVersionController, deviceProfile, electronicColors, electronicTabs, electronicWorkspaceConcurrency, phase2aHookGuards, projectFileReader, projectWorkspaceResilience, projectWorkspaceSessions, tabGroups, useCopyFeedback, useElectronicWorkspacePrefs, usePersistedSectionState, useStructureAnalysis, useViewportSettings, workspaceMemoAndTabs, workspaceTabs)
+    ├── hooks/      (19 test files, 163 tests: appVersionController, deviceProfile, electronicColors, electronicTabs, electronicUnfoldingWorkspace, electronicWorkspaceConcurrency, phase2aHookGuards, projectFileReader, projectWorkspaceResilience, projectWorkspaceSessions, tabGroups, unfoldingWorkerClient, useCopyFeedback, useElectronicWorkspacePrefs, usePersistedSectionState, useStructureAnalysis, useViewportSettings, workspaceMemoAndTabs, workspaceTabs)
     ├── i18n/       (1 test file, 8 tests)
     ├── io/         (4 test files, 25 tests, 8 fixtures)
     ├── motion/     (7 test files, 59 tests: phase2, phase3, spring, useExpandingTabsScroll, useSwipeDismissDrawer, useTabDragReorder, useTactilePress)
     ├── platform/   (1 test file, 9 tests: webPlatform)
-    ├── project/    (10 test files, 99 tests: cachePolicy, electronicCacheCodec, electronicGrouping, electronicPairing, handleStorage, liveFolderSync, overviewTreeBuilder, projectScanner, projectStorage, zipReader)
+    ├── project/    (10 test files, 108 tests: cachePolicy, electronicCacheCodec, electronicGrouping, electronicPairing, handleStorage, liveFolderSync, overviewTreeBuilder, projectScanner, projectStorage, zipReader)
     ├── renderer/   (8 test files, 62 tests: axisGizmo, crystalViewportPointer, renderingMath, viewportCameraController, viewportMaterialsAndSnapshot, viewportPicking, viewportRenderLoop, viewportSceneMeshes)
     ├── symmetry/   (2 test files, 6 tests: moyoAdapter, operations)
     └── viewer/     (9 test files, 74 tests: bondDetection, cameraMath, convexHull3d, cpkPalette, latticePlane, measurement, polyhedra, sceneBuilder, vectorField)
@@ -157,5 +169,5 @@ cell-studio/
 ---
 
 ## 4. 下一步行動（Next Actions）
-1. **本機端 `v1.2.0` 正式發版收尾**：由本機 Agent 執行白名單回流（`src/`、`tests/` 與 4 份基準文檔），視需求套用建議之 `vite.config.ts` `manualChunks` 排除規則（使 `ProjectFileViewerContent.tsx` 歸入 `ProjectFileViewerModal` 延遲分包），統一同步 `package.json`、`vite.config.ts`（`__APP_VERSION__`）、`src/hooks/appVersionController.ts`（`FALLBACK_APP_VERSION`）與 `tests/hooks/appVersionController.test.ts` 至 `1.2.0`，更新 `CHANGELOG.md`、將 `docs/V1_2_SPEC.md` 歸檔至 `docs/archive/` 並推送 `v1.2.0` Tag 至 `origin`。
-2. **後續維護與跨平台演進**：以無環分層架構（`src/platform/`、`src/hooks/{project,electronic,viewport,analysis}/`、`src/project/{storage,sync,grouping,scanner}/`、`src/renderer/Viewport*.ts`）與 `ADR-01`–`ADR-74` 為基準推進後續迭代，必要時以 `src/platform/` 邊界無縫接入桌面原生封裝（如 Tauri）。
+1. **本機端 `v1.3.0` 本地治理優化與正式封版準備**：雙路徑總檢已通過且主包 `385.37 kB < 500 kB`（`bandUnfolding.worker` 已納入 Workbox 預快取），待本地治理優化後依 `backport-and-release` 流程歸檔 `docs/V1_3_SPEC.md` 至 `docs/archive/`、同步三處版號與版號測試至 `1.3.0`、補齊繁體中文 `CHANGELOG.md` `v1.3.0` 區段、`--no-ff` 合併回 `main` 並推送 `v1.3.0` Tag 至 `origin`（保留 `feat/v1.3-band-unfolding` 分支）。
+2. **後續維護與跨平台演進**：以無環分層架構（`src/platform/`、`src/workers/`、`src/hooks/{project,electronic,viewport,analysis}/`、`src/project/{storage,sync,grouping,scanner}/`、`src/renderer/Viewport*.ts`）與 `ADR-01`–`ADR-77` 為基準推進後續迭代，必要時以 `src/platform/` 邊界無縫接入桌面原生封裝（如 Tauri）。

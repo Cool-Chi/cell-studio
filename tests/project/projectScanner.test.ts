@@ -16,6 +16,7 @@ import {
   isKnownEmptyFile,
   isPotentiallyNonEmptyFile,
   isTextViewableFileName,
+  isWavecarFile,
   loadPersistedProject,
   planStructureCacheSelection,
   savePersistedProject,
@@ -46,6 +47,10 @@ describe('projectScanner (headless VASP calculation tree engine)', () => {
     expect(classifyVaspFileRole('README.md')).toBe('other');
 
     expect(isIgnoredLargeVaspFile('WAVECAR')).toBe(true);
+    expect(isWavecarFile('WAVECAR')).toBe(true);
+    expect(isWavecarFile('wavecar')).toBe(true);
+    expect(isWavecarFile('WAVECAR.bak')).toBe(false);
+    expect(isWavecarFile('CHGCAR')).toBe(false);
     expect(isIgnoredLargeVaspFile('CHGCAR')).toBe(true);
     expect(isIgnoredLargeVaspFile('AECCAR0')).toBe(true);
     expect(isIgnoredLargeVaspFile('AECCAR2')).toBe(true);
@@ -207,9 +212,14 @@ describe('projectScanner (headless VASP calculation tree engine)', () => {
       sourceType: 'zip',
     });
 
-    expect(index.ignoredLargeFileCount).toBe(5);
+    // WAVECAR is indexed separately onto CalculationBundle.wavecarFile (not counted in ignoredLargeFileCount)
+    expect(index.ignoredLargeFileCount).toBe(3);
     expect(index.calculationCount).toBe(1);
     expect(index.rootNodes.map((n) => n.name)).toEqual(['Sn_doped']);
+    const snRelax = findProjectNodeById(index.rootNodes, 'Sn_doped/relax')!;
+    expect(snRelax.calculation?.roleFlags.hasWavecar).toBe(true);
+    expect(snRelax.calculation?.wavecarFile?.relativePath).toBe('Sn_doped/relax/WAVECAR');
+    expect(snRelax.calculation?.files.some((f) => f.name === 'WAVECAR')).toBe(false);
     expect(findProjectNodeById(index.rootNodes, 'scripts')).toBeNull();
     expect(findProjectNodeById(index.rootNodes, 'heavy_only')).toBeNull();
     expect(findProjectNodeById(index.rootNodes, '__MACOSX')).toBeNull();
@@ -389,13 +399,16 @@ describe('projectScanner (headless VASP calculation tree engine)', () => {
       { projectName: 'Study', sourceType: 'folder' },
     );
 
-    // Calculation tree behavior remains 100% backwards-compatible
-    expect(index.ignoredLargeFileCount).toBe(2);
+    // Calculation tree behavior remains backwards-compatible; WAVECAR is isolated onto wavecarFile
+    expect(index.ignoredLargeFileCount).toBe(1);
     expect(findProjectNodeById(index.rootNodes, 'scripts')).toBeNull();
     const relaxCalc = findProjectNodeById(index.rootNodes, 'Sn/relax')!;
     expect(relaxCalc.isCalculation).toBe(true);
     expect(relaxCalc.calculation?.primaryStructurePath).toBe('Sn/relax/POSCAR');
     expect(relaxCalc.calculation?.emptyContcarFallback).toBe(true);
+    expect(relaxCalc.calculation?.roleFlags.hasWavecar).toBe(true);
+    expect(relaxCalc.calculation?.wavecarFile?.relativePath).toBe('Sn/relax/WAVECAR');
+    expect(relaxCalc.calculation?.files.some((f) => f.name === 'WAVECAR')).toBe(false);
 
     // Raw file tree preserves root files, scripts/, and classified file entries, excluding blacklisted giant files
     expect(index.rawRootNodes).toBeDefined();
@@ -536,13 +549,31 @@ describe('projectScanner (headless VASP calculation tree engine)', () => {
     }
     expect(getFileCalls).toContain('CONTCAR');
 
-    expect(result.ignoredLargeFileCount).toBe(giantBlacklistedNames.length);
-    expect(result.index.ignoredLargeFileCount).toBe(giantBlacklistedNames.length);
+    // WAVECAR is isolated onto bundle.wavecarFile (not ignoredLargeFileCount) while still guaranteeing 0 getFile() calls
+    expect(result.ignoredLargeFileCount).toBe(giantBlacklistedNames.length - 1);
+    expect(result.index.ignoredLargeFileCount).toBe(giantBlacklistedNames.length - 1);
     const rawFilePaths = result.rawFiles.map((f) => f.path);
     expect(rawFilePaths).toContain('Sn/relax/CONTCAR');
     expect(rawFilePaths).toContain('scripts/submit.slurm');
+    expect(rawFilePaths).toContain('Sn/relax/WAVECAR');
     expect(rawFilePaths).not.toContain('Sn/relax/PROOUT');
-    expect(rawFilePaths).not.toContain('Sn/relax/WAVECAR');
+
+    const rawWavecar = result.rawFiles.find((f) => f.path === 'Sn/relax/WAVECAR');
+    expect(rawWavecar).toEqual({
+      path: 'Sn/relax/WAVECAR',
+      size: 0,
+      sizeKnown: false,
+    });
+    const scannedRelax = findProjectNodeById(result.index.rootNodes, 'Sn/relax')!;
+    expect(scannedRelax.calculation?.roleFlags.hasWavecar).toBe(true);
+    expect(scannedRelax.calculation?.wavecarFile?.relativePath).toBe('Sn/relax/WAVECAR');
+    expect(scannedRelax.calculation?.wavecarFile?.sizeKnown).toBe(false);
+    expect(scannedRelax.calculation?.files.some((f) => f.name === 'WAVECAR')).toBe(false);
+    expect(
+      findRawTreeNodeById(result.index.rawRootNodes!, 'Sn/relax')?.files.some(
+        (f) => f.name === 'WAVECAR',
+      ),
+    ).toBe(false);
 
     // Excluded directories never appear in either rootNodes or rawRootNodes
     expect(findRawTreeNodeById(result.index.rawRootNodes!, '__MACOSX')).toBeNull();
@@ -552,6 +583,38 @@ describe('projectScanner (headless VASP calculation tree engine)', () => {
       'parse.py',
       'submit.slurm',
     ]);
+  });
+
+  it('isolates WAVECAR from bundle.files, rawRootNodes, and IDB cache planning while pruning WAVECAR-only directories', () => {
+    const index = scanProjectFiles(
+      [
+        { path: 'Study/MatA/band/POSCAR', size: 1100 },
+        { path: 'Study/MatA/band/EIGENVAL', size: 80_000 },
+        { path: 'Study/MatA/band/WAVECAR', size: 0, sizeKnown: false },
+        { path: 'Study/OrphanWavecar/WAVECAR', size: 420_000_000 },
+      ],
+      { projectName: 'Study', sourceType: 'folder' },
+    );
+
+    expect(index.ignoredLargeFileCount).toBe(0);
+    expect(findProjectNodeById(index.rootNodes, 'OrphanWavecar')).toBeNull();
+    expect(findRawTreeNodeById(index.rawRootNodes!, 'OrphanWavecar')).toBeNull();
+
+    const bandNode = findProjectNodeById(index.rootNodes, 'MatA/band')!;
+    expect(bandNode.calculation?.roleFlags.hasWavecar).toBe(true);
+    expect(bandNode.calculation?.wavecarFile?.relativePath).toBe('MatA/band/WAVECAR');
+    expect(bandNode.calculation?.wavecarFile?.sourcePath).toBe('Study/MatA/band/WAVECAR');
+    expect(bandNode.calculation?.wavecarFile?.sizeKnown).toBe(false);
+    expect(bandNode.calculation?.files.some((f) => f.name === 'WAVECAR')).toBe(false);
+    expect(
+      findRawTreeNodeById(index.rawRootNodes!, 'MatA/band')?.files.some((f) => f.name === 'WAVECAR'),
+    ).toBe(false);
+
+    // WAVECAR must NEVER be selected for IndexedDB file caching in any mode
+    for (const cacheMode of ['full', 'handle-light', 'handle-lazy'] as const) {
+      const plan = planStructureCacheSelection(index, { cacheMode });
+      expect(plan.selectedPaths.has('MatA/band/WAVECAR')).toBe(false);
+    }
   });
 
   it('strictly excludes OUTCAR, PROCAR, POTCAR, INCAR, scripts, and logs from IndexedDB cache planning and syncs cached flags onto rawRootNodes', () => {

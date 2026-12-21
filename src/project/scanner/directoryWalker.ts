@@ -18,6 +18,7 @@ import {
   isBlacklistedDirSegment,
   isIgnoredLargeVaspFile,
   isIgnoredNoiseFile,
+  isWavecarFile,
 } from './fileClassifier';
 import { scanProjectFiles } from './treeBuilder';
 
@@ -118,6 +119,7 @@ interface ScannedFileCandidate {
   readonly path: string;
   readonly dirPrefix: string;
   readonly handle: FileSystemFileHandleLike;
+  readonly isWavecar?: boolean;
 }
 
 interface ScannedDirMeta {
@@ -344,7 +346,8 @@ export async function scanDirectoryHandle(
               if (isIgnoredNoiseFile(name)) {
                 continue;
               }
-              if (isIgnoredLargeVaspFile(name)) {
+              const isWavecar = isWavecarFile(name);
+              if (!isWavecar && isIgnoredLargeVaspFile(name)) {
                 ignoredLargeFileCount += 1;
                 continue;
               }
@@ -354,13 +357,16 @@ export async function scanDirectoryHandle(
               if (!normalizedPath) continue;
 
               const lowerName = name.trim().toLowerCase();
-              meta.fileLowerNames.add(lowerName);
+              if (!isWavecar) {
+                meta.fileLowerNames.add(lowerName);
+              }
               candidates.push({
                 name,
                 lowerName,
                 path: normalizedPath,
                 dirPrefix: task.prefix,
                 handle: handle as FileSystemFileHandleLike,
+                ...(isWavecar ? { isWavecar: true } : {}),
               });
               emitProgress('walking', 0, 0);
             }
@@ -402,6 +408,16 @@ export async function scanDirectoryHandle(
 
   for (let i = 0; i < candidates.length; i++) {
     const candidate = candidates[i]!;
+    if (candidate.isWavecar) {
+      // ADR-41 hard guard: never call getFile() on WAVECAR during directory walks
+      rawFiles[i] = {
+        path: candidate.path,
+        size: 0,
+        sizeKnown: false,
+      };
+      continue;
+    }
+
     const unwrappedPath =
       unwrapRootPrefix && candidate.path.startsWith(unwrapRootPrefix)
         ? candidate.path.slice(unwrapRootPrefix.length)

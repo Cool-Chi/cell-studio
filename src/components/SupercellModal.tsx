@@ -15,6 +15,7 @@ export interface SupercellModalProps {
   readonly open?: boolean;
   readonly structure: StructureState;
   readonly onConfirm: (matrix: Mat3, disableBonds: boolean) => void;
+  readonly onOpenUnfoldingKpoints?: (matrix: Mat3) => void;
   readonly onClose: () => void;
 }
 
@@ -69,6 +70,7 @@ export function SupercellModal({
   open = true,
   structure,
   onConfirm,
+  onOpenUnfoldingKpoints,
   onClose,
 }: SupercellModalProps) {
   const { t } = useI18n();
@@ -367,6 +369,22 @@ export function SupercellModal({
                 {estimate.newLatticeParams.volume.toFixed(2)} Å³
               </span>
             </div>
+            {onOpenUnfoldingKpoints && (
+              <div className="flex justify-end border-t border-[var(--color-border)] pt-2.5">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  data-testid="supercell-unfolding-kpoints-btn"
+                  onClick={() => {
+                    onClose();
+                    onOpenUnfoldingKpoints(parsedMatrix);
+                  }}
+                >
+                  {t('supercellModal.unfoldingKpointsBtn')}
+                </Button>
+              </div>
+            )}
           </>
         )}
       </div>

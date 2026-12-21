@@ -1,0 +1,34 @@
+# Project-wide sensitive-word scan whitelist for scripts/test-sensitive-words.ps1
+# Format:
+#   path:<repo-relative-path-or-prefix/>
+#   pattern:<case-insensitive-regex>
+#   file-pattern:<path-prefix>|<case-insensitive-regex>
+
+# Self and governance documentation that reference scan rules
+path:scripts/test-sensitive-words.ps1
+path:scripts/sensitive-scan-whitelist.txt
+path:AGENTS.md
+path:PROJECT_STATE.md
+path:README.md
+path:docs/PLAYBOOKS.md
+path:docs/DESIGN_SYSTEM.md
+path:docs/ARCHITECTURE.md
+path:docs/COMPONENTS.md
+path:docs/DECISIONS.md
+
+# Known benign UI/CSS/code identifiers in CellStudio
+pattern:\bcolorToken\b
+pattern:\bdesign[\s_-]*token
+pattern:\bcss[\s_-]*token
+pattern:\bsemantic[\s_-]*token
+pattern:\btoken(s)?\s*(palette|color|map|name|key|style|var)
+pattern:語意\s*Token
+pattern:色彩\s*Token
+pattern:Token\s*色票
+file-pattern:src/i18n/|token
+file-pattern:src/analysis/electronic/unfolding/kpathGenerator.ts|\btoken\b
+file-pattern:src/hooks/electronic/electronicLoadHelpers.ts|\btoken\b
+file-pattern:src/project/scanner/directoryWalker.ts|\btoken\b
+file-pattern:tests/project/zipReader.test.ts|(etc/passwd|proj/secret\.txt|\bsecret\b)
+file-pattern:tests/hooks/electronicTabs.test.ts|colorToken
+file-pattern:tests/hooks/workspaceMemoAndTabs.test.ts|colorToken

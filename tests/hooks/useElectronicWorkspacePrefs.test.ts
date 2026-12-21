@@ -36,8 +36,13 @@ function createMemoryStorage(initial: Record<string, string> = {}): StorageLike 
 }
 
 describe('useElectronicWorkspace plot preferences persistence', () => {
-  it('saves and restores all 11 persisted fields under cellstudio-electronic-plot-prefs-v1', () => {
+  it('saves and restores all 15 persisted fields under cellstudio-electronic-plot-prefs-v1', () => {
     const storage = createMemoryStorage();
+    expect(DEFAULT_ELECTRONIC_PLOT_SETTINGS.showUnfolded).toBe(false);
+    expect(DEFAULT_ELECTRONIC_PLOT_SETTINGS.unfoldMinWeight).toBe(0.03);
+    expect(DEFAULT_ELECTRONIC_PLOT_SETTINGS.unfoldPointScale).toBe(1.0);
+    expect(DEFAULT_ELECTRONIC_PLOT_SETTINGS.unfoldColorMode).toBe('projected');
+
     const customSettings: ElectronicPlotSettings = {
       ...DEFAULT_ELECTRONIC_PLOT_SETTINGS,
       layoutMode: 'band',
@@ -56,6 +61,10 @@ describe('useElectronicWorkspace plot preferences persistence', () => {
       spinDownDashed: false,
       skipBandGap: true,
       lockEnergyWindow: true,
+      showUnfolded: true,
+      unfoldMinWeight: 0.08,
+      unfoldPointScale: 1.75,
+      unfoldColorMode: 'weight-colormap',
     };
 
     savePersistedElectronicPlotPrefs(customSettings, storage);
@@ -73,8 +82,12 @@ describe('useElectronicWorkspace plot preferences persistence', () => {
       'lockEnergyWindow',
       'projectionStyle',
       'showLegend',
+      'showUnfolded',
       'skipBandGap',
       'spinDownDashed',
+      'unfoldColorMode',
+      'unfoldMinWeight',
+      'unfoldPointScale',
     ]);
     // Per-dataset fields must never leak into persisted plot preferences
     expect(parsedRaw).not.toHaveProperty('energyWindow');
@@ -124,6 +137,10 @@ describe('useElectronicWorkspace plot preferences persistence', () => {
       spinDownDashed: false, // valid
       skipBandGap: 1, // wrong type
       lockEnergyWindow: true, // valid
+      showUnfolded: 'true', // wrong type
+      unfoldMinWeight: 1.5, // out of [0, 1]
+      unfoldPointScale: 0.1, // out of [0.3, 3.0]
+      unfoldColorMode: 'rainbow', // invalid enum
     });
 
     expect(sanitized).toEqual({
@@ -138,7 +155,22 @@ describe('useElectronicWorkspace plot preferences persistence', () => {
       spinDownDashed: false,
       skipBandGap: defaults.skipBandGap,
       lockEnergyWindow: true,
+      showUnfolded: defaults.showUnfolded,
+      unfoldMinWeight: defaults.unfoldMinWeight,
+      unfoldPointScale: defaults.unfoldPointScale,
+      unfoldColorMode: defaults.unfoldColorMode,
     });
+
+    const sanitizedValidUnfold = sanitizePersistedElectronicPlotPrefs({
+      showUnfolded: true,
+      unfoldMinWeight: 0.0,
+      unfoldPointScale: 3.0,
+      unfoldColorMode: 'monochrome',
+    });
+    expect(sanitizedValidUnfold.showUnfolded).toBe(true);
+    expect(sanitizedValidUnfold.unfoldMinWeight).toBe(0.0);
+    expect(sanitizedValidUnfold.unfoldPointScale).toBe(3.0);
+    expect(sanitizedValidUnfold.unfoldColorMode).toBe('monochrome');
   });
 
   it('clears persisted preferences so subsequent load returns factory defaults', () => {

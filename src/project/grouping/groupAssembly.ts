@@ -46,6 +46,11 @@ export function hasAnyNonEmptyStructure(node: ProjectTreeNode | null): boolean {
   return Boolean(node?.calculation?.primaryStructurePath);
 }
 
+export function hasNonEmptyWavecar(node: ProjectTreeNode | null): boolean {
+  const wavecar = node?.calculation?.wavecarFile ?? null;
+  return wavecar !== null && isPotentiallyNonEmptyFile(wavecar);
+}
+
 function formatRelativeLabel(nodeId: string, containerNodeId: string | null): string {
   if (nodeId === '.') return './';
   if (containerNodeId && containerNodeId !== '.') {
@@ -170,6 +175,7 @@ function buildCapabilities(params: {
   const hasBand = hasNonEmptyFile(bandNode, 'eigenval') || hasProcar;
   const hasDos = hasNonEmptyFile(dosNode, 'doscar');
   const hasKpoints = hasNonEmptyFile(bandNode, 'kpoints');
+  const hasWavecar = hasBand && hasNonEmptyWavecar(bandNode);
   return {
     hasBand,
     hasDos,
@@ -177,6 +183,7 @@ function buildCapabilities(params: {
     hasKpoints,
     hasStructure: structureNodeId !== null,
     hasFermi: fermiNodeId !== null,
+    ...(hasWavecar ? { hasWavecar: true } : {}),
   };
 }
 
@@ -378,6 +385,9 @@ export function applyManualGroupOverride(
         nextBandNodeId === group.bandNodeId ? group.capabilities.hasKpoints : false,
       hasStructure: nextStructureNodeId !== null,
       hasFermi: nextFermiNodeId !== null,
+      ...(nextBandNodeId === group.bandNodeId && group.capabilities.hasWavecar
+        ? { hasWavecar: true }
+        : {}),
     };
   }
 

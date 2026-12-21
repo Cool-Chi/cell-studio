@@ -22,6 +22,7 @@ import {
 import {
   addElectronicTabToGroup as addElectronicTabToGroupState,
   buildStandaloneElectronicCacheKey,
+  cloneUnfoldingConfig,
   closeElectronicTab as closeElectronicTabState,
   createElectronicTabGroup as createElectronicTabGroupState,
   createEmptyElectronicTabsState,
@@ -52,8 +53,32 @@ import {
   type ElectronicSessionActionsController,
   type ElectronicSessionMeta,
   type ElectronicTabsState,
+  type ElectronicUnfoldingActionsController,
   type ElectronicWorkspaceRuntimeContext,
 } from './electronicWorkspaceTypes';
+
+function normalizePathForMatch(raw: string): string {
+  return raw.replace(/\\/g, '/').replace(/^\/+/, '').replace(/^\.\//, '').trim();
+}
+
+function doesAnyPathMatchChanged(
+  candidatePaths: readonly (string | null | undefined)[],
+  normalizedChanged: readonly string[],
+  changedSet: ReadonlySet<string>,
+): boolean {
+  for (const raw of candidatePaths) {
+    if (!raw) continue;
+    const src = normalizePathForMatch(raw);
+    if (!src) continue;
+    if (changedSet.has(src)) return true;
+    for (const changed of normalizedChanged) {
+      if (src.startsWith(`${changed}/`) || changed.startsWith(`${src}/`)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
 
 /**
  * Pure TypeScript controller factory for multi-tab switching/closing, per-tab Fermi
@@ -63,6 +88,7 @@ import {
 export function createElectronicSessionActionsController(
   ctx: ElectronicWorkspaceRuntimeContext,
   groupLoader: ElectronicGroupLoaderController,
+  unfoldingActions?: ElectronicUnfoldingActionsController,
 ): ElectronicSessionActionsController {
   const { refs, setters } = ctx;
 
@@ -78,13 +104,19 @@ export function createElectronicSessionActionsController(
     refs.previousCommittedTabIdRef.current = null;
     refs.activeProjectTargetRef.current = null;
     refs.committedSessionSnapshotRef.current = null;
+    refs.committedUnfoldingSnapshotRef.current = null;
     refs.bandDataRef.current = null;
     refs.projectedBandRef.current = null;
     refs.dosDataRef.current = null;
+    refs.unfoldedBandRef.current = null;
+    refs.unfoldingStatusRef.current = 'idle';
+    refs.unfoldingErrorRef.current = null;
+    refs.unfoldingConfigRef.current = null;
     refs.rawFermiInputsRef.current = EMPTY_RAW_FERMI_INPUTS;
     refs.structureFormulaRef.current = null;
     refs.channelsStateRef.current = [];
     refs.colorOverridesRef.current = EMPTY_ELECTRONIC_COLOR_OVERRIDES;
+    refs.loadedFilesRef.current = [];
     refs.statusRef.current = 'idle';
 
     setters.setStatus('idle');
@@ -104,6 +136,10 @@ export function createElectronicSessionActionsController(
     setters.setBandData(null);
     setters.setProjectedBand(null);
     setters.setDosData(null);
+    setters.setUnfoldedBand(null);
+    setters.setUnfoldingStatus('idle');
+    setters.setUnfoldingError(null);
+    setters.setUnfoldingConfig(null);
     setters.setFermiMode('auto');
     setters.setManualEFermi(null);
     setters.setRawFermiInputs(EMPTY_RAW_FERMI_INPUTS);
@@ -161,6 +197,7 @@ export function createElectronicSessionActionsController(
         return true;
       }
 
+      unfoldingActions?.abortInFlightUnfolding({ restoreCommitted: false });
       groupLoader.syncActiveHotEntryMetadata();
       const nextState = switchElectronicTabState(current, tabId);
       if (nextState !== current) {
@@ -177,15 +214,24 @@ export function createElectronicSessionActionsController(
     const target = current.tabs.find((t) => t.id === tabId);
     if (!target) return;
 
+    if (current.activeTabId === tabId) {
+      unfoldingActions?.abortInFlightUnfolding({ restoreCommitted: false });
+    }
     refs.hotCacheRef.current.delete(tabId);
-    if (target.sourceMode === 'standalone' && target.cacheKey) {
-      cleanupStandaloneIdbEntry(target.cacheKey);
+    if (target.sourceMode === 'standalone') {
+      if (target.cacheKey) {
+        cleanupStandaloneIdbEntry(target.cacheKey);
+      }
+      if (target.unfoldingConfig?.unfoldedCacheKey) {
+        cleanupStandaloneIdbEntry(target.unfoldingConfig.unfoldedCacheKey);
+      }
     }
 
     const result = closeElectronicTabState(current, tabId);
     commitTabsState(result.state);
 
     if (result.state.tabs.length === 0 || result.state.activeTabId === null) {
+      unfoldingActions?.abortInFlightUnfolding({ restoreCommitted: false });
       refs.requestSeqRef.current += 1;
       refs.abortControllerRef.current?.abort();
       refs.abortControllerRef.current = null;
@@ -299,6 +345,7 @@ export function createElectronicSessionActionsController(
     nextState,
     options,
   ) => {
+    unfoldingActions?.abortInFlightUnfolding({ restoreCommitted: false });
     refs.requestSeqRef.current += 1;
     refs.abortControllerRef.current?.abort();
     refs.abortControllerRef.current = null;
@@ -328,13 +375,17 @@ export function createElectronicSessionActionsController(
 
     // Active tab is cold: clear previous project's heavy payload immediately
     clearDisplayToIdle();
+    const restoredConfig = cloneUnfoldingConfig(activeTab.unfoldingConfig);
     refs.activeProjectTargetRef.current = activeTab.projectTarget;
+    refs.unfoldingConfigRef.current = restoredConfig;
+    refs.loadedFilesRef.current = activeTab.loadedFiles;
     setters.setSourceMode(activeTab.sourceMode);
     setters.setGroupId(activeTab.groupId);
     setters.setGroupName(activeTab.fullPath);
     setters.setStructureFormula(activeTab.structureFormula);
     setters.setActiveGroup(activeTab.activeGroup);
     setters.setActiveBundle(activeTab.activeBundle);
+    setters.setUnfoldingConfig(restoredConfig);
     setters.setFermiMode(activeTab.fermiOverride.mode);
     setters.setManualEFermi(activeTab.fermiOverride.manualEFermi);
     setters.setLoadedFiles(activeTab.loadedFiles);
@@ -348,18 +399,118 @@ export function createElectronicSessionActionsController(
 
   const invalidateHotCacheByPaths: ElectronicSessionActionsController['invalidateHotCacheByPaths'] =
     (projectId, changedPaths) => {
-      return refs.hotCacheRef.current.invalidateByPaths(projectId, changedPaths);
+      const normalizedChanged = Array.from(
+        new Set(
+          changedPaths
+            .map((p) => normalizePathForMatch(p))
+            .filter((p) => p.length > 0),
+        ),
+      );
+      const changedSet = new Set(normalizedChanged);
+      const invalidatedSet = new Set<string>(
+        refs.hotCacheRef.current.invalidateByPaths(projectId, changedPaths),
+      );
+
+      if (normalizedChanged.length > 0) {
+        // Also evict any hot cache entry whose tab unfoldingConfig.wavecarPath matches changedPaths
+        for (const tab of refs.tabsStateRef.current.tabs) {
+          if (projectId !== null && tab.projectId !== projectId) continue;
+          const wavecarPath = tab.unfoldingConfig?.wavecarPath ?? null;
+          if (
+            wavecarPath &&
+            doesAnyPathMatchChanged([wavecarPath], normalizedChanged, changedSet)
+          ) {
+            if (refs.hotCacheRef.current.delete(tab.id)) {
+              invalidatedSet.add(tab.id);
+            }
+          }
+        }
+
+        const activeTab = getActiveElectronicTab(refs.tabsStateRef.current);
+        const activeMatchesProject =
+          projectId === null ||
+          activeTab?.projectId === projectId ||
+          (refs.sourceModeRef.current === 'project' &&
+            refs.projectIndexRef.current?.id === projectId);
+
+        if (activeMatchesProject) {
+          const activeCandidates: (string | null | undefined)[] = [
+            ...(activeTab?.sourcePaths ?? []),
+            activeTab?.unfoldingConfig?.wavecarPath,
+            refs.unfoldingConfigRef.current?.wavecarPath,
+            refs.activeBundleRef.current?.wavecar?.entry.relativePath,
+          ];
+          const activeAffected =
+            (activeTab !== null && invalidatedSet.has(activeTab.id)) ||
+            doesAnyPathMatchChanged(activeCandidates, normalizedChanged, changedSet);
+
+          if (activeAffected) {
+            unfoldingActions?.abortInFlightUnfolding({ restoreCommitted: false });
+            refs.unfoldedBandRef.current = null;
+            refs.unfoldingStatusRef.current = 'idle';
+            refs.unfoldingErrorRef.current = null;
+            refs.committedUnfoldingSnapshotRef.current = null;
+            setters.setUnfoldedBand(null);
+            setters.setUnfoldingStatus('idle');
+            setters.setUnfoldingError(null);
+
+            const prevConfig = refs.unfoldingConfigRef.current;
+            if (prevConfig && prevConfig.unfoldedCacheKey !== null) {
+              const clearedKeyConfig = cloneUnfoldingConfig({
+                ...prevConfig,
+                unfoldedCacheKey: null,
+              });
+              refs.unfoldingConfigRef.current = clearedKeyConfig;
+              setters.setUnfoldingConfig(clearedKeyConfig);
+              if (activeTab) {
+                commitTabsState(
+                  updateElectronicTab(refs.tabsStateRef.current, activeTab.id, {
+                    unfoldingConfig: clearedKeyConfig,
+                  }),
+                );
+              }
+            }
+          }
+        }
+      }
+
+      return Array.from(invalidatedSet);
     };
 
   const evictHotCacheForProject: ElectronicSessionActionsController['evictHotCacheForProject'] =
     (projectId) => {
-      return refs.hotCacheRef.current.evictByProject(projectId);
+      const evictedIds = refs.hotCacheRef.current.evictByProject(projectId);
+      const activeTab = getActiveElectronicTab(refs.tabsStateRef.current);
+      const activeBelongsToProject =
+        activeTab?.projectId === projectId ||
+        (refs.sourceModeRef.current === 'project' &&
+          refs.projectIndexRef.current?.id === projectId);
+
+      if (activeBelongsToProject) {
+        unfoldingActions?.abortInFlightUnfolding({ restoreCommitted: false });
+        refs.unfoldedBandRef.current = null;
+        refs.unfoldingStatusRef.current = 'idle';
+        refs.unfoldingErrorRef.current = null;
+        refs.committedUnfoldingSnapshotRef.current = null;
+        setters.setUnfoldedBand(null);
+        setters.setUnfoldingStatus('idle');
+        setters.setUnfoldingError(null);
+      }
+
+      return evictedIds;
     };
 
   const loadStandaloneElectronicFiles: ElectronicSessionActionsController['loadStandaloneElectronicFiles'] =
     async (filesInput, opts) => {
       const files = Array.from(filesInput);
       if (files.length === 0) return false;
+
+      // Pure WAVECAR drop / pick: attach RAM-only File without triggering primary text re-parse
+      const allWavecar = files.every((f) => classifyStandaloneFileRole(f.name) === 'wavecar');
+      if (allWavecar && !opts?.forceNewTab && !opts?.replace && unfoldingActions) {
+        unfoldingActions.attachStandaloneWavecar(files[files.length - 1]!);
+        return true;
+      }
 
       const currentTabsState = refs.tabsStateRef.current;
       const activeTab = getActiveElectronicTab(currentTabsState);
@@ -375,6 +526,39 @@ export function createElectronicSessionActionsController(
           }),
         );
         return false;
+      }
+
+      if (allWavecar && unfoldingActions) {
+        if (routingAction === 'create-new') {
+          groupLoader.syncActiveHotEntryMetadata();
+          const lastFile = files[files.length - 1]!;
+          const opened = openStandaloneElectronicTab(currentTabsState, {
+            fullPath: lastFile.name,
+            title: formatElectronicLeafTitle(lastFile.name),
+          });
+          if (!opened.ok) {
+            refs.onInfoNoticeRef.current?.(
+              refs.tRef.current('electronic.tabLimitReachedNotice', {
+                max: MAX_ELECTRONIC_TABS,
+              }),
+            );
+            return false;
+          }
+          unfoldingActions.abortInFlightUnfolding({ restoreCommitted: false });
+          commitTabsState(opened.state);
+          clearDisplayToIdle();
+          refs.activeLoadedTabIdRef.current = opened.tab.id;
+          refs.previousCommittedTabIdRef.current = opened.tab.id;
+          refs.sourceModeRef.current = 'standalone';
+          refs.statusRef.current = 'ready';
+          setters.setSourceMode('standalone');
+          setters.setStatus('ready');
+          setters.setGroupName(lastFile.name);
+          unfoldingActions.attachStandaloneWavecar(lastFile);
+          return true;
+        }
+        unfoldingActions.attachStandaloneWavecar(files[files.length - 1]!);
+        return true;
       }
 
       const nextStandaloneName =
@@ -495,6 +679,9 @@ export function createElectronicSessionActionsController(
         };
       }
 
+      if (shouldResetStash) {
+        unfoldingActions?.abortInFlightUnfolding({ restoreCommitted: false });
+      }
       refs.abortControllerRef.current?.abort();
       const controller = new AbortController();
       refs.abortControllerRef.current = controller;
@@ -542,6 +729,19 @@ export function createElectronicSessionActionsController(
           continue;
         }
         matchedCount += 1;
+
+        if (role === 'wavecar') {
+          baseStash.wavecarFile = file;
+          baseStash.wavecarMeta = {
+            role: 'wavecar',
+            name: file.name,
+            path: file.name,
+            size: file.size,
+            sizeKnown: true,
+            status: 'loaded',
+          };
+          continue;
+        }
 
         if (role === 'procar') {
           baseStash.procarFile = file;
@@ -687,6 +887,7 @@ export function createElectronicSessionActionsController(
 
   const clearElectronicWorkspace: ElectronicSessionActionsController['clearElectronicWorkspace'] =
     () => {
+      unfoldingActions?.abortInFlightUnfolding({ restoreCommitted: false });
       refs.requestSeqRef.current += 1;
       refs.abortControllerRef.current?.abort();
       refs.abortControllerRef.current = null;
@@ -694,8 +895,13 @@ export function createElectronicSessionActionsController(
       // Clean up RAM hot cache entries for the tabs being cleared
       for (const tab of refs.tabsStateRef.current.tabs) {
         refs.hotCacheRef.current.delete(tab.id);
-        if (tab.sourceMode === 'standalone' && tab.cacheKey) {
-          cleanupStandaloneIdbEntry(tab.cacheKey);
+        if (tab.sourceMode === 'standalone') {
+          if (tab.cacheKey) {
+            cleanupStandaloneIdbEntry(tab.cacheKey);
+          }
+          if (tab.unfoldingConfig?.unfoldedCacheKey) {
+            cleanupStandaloneIdbEntry(tab.unfoldingConfig.unfoldedCacheKey);
+          }
         }
       }
       commitTabsState(createEmptyElectronicTabsState());

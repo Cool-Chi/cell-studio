@@ -137,6 +137,8 @@ export interface CalculationRoleFlags {
   readonly hasBand: boolean;
   readonly hasEnergy: boolean;
   readonly hasConfig: boolean;
+  /** True when this directory contains a potentially non-empty `WAVECAR` binary file. */
+  readonly hasWavecar?: boolean;
 }
 
 export interface CalculationBundle {
@@ -147,8 +149,13 @@ export interface CalculationBundle {
   /** `true` when `CONTCAR` exists with 0 bytes and election fell back to another structure (e.g. `POSCAR`). */
   readonly emptyContcarFallback: boolean;
   readonly roleFlags: CalculationRoleFlags;
-  /** All non-blacklisted files directly inside this directory. */
+  /** All non-blacklisted files directly inside this directory (strictly excludes `WAVECAR`). */
   readonly files: readonly ProjectFileEntry[];
+  /**
+   * Isolated `WAVECAR` binary file descriptor kept separate from `files` and `rawRootNodes`
+   * so text viewers and IndexedDB file caches never touch GB-scale wavefunction binaries.
+   */
+  readonly wavecarFile?: ProjectFileEntry | null;
 }
 
 export interface ProjectTreeNode {
@@ -211,6 +218,7 @@ export interface ElectronicGroupCapabilities {
   readonly hasKpoints: boolean;
   readonly hasStructure: boolean;
   readonly hasFermi: boolean;
+  readonly hasWavecar?: boolean;
 }
 
 export interface ElectronicGroupOverride {
@@ -289,6 +297,7 @@ export interface OverviewMaterialCapabilities {
   readonly hasBand: boolean;
   readonly hasDos: boolean;
   readonly hasProcar: boolean;
+  readonly hasWavecar?: boolean;
 }
 
 export interface OverviewMaterialNode {

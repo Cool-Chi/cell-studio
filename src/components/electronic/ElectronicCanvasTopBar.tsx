@@ -113,23 +113,32 @@ export const ElectronicCanvasTopBar = memo(function ElectronicCanvasTopBar({
   const displayGroupTitle = formatLeafGroupName(groupName) ?? t('electronic.panelTitle');
 
   const loadingStatusLabel =
-    progress.phase === 'reading'
+    progress.phase === 'unfolding'
       ? progress.percent !== null
-        ? t('electronic.readingProgress', {
-            name: progress.fileName ?? 'VASP',
+        ? t('electronic.unfoldingProgress', {
+            name: progress.fileName ?? 'WAVECAR',
             percent: progress.percent,
           })
-        : t('electronic.readingFile', {
-            name: progress.fileName ?? 'VASP',
+        : t('electronic.unfoldingComputing', {
+            name: progress.fileName ?? 'WAVECAR',
           })
-      : progress.percent !== null
-        ? t('electronic.parsingProgress', {
-            name: progress.fileName ?? 'VASP',
-            percent: progress.percent,
-          })
-        : t('electronic.parsingFile', {
-            name: progress.fileName ?? 'VASP',
-          });
+      : progress.phase === 'reading'
+        ? progress.percent !== null
+          ? t('electronic.readingProgress', {
+              name: progress.fileName ?? 'VASP',
+              percent: progress.percent,
+            })
+          : t('electronic.readingFile', {
+              name: progress.fileName ?? 'VASP',
+            })
+        : progress.percent !== null
+          ? t('electronic.parsingProgress', {
+              name: progress.fileName ?? 'VASP',
+              percent: progress.percent,
+            })
+          : t('electronic.parsingFile', {
+              name: progress.fileName ?? 'VASP',
+            });
 
   const renderInPlaceLoadingBar = (isWideBar: boolean) => (
     <div

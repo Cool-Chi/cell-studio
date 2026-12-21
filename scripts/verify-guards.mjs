@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { checkChangelog, checkVersionDeclarations } from './lib/versionRules.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -173,6 +174,7 @@ function getLayer(relPath) {
   if (relPath.startsWith('src/motion/')) return 'motion';
   if (relPath.startsWith('src/components/')) return 'components';
   if (relPath.startsWith('src/i18n/')) return 'i18n';
+  if (relPath.startsWith('src/workers/')) return 'workers';
   return 'root';
 }
 
@@ -265,6 +267,22 @@ function checkImportBoundary(absPath, relPath, specifier, isTypeOnly, line) {
   if (layer === 'renderer') {
     if (isPackageMatch(specifier, 'react') || isPackageMatch(specifier, 'react-dom')) {
       addViolation('arch/renderer-zero-react', absPath, line, `src/renderer/ must not import "${specifier}"`);
+    }
+  }
+
+  // Workers rules
+  if (layer === 'workers') {
+    if (
+      isPackageMatch(specifier, 'react') ||
+      isPackageMatch(specifier, 'react-dom') ||
+      isPackageMatch(specifier, 'three') ||
+      isPackageMatch(specifier, 'lucide-react') ||
+      specifier.startsWith('node:')
+    ) {
+      addViolation('arch/workers-isolation', absPath, line, `src/workers/ must not import "${specifier}"`);
+    }
+    if (targetLayer === 'components' || targetLayer === 'hooks' || targetLayer === 'renderer' || targetLayer === 'motion') {
+      addViolation('arch/workers-isolation', absPath, line, `src/workers/ must not import ${resolvedRel}`);
     }
   }
 
@@ -416,6 +434,27 @@ function checkAstGuards(tsFiles) {
         }
       }
 
+      // Headless analysis must not instantiate Web Workers directly
+      if (
+        layer === 'analysis' &&
+        ts.isNewExpression(node) &&
+        ((ts.isIdentifier(node.expression) && node.expression.text === 'Worker') ||
+          (ts.isPropertyAccessExpression(node.expression) &&
+            node.expression.name.text === 'Worker' &&
+            ts.isIdentifier(node.expression.expression) &&
+            (node.expression.expression.text === 'window' ||
+              node.expression.expression.text === 'globalThis' ||
+              node.expression.expression.text === 'self')))
+      ) {
+        const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+        addViolation(
+          'arch/analysis-no-worker',
+          absPath,
+          line + 1,
+          'src/analysis/ must remain headless and must not instantiate new Worker(...)',
+        );
+      }
+
       ts.forEachChild(node, visit);
     };
 
@@ -511,38 +550,13 @@ for (const cycle of fullCycles) {
   );
 }
 
-function checkCitationVersion() {
-  const pkgPath = path.join(ROOT_DIR, 'package.json');
-  const cffPath = path.join(ROOT_DIR, 'CITATION.cff');
-  let pkgVersion;
-  try {
-    pkgVersion = JSON.parse(fs.readFileSync(pkgPath, 'utf8')).version;
-  } catch {
-    addViolation('version/citation', pkgPath, 1, 'Failed to read package.json version.');
-    return;
-  }
-  let cffText;
-  try {
-    cffText = fs.readFileSync(cffPath, 'utf8').replace(/\r\n/g, '\n');
-  } catch {
-    addViolation('version/citation', cffPath, 1, 'CITATION.cff not found.');
-    return;
-  }
-  const m = /^version:\s*["']?([^"'\r\n]+)["']?/m.exec(cffText);
-  if (!m) {
-    addViolation('version/citation', cffPath, 1, 'CITATION.cff: version field not found.');
-  } else if (m[1] !== pkgVersion) {
-    const line = cffText.slice(0, m.index).split('\n').length;
-    addViolation(
-      'version/citation',
-      cffPath,
-      line,
-      `CITATION.cff version (${m[1]}) does not match package.json (${pkgVersion}).`,
-    );
-  }
+// Version declarations and CHANGELOG heading format (single authority: scripts/lib/versionRules.mjs)
+for (const message of checkVersionDeclarations(ROOT_DIR).errors) {
+  addViolation('version/declaration', path.join(ROOT_DIR, 'package.json'), 1, message);
 }
-
-checkCitationVersion();
+for (const message of checkChangelog(ROOT_DIR)) {
+  addViolation('version/changelog', path.join(ROOT_DIR, 'CHANGELOG.md'), 1, message);
+}
 
 const elapsedMs = Math.round(performance.now() - START_MS);
 

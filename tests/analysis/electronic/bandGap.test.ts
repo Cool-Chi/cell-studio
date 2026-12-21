@@ -417,4 +417,106 @@ describe('bandGap', () => {
     expect(overall.cbm?.kIndex).toBe(overall.degeneratePairs[0]!.cbm.kIndex);
     expect(overall.isDirect).toBe(true);
   });
+
+  it('excludes supercell-folded ghost bands via spectralWeightsUp so indirect gaps are not misclassified as direct', () => {
+    const kpointsText = [
+      'Indirect supercell path',
+      '3',
+      'Line-mode',
+      'Reciprocal',
+      '0.0 0.0 0.0 ! G',
+      '0.5 0.0 0.0 ! X',
+    ].join('\n');
+
+    // Real VBM = 0.0 eV at G (k=0, band 0), Real CBM = 1.12 eV at X (k=2, band 1).
+    // Supercell folding places a ghost copy of X CBM (1.12 eV) at G (k=0, band 1) with weight 0.01,
+    // while the real conduction state at G is at 2.40 eV (band 2, weight 0.95).
+    const bandData = makeBandData({
+      spinMode: 1,
+      kpointsText,
+      kPoints: [
+        [0.0, 0.0, 0.0], // k=0 G
+        [0.25, 0.0, 0.0], // k=1 mid
+        [0.5, 0.0, 0.0], // k=2 X
+      ],
+      energiesUp: [
+        [0.0, 1.12, 2.4], // k=0: band 1 is a folded ghost (P=0.01)
+        [-0.35, 1.65, 2.1],
+        [-0.7, 1.12, 2.8], // k=2: band 1 is the true CBM (P=0.96)
+      ],
+      occupationsUp: [
+        [1, 0, 0],
+        [1, 0, 0],
+        [1, 0, 0],
+      ],
+    });
+
+    // Without spectral weights: ghost state at G causes false direct gap classification
+    const unfiltered = computeBandGap(bandData, 0.5);
+    expect(unfiltered.overall.isMetal).toBe(false);
+    expect(unfiltered.overall.isDirect).toBe(true);
+    expect(unfiltered.overall.gapEv).toBeCloseTo(1.12, 6);
+
+    // With spectral weights (default minSpectralWeight = 0.05): ghost state at (k=0, b=1) is filtered out
+    const weightsUp = Float32Array.from([
+      0.98, 0.01, 0.95, // k=0 G
+      0.92, 0.85, 0.9, // k=1 mid
+      0.91, 0.96, 0.02, // k=2 X
+    ]);
+    const filtered = computeBandGap(bandData, 0.5, {
+      spectralWeightsUp: weightsUp,
+    });
+    expect(filtered.overall.isMetal).toBe(false);
+    expect(filtered.overall.isDirect).toBe(false);
+    expect(filtered.overall.gapEv).toBeCloseTo(1.12, 6);
+    expect(filtered.overall.vbm?.kLabel).toBe('Γ');
+    expect(filtered.overall.vbm?.kIndex).toBe(0);
+    expect(filtered.overall.cbm?.kLabel).toBe('X');
+    expect(filtered.overall.cbm?.kIndex).toBe(2);
+  });
+
+  it('prevents ghost states crossing E_F from causing false metallic classification and supports ISPIN=2 weights', () => {
+    const bandData = makeBandData({
+      spinMode: 2,
+      kPoints: [
+        [0.0, 0.0, 0.0],
+        [0.5, 0.0, 0.0],
+      ],
+      // Spin-up band 0 has a ghost point above E_F (0.4 eV, P=0.01) at k=1
+      // Spin-down band 1 has a ghost point below E_F (-0.2 eV, P=0.02) at k=0
+      energiesUp: [
+        [-0.3, 1.5],
+        [0.4, 1.8],
+      ],
+      energiesDown: [
+        [-0.6, -0.2],
+        [-0.4, 1.2],
+      ],
+    });
+
+    // Without weights: both channels cross eFermi=0 -> metal
+    const unfiltered = computeBandGap(bandData, 0.0);
+    expect(unfiltered.overall.isMetal).toBe(true);
+
+    // With spectral weights filtering out the two ghost points: semiconducting!
+    const filtered = computeBandGap(bandData, 0.0, {
+      spectralWeightsUp: Float32Array.from([
+        0.95, 0.9,
+        0.01, 0.92,
+      ]),
+      spectralWeightsDown: Float32Array.from([
+        0.94, 0.02,
+        0.93, 0.91,
+      ]),
+      minSpectralWeight: 0.05,
+    });
+    expect(filtered.spinUp.isMetal).toBe(false);
+    expect(filtered.spinUp.gapEv).toBeCloseTo(1.8, 6);
+    expect(filtered.spinDown!.isMetal).toBe(false);
+    expect(filtered.spinDown!.gapEv).toBeCloseTo(1.6, 6);
+    expect(filtered.overall.isMetal).toBe(false);
+    expect(filtered.overall.gapEv).toBeCloseTo(1.5, 6); // VBM=-0.3 (up, k=0), CBM=1.2 (down, k=1)
+    expect(filtered.overall.isDirect).toBe(false);
+  });
 });
+

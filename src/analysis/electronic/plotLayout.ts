@@ -19,6 +19,7 @@ import {
   round2,
 } from './plot/scalesAndTicks';
 import { resolvePlotDimensions } from './plot/stageAndMagnifier';
+import { buildUnfoldedBandPanelLayout } from './plot/unfoldGeometry';
 import type {
   DosOrientation,
   ElectronicPlotInput,
@@ -34,14 +35,15 @@ import type {
 } from './plot/types';
 
 export type {
-  AxisBreakStatusReason, BandProjectionStyle,
-  CrosshairOrbitalContribution, DosOrientation,
-  ElectronicPlotDataCache, ElectronicPlotOptions, EnergySliderTrackMode,
-  EnergySliderTrackResult, MagnifierViewBoxResult, MobilePlotStageMetricsInput,
-  MobilePlotStageMetricsResult, MobilePlotStageTransform, PlotAspectRatioPreset,
-  PlotAxisBreakLayout, PlotAxisBreakMark, PlotAxisTick, PlotBandCurve,
-  PlotBandPanelLayout, PlotBatchedPath, PlotColorlineSegment, PlotCrosshairHit,
-  PlotDosPanelLayout, PlotDosSeriesLayout, PlotFatbandRibbon,
+  AxisBreakStatusReason, BandCrosshairHit, BandProjectionStyle,
+  CrosshairOrbitalContribution, DosCrosshairHit, DosOrientation,
+  ElectronicPlotDataCache, ElectronicPlotInput, ElectronicPlotOptions,
+  EnergySliderTrackMode, EnergySliderTrackResult, MagnifierViewBoxResult,
+  MobilePlotStageMetricsInput, MobilePlotStageMetricsResult,
+  MobilePlotStageTransform, PlotAspectRatioPreset, PlotAxisBreakLayout,
+  PlotAxisBreakMark, PlotAxisTick, PlotBandCurve, PlotBandPanelLayout,
+  PlotBatchedFillPath, PlotBatchedPath, PlotColorlineSegment,
+  PlotCrosshairHit, PlotDosPanelLayout, PlotDosSeriesLayout, PlotFatbandRibbon,
   PlotFontSizes, PlotGapAnnotation, PlotKTick, PlotLayoutMode, PlotLayoutResult,
   PlotLegendItem, PlotLineStyle, PlotProjectionChannel, PlotRect, PlotThemeColors,
   PlotThemeMode, PreparedSmearedPdosEntry, ResolvedPlotLayoutMode, SpinDisplayFilter,
@@ -59,6 +61,12 @@ export {
 export { computeAutoDosMax, prepareElectronicPlotDataCache } from './plot/dosGeometry';
 export { evaluatePlotCrosshair } from './plot/hitTesting';
 export { buildStandaloneSvgString } from './plot/svgSerializer';
+export {
+  DEFAULT_UNFOLD_MIN_WEIGHT,
+  DEFAULT_UNFOLD_POINT_SCALE,
+  MAX_UNFOLD_PATH_BUCKETS,
+  resolveUnfoldColormapHex,
+} from './plot/unfoldGeometry';
 
 /**
  * Compute complete headless SVG geometry and publication layout from parsed
@@ -69,9 +77,20 @@ export function computeElectronicPlotLayout(
   options: ElectronicPlotOptions = {},
 ): PlotLayoutResult {
   const { bandData, projectedBand, dosData, bandGap } = input;
-  const eFermi = input.eFermi ?? dosData?.eFermi ?? 0;
+  const unfoldedBand = options.unfoldedBand ?? null;
+  const isUnfoldedActive =
+    Boolean(options.showUnfolded) &&
+    unfoldedBand !== null &&
+    unfoldedBand.nPrimKpoints > 0 &&
+    unfoldedBand.nSuperBands > 0;
+  const eFermi =
+    input.eFermi ??
+    dosData?.eFermi ??
+    (isUnfoldedActive ? unfoldedBand?.eFermiFromWavecar : null) ??
+    0;
 
-  const hasBand = bandData !== null && bandData.nKpoints > 0 && bandData.nBands > 0;
+  const hasFoldedBand = bandData !== null && bandData.nKpoints > 0 && bandData.nBands > 0;
+  const hasBand = isUnfoldedActive || hasFoldedBand;
   const hasDos = dosData !== null && dosData.nGrid > 1;
   const resolvedLayout = computeResolvedLayoutMode(
     options.layoutMode ?? 'auto',
@@ -107,9 +126,10 @@ export function computeElectronicPlotLayout(
 
   const energyRange = resolveEnergyRange(
     options.energyWindow,
-    hasBand ? bandData : null,
+    hasFoldedBand ? bandData : null,
     hasDos ? dosData : null,
     eFermi,
+    isUnfoldedActive ? unfoldedBand : null,
   );
   const [eMin, eMax] = energyRange;
 
@@ -154,7 +174,10 @@ export function computeElectronicPlotLayout(
     dosFrame = { x: marginLeft, y: marginTop, width: innerWidth, height: innerHeight };
   }
 
-  const activeSpinMode = bandData?.spinMode ?? dosData?.spinMode ?? 1;
+  const activeSpinMode =
+    (isUnfoldedActive ? unfoldedBand?.spinMode : bandData?.spinMode) ??
+    dosData?.spinMode ??
+    1;
   const activeGap = bandGap
     ? activeSpinMode === 2 && spinDisplay === 'up'
       ? bandGap.spinUp
@@ -206,35 +229,65 @@ export function computeElectronicPlotLayout(
     legendItems.push(item);
   };
 
-  // 1. Band panel layout
+  // 1. Band panel layout (unfolded scatter vs folded curves)
   let bandPanel: PlotBandPanelLayout | null = null;
-  if (bandFrame && hasBand && bandData) {
-    const bandResult = buildBandPanelLayout({
-      bandFrame,
-      bandData,
-      projectedBand,
-      activeGap,
-      eFermi,
-      energyRange,
-      axisBreak,
-      energyToVerticalY,
-      isZeroEnergyVisible,
-      hasDos,
-      spinDisplay,
-      spinDownDashed: options.spinDownDashed ?? true,
-      requestedProjectionStyle: options.projectionStyle ?? 'plain',
-      channels,
-      colors,
-      labels,
-      lineWidth,
-      fatbandScale,
-      fontScale,
-      showGapMarkers,
-      activeGapPairIndex: options.activeGapPairIndex ?? 0,
-    });
-    bandPanel = bandResult.panel;
-    for (const item of bandResult.legendItems) {
-      pushLegendItem(item);
+  if (bandFrame && hasBand) {
+    if (isUnfoldedActive && unfoldedBand) {
+      const unfoldResult = buildUnfoldedBandPanelLayout({
+        bandFrame,
+        unfoldedBand,
+        projectedBand,
+        activeGap,
+        eFermi,
+        energyRange,
+        axisBreak,
+        energyToVerticalY,
+        isZeroEnergyVisible,
+        hasDos,
+        spinDisplay,
+        channels,
+        theme,
+        colors,
+        labels,
+        fontScale,
+        showGapMarkers,
+        activeGapPairIndex: options.activeGapPairIndex ?? 0,
+        unfoldMinWeight: options.unfoldMinWeight,
+        unfoldPointScale: options.unfoldPointScale,
+        unfoldColorMode: options.unfoldColorMode,
+      });
+      bandPanel = unfoldResult.panel;
+      for (const item of unfoldResult.legendItems) {
+        pushLegendItem(item);
+      }
+    } else if (hasFoldedBand && bandData) {
+      const bandResult = buildBandPanelLayout({
+        bandFrame,
+        bandData,
+        projectedBand,
+        activeGap,
+        eFermi,
+        energyRange,
+        axisBreak,
+        energyToVerticalY,
+        isZeroEnergyVisible,
+        hasDos,
+        spinDisplay,
+        spinDownDashed: options.spinDownDashed ?? true,
+        requestedProjectionStyle: options.projectionStyle ?? 'plain',
+        channels,
+        colors,
+        labels,
+        lineWidth,
+        fatbandScale,
+        fontScale,
+        showGapMarkers,
+        activeGapPairIndex: options.activeGapPairIndex ?? 0,
+      });
+      bandPanel = bandResult.panel;
+      for (const item of bandResult.legendItems) {
+        pushLegendItem(item);
+      }
     }
   }
 

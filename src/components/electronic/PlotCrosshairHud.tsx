@@ -102,6 +102,40 @@ export const PlotCrosshairHud = memo(function PlotCrosshairHud({
             >
               #{hit.bandIndex}
             </span>
+            {hit.spectralWeight !== undefined && (
+              <>
+                <span
+                  aria-hidden="true"
+                  className="shrink-0 text-[var(--color-text-muted)]"
+                >
+                  ·
+                </span>
+                <span
+                  data-testid="plot-crosshair-weight-compact"
+                  aria-label={t('electronic.crosshairSpectralWeightAria', {
+                    value: hit.spectralWeight.toFixed(2),
+                  })}
+                  title={t('electronic.crosshairSpectralWeightAria', {
+                    value: hit.spectralWeight.toFixed(2),
+                  })}
+                  className="shrink-0 font-medium text-[var(--color-text)] sm:hidden"
+                >
+                  {`P${hit.spectralWeight.toFixed(2)}`}
+                </span>
+                <span
+                  data-testid="plot-crosshair-weight"
+                  aria-label={t('electronic.crosshairSpectralWeightAria', {
+                    value: hit.spectralWeight.toFixed(2),
+                  })}
+                  title={t('electronic.crosshairSpectralWeightAria', {
+                    value: hit.spectralWeight.toFixed(2),
+                  })}
+                  className="hidden shrink-0 font-medium text-[var(--color-text)] sm:inline"
+                >
+                  {`P ${hit.spectralWeight.toFixed(2)}`}
+                </span>
+              </>
+            )}
             {hit.kSegmentLabel && (
               <>
                 <span

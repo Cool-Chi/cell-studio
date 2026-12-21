@@ -26,6 +26,7 @@ import {
   isCalculationDir,
   isIgnoredLargeVaspFile,
   isIgnoredNoiseFile,
+  isWavecarFile,
   NATURAL_COLLATOR,
   stripZipExtension,
 } from './fileClassifier';
@@ -37,12 +38,14 @@ interface NormalizedEntry {
   readonly sizeKnown?: boolean;
   readonly lastModified?: number;
   readonly kpointsLineMode?: boolean;
+  readonly isWavecar?: boolean;
 }
 
 interface MutableDirBucket {
   readonly name: string;
   readonly relativePath: string;
   readonly files: ProjectFileEntry[];
+  wavecarFile: ProjectFileEntry | null;
   readonly children: Map<string, MutableDirBucket>;
 }
 
@@ -75,7 +78,7 @@ function finalizeBucket(
 
   let bundle: CalculationBundle | null = null;
   if (calc) {
-    bundle = buildCalculationBundle(bucket.files);
+    bundle = buildCalculationBundle(bucket.files, bucket.wavecarFile);
     folderNameCounts.set(bucket.name, (folderNameCounts.get(bucket.name) ?? 0) + 1);
   }
 
@@ -147,7 +150,8 @@ export function scanProjectFiles(
     if (isIgnoredNoiseFile(fileName)) {
       continue;
     }
-    if (isIgnoredLargeVaspFile(fileName)) {
+    const isWavecar = isWavecarFile(fileName);
+    if (!isWavecar && isIgnoredLargeVaspFile(fileName)) {
       ignoredLargeFileCount++;
       continue;
     }
@@ -170,6 +174,7 @@ export function scanProjectFiles(
       ...(sizeKnown !== undefined ? { sizeKnown } : {}),
       ...(safeLastModified !== undefined ? { lastModified: safeLastModified } : {}),
       ...(kpointsLineMode !== undefined ? { kpointsLineMode } : {}),
+      ...(isWavecar ? { isWavecar: true } : {}),
     });
   }
 
@@ -195,6 +200,7 @@ export function scanProjectFiles(
           ...(entry.kpointsLineMode !== undefined
             ? { kpointsLineMode: entry.kpointsLineMode }
             : {}),
+          ...(entry.isWavecar ? { isWavecar: true } : {}),
         }));
       }
     }
@@ -205,6 +211,7 @@ export function scanProjectFiles(
     name: projectName,
     relativePath: '',
     files: [],
+    wavecarFile: null,
     children: new Map(),
   };
 
@@ -221,10 +228,10 @@ export function scanProjectFiles(
       sourcePath: entry.sourcePath,
       size: entry.size,
       ...(entry.sizeKnown !== undefined ? { sizeKnown: entry.sizeKnown } : {}),
-      role: meta.role,
-      fileCategory: meta.fileCategory,
-      isTextViewable: meta.isTextViewable,
-      ...(meta.preferredPreviewMode !== undefined
+      role: entry.isWavecar ? 'other' : meta.role,
+      fileCategory: entry.isWavecar ? 'other' : meta.fileCategory,
+      isTextViewable: entry.isWavecar ? false : meta.isTextViewable,
+      ...(!entry.isWavecar && meta.preferredPreviewMode !== undefined
         ? { preferredPreviewMode: meta.preferredPreviewMode }
         : {}),
       cached: false,
@@ -244,6 +251,7 @@ export function scanProjectFiles(
           name: seg,
           relativePath: pathAcc,
           files: [],
+          wavecarFile: null,
           children: new Map(),
         };
         cursor.children.set(seg, next);
@@ -251,7 +259,11 @@ export function scanProjectFiles(
       cursor = next;
     }
 
-    cursor.files.push(fileEntry);
+    if (entry.isWavecar) {
+      cursor.wavecarFile = fileEntry;
+    } else {
+      cursor.files.push(fileEntry);
+    }
   }
 
   const folderNameCounts = new Map<string, number>();

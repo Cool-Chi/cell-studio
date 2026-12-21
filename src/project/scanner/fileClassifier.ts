@@ -102,6 +102,16 @@ export function isIgnoredLargeVaspFile(fileName: string): boolean {
 }
 
 /**
+ * Returns `true` ONLY when the normalized base filename is exactly `wavecar`
+ * (case-insensitive). Kept independent of `IGNORED_LARGE_EXACT_FILES` so scanners
+ * can isolate `WAVECAR` onto `CalculationBundle.wavecarFile` while keeping it out
+ * of text-viewable file arrays and raw directory trees.
+ */
+export function isWavecarFile(fileName: string): boolean {
+  return extractFileBaseName(fileName) === 'wavecar';
+}
+
+/**
  * Returns `true` if a filename is OS metadata noise (`.DS_Store`, `Thumbs.db`).
  */
 export function isIgnoredNoiseFile(fileName: string): boolean {
@@ -356,7 +366,10 @@ export function isCalculationDir(files: readonly ProjectFileEntry[]): boolean {
   );
 }
 
-export function buildCalculationBundle(files: readonly ProjectFileEntry[]): CalculationBundle {
+export function buildCalculationBundle(
+  files: readonly ProjectFileEntry[],
+  wavecarFile?: ProjectFileEntry | null,
+): CalculationBundle {
   const sortedFiles = [...files].sort((a, b) => NATURAL_COLLATOR.compare(a.name, b.name));
 
   const structureFiles = sortedFiles
@@ -386,6 +399,10 @@ export function buildCalculationBundle(files: readonly ProjectFileEntry[]): Calc
     nonEmptyContcars.length === 0 &&
     primary !== null;
 
+  const normalizedWavecar = wavecarFile ?? null;
+  const hasWavecar =
+    normalizedWavecar !== null && isPotentiallyNonEmptyFile(normalizedWavecar);
+
   const lowerNames = new Set(sortedFiles.map((f) => f.name.toLowerCase()));
   const roleFlags: CalculationRoleFlags = {
     hasContcar: nonEmptyContcars.length > 0,
@@ -395,6 +412,7 @@ export function buildCalculationBundle(files: readonly ProjectFileEntry[]): Calc
     hasBand: lowerNames.has('eigenval') || lowerNames.has('procar'),
     hasEnergy: sortedFiles.some((f) => f.role === 'energy'),
     hasConfig: sortedFiles.some((f) => f.role === 'config'),
+    hasWavecar,
   };
 
   return {
@@ -403,5 +421,6 @@ export function buildCalculationBundle(files: readonly ProjectFileEntry[]): Calc
     emptyContcarFallback,
     roleFlags,
     files: sortedFiles,
+    wavecarFile: normalizedWavecar,
   };
 }

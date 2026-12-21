@@ -4,6 +4,7 @@ import {
   type DosData,
   type ProjectedBandData,
   type ResolvedFermiResult,
+  type UnfoldedBandData,
 } from '../../analysis/electronic';
 import { parsePoscar, type StructureState } from '../../core';
 import type { TranslateFn } from '../../i18n';
@@ -29,6 +30,7 @@ import {
   type ElectronicLoadedFileItem,
   type ElectronicRawStash,
   type RawFermiInputs,
+  type UnfoldingKPathSpec,
 } from './electronicWorkspaceTypes';
 
 export function makeLoadedFileMeta(
@@ -152,6 +154,7 @@ export function buildLoadedFilesFromBundle(
   push('doscar', bundle.doscar?.entry);
   const outcarCandidate = bundle.fermiCandidates.find((c) => c.kind === 'outcar');
   push('outcar', outcarCandidate?.source.entry);
+  push('wavecar', bundle.wavecar?.entry);
   return items;
 }
 
@@ -198,6 +201,8 @@ export function createEmptyStash(): ElectronicRawStash {
     procarProjected: null,
     procarBandStructure: null,
     procarContextKey: null,
+    wavecarFile: null,
+    wavecarMeta: null,
   };
 }
 
@@ -224,6 +229,7 @@ export function classifyStandaloneFileRole(fileName: string): ElectronicFileRole
   if (matchesVaspFileRole(lower, 'doscar')) return 'doscar';
   if (matchesVaspFileRole(lower, 'kpoints')) return 'kpoints';
   if (matchesVaspFileRole(lower, 'outcar')) return 'outcar';
+  if (matchesVaspFileRole(lower, 'wavecar')) return 'wavecar';
   if (
     lower === 'poscar' ||
     lower === 'contcar' ||
@@ -489,4 +495,178 @@ export function writeThroughGuardedElectronicCache(params: {
       }
     })
     .catch(() => {});
+}
+
+export interface GuardedUnfoldedCacheReadResult {
+  readonly status: 'hit' | 'miss' | 'aborted';
+  readonly unfolded?: UnfoldedBandData;
+}
+
+function normalizeUnfoldingCoordForHash(value: number): string {
+  if (!Number.isFinite(value)) return 'NaN';
+  const cleaned = Math.abs(value) < 1e-12 ? 0 : value;
+  return cleaned.toFixed(6).replace(/\.?0+$/, '');
+}
+
+/**
+ * Deterministic compact hash for primitive k-path specification used in `computeUnfoldedCacheKey`.
+ */
+export function computeUnfoldingPathHash(kpathSpec: UnfoldingKPathSpec): string {
+  const vertexKey = kpathSpec.vertices
+    .map(
+      (v) =>
+        `${v.breakBefore ? '|' : ''}${v.label.trim()}:${normalizeUnfoldingCoordForHash(v.frac[0])},${normalizeUnfoldingCoordForHash(v.frac[1])},${normalizeUnfoldingCoordForHash(v.frac[2])}`,
+    )
+    .join(';');
+  const gammaKey = kpathSpec.gammaHalfAxis ?? 'auto';
+  const scfOffset = kpathSpec.scfKpointOffset ?? 0;
+  const canonical = `n=${Math.floor(kpathSpec.pointsPerSegment)}|g=${gammaKey}|scf=${scfOffset}|v=${vertexKey}`;
+  // 32-bit FNV-1a hash formatted as base36 for compact deterministic keys
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < canonical.length; i++) {
+    hash ^= canonical.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `kp_${(hash >>> 0).toString(36)}_${kpathSpec.vertices.length}x${Math.floor(kpathSpec.pointsPerSegment)}`;
+}
+
+export function formatUnfoldingEnergyWindowKey(
+  energyWindowRel: readonly [number, number] | null | undefined,
+): string {
+  if (!energyWindowRel) return 'all';
+  const lo = Number.isFinite(energyWindowRel[0]) ? energyWindowRel[0].toFixed(4) : 'NaN';
+  const hi = Number.isFinite(energyWindowRel[1]) ? energyWindowRel[1].toFixed(4) : 'NaN';
+  return `[${lo},${hi}]`;
+}
+
+export function collectUnfoldingSourcePaths(
+  bundle: ResolvedElectronicBundle | null,
+  wavecarRelativePath: string | null | undefined,
+): string[] {
+  const paths: string[] = [];
+  const seen = new Set<string>();
+  const addPath = (path: string | null | undefined) => {
+    if (!path) return;
+    const clean = path.trim();
+    if (!clean || seen.has(clean)) return;
+    seen.add(clean);
+    paths.push(clean);
+  };
+  addPath(wavecarRelativePath);
+  addPath(bundle?.wavecar?.entry.relativePath);
+  addPath(bundle?.kpoints?.entry.relativePath);
+  addPath(bundle?.bandStructureFile?.entry.relativePath);
+  return paths;
+}
+
+/**
+ * Cache-First lookup for a standalone `UnfoldedBandData` entry in `electronic_cache`,
+ * guarded by `electronicCacheGuard` (DW-03). Never caches or reads raw WAVECAR bytes.
+ */
+export async function tryReadGuardedUnfoldedCache(params: {
+  readonly cacheKey: string;
+  readonly bypassCache: boolean;
+  readonly cacheSourcePaths: readonly string[];
+  readonly guard: ElectronicCacheGuard | undefined;
+  readonly cacheOptions: ElectronicCacheOptions | undefined;
+  readonly isStale: () => boolean;
+}): Promise<GuardedUnfoldedCacheReadResult> {
+  const { cacheKey, bypassCache, cacheSourcePaths, guard, cacheOptions, isStale } = params;
+  const cacheLookupEpoch = guard?.captureReadEpoch() ?? 0;
+  const hasDirtyInvalidated = guard?.hasDirtyInvalidatedPath(cacheSourcePaths) ?? false;
+
+  if (!cacheKey || bypassCache || hasDirtyInvalidated) {
+    return { status: 'miss' };
+  }
+
+  const cached = await loadElectronicCacheEntry(cacheKey, cacheOptions);
+  if (isStale()) return { status: 'aborted' };
+
+  const cacheMutatedDuringLookup =
+    guard !== undefined &&
+    (guard.hasDirtyInvalidatedPath(cacheSourcePaths) ||
+      guard.hasPathMutatedSince(cacheSourcePaths, cacheLookupEpoch));
+
+  if (!cacheMutatedDuringLookup && cached.data?.unfolded) {
+    return { status: 'hit', unfolded: cached.data.unfolded };
+  }
+  return { status: 'miss' };
+}
+
+/**
+ * Guarded Write-Through persistence for compressed `UnfoldedBandData` in `electronic_cache`.
+ * Strictly stores only compressed unfolded weights (zero raw WAVECAR bytes) and enforces
+ * `DW-03` write-through epoch validation against `sourcePaths` (including `wavecarRelativePath`).
+ */
+export function writeThroughGuardedUnfoldedCache(params: {
+  readonly cacheKey: string | null;
+  readonly cacheSourcePaths: readonly string[];
+  readonly cacheWriteStartEpoch: number;
+  readonly guard: ElectronicCacheGuard | undefined;
+  readonly cacheOptions: ElectronicCacheOptions | undefined;
+  readonly unfolded: UnfoldedBandData;
+  readonly structureFormula: string | null;
+}): void {
+  const {
+    cacheKey,
+    cacheSourcePaths,
+    cacheWriteStartEpoch,
+    guard,
+    cacheOptions,
+    unfolded,
+    structureFormula,
+  } = params;
+
+  const mutatedDuringCompute =
+    cacheSourcePaths.length > 0 &&
+    guard !== undefined &&
+    guard.hasPathMutatedSince(cacheSourcePaths, cacheWriteStartEpoch);
+
+  if (!cacheKey || mutatedDuringCompute) return;
+
+  void saveElectronicCacheEntry(
+    cacheKey,
+    {
+      band: null,
+      projected: null,
+      dos: null,
+      fermi: null,
+      unfolded,
+      structureFormula,
+    },
+    {
+      ...cacheOptions,
+      ...(cacheSourcePaths.length > 0 ? { sourcePaths: cacheSourcePaths } : {}),
+    },
+  )
+    .then((saveResult) => {
+      if (saveResult.saved && cacheSourcePaths.length > 0) {
+        guard?.markPathsRevalidated(cacheSourcePaths, cacheWriteStartEpoch);
+      }
+    })
+    .catch(() => {});
+}
+
+/**
+ * Lightweight adapter presenting `UnfoldedBandData` (primitive k-path dimensions) as a
+ * `BandStructureData` view so `computeBandGap` evaluates spectral weights 1:1 per band/k-point.
+ */
+export function buildUnfoldedBandGapAdapter(
+  unfolded: UnfoldedBandData,
+): BandStructureData {
+  return {
+    spinMode: unfolded.spinMode,
+    nKpoints: unfolded.nPrimKpoints,
+    nBands: unfolded.nSuperBands,
+    nElectrons: null,
+    kPointsFrac: unfolded.kPointsPrimFrac,
+    kDistances: unfolded.kDistances,
+    segmentBreaks: unfolded.segmentBreaks,
+    ticks: unfolded.ticks,
+    energiesUp: unfolded.energiesUp,
+    energiesDown: unfolded.energiesDown,
+    occupationsUp: null,
+    occupationsDown: null,
+    reciprocalCorrected: true,
+  };
 }
