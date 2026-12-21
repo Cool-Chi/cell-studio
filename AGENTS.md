@@ -77,11 +77,12 @@
 - **工具鏈模式**: **Mode A (雲端可驗證)**
   - AI Studio 端負責完整執行 `npm run check` (`tsc --noEmit && npm run guard && vitest run && vite build`) 確認 0 錯誤, 0 守門違規, 全數測試通過且建置成功後交付.
   - 經中繼交付且已於雲端通過 `npm run check` 之一般 Phase, **本機嚴禁重複執行測試或建置**以節省 Token; 僅於「純本地改碼」, 「使用者明確要求」或「正式發版前」才於本機執行 `npm.cmd run check`.
-- **單一總驗證指令與基準**: `npm.cmd run check` *(實測基準與易變統計數統一見 `PROJECT_STATE.md`)*.
+- **單一總驗證指令與基準**: `npm.cmd run check` *(Windows PowerShell 腳本一律以 `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ...` 呼叫, 超過 60 秒之長腳本須內建逾時; 實測基準與易變統計數統一見 `PROJECT_STATE.md`)*.
 - **發版, 產物建置與分發流程**: 統一見 `docs/PLAYBOOKS.md` SOP 6 (含升版前本機子路徑與預設 `/` 雙重 `npm.cmd run check` 驗證矩陣; 優先呼叫 `scripts/release.mjs`).
+- **`/goal` 連續執行與熔斷規則**: 雙軌熔斷, 卡住偵測, 嚴禁臨時自動化腳本與分段模板見 `docs/PLAYBOOKS.md` SOP 7.
 
 ### 5.2 AI Studio 中繼與自動決策授權
-- **預設派工規格**: 程式碼實作任務預設透過全域 `aistudio-plan-relay` Skill 派發至 AI Studio (開新對話, 規劃 `<Plan Mode>` 模型 `<4 Neon>`, 實作強制切換 `<Max Mode>`, 配額不足時回報並依指示切換備援模型).
+- **預設派工規格**: 程式碼實作任務預設透過全域 `aistudio-plan-relay` Skill 派發至 AI Studio (開新對話, 規劃 `<Plan Mode>` 模型 `<4 Neon>`, 實作強制切換 `<Max Mode>`, 配額不足時回報並依指示切換備援模型; 只能使用 `aistudio_bridge.py` 既有旗標含 `--clear-overlay`, 並依結束碼 `11`/`12`/`13` 分類處理).
 - **路徑單引號防呆**: 派工提示詞給 AI Studio 讀取之所有檔案路徑, 前後必須加上半形單引號 (如 `'docs/V1_3_SPEC.md'`), 避免路徑解析粘連.
 - **執行時間必報**: 每次向使用者回報 AI Studio 狀態 (Plan 回覆, 問答或實作摘要) 時, 必附該次任務執行時間 (`Ran for ...` / `Worked for ...`).
 - **計畫書自主審核與提問分流授權**:
@@ -89,7 +90,7 @@
   - 實作或規劃問答中, **技術類且無重大歧異的問題** (架構, 型別, 效能, 演算法, 邊界容錯等) 由本機 Agent 依工程專業直接答覆; 僅**產品取捨, 視覺風格, 互動習慣或個人偏好問題**才經 `/grill-me` (`ask_question`) 交由使用者決策.
 
 ### 5.3 雙端檔案寫入邊界與 Milestone 收尾
-- **本機專屬檔 (嚴禁 AI Studio 修改或回流覆蓋)**: `'package.json'`, `'package-lock.json'`, `'vite.config.ts'`, `'tsconfig.json'`, `'scripts/verify-guards.mjs'`, `'scripts/check-audit-refs.mjs'`, `'scripts/release.mjs'`, `'scripts/lib/'`, `'src/hooks/appVersionController.ts'`, `'tests/hooks/appVersionController.test.ts'`, `'.github/'`, `'PROJECT_STATE.md'`, `'CHANGELOG.md'`.
+- **本機專屬檔 (嚴禁 AI Studio 修改或回流覆蓋)**: `'package.json'`, `'package-lock.json'`, `'vite.config.ts'`, `'tsconfig.json'`, `'scripts/'` (含守門, 引用驗證, 敏感字掃描, 快照斷言, 階段收尾與發版腳本), `'.local-plans/'` (僅含本機編排進度檔, 臨時草稿與稽核工具, 列入 `.gitignore` 與 `.aistudio-relay.json` `excludePaths`; 版本更新大綱仍置於 `docs/*_SPEC.md` 並於結案後歸檔至 `docs/archive/`), `'src/hooks/appVersionController.ts'`, `'tests/hooks/appVersionController.test.ts'`, `'.github/'`, `'PROJECT_STATE.md'`, `'CHANGELOG.md'`.
 - **AI Studio 負責範圍**: 業務程式碼 (`src/` 排除上述版號檔), 單元測試 (`tests/` 排除上述版號測試), 以及收尾 Phase 受影響之 `'docs/'` 基準分冊 (`'docs/ARCHITECTURE.md'`, `'docs/COMPONENTS.md'`, `'docs/DECISIONS.md'`, 排除 `'docs/archive/'` 且不改版號字樣).
 - **收尾 Phase 數據包契約**: 因 `'PROJECT_STATE.md'` 屬本機專屬檔, AI Studio 於收尾 Phase 回覆末段提供最新檔數, 測試總數與索引更新摘要 (數據包), 由本機回流時統一寫入 `'PROJECT_STATE.md'`, 徹底避免雲端舊基準覆寫本機進度與版號.
 
@@ -105,3 +106,4 @@
 ### 6.2 雙遠端, 分支治理, 提交紀律與版號同步 (指標)
 - **雙遠端單行紅線**: 同步遠端 `aistudio` **僅作唯讀 `git fetch` 來源, 嚴禁對其執行任何 `git push` 或 `git merge aistudio/main`**; 主遠端 `origin` 僅常駐 `main` 與 `v*` Tags.
 - 分級分支治理 (`vX.Y.0` 凍結保留 / 大規模 Patch 合併後刪除 / 小 Patch 與文檔直接線性提交), 顯式路徑原子提交與敏感字掃描, 發版前六處版號同步, 本機雙路徑最終驗證矩陣與兩段式推送細節, 統一見 `docs/PLAYBOOKS.md` SOP 4 / SOP 6 (發版優先呼叫 `scripts/release.mjs`, 預設 `--dry-run`).
+- **敏感字掃描規則**: 敏感字樣式僅定義於 `scripts/test-sensitive-words.ps1` (搭配 `scripts/sensitive-scan-whitelist.txt`), 全域 Skill 樣式不適用.

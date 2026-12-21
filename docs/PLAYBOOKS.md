@@ -33,7 +33,7 @@
   - **大規模 Patch / 重構（`>= 3` 筆提交或觸及核心架構）**：自 `main` 切出 `fix/vX.Y-<topic>` 或 `refactor/vX.Y-<topic>`，驗收後以 `--no-ff` 合併回 `main` 並打 Tag；**合併確認無誤後立即刪除該本地分支**。
   - **一般小 Patch（`1-2` 筆原子提交）與文檔 / CI 更新**：直接在 `main` 線性提交，不另建分支。
   - **工具層防呆**：維持本機 `branch.main.mergeoptions = "--no-ff"` 與 `pull.ff = only`。
-- [ ] **顯式路徑原子提交與敏感字掃描**：一律顯式指定路徑 `git add`（必要時以 `git commit -m ... -- <路徑>` 限定 pathspec），每次提交前執行敏感關鍵字掃描（`password|secret|api_key|token`），嚴禁於派工單寫死 commit 訊息。
+- [ ] **顯式路徑原子提交與敏感字掃描**：一律顯式指定路徑 `git add`（必要時以 `git commit -m ... -- <路徑>` 限定 pathspec），每次提交前呼叫專案單一權威腳本 `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/test-sensitive-words.ps1`（搭配 `scripts/sensitive-scan-whitelist.txt`），嚴禁於派工單寫死 commit 訊息。
 - [ ] **發版前強制同步之版號位置**（`scripts/lib/versionRules.mjs` 為宣告檔與 `CHANGELOG.md` 標題格式之唯一規則權威，`npm run guard` 與 `scripts/release.mjs` 皆引用；版號僅存於以下位置，嚴禁於 `AGENTS.md` 或其他 `docs/*.md` 複製版本標頭）：
   1. `package.json` 頂層 `"version"`
   2. `vite.config.ts` 之 `__APP_VERSION__`
@@ -53,17 +53,53 @@
 - [ ] **靜態掃描與驗證**：確認 `docs/DESIGN_SYSTEM.md` 第 3 節之 6 項靜態掃描全數 0 命中且 `npm run check` 通過。
 
 ## 6. 白名單回流、規格歸檔與 GitHub Pages PWA 發版流程
-- [ ] **優先呼叫發版腳本（`scripts/release.mjs`）**：版號宣告檔、`PROJECT_STATE.md` 與 `CHANGELOG.md` 手動更新後，先執行 `node scripts/release.mjs`（預設 `--dry-run`，僅唯讀前置檢查與計畫預覽，版號與 `CHANGELOG.md` 標題規則統一取自 `scripts/lib/versionRules.mjs`，同一模組亦由 `npm run guard` 引用）；確認後加 `--execute` 才依序執行：前置檢查（工作區僅含發版檔、分支合規、版號一致、Tag 未存在）、子路徑與預設 `/` 雙重 `npm run check`、敏感字掃描（命中須人工回覆 `yes`）、顯式路徑原子提交、分級分支 `--no-ff` 合併、附註 Tag，並於 `git push origin main` 與 `git push origin vX.Y.Z` 前強制停下，需輸入 Tag 名稱確認（`--no-push` 可於推送前停止）；腳本不處理規格歸檔、Pages 部署監看與線上驗收，亦永不推送 `aistudio`。以下條目為腳本不涵蓋或手動備援之步驟。
+- [ ] **優先呼叫發版腳本（`scripts/release.mjs`）**：版號宣告檔、`PROJECT_STATE.md` 與 `CHANGELOG.md` 手動更新後，先執行 `node scripts/release.mjs`（預設 `--dry-run`，僅唯讀前置檢查與計畫預覽，版號與 `CHANGELOG.md` 標題規則統一取自 `scripts/lib/versionRules.mjs`，同一模組亦由 `npm run guard` 引用）；確認後加 `--execute` 才依序執行：前置檢查（工作區僅含發版檔、分支合規、版號一致、Tag 未存在）、呼叫 `scripts/test-sensitive-words.ps1` 執行敏感字掃描（未白名單命中即阻斷）、子路徑與預設 `/` 雙重 `npm run check`（內建 300 秒逾時保護）、顯式路徑原子提交、分級分支 `--no-ff` 合併、附註 Tag，並於 `git push origin main` 與 `git push origin vX.Y.Z` 前強制停下，需輸入 Tag 名稱確認（`--no-push` 可於推送前停止）；腳本不處理規格歸檔、Pages 部署監看與線上驗收，亦永不推送 `aistudio`。以下條目為腳本不涵蓋或手動備援之步驟。
 - [ ] **發版前本機最終驗證矩陣（升版 `vX.Y.Z` 必跑；`scripts/release.mjs --execute` 已內建）**：依序執行子路徑與預設 `/` 雙重 `npm.cmd run check`（最後以預設 `/` 收尾恢復工作區建置狀態）：
   ```powershell
   $env:VITE_BASE_PATH = '/cell-studio/'; npm.cmd run check
   Remove-Item Env:VITE_BASE_PATH -ErrorAction SilentlyContinue; npm.cmd run check
   ```
 - [ ] **白名單回流與 AI Studio 驗證**：確認 AI Studio 端已完成 `npm run check` 與 6 項靜態掃描（收尾 Phase 須確認 4 份基準文檔 `docs/ARCHITECTURE.md`、`docs/COMPONENTS.md`、`docs/DECISIONS.md`、`PROJECT_STATE.md` 已同步）；先審核 `aistudio` Diff，僅提取白名單路徑至本地倉庫並核對本機修正未被覆寫（**嚴禁 `git merge aistudio/main` 或推送 `aistudio`**；不重複於本機跑測試建置）。
-- [ ] **規格書歸檔與文檔檢查**：里程碑結案後，將已完成的規格書 `docs/M*_SPEC.md` 以 `git mv` 移入 `docs/archive/`，必要時同步 `README.md` 與 `PROJECT_STATE.md` 檔案樹。
+- [ ] **規格書歸檔與文檔檢查**：里程碑結案後，將已完成的規格書 `docs/*_SPEC.md`（含 `V*_SPEC.md` 與 `M*_SPEC.md`）以 `git mv` 移入 `docs/archive/`，必要時同步 `README.md` 與 `PROJECT_STATE.md` 檔案樹。
 - [ ] **提交、合併與保留分支**：依 `git-workflow-and-versioning` 執行原子提交，合併功能／修復分支至 `main`（**合併後一律保留原分支不刪除**）。若需本機模擬子路徑建置（僅純本地改碼或明確要求時）：
   ```powershell
   $env:VITE_BASE_PATH='/cell-studio/'; npm.cmd run build; Remove-Item Env:VITE_BASE_PATH
   ```
 - [ ] **打標與推送 `origin`**：於 `main` 建立附註標籤 `git tag -a vX.Y.Z -m "..."` 並僅推送至 `origin`（含標籤），觸發 `.github/workflows/deploy.yml`。
 - [ ] **線上實機 PWA 驗收**：部署完成後於 `https://cool-chi.github.io/cell-studio/` 實測桌面與行動端載入、離線快取、無副檔名 `POSCAR` 選檔、專案句柄／動態同步、3D ⇄ 能帶與 DOS 雙視圖切換、純淨展示模式與行動手勢。
+
+## 7. `/goal` 連續執行、手動推進與雙軌熔斷規範
+
+> 本 SOP 適用於所有透過 `.local-plans/` 進度檔推進之多 Phase 任務；單次 `/goal` 連續執行與分次手動推進共用同一份進度檔與同一組本機腳本（`goal-snapshot`、`phase-closeout`、`goal-assert`）。
+
+### 7.1 工具與腳本邊界（嚴禁臨時自動化腳本）
+- **嚴禁臨時自動化腳本**：執行 AI Studio 派工、橋接重試、回流或驗證時，**只能使用 `aistudio_bridge.py` 既有旗標**（含 `--clear-overlay`、`--new-chat`、`--health-check`、`--sync-only`）與本機既有腳本（`scripts/*`）；嚴禁臨時撰寫一次性的 Playwright / CDP / Selenium / PowerShell / Python 自動化點擊或繞過腳本。
+- **Agent PowerShell 呼叫慣例**：一律以 `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ...` 執行；所有可能超過 60 秒之腳本須內建逾時保護。
+- **`aistudio_bridge.py` 結束碼判讀**：`0` 成功、`6` `--new-chat` 失敗、`10` 需補 `--sync-only` 或手動推送、`11` 空回、`12` 模型中止（`Canceled` / `Precondition check failed`）、`13` 等待逾時。
+
+### 7.2 雙軌失敗熔斷與卡住偵測
+- **基礎設施失敗（橋接異常、UI 遮擋、`Canceled`、空回、`Precondition check failed`、雲端限流）**：
+  - 每個派工步驟最多重試 **3 次**，單次 `/goal` 累計最多重試 **6 次**，且重試只能使用 `aistudio_bridge.py` 既有旗標（含 `--clear-overlay` 與依結束碼 `11`/`12`/`13` 分類）。
+  - 每次重試前，必須先執行 `git fetch aistudio` 並比對派工前記錄的 `aistudio/main` 雜湊；**若雜湊已變動，立即停止並回報**（不可盲目重送）。
+- **內容失敗（實作不符規格、守門失敗或單元測試失敗）**：同一 Phase 連續失敗達 **2 次**即停止回報。
+- **卡住偵測**：背景命令超過預期 **2 倍時間**（Plan 約 **7 分鐘**、Max 約 **20 分鐘**、本機驗證約 **5 分鐘**）時，必須先檢查狀態／日誌，確認沒有進展才終止該任務；因卡住而終止計為 **1 次基礎設施失敗**。
+- **停止時必備回報**：觸發任一熔斷停止時，輸出須包含：(1) 當前 Phase、(2) 已完成提交（雜湊與摘要）、(3) 目前工作區狀態（`git status --short`）、(4) 失敗類別（基礎設施或內容失敗）、(5) 關鍵證據。
+
+### 7.3 分段上限與標準啟動模板
+- **分段執行上限**：單次 `/goal` 最多連續推進 **3 個 Phase**；超過 3 個 Phase 須拆批執行，降低上下文膨脹與中途狀態漂移風險。
+- **模板一（單次連續）**：
+  ```text
+  /goal 依 SOP「/goal 連續執行」與進度檔 <路徑> 自主推進 <Phase 範圍>。開工先執行 goal-snapshot，每 Phase 以 phase-closeout 收尾，結束前以 goal-assert 全過才宣告完成。<本次特別禁令>
+  ```
+- **模板二（手動單 Phase）**：
+  ```text
+  依進度檔推進 <Phase X>：只讀該 Phase 錨點，派工、審核、回流，以 phase-closeout 收尾，回報精簡格式後停止。
+  ```
+
+### 7.4 本機配套腳本規格清單（`scripts/` 與 `.local-plans/`）
+1. **`.local-plans/`（已納入 `.gitignore` 與 `.aistudio-relay.json` `excludePaths`）**：存放本地多 Phase 編排進度檔、本機臨時草稿與 `.local-plans/tools/goal_transcript_audit.py` 稽核工具；正式版本更新大綱仍置於 `docs/*_SPEC.md`，結案後移入 `docs/archive/`。
+2. **`scripts/goal-snapshot.ps1` 與 `scripts/goal-assert.ps1`**：開工快照目前分支、所有 `refs/remotes/origin`、Tag 清單與 6 處版號宣告檔（`package.json`、`vite.config.ts`、`src/hooks/appVersionController.ts`、`tests/hooks/appVersionController.test.ts`、`PROJECT_STATE.md`、`CHANGELOG.md`）SHA-256 雜湊至 `.local-plans/goal-snapshot.json`；`/goal` 結束前與每次 `phase-closeout` 必須執行 `goal-assert.ps1`，不符即非 `0` 結束。
+3. **`scripts/phase-closeout.ps1`（參數：`-Phase`、`-CommitMessage`、可選 `-StagePaths` / `-PlanPath` / `-SkipSync` / `-DryRun`）**：依序執行 `goal-assert` -> 無 `-Force` 白名單回流並列示遠端 `D` 檔案 -> 靜態守門與單元測試（依「自上次綠燈提交後 `src/` 無差異」機械判定「沿用快取」或「實跑」，彙總測試數與失敗數）-> `scripts/test-sensitive-words.ps1` -> 顯式路徑 `git add` 與 pathspec `git commit` -> 全數通過才回寫進度檔 `[x]` -> 輸出 `<= 10` 行。
+4. **`scripts/test-sensitive-words.ps1`（搭配 `scripts/sensitive-scan-whitelist.txt`）**：專案唯一敏感字正則定義處，最多印出 20 行未白名單命中並以非 `0` 結束。
+5. **`scripts/check-audit-refs.mjs`**：唯讀盤點報告引用驗證，缺少報告路徑直接 `exit 2`，內建 60 秒逾時保護。
+6. **`scripts/release.mjs`**：預設 `--dry-run` 絕不自動 `git push`；整合 `scripts/lib/versionRules.mjs` 版號同步檢查、`scripts/test-sensitive-words.ps1` 敏感字掃描與子路徑 `VITE_BASE_PATH='/cell-studio/'` ＋ 預設 `/` 雙重 `npm run check`（內建 300 秒逾時保護）。
