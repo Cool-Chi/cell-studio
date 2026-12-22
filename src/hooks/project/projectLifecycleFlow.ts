@@ -80,7 +80,7 @@ export interface ProjectTreeUiActions {
 /**
  * Pure TypeScript coordinator for StrictMode-safe project tree & override UI mutations.
  * All persisted updates compute the next value from mirror refs and invoke persistUiPatch
- * strictly outside React setState updater functions (ADR-68).
+ * strictly outside React setState updater functions (ADR-068).
  */
 export function createProjectTreeUiActions(
   ctx: ProjectWorkspaceRuntimeContext,
@@ -301,7 +301,7 @@ export function createProjectLifecycleController(
         liveSync.stopStaleWatcher(watcher);
         return false;
       }
-      // ADR-56: Skip forced full directory rescan when a valid ProjectIndex was already restored.
+      // ADR-056: Skip forced full directory rescan when a valid ProjectIndex was already restored.
       if (!baselineIndex && refs.watcherRef.current === watcher) {
         setters.setIsSyncing(true);
         setters.setSyncProgress(null);
@@ -571,7 +571,7 @@ export function createProjectLifecycleController(
       const warnings = loaded.warning ? [loaded.warning] : [];
       setters.setStorageMode(loaded.storageMode);
       setters.setStorageWarnings(warnings);
-      // Instant open from cached ProjectIndex (ADR-56, Q3)
+      // Instant open from cached ProjectIndex (ADR-056, Q3)
       commitLoadedProjectState(loaded.state, warnings);
 
       await setActiveProjectId(targetProjectId, refs.storageOptionsRef.current);

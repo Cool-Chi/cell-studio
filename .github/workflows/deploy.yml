@@ -143,8 +143,8 @@ jobs:
           }
 
           const afterHeading = content.slice(match.index + match[0].length).replace(/^\n/, '');
-          const nextH2 = afterHeading.search(/^##[ \t]+/m);
-          const section = (nextH2 === -1 ? afterHeading : afterHeading.slice(0, nextH2)).trim();
+          const nextBoundary = afterHeading.search(/^(?:##[ \t]+|\[[^\]]+\]:\s+https?:\/\/)/m);
+          const section = (nextBoundary === -1 ? afterHeading : afterHeading.slice(0, nextBoundary)).trim();
 
           if (!section) {
             console.error(`::error::CHANGELOG.md 中 ${tag} 區段內容為空。`);

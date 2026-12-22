@@ -236,7 +236,7 @@ async function main() {
     } else {
       git(['push', 'origin', 'main']);
       git(['push', 'origin', tag]);
-      log(`  pushed main and ${tag}. Remaining manual steps: watch deploy.yml, verify the live PWA (see docs/PLAYBOOKS.md SOP 6).`);
+      log(`  pushed main and ${tag}. Remaining manual steps: watch deploy.yml, verify the live PWA (see docs/PLAYBOOKS.md SOP 5).`);
     }
   }
   finish();

@@ -247,7 +247,7 @@ interface ActiveSwipeSession {
 }
 
 /**
- * Zero-React-re-render symmetric swipe drawer dismissal gesture (ADR-15 compliant).
+ * Zero-React-re-render symmetric swipe drawer dismissal gesture (ADR-015 compliant).
  * Supports both left-edge (`side: 'left'`, default) and right-edge (`side: 'right'`) overlay
  * drawers. Mutates only GPU-composited `transform: translate3d(...)` and scrim `opacity` via DOM
  * refs, disables CSS transition immediately upon horizontal lock, and suppresses synthetic

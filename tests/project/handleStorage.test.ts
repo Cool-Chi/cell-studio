@@ -451,7 +451,7 @@ describe('project/handleStorage concurrency, stream metadata, ZIP magic, and per
     expect(picked).not.toBeNull();
     expect(picked?.file).toBe(validZipFile);
     expect(picked?.handle.name).toBe('vasp_project_archive');
-    // Strict ADR-02 / Redline 6: picker must NOT pass extension whitelists
+    // Strict ADR-002 / Redline 6: picker must NOT pass extension whitelists
     expect(capturedPickerOptions).toBeDefined();
     expect('types' in (capturedPickerOptions ?? {})).toBe(false);
     expect('excludeAcceptAllOption' in (capturedPickerOptions ?? {})).toBe(false);

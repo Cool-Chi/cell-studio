@@ -331,7 +331,7 @@ function toGroupCssColor(token: TabGroupColorToken | undefined): string {
 }
 
 /**
- * ADR-15 zero-rerender drag-to-reorder and Q1 dual-stage touch long-press hook.
+ * ADR-015 zero-rerender drag-to-reorder and Q1 dual-stage touch long-press hook.
  * Mutates only GPU-composited properties (`transform`, `opacity`) via DOM refs
  * during pointermove and requestAnimationFrame (strictly 0 React setState calls).
  */

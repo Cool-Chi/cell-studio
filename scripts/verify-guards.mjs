@@ -131,7 +131,7 @@ function checkDesignSystem(uiAndStyleFiles) {
       content,
       /<input\b[^>]*\baccept\s*=|\baccept\s*=\s*["'][^"']*["']/,
       'design/no-file-accept',
-      'Forbidden accept= attribute on file input (ADR-02)',
+      'Forbidden accept= attribute on file input (ADR-002)',
     );
   }
 }
@@ -357,7 +357,7 @@ function checkAstGuards(tsFiles) {
         recordEdge(node.arguments[0].text, false, node);
       }
 
-      // showOpenFilePicker({ types: ... }) guard (ADR-02)
+      // showOpenFilePicker({ types: ... }) guard (ADR-002)
       if (ts.isCallExpression(node)) {
         let isPickerCall = false;
         if (ts.isIdentifier(node.expression) && node.expression.text === 'showOpenFilePicker') {
@@ -389,7 +389,7 @@ function checkAstGuards(tsFiles) {
                     'design/no-picker-extension-filter',
                     absPath,
                     line + 1,
-                    'showOpenFilePicker must not pass `types` extension filter (ADR-02)',
+                    'showOpenFilePicker must not pass `types` extension filter (ADR-002)',
                   );
                 }
               }

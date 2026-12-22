@@ -1,97 +1,89 @@
-# CellStudio 元件索引（Component Index，v1.2.0）
+<!-- tpl: COMPONENTS v1.0 | snapshot: tpl-2026.12.4 -->
+# CellStudio 元件清冊 (`COMPONENTS.md`)
 
-本文件彙整 `src/App.tsx`、`src/components/**/*.tsx`、`src/components/ui/*.tsx` 與 `src/platform/` I/O 收斂之正式 UI 名稱、元件路徑與入口觸發點，供後續維護、動效對照與多語言（i18n）使用。
+> 寫入者: AI Studio 於收尾 Phase 寫入 (AGENTS §5.3), 本機審. 所有需求與規格提及 UI 元件一律使用本表「正式名稱」.
 
-## 1. 應用根殼層、版面協調與工作區元件
+## 1. 應用根殼層, 版面協調與工作區元件
 
-| 正式 UI 名稱（英文 / 繁體中文） | 元件名稱與檔案路徑（含入口觸發點） | 一句話職責 |
-|---|---|---|
-| CellStudio Workspace / CellStudio 工作區 | `App` (`src/App.tsx`，由 `src/main.tsx` 掛載) | 輕量組合殼層：串接 `src/hooks/` 工作區 Hooks（含 `useDeviceProfile`、`useAppVersionCheck`、`useWorkspaceChromeLayout`、`useWorkspaceModalControls`、`useProjectElectronicBridge`、`useCopyFeedback` 與 7 大參照穩定核心 Hooks）、`useWorkspacePanelSlices`、`AppHeader`、`WorkspaceBannerStack`、`WorkspaceTabBar`、`ProjectTreeSidebar`、`CameraControlBar`、`ViewportEditorBars`、`React.lazy` 載入之 `ViewportCanvas`／`ElectronicPlotCanvas`／`ElectronicControlPanel`、`InspectorPanel`、四分區獨立 `ErrorBoundary` 與 `WorkspaceModalsHost`。 |
-| Workspace Panel Slices Builder / 面板切片組裝 Hook | `useWorkspacePanelSlices` (`src/components/useWorkspacePanelSlices.ts`，由 `App.tsx` 呼叫) | 將工作區狀態記憶化組裝為 `InspectorPanel` 5 組 Props Slices（`layout` / `inspect` / `display` / `symmetry` / `analysis`）與 `ProjectTreeSidebar` 4 組 Props Slices（`layout` / `tree` / `electronic` / `liveSync`），確保無關狀態異動時 `React.memo` 面板零多餘重繪。 |
-| Right Panel Shell / 右側四態面板骨架 | `RightPanelShell` (`src/components/RightPanelShell.tsx`，由 `InspectorPanel` 與 `ElectronicControlPanel` 共用) | 統一承載右側面板四態容器：`docked`（`344px` 平滑滑動收合）、`overlay-drawer`（附精簡標題列與 `useSwipeDismissDrawer(side: 'right')` 右滑關閉）、`compact-landscape`（手機橫屏精簡欄）與 `bottom-sheet`（三段跟手磁吸抽屜）。 |
-| Workspace Banner Stack & Drop Overlay / 頂部浮動橫幅堆疊與全窗拖放層 | `WorkspaceBannerStack` / `WindowDragOverlay` (`src/components/WorkspaceBannerStack.tsx`，掛載於 `App.tsx` 頂部外層) | 統一垂直堆疊 PWA 新版更新提示條、磁碟異動提示條（`useExitPresence` `180ms/140ms`）、跨視圖 `WarningBanner` 與全畫布拖放覆蓋提示層，確保雙視圖通知不重疊且脫離文檔流。 |
-| Workspace Modals Host / 延遲載入對話框宿主 | `WorkspaceModalsHost` (`src/components/WorkspaceModalsHost.tsx`，掛載於 `App.tsx` 底部) | 以 `React.lazy`＋`Suspense` 按需載入 12 個專業對話框（含受獨立 `ErrorBoundary` 隔離之 `ProjectFileViewerModal` 與 `UnfoldingKpointsModal`），並內建「未存檔變更確認」、「關閉未存檔分頁確認（`pendingCloseTab`）」、「未存檔分頁更新確認（`pendingUpdateConfirm`，放行單次 `allowNextUnloadOnce`）」與「含未存檔結構之移除專案確認（`pendingRemoveProject`）」四個輕量 `ModalShell` 確認框。 |
-| Top Navigation Header / 頂部導覽列 | `AppHeader` (`src/components/AppHeader.tsx`，常駐於 `App.tsx` 頂部，Zen Mode 下亦保留) | 依四級 `headerTier`（`compact` `< 520px` / `narrow` `520–679px` / `medium` `680–999px` / `wide` `>= 1000px`）、`inspectorMode` 與 `useTouchTargetSizing` 空間優先漸進外顯並防溢位；以 `formatLeafStructureFolder`（剝離結構檔名後取末兩層目錄）與 `formatLeafGroupName`（取末兩層群組路徑，完整路徑置於 `title`）於 `narrow`/`medium`/`wide`（含桌面直屏 `720×1280`）搭配 `min-w-0 truncate` 穩定呈現化學式與路徑；於 `medium`（`>= 680px`）將視圖鈕精簡為 `3D | Band` 使全數工具鈕（`Inspect/Measure`、`Snapshot`、`Zen`、`Shortcuts`、`Locale`、`Theme`）直接外顯且不渲染空的 `More` 按鈕；雙視圖切換時右側操作群組維持 0px 水平位移，單一主 `Export` CTA 於非寬屏採純圖標並維持 `>= 36px` 觸控熱區。 |
-| Workspace Tab Bar / 雙視圖工作區分頁列 | `WorkspaceTabBar` (`src/components/WorkspaceTabBar.tsx`，常駐於 `AppHeader` 下方，Zen Mode 隱藏) | 共用於 `3D` 與 `Band & DOS` 雙視圖：依 `activeCanvasView` 管理最多 16 個正式固定 3D 晶體分頁或 16 個電子結構分頁之切換、尾端單一新增鈕（`+`）、關閉、分頁群組收納與拖動排序；內建標準 `tablist` `ArrowLeft`/`ArrowRight` 可見分頁鍵盤導覽（自動跳過收合群組、首尾停駐不循環）、ADR-15 零重渲染拖曳排序（桌面 `>= 6px` 拖動與觸控雙階段長按 `250ms` 拖動／`750ms` 開分組選單，支援拖入／拖出群組並以 FLIP 彈簧補位）、6 組雙主題語意變數群組標題與 `2px` 連續底部色條（收合時保留當前畫布並以純文字顯示分頁數）、僅於 `activeTabId` 改變時自動捲動＋群組開合 `useLayoutEffect` `scrollLeft` 定錨補償、切視圖／切專案自動收合彈窗、`useTouchTargetSizing` `>= 36px` 熱區與雙向 `32px` 溢位漸層遮罩。 |
-| Workspace Tab Group Menus / 分頁情境與群組管理氣泡 | `TabContextMenuPopover` / `TabGroupManagePopover` (`src/components/WorkspaceTabGroupMenus.tsx`，由 `WorkspaceTabBar` 右鍵、標題設定鈕或觸控 `750ms` 長按觸發，以 `createPortal(..., document.body)` 渲染於 `z-[60]`) | 脫離分頁列層疊脈絡渲染於 `CameraControlBar` 之上並具四邊視口邊界夾限與實測位置校正：分頁情境選單支援 3D 專屬「複製至新分頁」、加入新群組（建立後立即自動彈出改名選色氣泡）、移至既有群組或移出群組；群組管理氣泡支援自動聚焦改名輸入、6 組語意 CSS 變數色票切換與解散群組，所有項目於 `[data-touch-targets="true"]` 維持 `>= 36px` 熱區並於點擊外部、`Esc`、切視圖或切專案時自動關閉。 |
-| Project File Tree Sidebar / 專案檔案樹面板 | `ProjectTreeSidebar` (`src/components/ProjectTreeSidebar.tsx`，`React.memo` 搭配 4 組 Props Slices：`layout`、`tree`、`electronic`、`liveSync`) | 依 `docked`（`268px` 平滑滑動側欄）或 `overlay-drawer`（`min(84vw, 312px)` 左滑關閉抽屜）承載 `ProjectConnectionBar` 與 `Overview / Files` 雙軌視圖切換（`ProjectOverviewTreeView` 與 `ProjectTreeFileView`）；單擊結構節點一律開啟正式固定分頁（首次單擊就地替換未改動預設範例、重複點擊聚焦已開分頁）。 |
-| Project Connection Bar & Switcher / 多專案切換與本機連線列 | `ProjectConnectionBar` (`src/components/project/ProjectConnectionBar.tsx`，內嵌於 `ProjectTreeSidebar`) | 提供多專案下拉切換器（標記 `data-no-drawer-swipe` 與 `touch-pan-y overscroll-contain`，內建單專案快取用量、清除快取、兩步移除確認與跨專案總配額條）、本機目錄／`.zip` 句柄連線狀態、手動同步、恢復連線（`>= 36px` 觸控熱區）與真實目錄掃描／手動同步進度條。 |
-| Project Overview Tree View / 專案總覽階層樹視圖 | `ProjectOverviewTreeView` (`src/components/project/ProjectOverviewTreeView.tsx`，內嵌於 `ProjectTreeSidebar` `Overview` 頁籤) | 渲染經 `buildOverviewTree` 收斂與 Compact Folders 壓縮之專案階層總覽樹（整合電子群組 `B D P` 等寬純文字標記、純 3D 結構容器與可開關之輔助計算目錄），支援搜尋過濾、視圖感知點擊（3D 載入結構／能帶視圖開啟電子分頁）、同目錄 `CONTCAR` ⇄ `POSCAR` 切換（`>= 36px` 觸控熱區）、專案基準星號釘選、多選核取與底部常駐 `Batch Analysis (N)` 入口。 |
-| Project Tree File View / 專案原始目錄檔案樹視圖 | `ProjectTreeFileView` (`src/components/project/ProjectTreeFileView.tsx`，內嵌於 `ProjectTreeSidebar` `Files` 頁籤) | 渲染 `rawRootNodes` 原始未收斂 VASP 目錄階層（新匯入預設僅展開單一根目錄、其餘子目錄收合，冷啟動還原展開狀態），支援搜尋過濾（`>= 36px` 觸控熱區）、點擊結構檔開 3D 分頁、點擊電子檔直繪能帶／DOS、點擊文字檔或「檢視原始碼」開啟唯讀檔案檢視器，動作鈕由 `supportsHoverReveal` 驅動。 |
-| Project File Viewer Content / 專案唯讀檔案內容引擎 | `ProjectFileViewerContent` (`src/components/project/ProjectFileViewerContent.tsx`，內嵌於 `ProjectFileViewerModal`) | 承載 `22px` 固定行高虛擬捲動、等寬行號與文本渲染、`Ctrl/Cmd+F` 捕獲階段行內搜尋與匹配跳轉（`>= 36px` 搜尋清除鈕）、大檔 `Head 128 KB` / `Tail 256 KB` 切換提示、一鍵複製（`useCopyFeedback`）與結構檔「在 3D 開啟」捷徑。 |
-| Camera Control Bar / 相機控制條 | `CameraControlBar` (`src/components/CameraControlBar.tsx`，常駐於 `App.tsx` 視口左上角) | 提供 `Ortho / Persp` 投影切換、晶軸方向對齊（`a, b, c, a*, b*, c*`）與視角重設；由 `isCompactAxisBar` 決定收合晶軸為 `Axes` 展開鈕並支援 `>= 36px` 觸控熱區。 |
-| Floating Editor Dock & Selection Bar / 浮動編輯工具塢與選取動作列 | `ViewportEditorBars` (`src/components/EditorToolbar.tsx`，常駐於 `App.tsx` 視口底部置中；選取原子時原地切換) | 在預設模式提供歷史／選取／建模工具（含開啟 `UnfoldingKpointsModal` 反折疊高對稱路徑產生器入口），並在 `inspect` 模式選取原子時自動切換為批次置換與編輯動作列；由 `inspectorMode`、`hasAnyFinePointer` 與 `useTouchTargetSizing` 控制定位、滾輪微箭頭與觸控熱區（已移除舊空佔位元件）。 |
-| 3D Crystal Viewport / 3D 晶體視口 | `ViewportCanvas` (`src/components/ViewportCanvas.tsx`，`React.lazy` 載入並常駐於 `App.tsx` 中央主畫布) | 掛載單一 Three.js `CrystalViewport` 與動態定位之 2D `AxisGizmo`，切換至 `Band & DOS` 視圖時以 CSS 隱藏保留掛載不重建 Context，以 `consumedCameraForTokenRef` 保護 StrictMode 相機還原，並同步四種著色風格、輪廓描邊、景深霧效與 3D 量測覆蓋層。 |
-| Band & DOS Plot Canvas / 能帶與態密度互動畫布 | `ElectronicPlotCanvas` (`src/components/electronic/ElectronicPlotCanvas.tsx`，`React.lazy` 載入，切至 `Band & DOS` 時顯示) | 輕量容器編排 `useElectronicPlotLayout`、`ElectronicCanvasTopBar`、`ElectronicEmptyState`、`PlotSvgStage`、`PlotCrosshairHud`、`usePlotMobileFlip`（直立行動抽屜 60fps 跟手縮放與 WAAPI FLIP）與 `usePlotPointerLoupe`（分離 `mouse` / `pen` / `touch` 十字準星與 `2.5x` 放大鏡）。 |
-| Electronic Plot Layout & Drop Hook / 電子圖表佈局與拖放 Hook | `useElectronicPlotLayout` / `useCanvasFileDrop` (`src/components/electronic/useElectronicPlotLayout.ts`，由 `ElectronicPlotCanvas` 呼叫) | 封裝畫布 `ResizeObserver` 尺寸量測、資料幾何快取（`prepareElectronicPlotDataCache`）、透過共用 `buildElectronicPlotInputsAndOptions` 執行 `computeElectronicPlotLayout` 記憶化計算（涵蓋反折疊散點與權重色條）、十字準星命中評估與雙軌散檔拖放／檔案挑選事件處理。 |
-| Plot SVG Stage & Scene / 電子圖表 SVG 舞台與場景 | `PlotSvgStage` / `ElectronicPlotScene` (`src/components/electronic/layers/PlotSvgStage.tsx`，內嵌於 `ElectronicPlotCanvas`) | 組合能帶、DOS、圖例與十字準星 SVG 子圖層，透過唯一 `clipPath`/`marker` 前綴（`live` / `loupe`）使主畫布與 `2.5x` 放大鏡共用同源無重繪場景並整合 `PlotLoupeOverlay`。 |
-| Plot Band SVG Layer / 能帶 SVG 圖層 | `PlotBandSvgLayer` (`src/components/electronic/layers/PlotBandSvgLayer.tsx`，內嵌於 `PlotSvgStage`) | 以 `React.memo` 渲染能帶四面封閉框線、高對稱點垂直線、主次刻度、費米能階參考線、斷軸標記、Fatband／Colorline／一般能帶曲線、100% 向量雙弧複合 `<path>` 反折疊光譜權重散點（`batchedUnfoldDots`）與帶隙箭頭。 |
-| Plot DOS SVG Layer / 態密度 SVG 圖層 | `PlotDosSvgLayer` (`src/components/electronic/layers/PlotDosSvgLayer.tsx`，內嵌於 `PlotSvgStage`) | 以 `React.memo` 渲染總態密度與投影態密度（含 `ISPIN=2` 鏡像雙自旋）填充區與曲線、座標刻度與費米能階基準線。 |
-| Plot Legend & Cursor Layer / 圖例與十字游標 SVG 圖層 | `PlotLegendAndCursorLayer`（匯出 `PlotLegendSvgLayer`、`PlotCrosshairSvgLayer`，`src/components/electronic/layers/PlotLegendAndCursorLayer.tsx`，內嵌於 `PlotSvgStage`） | 以 `React.memo` 分離靜態 SVG 圖例框（避免游標移動觸發重繪）與動態十字游標線／吸附高光點。 |
-| Plot Loupe Overlay / 觸控筆與手指微距放大鏡浮層 | `PlotLoupeOverlay` (`src/components/electronic/layers/PlotLoupeOverlay.tsx`，內嵌於 `PlotSvgStage`) | 承載 `2.5x` 向量放大鏡圓形浮層定位、裁切外框與無障礙標籤，內嵌共用 `ElectronicPlotScene` 達成無損即時放大。 |
-| Electronic Canvas Top Bar / 電子畫布固定頂列 | `ElectronicCanvasTopBar` (`src/components/electronic/ElectronicCanvasTopBar.tsx`，內嵌於 `ElectronicPlotCanvas`) | 鎖定固定高度（寬屏 `h-11`／中窄屏 `h-10`），共用 `formatLeafGroupName` 顯示末兩層群組路徑（完整路徑置於 `title`）、未快取 `prompt` 句柄內聯恢復連線提示，並於載入與反折疊計算期間原地替換為分階段檔名與真實百分比進度條＋取消鈕（0px 垂直跳動）。 |
-| Electronic Empty State / 電子視圖空態引導 | `ElectronicEmptyState` (`src/components/electronic/ElectronicEmptyState.tsx`，內嵌於 `ElectronicPlotCanvas`) | 無活躍群組時呈現零截斷可搜尋電子群組清單與雙軌散檔拖放區（全站檔案輸入維持零 `accept=`）。 |
-| Electronic Crosshair HUD / 十字游標軌域讀數列 | `PlotCrosshairHud` (`src/components/electronic/PlotCrosshairHud.tsx`，內嵌於 `ElectronicPlotCanvas` 下方) | 以高密度科學記號與 `tabular-nums` 單行呈現游標吸附之 $E - E_F$、能帶編號、反折疊光譜權重（`P 0.xx`／窄屏 `P0.xx`）、高對稱路徑段或總態密度，以及透過 `primToSuperKIndex` 對齊超胞 `PROCAR` 之四捨五入整數百分比前 3 大元素／軌域投影權重（含 M9.5 元素色點）。 |
-| Warning & Status Banner / 狀態與警示橫幅 | `WarningBanner` (`src/components/WarningBanner.tsx`，直接引用 `src/hooks/warningBannerLogic.ts`) | 以語意色票呈現檔案解析錯誤、常駐結構警示、`CONTCAR`/`XYZ` 資訊解析提示、操作失敗與系統提示訊息；於 `Band & DOS` 視圖自動隱藏 3D 專屬解析警示，並以首次載入閘門與 `3500ms` 穩定計時器＋`useExitPresence` 淡出純資訊提示。 |
-| Overlapping Hit Menu / 重疊原子選取選單 | `HitDisambiguationMenu` (`src/components/HitDisambiguationMenu.tsx`，點擊重疊原子候選時由 `App.tsx` 於點擊座標開啟) | 在多顆原子射線重疊時以非對稱進退場選單列出候選原子與索引，讓使用者精確選取目標原子。 |
-| Layered Error Boundary / 分層容錯邊界 | `ErrorBoundary` (`src/components/ErrorBoundary.tsx`，於 `App.tsx` 分別包覆左右側欄、3D 視口與電子結構畫布) | 零依賴分層容錯邊界，單一區塊發生渲染異常時呈現扁平雙語錯誤提示、「重試恢復」按鈕與預設收合之技術詳情折疊區，並隨 `resetKey` 切換結構／群組自動恢復，防止整頁白屏。 |
-| Math Formula View / 數學公式排版檢視 | `MathFormulaView` (`src/components/MathFormulaView.tsx`，內嵌於 `AnalysisPanel` 等定量指標區塊) | 以語意純 HTML 排版上下標與數學符號公式，維持 `>= 13px` 清晰可讀性與零外部排版套件依賴。 |
+| 正式名稱 | 程式碼路徑 | 一句話行為契約 | 相關 ADR 或 Guard |
+| :--- | :--- | :--- | :--- |
+| CellStudio 工作區 | `src/App.tsx` | 輕量根殼層, 串接核心 Hooks, 延遲子視圖, 四分區容錯邊界與對話框宿主 | ADR-064, ADR-068 |
+| 面板切片組裝 Hook | `src/components/useWorkspacePanelSlices.ts` | 記憶化組裝左右側欄 Props Slices, 避免無關狀態異動觸發多餘重繪 | ADR-064 |
+| 右側四態面板骨架 | `src/components/RightPanelShell.tsx` | 統一承載右側面板四態容器 (docked/drawer/compact-landscape/bottom-sheet) | ADR-013, ADR-049, ADR-050, ADR-054 |
+| 頂部浮動橫幅與拖放層 | `src/components/WorkspaceBannerStack.tsx` | 垂直堆疊更新提示, 磁碟異動條, 警示橫幅與全窗拖放提示, 脫離文件流 | ADR-042, ADR-046 |
+| 延遲載入對話框宿主 | `src/components/WorkspaceModalsHost.tsx` | 以 React.lazy 按需載入專業對話框, 並內建未存檔與髒更新等輕量確認框 | ADR-064, ADR-066, ADR-070 |
+| 頂部導覽列 | `src/components/AppHeader.tsx` | 四級寬度漸進外顯且 Zen 下保留, 雙視圖切換右側零位移, 單一主 Export 鈕 | ADR-045, ADR-051, ADR-057 |
+| 雙視圖工作區分頁列 | `src/components/WorkspaceTabBar.tsx` | 雙視圖共用分頁列, 支援群組收合保留畫布, 鍵盤導覽與零重渲染拖曳排序 | ADR-015, ADR-030, ADR-073, ADR-074 |
+| 分頁情境與群組氣泡 | `src/components/WorkspaceTabGroupMenus.tsx` | 以 body Portal 渲染於頂層, 提供分頁複製, 分組改名選色與觸控熱區保護 | ADR-051, ADR-074 |
+| 專案檔案樹面板 | `src/components/ProjectTreeSidebar.tsx` | 依裝置切換 docked 或左滑抽屜, 承載雙軌樹視圖, 單擊結構一律開固定分頁 | ADR-030, ADR-050, ADR-064, ADR-071 |
+| 多專案切換與連線列 | `src/components/project/ProjectConnectionBar.tsx` | 提供多專案切換, 快取配額與清除, 本機句柄重連與真實掃描同步進度條 | ADR-042, ADR-055, ADR-070 |
+| 專案總覽階層樹視圖 | `src/components/project/ProjectOverviewTreeView.tsx` | 渲染階段壓縮總覽樹, 支援搜尋, 視圖感知點擊, 基準釘選與多選批次分析 | ADR-031, ADR-040, ADR-071 |
+| 專案原始目錄檔案樹 | `src/components/project/ProjectTreeFileView.tsx` | 渲染原始未收斂 VASP 目錄階層, 支援搜尋, 開啟 3D/電子分頁與檢視純文字 | ADR-051, ADR-071, ADR-072 |
+| 專案唯讀檔案內容引擎 | `src/components/project/ProjectFileViewerContent.tsx` | 固定行高虛擬捲動, 行內搜尋跳轉, 大檔 Head/Tail 切換與一鍵複製 | ADR-072 |
+| 相機控制條 | `src/components/CameraControlBar.tsx` | 提供正交/透視切換, 晶軸對齊與視角重設, 窄窗自動收合為 Axes 展開鈕 | ADR-051 |
+| 浮動編輯工具塢 | `src/components/EditorToolbar.tsx` | 提供歷史/選取/建模工具, 選取原子原地切換動作列, 隱藏捲軸採滾輪橫滑 | ADR-017, ADR-051 |
+| 3D 晶體視口 | `src/components/ViewportCanvas.tsx` | 掛載單一 Three.js 視口與 AxisGizmo, 切電子視圖以 CSS 隱藏保留掛載 | ADR-001, ADR-012, ADR-038, ADR-068 |
+| 能帶與態密度互動畫布 | `src/components/electronic/ElectronicPlotCanvas.tsx` | 編排電子圖表佈局, SVG 舞台, 十字游標 HUD, 行動抽屜 FLIP 與微距放大鏡 | ADR-035, ADR-052, ADR-064 |
+| 電子圖表佈局與拖放 Hook | `src/components/electronic/useElectronicPlotLayout.ts` | 封裝尺寸量測, 幾何快取, 單源佈局計算, 游標命中評估與雙軌散檔拖放 | ADR-035, ADR-077 |
+| 電子圖表 SVG 舞台 | `src/components/electronic/layers/PlotSvgStage.tsx` | 組合能帶, DOS, 圖例與游標圖層, 以獨立前綴讓主畫布與放大鏡共用場景 | ADR-035 |
+| 能帶 SVG 圖層 | `src/components/electronic/layers/PlotBandSvgLayer.tsx` | 記憶化渲染能帶框線, 高對稱線, 費米線, 投影曲線, 向量反折疊散點與帶隙 | ADR-035, ADR-077, Guard design/svg-min-font-size-13 |
+| 態密度 SVG 圖層 | `src/components/electronic/layers/PlotDosSvgLayer.tsx` | 記憶化渲染總態密度與投影態密度填充曲線 (含雙自旋鏡像) 與費米基準線 | ADR-035, Guard design/svg-min-font-size-13 |
+| 圖例與十字游標圖層 | `src/components/electronic/layers/PlotLegendAndCursorLayer.tsx` | 分離靜態圖例框與動態十字游標線/吸附點, 避免游標移動觸發靜態重繪 | ADR-035 |
+| 觸控微距放大鏡浮層 | `src/components/electronic/layers/PlotLoupeOverlay.tsx` | 承載 2.5x 向量圓形放大鏡定位與裁切, 共用 SVG 場景達成無損即時放大 | ADR-052 |
+| 電子畫布固定頂列 | `src/components/electronic/ElectronicCanvasTopBar.tsx` | 鎖定固定高度顯示群組路徑與重連提示, 載入或反折疊時原地替換為進度條 | ADR-055, ADR-058 |
+| 電子視圖空態引導 | `src/components/electronic/ElectronicEmptyState.tsx` | 無活躍群組時呈現零截斷可搜尋群組清單與雙軌散檔拖放區, 選檔禁設 accept | ADR-002, ADR-040, Guard design/no-file-accept |
+| 十字游標軌域讀數列 | `src/components/electronic/PlotCrosshairHud.tsx` | 單行 tabular-nums 呈現能量, 能帶, 反折疊權重與前 3 大元素/軌域投影 | ADR-077 |
+| 狀態與警示橫幅 | `src/components/WarningBanner.tsx` | 語意色票呈現錯誤與警示, 電子視圖隱藏 3D 警示, 資訊提示首載自動淡出 | ADR-046, ADR-062 |
+| 重疊原子選取選單 | `src/components/HitDisambiguationMenu.tsx` | 多顆原子射線重疊時於點擊座標列出候選原子與索引, 供使用者精確選取 | 無 |
+| 分層容錯邊界 | `src/components/ErrorBoundary.tsx` | 零依賴分層容錯邊界, 呈現雙語錯誤提示與重試按鈕, 隨 resetKey 自動恢復 | ADR-048 |
+| 數學公式排版檢視 | `src/components/MathFormulaView.tsx` | 以語意純 HTML 排版上下標與數學公式, 維持 >= 13px 可讀性且零外部套件 | ADR-010, Guard design/min-font-size-13px |
 
 ## 2. 右側檢視面板與子區段
 
-| 正式 UI 名稱（英文 / 繁體中文） | 元件名稱與檔案路徑（含入口觸發點） | 一句話職責 |
-|---|---|---|
-| Inspector Sidebar / 檢視側欄 | `InspectorPanel` (`src/components/InspectorPanel.tsx`，`React.memo` 搭配 5 組 Props Slices：`layout`、`inspect`、`display`、`symmetry`、`analysis`，外層由 `RightPanelShell` 驅動) | 提供液態底線之純文字 `Inspect`、`Display`、`Analysis`、`Symmetry` 四分頁切換、全站元素色點轉發與手機底部列極簡即時狀態。 |
-| Atom Editor / 原子編輯器 | `AtomEditSection` (`src/components/AtomEditSection.tsx`，內嵌於 `InspectorPanel` 的 `Inspect` 分頁) | 提供單顆與多顆選取原子的元素置換、分數／笛卡兒座標編輯、相對位移與 `Selective dynamics` 旗標設定。 |
-| Display Controls / 顯示控制面板 | `ControlPanel` (`src/components/ControlPanel.tsx`，內嵌於 `InspectorPanel` 的 `Display` 分頁) | 以 7 個附等寬純文字 `summary` 之平滑折疊區塊組織著色與特效、元素配色、顯示模式與球棍比例（多面體樣式條件式自動啟用／收回）、化學鍵規則及三個進階圖層；預設僅展開「顯示模式與比例」與「化學鍵規則」，並透過 `usePersistedSectionState('display')` 跨分頁切換與重整持久化使用者手動切換過的折疊狀態。 |
-| Element Color Controls / 元素配色控制 | `ElementColorSection` (`src/components/ElementColorSection.tsx`，內嵌於 `ControlPanel` 第 2 折疊區) | 提供 `CPK / VESTA / Muted` 三套基礎色盤（開啟全域預設時持久化並同步未單獨覆寫色盤之分頁與新分頁）、全域預設開關、當前結構元素原生色票選取器（`>= 36px` 熱區）、純文字覆寫來源標記與單元素／作用域重設。 |
-| Bond Rules / 化學鍵規則 | `BondRulesSection` (`src/components/BondRulesSection.tsx`，內嵌於 `ControlPanel` 第 4 折疊區) | 提供 VESTA Boundary Mode 2 邊界配體補齊開關、三層自動偵測重算、雙列髮絲線元素對規則清單（啟用／即時元素色點／`Min-Max` 鍵長驗證／3D 實線與虛線切換／刪除）與防重複新增元素對列。 |
-| Coordination Polyhedra / 配位多面體設定 | `PolyhedraSection` (`src/components/PolyhedraSection.tsx`，內嵌於 `ControlPanel` 第 5 折疊區) | 控制配位多面體顯示開關、透明度、稜線可視性與中心至配體規則增刪，自動同步化學鍵規則截斷上限與邊界補齊開關，提供一鍵同步鍵結上限與三層元素配色預覽。 |
-| Lattice Planes / (hkl) 晶面設定 | `LatticePlaneSection` (`src/components/LatticePlaneSection.tsx`，內嵌於 `ControlPanel` 第 6 折疊區) | 新增、編輯與切換密勒指數 `(hkl)` 晶面的偏移、顏色、透明度與外框線顯示。 |
-| Vector Overlay / 3D 向量場設定 | `VectorOverlaySection` (`src/components/VectorOverlaySection.tsx`，內嵌於 `ControlPanel` 第 7 折疊區) | 支援匯入 `MAGMOM`、三欄向量表或計算弛豫前後位移差，並調整 3D 箭頭縮放、著色模式與圖例。 |
-| Symmetry & Wyckoff / 對稱性與 Wyckoff 分析 | `SymmetryPanel` (`src/components/SymmetryPanel.tsx`，內嵌於 `InspectorPanel` 的 `Symmetry` 分頁) | 調整 `symprec` 容差執行空間群分析、點擊選取 `Wyckoff` 等效軌道，並轉換慣用胞或原胞。 |
-| Structure Analysis / 定量結構分析 | `AnalysisPanel` (`src/components/AnalysisPanel.tsx`，內嵌於 `InspectorPanel` 的 `Analysis` 分頁) | 輕量協調容器：頂部單行來源與動作列附「全部收合／全部展開」切換，透過 `useCopyFeedback` 與 `src/platform/` 統一處理複製／CSV 匯出，以 `usePersistedSectionState('analysis')` 持久化手動開合（未操作區段保留 `reference`/`perovskite` 智慧預設），並委派 `analysis/` 下 5 個 `React.memo` 折疊子區段渲染。 |
-| Analysis Reference Section / 基準對照區段 | `AnalysisReferenceSection` (`src/components/analysis/AnalysisReferenceSection.tsx`，內嵌於 `AnalysisPanel`) | 切換並顯示專案釘選基準、同目錄 `POSCAR` 或已開啟分頁之參考結構對照與晶格／體積偏差。 |
-| Analysis Lattice Section / 晶格與偽立方指標區段 | `AnalysisLatticeSection` (`src/components/analysis/AnalysisLatticeSection.tsx`，內嵌於 `AnalysisPanel`) | 呈現晶格常數、夾角、晶胞體積、$Z$ 值覆寫與偽立方參數 $a_{\text{pc}}$ 及展開式公式推導。 |
-| Analysis Tolerance Section / 鈣鈦礦容忍因子區段 | `AnalysisToleranceSection` (`src/components/analysis/AnalysisToleranceSection.tsx`，內嵌於 `AnalysisPanel`) | 呈現 Goldschmidt 容忍因子 $t$ 與八面體因子 $\mu$、Shannon 離子半徑口徑預設（如 $\text{Sn}^{2+}$／$\text{Mn}^{2+}$）與自訂半徑覆寫。 |
-| Analysis Bonds Section / 成對鍵長與陽離子間距區段 | `AnalysisBondsSection` (`src/components/analysis/AnalysisBondsSection.tsx`，內嵌於 `AnalysisPanel`) | 控制鍵結截斷策略（`halide-fixed` / `adaptive` / `covalent`）並分表呈現 `B-X`/`A-X` 化學鍵長與 `A-B`/`B-B`/`A-A` 陽離子間距統計。 |
-| Analysis Octahedra Section / 八面體畸變與傾斜角區段 | `AnalysisOctahedraSection` (`src/components/analysis/AnalysisOctahedraSection.tsx`，內嵌於 `AnalysisPanel`) | 呈現各配位八面體鍵長畸變 $D$、鍵角變異數 $\sigma^2$ 與鄰接傾斜角 $\phi$，點擊可與 3D 視口選取原子高光雙向聯動。 |
-| Analysis Section Primitives / 分析區段共用原語 | `AnalysisSectionPrimitives`（匯出 `DisclosureButton`、`FormulaStepsDisclosure`、`DecimalDraftInput`、`INPUT_CLASS`、`SELECT_CLASS`，`src/components/analysis/AnalysisSectionPrimitives.tsx`） | 提供定量分析各區段共用之公式推導折疊器、小數草稿輸入框與統一樣式常數。 |
-| Analysis Formatters / 定量分析格式化與下載工具 | `analysisFormatters` (`src/components/analysis/analysisFormatters.ts`，由 `AnalysisPanel` 與 `BatchAnalysisModal` 共用) | 提供數值／帶符號百分比格式化、分頁標籤、鍵長／陽離子行分區、區段摘要產生與經 `src/platform/` 觸發之 CSV 下載輔助。 |
-| Electronic Structure Controls / 電子結構控制面板 | `ElectronicControlPanel` (`src/components/electronic/ElectronicControlPanel.tsx`，`React.lazy` 載入並由 `RightPanelShell` 驅動四態版面) | 頂部標題同步顯示配對結構化學式（`structureFormula`），並組合 `electronic/sections/` 5 個折疊子區段（版面與座標軸、能帶反折疊、軌域與自旋樣式、帶隙摘要、資料來源與費米能階），透過 `usePersistedSectionState('electronic')` 持久化使用者手動開合（未操作之反折疊與資料來源區段維持智慧預設），不含與專案樹重疊之群組下拉選單。 |
-| Electronic Axes & Layout Section / 電子版面與座標軸區段 | `ElectronicAxesSection` (`src/components/electronic/sections/ElectronicAxesSection.tsx`，內嵌於 `ElectronicControlPanel`) | 提供並排／單能帶／單 DOS 切換、預設 `±8 eV` 對稱精細軌道之 `DualRangeSlider` 與單鈕 `Full range / Auto` 狀態切換、`lockEnergyWindow`、預設 `120` 之 `10..200` 固定整數 DOS 滑桿＋`Auto`、高斯展寬、線寬、填充透明度、寬高比與字級控制。 |
-| Electronic Band Unfolding Section / 能帶反折疊控制區段 | `ElectronicUnfoldingSection` (`src/components/electronic/sections/ElectronicUnfoldingSection.tsx`，內嵌於 `ElectronicControlPanel`) | 控制開關反折疊圖層、讀取與推演超胞變換矩陣 $\mathbf{M}$、解析內嵌 `# CellStudio-Unfold v1` 註解或自訂原胞高對稱路徑、計算全部能帶／能量窗選項、以 rAF 節流更新 `unfoldMinWeight` 權重門檻與點尺寸縮放（`unfoldPointScale`）、切換單色／權重色表／投影混色，以及零 `accept=` 獨立掛載本機 `WAVECAR` 與開啟 `UnfoldingKpointsModal`。 |
-| Electronic Projection & Spin Section / 電子軌域投影與自旋區段 | `ElectronicProjectionSection` (`src/components/electronic/sections/ElectronicProjectionSection.tsx`，內嵌於 `ElectronicControlPanel`) | 控制 Colorline／Fatband／總線投影模式、`ISPIN=2` 雙自旋顯示與虛線樣式，以及連動 M9.5 元素色盤之軌域通道色票與核取列（觸控熱區 `>= 36px`）。 |
-| Electronic Band Gap Section / 帶隙摘要區段 | `ElectronicBandGapSection` (`src/components/electronic/sections/ElectronicBandGapSection.tsx`，內嵌於 `ElectronicControlPanel`) | 展示整體與 `ISPIN=2` 獨立自旋通道之直接／間接帶隙、VBM/CBM 高對稱點與能量（啟用反折疊時自動依權重門檻過濾幽靈態），並透過 `src/platform/` 一鍵複製摘要。 |
-| Electronic Source & Fermi Section / 電子資料來源與費米能階區段 | `ElectronicSourceFermiSection` (`src/components/electronic/sections/ElectronicSourceFermiSection.tsx`，內嵌於 `ElectronicControlPanel`) | 呈現目前群組名稱、已載入能帶／DOS／PROCAR／OUTCAR／WAVECAR 檔案狀態、手動配對覆寫與費米能階來源／數值微調。 |
+| 正式名稱 | 程式碼路徑 | 一句話行為契約 | 相關 ADR 或 Guard |
+| :--- | :--- | :--- | :--- |
+| 檢視側欄 | `src/components/InspectorPanel.tsx` | 承載 Inspect/Display/Analysis/Symmetry 四分頁液態切換與手機極簡底列 | ADR-026, ADR-064 |
+| 原子編輯器 | `src/components/AtomEditSection.tsx` | 提供單顆與多選原子的元素置換, 分數/笛卡兒座標編輯, 位移與動力學旗標 | ADR-006 |
+| 顯示控制面板 | `src/components/ControlPanel.tsx` | 以 7 個折疊區組織著色, 配色, 模式, 鍵結與圖層, 並持久化手動折疊態 | ADR-026, ADR-047, ADR-059 |
+| 元素配色控制 | `src/components/ElementColorSection.tsx` | 提供三套基礎色盤, 全域預設同步開關, 元素原生色票選取器與作用域重設 | ADR-023, ADR-051, ADR-061 |
+| 化學鍵規則 | `src/components/BondRulesSection.tsx` | 控制邊界配體補齊, 三層自動偵測重算, 元素對鍵長驗證與實虛線鍵切換 | ADR-032, ADR-033, ADR-034 |
+| 配位多面體設定 | `src/components/PolyhedraSection.tsx` | 控制多面體顯示, 透明度, 稜線與配體規則, 自動同步化學鍵截斷與邊界 | ADR-023, ADR-034, ADR-059 |
+| (hkl) 晶面設定 | `src/components/LatticePlaneSection.tsx` | 新增, 編輯與切換密勒指數 (hkl) 晶面的偏移, 顏色, 透明度與外框線 | 無 |
+| 3D 向量場設定 | `src/components/VectorOverlaySection.tsx` | 支援匯入 MAGMOM, 三欄向量或弛豫位移差, 調整 3D 箭頭縮放, 著色與圖例 | 無 |
+| 對稱性與 Wyckoff 分析 | `src/components/SymmetryPanel.tsx` | 調整容差執行空間群分析, 點擊選取 Wyckoff 軌道並轉換慣用胞或原胞 | Guard arch/moyo-wasm-boundary |
+| 定量結構分析 | `src/components/AnalysisPanel.tsx` | 協調來源動作列, 複製/CSV 匯出與折疊持久化 (未操作保留智慧預設) | ADR-031, ADR-047, ADR-063 |
+| 基準對照區段 | `src/components/analysis/AnalysisReferenceSection.tsx` | 切換並顯示專案釘選基準, 同目錄 POSCAR 或分頁之參考結構與晶格偏差 | ADR-031 |
+| 晶格與偽立方區段 | `src/components/analysis/AnalysisLatticeSection.tsx` | 呈現晶格常數, 夾角, 體積, Z 值覆寫與偽立方參數及展開式公式推導 | ADR-020 |
+| 鈣鈦礦容忍因子區段 | `src/components/analysis/AnalysisToleranceSection.tsx` | 呈現容忍因子與八面體因子, Shannon 離子半徑口徑預設與自訂半徑覆寫 | ADR-022 |
+| 成對鍵長與間距區段 | `src/components/analysis/AnalysisBondsSection.tsx` | 控制鍵結截斷策略並分表呈現化學鍵長與陽離子間距統計 | ADR-021 |
+| 八面體畸變與傾角區段 | `src/components/analysis/AnalysisOctahedraSection.tsx` | 呈現八面體鍵長畸變, 鍵角變異與傾斜角, 點擊可與 3D 選取雙向聯動 | ADR-019 |
+| 分析區段共用原語 | `src/components/analysis/AnalysisSectionPrimitives.tsx` | 提供定量分析各區段共用之公式折疊器, 小數草稿輸入框與統一樣式常數 | 無 |
+| 定量分析格式化工具 | `src/components/analysis/analysisFormatters.ts` | 提供數值百分比格式化, 鍵長分區, 摘要產生與經 platform 觸發之 CSV 下載 | ADR-063 |
+| 電子結構控制面板 | `src/components/electronic/ElectronicControlPanel.tsx` | 顯示配對化學式並組合 5 個折疊子區段, 持久化手動開合且不含重複下拉 | ADR-047, ADR-062, ADR-064 |
+| 電子版面與座標軸區段 | `src/components/electronic/sections/ElectronicAxesSection.tsx` | 控制並排/單圖, 精細能量雙滑桿, 固定整數 DOS 滑桿, 高斯展寬與字級 | ADR-054, ADR-058 |
+| 能帶反折疊控制區段 | `src/components/electronic/sections/ElectronicUnfoldingSection.tsx` | 控制反折疊開關, 矩陣, 路徑註解, 門檻縮放與零 accept 掛載 | ADR-075, ADR-076, ADR-077, Guard design/no-file-accept |
+| 電子軌域與自旋區段 | `src/components/electronic/sections/ElectronicProjectionSection.tsx` | 控制投影模式, 雙自旋顯示與虛線樣式, 並連動元素色盤呈現軌域核取列 | ADR-023, ADR-051 |
+| 帶隙摘要區段 | `src/components/electronic/sections/ElectronicBandGapSection.tsx` | 展示整體與雙自旋帶隙及 VBM/CBM, 反折疊時過濾鬼態並經 platform 複製 | ADR-063, ADR-077 |
+| 電子來源與費米區段 | `src/components/electronic/sections/ElectronicSourceFermiSection.tsx` | 呈現群組名稱, 已載入電子檔案狀態, 手動配對覆寫與費米能階來源微調 | ADR-037, ADR-040 |
 
-## 3. 互動對話框（Modals，由 `WorkspaceModalsHost` 以 `React.lazy` 統一掛載）
+## 3. 互動對話框
 
-| 正式 UI 名稱（英文 / 繁體中文） | 元件名稱與檔案路徑（含入口觸發點） | 一句話職責 |
-|---|---|---|
-| Load Crystal Structure or Project / 匯入晶體結構或專案 | `ImportModal` (`src/components/ImportModal.tsx`，由 `WorkspaceTabBar` `+` 或側欄匯入操作觸發) | 內建 `Single structure / Project (Folder / ZIP)` 切換，支援單檔上傳／拖放／文字貼上／示範結構與原生目錄／`.zip` 句柄優先（含拖放同步 `getAsFileSystemHandle()`）與降級匯入，全站檔案輸入維持零副檔名限制（`isTextInput` IME 定錨）。 |
-| Export Structure and Project / 匯出結構與專案 | `ExportModal` (`src/components/ExportModal.tsx`，由 `AppHeader` `Export` 主按鈕觸發) | 提供 `POSCAR`、`CIF (P1)`、`XYZ`、`Project (.cellstudio.json)` 四格式即時預覽、`POTCAR` 順序檢查，並透過 `src/platform/` 執行 Unix `LF` `application/octet-stream` 下載與剪貼簿複製。 |
-| Export Publication Snapshot / 匯出高解析 PNG 出圖 | `SnapshotModal` (`src/components/SnapshotModal.tsx`，由 `AppHeader` `Snapshot` 按鈕觸發) | 提供 6 組解析度預設（含 `1024×1024`「標準方形」置於 `2048×2048`「高清方形」之前，預設 `2K QHD`）、透明／純白／畫布背景與覆蓋層開關，開啟即自動渲染 `<= 1280px` 即時預覽並於參數變更時以 `140ms` 防抖＋`previewSeqRef` 序號丟棄自動刷新（重繪保留舊圖不白閃），透過 `src/platform/` 匯出高解析 PNG。 |
-| Export Band & DOS Figure / 匯出能帶與 DOS 圖表 | `ElectronicExportModal` (`src/components/electronic/ElectronicExportModal.tsx`，由能帶視圖下之 `AppHeader` 主 `Export` 按鈕觸發) | 以 `ModalShell` 即時預覽並透過 `buildElectronicPlotInputsAndOptions` 與 `buildElectronicExportFilename` 輸出同源無損 SVG（含 `_unfolded_band.svg` 等反折疊專屬檔名）或 300/600 DPI（`2400px` / `4800px` 寬）高解析 PNG，預設開啟期刊白底（Publication Light）模式並支援跟隨主題與透明背景。 |
-| Build Supercell / 建構超胞 | `SupercellModal` (`src/components/SupercellModal.tsx`，由 `ViewportEditorBars` `Supercell` 按鈕觸發) | 支援倍數或 $3\times 3$ 整數矩陣擴胞、即時預估晶格／原子數與 `> 2000` 原子自動關閉鍵結防護，並內嵌 `onOpenUnfoldingKpoints` 一鍵攜帶矩陣跳轉至 `UnfoldingKpointsModal`（`isTextInput` IME 定錨）。 |
-| Unfolding KPOINTS Generator / 反折疊 KPOINTS 前處理產生器 | `UnfoldingKpointsModal` (`src/components/UnfoldingKpointsModal.tsx`，由 `ViewportEditorBars`、`SupercellModal` 或 `ElectronicUnfoldingSection` 觸發，受 `WorkspaceModalsHost` 延遲載入) | 支援選取原胞基準、設定或推演 $3\times 3$ 超胞矩陣 $\mathbf{M}$、Bravais 晶系高對稱點預設與自動偵測、Hybrid/HSE06 前段 SCF 網格（`IBZKPT` 權重保留）合併、生成並下載／複製內嵌 `# CellStudio-Unfold v1` 相容註解之 VASP `KPOINTS`（`isTextInput` IME 定錨）。 |
-| Surface Slab Builder / 表面切層建模器 | `SlabBuilderModal` (`src/components/SlabBuilderModal.tsx`，由 `ViewportEditorBars` `Slab` 按鈕觸發) | 依 `(hkl)` 方向、層數、真空層、正交化與終止面候選建構表面模型，支援固定底層原子（`isTextInput` IME 定錨）。 |
-| Add Atom / 新增原子 | `AddAtomModal` (`src/components/AddAtomModal.tsx`，由 `ViewportEditorBars` `Add atom` 或 `Insert midpoint` 觸發) | 驗證元素符號、填寫選取質心座標、換算分數／笛卡兒座標，並提示 `< 0.8 Å` 重疊警示（`isTextInput` IME 定錨）。 |
-| Batch Select Atoms / 批次選取原子 | `BatchSelectModal` (`src/components/BatchSelectModal.tsx`，由 `ViewportEditorBars` `Batch select` 按鈕觸發) | 依元素、分數座標切層或 MIC 球半徑篩選原子，支援取代／聯集／差集模式與快速全選／反選（`isTextInput` IME 定錨）。 |
-| Batch Structure Benchmark / 批次基準總表 | `BatchAnalysisModal` (`src/components/BatchAnalysisModal.tsx`，由 `AnalysisPanel` `Batch` 或 `ProjectTreeSidebar` `批次分析 (N)` 開啟) | 以 `ModalShell` `xl` 寬版對話框支援雙資料來源（`已開啟分頁` / `已勾選專案節點`，突破 16 分頁上限），自動置頂納入專案基準、分批背景解析並呈現真實完成百分比與 GPU 不定啟動條、略過異常節點提示、支援局部切換基準與統一截斷、點擊列切分頁或經 `onOpenProjectNode` 以固定分頁開啟、共用 `analysisFormatters` 與 `useCopyFeedback`（重開同步重置 `copyError`）並透過 `src/platform/` 匯出 Markdown／CSV。 |
-| Project Text File Viewer / 專案唯讀文字檔檢視器 | `ProjectFileViewerModal` (`src/components/ProjectFileViewerModal.tsx`，由 `Files` 視圖點擊文字檔或「檢視原始碼」觸發，受獨立 `ErrorBoundary` 隔離) | 以 `<ModalShell size="xl" isTextInput>` 承載唯讀文字檢視（`<= 2 MB` 全文、`> 2 MB` 支援 `Head 128 KB` / `Tail 256 KB` 切換，其中 `OUTCAR`/`OSZICAR` 預設 `Tail`），具 `AbortController` 取消、`.catch(...)` 錯誤恢復、權限待恢復內聯重連與結構檔「在 3D 開啟」入口，零寫入 IndexedDB。 |
-| Keyboard Shortcuts & Gestures / 快捷鍵與手勢速查 | `ShortcutsModal` (`src/components/ShortcutsModal.tsx`，由 `AppHeader` `?` 鈕、行動 `More` 選單或鍵盤 `?` 開啟) | 以 `ModalShell` `md` 單頁四組總覽彙整全域檢視、3D 編輯與選取、專案樹與行動手勢、能帶與 DOS 圖表快捷操作，並於底部髮絲分隔區顯示應用程式目前版本、「檢查更新」按鈕與六態即時雙語 PWA 更新回饋（`checking` / `up-to-date` / `update-available` / `offline` / `error` / `unsupported`，偵測到新版時內聯呈現「立即更新」）。 |
-| Unsaved Modifications, Close Tab, Dirty Update & Project Removal Confirmations / 未存檔變更、關閉未存檔分頁、髒分頁更新與移除專案確認 | `ModalShell`（內聯於 `src/components/WorkspaceModalsHost.tsx`，由 `pendingLoad`、`pendingCloseTab`、`pendingUpdateConfirm` 或 `pendingRemoveProject` 觸發） | 在覆蓋當前結構、關閉未存檔分頁、於任一分頁（含背景專案）未存檔（`anyTabDirty`）下套用 PWA 更新，或移除含未存檔 3D 結構之專案前，提示使用者確認放棄變更或取消操作。 |
+| 正式名稱 | 程式碼路徑 | 一句話行為契約 | 相關 ADR 或 Guard |
+| :--- | :--- | :--- | :--- |
+| 匯入結構或專案 | `src/components/ImportModal.tsx` | 支援單檔/拖放/貼上與原生目錄/.zip 句柄匯入, 檔案輸入維持零副檔名限制 | ADR-002, ADR-043, Guard design/no-file-accept |
+| 匯出結構與專案 | `src/components/ExportModal.tsx` | 提供 POSCAR/CIF/XYZ/專案四格式預覽, POTCAR 檢查與 platform LF 匯出 | ADR-005, ADR-063 |
+| 匯出高解析截圖 | `src/components/SnapshotModal.tsx` | 提供解析度與背景預設, 防抖自動預覽重繪保留舊圖不白閃並匯出高解析 PNG | ADR-004, ADR-007, ADR-063 |
+| 匯出能帶與 DOS 圖 | `src/components/electronic/ElectronicExportModal.tsx` | 即時預覽並以單源幾何匯出無損 SVG 或高 DPI PNG, 預設期刊白底模式 | ADR-035, ADR-039, ADR-077 |
+| 建構超胞 | `src/components/SupercellModal.tsx` | 支援倍數或 3x3 矩陣擴胞, 大結構自動降載並可攜帶矩陣跳轉反折疊產生器 | ADR-008, ADR-077 |
+| 反折疊 KPOINTS 產生器 | `src/components/UnfoldingKpointsModal.tsx` | 推演超胞矩陣與 Bravais 路徑, 合併 IBZKPT 權重保留並匯出帶註解 KPOINTS | ADR-076, ADR-077 |
+| 表面切層建模器 | `src/components/SlabBuilderModal.tsx` | 依 (hkl), 層數, 真空層與正交化建構表面模型, 支援固定底層原子 | ADR-006, ADR-008 |
+| 新增原子 | `src/components/AddAtomModal.tsx` | 驗證元素符號, 換算分數/笛卡兒座標並於過近距離時提示重疊警示 | 無 |
+| 批次選取原子 | `src/components/BatchSelectModal.tsx` | 依元素, 分數切層或 MIC 球半徑篩選原子, 支援取代/聯集/差集與反選 | 無 |
+| 批次基準總表 | `src/components/BatchAnalysisModal.tsx` | 支援已開分頁或勾選節點批次解析, 自動納基準並經 platform 匯出報表 | ADR-031, ADR-055, ADR-063 |
+| 專案唯讀文字檢視器 | `src/components/ProjectFileViewerModal.tsx` | 唯讀檢視純文字與大檔 Head/Tail 切片, 支援中止與重連且零寫入 IDB | ADR-072 |
+| 快捷鍵與手勢速查 | `src/components/ShortcutsModal.tsx` | 單頁彙整全域/3D/專案樹/電子圖快捷操作, 並附版本與六態 PWA 更新檢查 | ADR-060, ADR-066 |
+| 未存檔與髒更新確認框 | `src/components/WorkspaceModalsHost.tsx` | 覆蓋結構, 關閉未存檔頁, 髒頁套用 PWA 更新或移除髒專案前攔截確認 | ADR-066, ADR-070 |
 
-## 4. 基礎 UI 原語（`src/components/ui/`）
+## 4. UI 原語
 
-| 正式 UI 名稱（英文 / 繁體中文） | 元件名稱與檔案路徑（含入口觸發點） | 一句話職責 |
-|---|---|---|
-| Button / 標準按鈕 | `Button` (`src/components/ui/Button.tsx`，全站各元件與對話框呼叫) | 提供 `primary`、`secondary`、`ghost`、`danger` 四種語意變體，整合 `useTactilePress` 按壓下沉、行動端可逆滑出復原／滑回重壓觸發（僅真實捲動或 `pointercancel` 取消）、桌面 `44px` 滑出取消與一致焦點外環。 |
-| Segmented Control / 連接式分段切換器 | `SegmentedControl` (`src/components/ui/SegmentedControl.tsx`，全站模式、分頁與容差切換呼叫) | 以 `radiogroup` 語意實作單選分段切換，整合 `useLiquidIndicator` 雙邊緣液態膠囊與雙層文字 `clip-path` 反色裁切。 |
-| Switch / 切換開關 | `Switch` (`src/components/ui/Switch.tsx`，側欄與對話框布林選項呼叫) | 取代原生核取方塊，提供帶標籤、說明與無障礙 `switch` 角色的開關控制項。 |
-| Modal Shell / 對話框統一骨架 | `ModalShell` (`src/components/ui/ModalShell.tsx`，所有對話框外層容器) | 統一桌面置中（`sm / md / lg / xl` 四種寬度）與行動底部抽屜版面、非對稱進退場動效、行動端 `isTextInput` 軟鍵盤首幀定錨、焦點陷阱還原、單一主 CTA Footer 與全域 `[data-touch-targets="true"]` `36px` 關閉鈕熱區。 |
-| Section Header & Collapsible Section / 區段標題與折疊區塊 | `SectionHeader` / `CollapsibleSection` (`src/components/ui/SectionHeader.tsx`，側欄與對話框各區段呼叫) | 以 `1px` 髮絲分隔線與 Sentence case 標題取代巢狀邊框卡片；`CollapsibleSection` 採純 CSS Grid 列高插值實現平滑無跳動折疊與 ReducedMotion 降級。 |
-| Slider Field / 數值滑桿欄 | `SliderField` (`src/components/ui/SliderField.tsx`，顯示控制與圖層設定呼叫) | 組合欄位標籤、`tabular-nums` 即時數值讀數與高對比 `.instrument-slider` 滑桿。 |
-| Dual Range Slider / 雙端點範圍滑桿 | `DualRangeSlider` (`src/components/ui/DualRangeSlider.tsx`，由 `ElectronicAxesSection` 能量視窗呼叫) | 雙端點連續範圍滑桿原語，支援精細 `±8 eV` 與完整範圍軌道及 `[data-touch-targets="true"]` 觸控放大熱區。 |
-
+基礎 UI 原語清單與硬性紅線統一維護於 `docs/DESIGN_SYSTEM.md` §3, 本檔不重複列舉.

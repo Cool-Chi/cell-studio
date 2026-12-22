@@ -360,7 +360,7 @@ describe('AppHeader rendered DOM contracts across all four headerTiers and dual 
     uninstallTestDomGlobals();
   });
 
-  it('preserves ADR-57 zero-shift right actions, progressive exposure, zero empty More button, and touch target sizing across all tiers', async () => {
+  it('preserves ADR-057 zero-shift right actions, progressive exposure, zero empty More button, and touch target sizing across all tiers', async () => {
     const tiers: Array<{
       readonly headerTier: AppHeaderProps['headerTier'];
       readonly inspectorMode: AppHeaderProps['inspectorMode'];
@@ -519,7 +519,7 @@ describe('AppHeader rendered DOM contracts across all four headerTiers and dual 
         }
       }
 
-      // Switch to Band & DOS (electronic): Snapshot & center 3D tools hide cleanly while right cluster keeps identical slot count (ADR-57)
+      // Switch to Band & DOS (electronic): Snapshot & center 3D tools hide cleanly while right cluster keeps identical slot count (ADR-057)
       await mounted.rerender(
         createElement(
           AppHeader,

@@ -409,7 +409,7 @@ export async function scanDirectoryHandle(
   for (let i = 0; i < candidates.length; i++) {
     const candidate = candidates[i]!;
     if (candidate.isWavecar) {
-      // ADR-41 hard guard: never call getFile() on WAVECAR during directory walks
+      // ADR-041 hard guard: never call getFile() on WAVECAR during directory walks
       rawFiles[i] = {
         path: candidate.path,
         size: 0,

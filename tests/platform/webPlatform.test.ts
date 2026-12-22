@@ -201,7 +201,7 @@ describe('platform/webPlatform', () => {
     expect(createObjectURL).toHaveBeenCalledTimes(1);
   });
 
-  it('defaults downloadTextFile MIME to application/octet-stream (ADR-05) and supports custom MIME', async () => {
+  it('defaults downloadTextFile MIME to application/octet-stream (ADR-005) and supports custom MIME', async () => {
     vi.useFakeTimers();
     const mockDoc = createMockDocument();
     const capturedBlobs: Blob[] = [];

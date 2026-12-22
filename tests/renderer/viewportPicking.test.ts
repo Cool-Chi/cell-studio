@@ -275,7 +275,7 @@ describe('ViewportPicking', () => {
     expect(onPick.mock.calls[1]![0]).toHaveLength(1);
     expect(onPick.mock.calls[1]![0][0].instanceKey).toBe('center');
 
-    // 5. Multi-touch pinch suppresses pick even if second finger drops silently, then new primary pointer self-heals (ADR-53)
+    // 5. Multi-touch pinch suppresses pick even if second finger drops silently, then new primary pointer self-heals (ADR-053)
     domDisp.emit('pointerdown', createFakePointerEvent({ pointerId: 10, pointerType: 'touch', isPrimary: true, clientX: 400, clientY: 300 }));
     domDisp.emit('pointerdown', createFakePointerEvent({ pointerId: 11, pointerType: 'touch', isPrimary: false, clientX: 450, clientY: 300 }));
     domDisp.emit('pointerup', createFakePointerEvent({ pointerId: 10, pointerType: 'touch', isPrimary: true, clientX: 400, clientY: 300 }));

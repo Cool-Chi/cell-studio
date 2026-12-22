@@ -15,6 +15,7 @@ path:docs/DESIGN_SYSTEM.md
 path:docs/ARCHITECTURE.md
 path:docs/COMPONENTS.md
 path:docs/DECISIONS.md
+path:docs/decisions/
 
 # Known benign UI/CSS/code identifiers in CellStudio
 pattern:\bcolorToken\b
@@ -32,3 +33,5 @@ file-pattern:src/project/scanner/directoryWalker.ts|\btoken\b
 file-pattern:tests/project/zipReader.test.ts|(etc/passwd|proj/secret\.txt|\bsecret\b)
 file-pattern:tests/hooks/electronicTabs.test.ts|colorToken
 file-pattern:tests/hooks/workspaceMemoAndTabs.test.ts|colorToken
+file-pattern:.github/workflows/deploy.yml|(id-token:\s*write|GH_TOKEN:\s*\$\{\{\s*github\.token\s*\}\})
+file-pattern:src/motion/useTabDragReorder.ts|(TabGroupColorToken|!token\)|token\.replace\('group-')

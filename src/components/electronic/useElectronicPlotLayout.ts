@@ -59,7 +59,7 @@ export interface BuiltElectronicPlotConfig {
 /**
  * Pure stateless single-source builder shared by ElectronicPlotCanvas (live interactive
  * preview) and ElectronicExportModal (lossless SVG / 300-600 DPI PNG publication export),
- * guaranteeing zero parameter drift between live canvas and offline export (ADR-35, ADR-39).
+ * guaranteeing zero parameter drift between live canvas and offline export (ADR-035, ADR-039).
  */
 export function buildElectronicPlotInputsAndOptions({
   workspace,

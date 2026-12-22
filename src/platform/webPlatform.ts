@@ -3,8 +3,8 @@
  *
  * Architecture invariant:
  * - Zero React, Three.js, `src/project/`, `src/components/`, `src/hooks/`, Node.js, or WASM imports.
- * - Enforces ADR-02 (zero extension filter on file pickers, validating ZIP magic bytes directly)
- *   and ADR-05 (`application/octet-stream` default text download MIME + deferred `URL.revokeObjectURL`).
+ * - Enforces ADR-002 (zero extension filter on file pickers, validating ZIP magic bytes directly)
+ *   and ADR-005 (`application/octet-stream` default text download MIME + deferred `URL.revokeObjectURL`).
  */
 import { HandleStorageError, isAbortError } from './handleErrors';
 import type {
@@ -76,7 +76,7 @@ export async function pickWebDirectoryHandle(
 
 /**
  * Prompt the user to select a local `.zip` archive handle without any extension filter
- * (strict ADR-02 compliance), verifying ZIP validity via 4-byte header magic bytes and
+ * (strict ADR-002 compliance), verifying ZIP validity via 4-byte header magic bytes and
  * returning both the handle and the already-fetched `File` snapshot.
  * Returns `null` if the user cancels the picker.
  */

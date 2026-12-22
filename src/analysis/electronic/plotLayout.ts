@@ -5,7 +5,7 @@
  *
  * Pure TypeScript: zero React, DOM, Three.js, Node, or WASM dependencies.
  * Guarantees 1:1 geometric parity between interactive canvas rendering and
- * offline SVG / high-DPI PNG publication export (ADR-35, ADR-39, ADR-54, ADR-58).
+ * offline SVG / high-DPI PNG publication export (ADR-035, ADR-039, ADR-054, ADR-058).
  */
 import { buildBandPanelLayout } from './plot/bandGeometry';
 import { buildDosPanelLayout } from './plot/dosGeometry';

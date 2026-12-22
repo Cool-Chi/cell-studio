@@ -1,6 +1,6 @@
 /**
  * Pure TypeScript headless manager for per-project isolated workspace snapshots
- * and cross-project global dirty tab tracking (v1.2 Phase 4, ADR-66, ADR-67).
+ * and cross-project global dirty tab tracking (v1.2 Phase 4, ADR-066, ADR-067).
  *
  * Architecture invariant: strictly zero React, DOM, Three.js, Node.js, or WASM imports.
  */
@@ -166,7 +166,7 @@ export function hasBackgroundDirtyTabs(
 }
 
 /**
- * Cross-project global dirty aggregator (ADR-66): scans both the live active
+ * Cross-project global dirty aggregator (ADR-066): scans both the live active
  * workspace and all in-memory background project snapshots to guard `beforeunload`
  * and PWA updates.
  */

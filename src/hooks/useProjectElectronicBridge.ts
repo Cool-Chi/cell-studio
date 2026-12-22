@@ -197,7 +197,7 @@ export function useProjectElectronicBridge({
     }
   }, [projectWorkspace.isHydrating, projectWorkspace.activeProjectId]);
 
-  // Synchronize cross-project background dirty status to App/useWorkspaceTabs beforeunload guard (ADR-66).
+  // Synchronize cross-project background dirty status to App/useWorkspaceTabs beforeunload guard (ADR-066).
   useEffect(() => {
     const backgroundDirty = hasBackgroundDirtyTabs(
       sessionsMapRef.current,

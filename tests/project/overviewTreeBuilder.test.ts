@@ -57,7 +57,7 @@ describe('overviewTreeBuilder (headless overview hierarchy tree + Compact Folder
       { path: 'Study/CifLib/Si_diamond/si.cif', size: 1400 },
       { path: 'Study/XyzLib/H2O/water.xyz', size: 320 },
 
-      // 4. ADR-40 auxiliary bulk group (default VASP DOSCAR/EIGENVAL)
+      // 4. ADR-040 auxiliary bulk group (default VASP DOSCAR/EIGENVAL)
       { path: 'Study/bulk/Cs/POSCAR', size: 600 },
       { path: 'Study/bulk/Cs/CONTCAR', size: 610 },
       { path: 'Study/bulk/Cs/DOSCAR', size: 80_000 },
