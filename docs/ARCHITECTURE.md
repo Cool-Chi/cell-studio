@@ -72,9 +72,9 @@ CellStudio 為純前端 VASP 晶體結構編輯與電子結構分析 PWA. `src/A
 
 ## 4. 宿主與效能
 
-- 視口分三層 `useMemo` 隔離幾何/晶面/向量投影, 嚴禁改著色, 描邊, 霧效或透明度重跑 `buildRenderScene` 或重切晶面 ([[DRAFT-ADR-1]])
-- `useEditorSession` 採 `editorRef` 防連續編輯閉包過期, 並以 `pendingCameraStateRef` 防 `resetView` 覆寫載入視角 ([[DRAFT-ADR-2]])
-- `useSymmetryState` 維雙鍵快取, 僅原子數低於上限 (見 ARCH §2) 時防抖自動分析並比對狀態丟棄過期結果 ([[DRAFT-ADR-3]])
+- 視口分三層 `useMemo` 隔離幾何/晶面/向量投影, 嚴禁改著色, 描邊, 霧效或透明度重跑 `buildRenderScene` 或重切晶面 (ADR-078)
+- `useEditorSession` 採 `editorRef` 防連續編輯閉包過期, 並以 `pendingCameraStateRef` 防 `resetView` 覆寫載入視角 (ADR-079)
+- `useSymmetryState` 維雙鍵快取, 僅原子數低於上限 (見 ARCH §2) 時防抖自動分析並比對狀態丟棄過期結果 (ADR-080)
 - 多晶體與電子分頁共用單一常駐 WebGL Context 與分頁列 (見 ARCH §2), 切視圖採 CSS 隱藏嚴禁卸載重建 (ADR-012, ADR-030, ADR-038, ADR-073)
 - 對話框, 電子區與 `moyo-wasm` 維持延遲載入; 核心與輔助 Hook 維持 `useMemo` 並以 Props Slices 搭配 `React.memo` 隔離重繪 (ADR-064)
 - 大結構自動降載 (見 ARCH §2); 物理動效僅操作 DOM `ref` 合成屬性, 動畫期嚴禁 `setState` 並支援 reduced-motion (ADR-008, ADR-013, ADR-015, ADR-048)

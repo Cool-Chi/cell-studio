@@ -93,3 +93,6 @@
 | **ADR-075** | WAVECAR: 隔離與切片 | 三源 O(1) 切片隔離; 禁止掃描期 getFile(), 入 files/IDB, 誤升 Primary, Deflate 全解壓或封 diff 通知. | ADR-075.md |
 | **ADR-076** | 反折疊: 無頭核心與Worker | TS 核心配 ES Worker; 禁止引 React/DOM, 改 tsconfig lib, 反向匯入, 近似常數, 阻塞主執行緒或 3D 展開. | ADR-076.md |
 | **ADR-077** | 反折疊: 向量散點與快取 | 雙弧 path 併散點濾鬼態寫快取; 禁止逐點 circle, 破 60 節點/<13px, 離單源, 漏門檻/複 PROCAR, 存 WAVECAR 或頂部加鈕. | ADR-077.md |
+| **ADR-078** | 效能: 三層useMemo隔離 | 視口分三層 useMemo 隔離幾何/晶面/向量投影; 嚴禁改著色, 描邊, 霧效或透明度重跑 buildRenderScene 或重切晶面. | ADR-078.md |
+| **ADR-079** | 編輯: 同步Ref與視角防護 | useEditorSession 採 editorRef 與 pendingCameraStateRef; 禁止連續編輯閉包過期或重設覆寫載入視角. | ADR-079.md |
+| **ADR-080** | 對稱: 雙鍵快取與競態防護 | useSymmetryState 維雙鍵快取且僅低於上限防抖自動分析; 禁止移除上限或略過世代與結構/symprec 比對. | ADR-080.md |
