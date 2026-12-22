@@ -1,3 +1,4 @@
+<!-- tpl: ARCHITECTURE v1.0 | snapshot: tpl-2026.12.4 -->
 # CellStudio 架構契約 (`ARCHITECTURE.md`)
 
 > 寫入者: AI Studio 於收尾 Phase 寫入 (AGENTS §5.3), 本機審. 規則皆附 ADR 或 Guard 指標; 常數只留實碼指標 (`路徑#符號`), 數值以程式碼為準; 沿革見 git 與 `CHANGELOG.md`; 現行版號與統計見 `PROJECT_STATE.md`. 鐵律總綱見 AGENTS §3.

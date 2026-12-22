@@ -1,12 +1,15 @@
+<!-- tpl: CHANGELOG v1.0 | snapshot: tpl-2026.12.4 -->
 # 更新日誌（CHANGELOG）
 
-本文件記錄 CellStudio 自 `v1.1.0` 起的重大功能與架構里程碑變更。每次 `vX.Y.0` 發布時，GitHub Actions 會自動擷取對應版本區段建立繁體中文 GitHub Release。
+本文件記錄 CellStudio 自 `v1.1.0` 起的重大功能與架構里程碑變更 (版號與更新同步規則見 `AGENTS.md` §6.2). 每次 `vX.Y.0` 發布時, GitHub Actions 會自動擷取對應版本區段建立繁體中文 GitHub Release.
+
+## [Unreleased]
 
 ## [v1.3.0] - 2026-12-17
 
 本版本新增 VASP 超胞能帶反折疊（Band Unfolding）工作流，涵蓋原胞路徑 `KPOINTS` 前處理、`WAVECAR` 本機 O(1) 隨機切片與 Web Worker 反折疊計算，以及 100% 向量權重散點繪圖與出版匯出，讓使用者在瀏覽器內即可分析超胞有效能帶結構。
 
-### 新功能
+### 新增
 - **反折疊 `KPOINTS` 前處理彈窗（`UnfoldingKpointsModal`）**：可從 `SupercellModal`（自動預帶 $3\times 3$ 轉換矩陣）、3D 編輯工具列或電子結構控制面板開啟。支援從目前 3D 分頁或專案 `POSCAR` 選取原胞、手動輸入或自動反推 $3\times 3$ 整數轉換矩陣 $M$（非整數殘差 `> 0.05` 時提示警示）、套用 Bravais 高對稱路徑預設並調整頂點與段點數，同時支援 PBE `Reciprocal`（自動去重）與 Hybrid HSE06（貼上或匯入 `IBZKPT` SCF 網格）。輸出的 `KPOINTS` 內嵌 `# CellStudio-Unfold v1` 中繼註解，固定採 Unix `LF`、無 BOM 格式下載並提供一鍵複製。
 - **無頭反折疊核心與 ES Module Web Worker**：新增獨立無頭演算模組與背景執行緒 `bandUnfolding.worker.ts`（無 Worker 環境自動降級至主執行緒），支援 VASP `WAVECAR`（`45200`／`45210`、`ISPIN=1/2`、非共線 `SOC` 旋量與 `Gamma-only` 半網格）。演算法採零 3D 網格反轉迴圈以 $O(N_{\text{pw}})$ 計算光譜權重 $P_{\mathbf{K}m}(\mathbf{k})$，並透過 `primToSuperKIndex` 對齊 `PROCAR` 軌域投影。
 - **三源 O(1) `WAVECAR` 讀取與壓縮快取**：支援原生資料夾句柄、獨立 `WAVECAR` 拖放或補掛，以及無壓縮（Store）`.zip` 三種隨機切片來源（遇 Deflate 或 ZIP64 壓縮檔時顯示明確引導訊息）。專案掃描期間對 `WAVECAR` 零次 `getFile()`，也不將原始檔寫入 IndexedDB；計算完成後僅將壓縮後的 `UnfoldedBandData` 寫穿 `electronic_cache`，支援 Cache-First 查詢、4 槽位 RAM 熱快取，以及磁碟覆寫自動失效。
@@ -14,7 +17,10 @@
 
 ### 架構與效能優化
 - **工作區競態防護與執行緒生命週期**：於反折疊運算、切換分頁、切換專案與重載過期資源時接入 `AbortController` 中止與狀態回滾機制，避免過期結果寫回目前分頁；維持 `WorkspaceModalsHost` 等主面板 `React.memo` 與工作區 Hooks `useMemo` 參照穩定，`UnfoldingKpointsModal` 採 `React.lazy` 獨立分包。
-- **靜態守門與基準文檔同步**:於 `scripts/verify-guards.mjs` 新增 `src/workers/` 分層隔離規則,維持全站 0 循環依賴與 0 分層違規;同步更新 `docs/ARCHITECTURE.md`,`docs/COMPONENTS.md`,`docs/DECISIONS.md`(增補 `ADR-075` 至 `ADR-077`)並歸檔 `docs/archive/V1_3_SPEC.md`,自動化回歸測試擴充至 87 個測試檔 / 763 項測試.
+- **靜態守門與基準文件同步**:於 `scripts/verify-guards.mjs` 新增 `src/workers/` 分層隔離規則,維持全站 0 循環依賴與 0 分層違規;同步更新 `docs/ARCHITECTURE.md`,`docs/COMPONENTS.md`,`docs/DECISIONS.md`(增補 `ADR-075` 至 `ADR-077`)並歸檔 `docs/archive/V1_3_SPEC.md`,自動化回歸測試擴充至 87 個測試檔 / 763 項測試.
+
+### 測試與工程品質
+- **基準文件重構**: 基準文件依跨專案模板重構: DECISIONS 轉為核心約束加索引加逐筆 ADR 葉節點 (ADR-001 至 ADR-080), ARCHITECTURE, COMPONENTS, DESIGN_SYSTEM, PLAYBOOKS, PROJECT_STATE 精簡至預算內, AGENTS 補專案設定表, 文件與程式碼註解之 ADR 引用統一為三位補零; 版本守門腳本支援新版標頭格式與底部連結擷取.
 
 ## [v1.2.0] - 2026-12-14
 
@@ -27,7 +33,7 @@
 - **電子結構 12 分頁與每專案獨立工作區**：`WorkspaceTabBar` 升級為 `3D` 與 `Band & DOS` 雙視圖常駐統一分頁列，支援最多 12 張電子分頁、4 組記憶體 LRU 熱快取池（防行動端 OOM 並與即時同步連動失效）及雙向智慧視圖切換；每個專案各自保留獨立的 3D 分頁、相機視角與電子分頁快照，並透過跨專案全域 `anyTabDirty` 攔截保護未存檔變更。
 
 ### 架構與效能優化
-- **懶載分包與跨裝置邊界加固**:將 `ProjectFileViewerContent` 拆離首屏 `project-workspace` 分包以達成點擊檢視時才按需下載;補齊行動端檢視器 `ModalShell` IME 鍵盤定錨,下拉選單與側欄抽屜手勢隔離及全站 `>= 36px` 觸控熱區一致性;清理 16 組零引用孤兒語系鍵並同步更新四大基準文檔(新增 `ADR-070`–`ADR-073`).
+- **懶載分包與跨裝置邊界加固**:將 `ProjectFileViewerContent` 拆離首屏 `project-workspace` 分包以達成點擊檢視時才按需下載;補齊行動端檢視器 `ModalShell` IME 鍵盤定錨,下拉選單與側欄抽屜手勢隔離及全站 `>= 36px` 觸控熱區一致性;清理 16 組零引用孤兒語系鍵並同步更新四大基準文件(新增 `ADR-070`–`ADR-073`).
 
 ## [v1.1.0] - 2026-12-13
 
@@ -43,4 +49,4 @@
 
 ### 工程品質守門與外觀更新
 - **零依賴自動化守門與測試擴充**：新增純 Node + TypeScript Compiler API 靜態守門腳本 `scripts/verify-guards.mjs` 並接入 `npm run check`（自動查核設計系統 6 項紅線、分層隔離邊界、宿主旁路與 Tarjan 循環依賴）；補齊 `ExportModal` 與 `src/renderer/` 單元測試，全量測試達 72 個測試檔 / 617 項測試。
-- **基準文檔與門面翻新**:同步更新 `ARCHITECTURE.md`,`COMPONENTS.md`,`DECISIONS.md`(增補 `ADR-067`–`ADR-069`),`PROJECT_STATE.md` 與歷史審計歸檔;全面更換 PWA 應用程式圖標(`#0B0D10` 實底與 maskable 安全圈校準)並翻新雙語 `README.md`.
+- **基準文件與門面翻新**:同步更新 `ARCHITECTURE.md`,`COMPONENTS.md`,`DECISIONS.md`(增補 `ADR-067`–`ADR-069`),`PROJECT_STATE.md` 與歷史審計歸檔;全面更換 PWA 應用程式圖標(`#0B0D10` 實底與 maskable 安全圈校準)並翻新雙語 `README.md`.

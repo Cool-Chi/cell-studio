@@ -1,3 +1,4 @@
+<!-- tpl: PLAYBOOKS v1.0 | snapshot: tpl-2026.12.4 -->
 # CellStudio 標準作業劇本 (`docs/PLAYBOOKS.md`)
 
 > 執行前請先依 `AGENTS.md` §1 路由表讀取對應權威文件. 寫入權限見 `AGENTS.md` §5.3; 版號字樣不入本檔.
@@ -54,6 +55,7 @@
 - [ ] **紅線與快捷鍵**: 遵守 `AGENTS.md` §4.2 與 `docs/DESIGN_SYSTEM.md` 6 項紅線 (含全站檔案選擇器嚴禁加 `accept=`, 零 `\u2014` 與 `\s\u2013\s`); 新增鍵盤快捷鍵須於 `useKeyboardShortcuts.ts` 確保 `3D` 與 `Band & DOS` 雙視圖嚴格隔離並補入 `ShortcutsModal.tsx`.
 - [ ] **雙語, 掛載與驗證**: 同步 `src/i18n/types.ts` 與 `src/i18n/locales/{en,zh-TW}/*.ts` 並通過 `tests/i18n/i18n.test.ts`; 元件依實際路徑直接匯入 (不建頂層桶檔), 新 Modal 以 `React.lazy` 掛載於 `WorkspaceModalsHost.tsx` 並由 `useWorkspaceModalControls.ts` 管理, 大型面板屬性納入 `useWorkspacePanelSlices.ts` 維持 `React.memo` 切片隔離; 更新 `docs/COMPONENTS.md` 並通過 6 項靜態掃描 (`docs/DESIGN_SYSTEM.md` 第 3 節) 與 `npm run check`.
 
+<!-- tpl: SOP7 v1.1 | snapshot: tpl-2026.12.4 -->
 ## SOP 7: `/goal` 連續執行, 手動推進與雙軌熔斷規範
 
 > 適用所有透過 `.local-plans/` 進度檔推進之多 Phase 任務; 單次 `/goal` 連續執行與分次手動推進共用同一份進度檔與同一組本機腳本 (`goal-snapshot`, `phase-closeout`, `goal-assert`). 通則以 `AGENTS.md` 為準: §5.1 (PowerShell 呼叫慣例與逾時), §5.2 (派工與審核), §5.3 (寫入邊界與 `.local-plans/`).

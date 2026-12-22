@@ -1,3 +1,4 @@
+<!-- tpl: COMPONENTS v1.0 | snapshot: tpl-2026.12.4 -->
 # CellStudio 元件清冊 (`COMPONENTS.md`)
 
 > 寫入者: AI Studio 於收尾 Phase 寫入 (AGENTS §5.3), 本機審. 所有需求與規格提及 UI 元件一律使用本表「正式名稱」.

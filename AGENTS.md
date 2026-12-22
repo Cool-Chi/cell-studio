@@ -1,3 +1,4 @@
+<!-- tpl: AGENTS v1.5 | snapshot: tpl-2026.12.4 -->
 # CellStudio 專案治理憲法 (`AGENTS.md`)
 
 > 本檔為常駐單一權威來源 (SSoT), 派工單僅載當輪 Delta 與 1 行錨點. 易變統計與現行版號見 `PROJECT_STATE.md`; 發版 / 分支 / 推送細節見 `docs/PLAYBOOKS.md` SOP 4 / SOP 5; `/goal` 熔斷與橋接細節見 `docs/PLAYBOOKS.md` SOP 7.

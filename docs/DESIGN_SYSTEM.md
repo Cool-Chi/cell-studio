@@ -1,3 +1,4 @@
+<!-- tpl: DESIGN_SYSTEM v1.0 | snapshot: tpl-2026.12.4 -->
 # CellStudio 設計系統 (`DESIGN_SYSTEM.md`)
 
 > 寫入者: AI Studio 於收尾 Phase 寫入 (AGENTS §5.3), 本機審. 色碼與物理常數以程式碼為準, 本檔僅存實碼指標 (`路徑#符號`); UI 原語紅線之家為 §3.
