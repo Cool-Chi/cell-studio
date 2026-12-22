@@ -15,6 +15,7 @@ path:docs/DESIGN_SYSTEM.md
 path:docs/ARCHITECTURE.md
 path:docs/COMPONENTS.md
 path:docs/DECISIONS.md
+path:docs/decisions/
 
 # Known benign UI/CSS/code identifiers in CellStudio
 pattern:\bcolorToken\b
