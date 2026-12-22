@@ -14,7 +14,7 @@
 
 ### 架構與效能優化
 - **工作區競態防護與執行緒生命週期**：於反折疊運算、切換分頁、切換專案與重載過期資源時接入 `AbortController` 中止與狀態回滾機制，避免過期結果寫回目前分頁；維持 `WorkspaceModalsHost` 等主面板 `React.memo` 與工作區 Hooks `useMemo` 參照穩定，`UnfoldingKpointsModal` 採 `React.lazy` 獨立分包。
-- **靜態守門與基準文檔同步**：於 `scripts/verify-guards.mjs` 新增 `src/workers/` 分層隔離規則，維持全站 0 循環依賴與 0 分層違規；同步更新 `docs/ARCHITECTURE.md`、`docs/COMPONENTS.md`、`docs/DECISIONS.md`（增補 `ADR-75` 至 `ADR-77`）並歸檔 `docs/archive/V1_3_SPEC.md`，自動化回歸測試擴充至 87 個測試檔 / 763 項測試。
+- **靜態守門與基準文檔同步**:於 `scripts/verify-guards.mjs` 新增 `src/workers/` 分層隔離規則,維持全站 0 循環依賴與 0 分層違規;同步更新 `docs/ARCHITECTURE.md`,`docs/COMPONENTS.md`,`docs/DECISIONS.md`(增補 `ADR-075` 至 `ADR-077`)並歸檔 `docs/archive/V1_3_SPEC.md`,自動化回歸測試擴充至 87 個測試檔 / 763 項測試.
 
 ## [v1.2.0] - 2026-12-14
 
@@ -27,7 +27,7 @@
 - **電子結構 12 分頁與每專案獨立工作區**：`WorkspaceTabBar` 升級為 `3D` 與 `Band & DOS` 雙視圖常駐統一分頁列，支援最多 12 張電子分頁、4 組記憶體 LRU 熱快取池（防行動端 OOM 並與即時同步連動失效）及雙向智慧視圖切換；每個專案各自保留獨立的 3D 分頁、相機視角與電子分頁快照，並透過跨專案全域 `anyTabDirty` 攔截保護未存檔變更。
 
 ### 架構與效能優化
-- **懶載分包與跨裝置邊界加固**：將 `ProjectFileViewerContent` 拆離首屏 `project-workspace` 分包以達成點擊檢視時才按需下載；補齊行動端檢視器 `ModalShell` IME 鍵盤定錨、下拉選單與側欄抽屜手勢隔離及全站 `>= 36px` 觸控熱區一致性；清理 16 組零引用孤兒語系鍵並同步更新四大基準文檔（新增 `ADR-70`–`ADR-73`）。
+- **懶載分包與跨裝置邊界加固**:將 `ProjectFileViewerContent` 拆離首屏 `project-workspace` 分包以達成點擊檢視時才按需下載;補齊行動端檢視器 `ModalShell` IME 鍵盤定錨,下拉選單與側欄抽屜手勢隔離及全站 `>= 36px` 觸控熱區一致性;清理 16 組零引用孤兒語系鍵並同步更新四大基準文檔(新增 `ADR-070`–`ADR-073`).
 
 ## [v1.1.0] - 2026-12-13
 
@@ -43,4 +43,4 @@
 
 ### 工程品質守門與外觀更新
 - **零依賴自動化守門與測試擴充**：新增純 Node + TypeScript Compiler API 靜態守門腳本 `scripts/verify-guards.mjs` 並接入 `npm run check`（自動查核設計系統 6 項紅線、分層隔離邊界、宿主旁路與 Tarjan 循環依賴）；補齊 `ExportModal` 與 `src/renderer/` 單元測試，全量測試達 72 個測試檔 / 617 項測試。
-- **基準文檔與門面翻新**：同步更新 `ARCHITECTURE.md`、`COMPONENTS.md`、`DECISIONS.md`（增補 `ADR-67`–`ADR-69`）、`PROJECT_STATE.md` 與歷史審計歸檔；全面更換 PWA 應用程式圖標（`#0B0D10` 實底與 maskable 安全圈校準）並翻新雙語 `README.md`。
+- **基準文檔與門面翻新**:同步更新 `ARCHITECTURE.md`,`COMPONENTS.md`,`DECISIONS.md`(增補 `ADR-067`–`ADR-069`),`PROJECT_STATE.md` 與歷史審計歸檔;全面更換 PWA 應用程式圖標(`#0B0D10` 實底與 maskable 安全圈校準)並翻新雙語 `README.md`.

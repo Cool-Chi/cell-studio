@@ -35,7 +35,7 @@
 
 | 任務類型 | 必讀文件 (上限) | 按需延伸 |
 | :--- | :--- | :--- |
-| **核心 / 演算法 / 定量分析 / 電子結構 / I/O / Worker / 專案檔案樹 / 3D 渲染** | 核心: `PROJECT_STATE.md` -> `docs/ARCHITECTURE.md` -> `docs/DECISIONS.md` (<=40000) | `docs/PLAYBOOKS.md`, `docs/COMPONENTS.md`, `docs/DECISIONS.md` (索引, 葉節點待 W2 M1a 建葉後補入) |
+| **核心 / 演算法 / 定量分析 / 電子結構 / I/O / Worker / 專案檔案樹 / 3D 渲染** | 核心: `PROJECT_STATE.md` -> `docs/ARCHITECTURE.md` -> `docs/DECISIONS.md` (<=40000) | `docs/PLAYBOOKS.md`, `docs/COMPONENTS.md`, `docs/DECISIONS.md` (索引), `docs/decisions/` (目錄, 經索引取得葉節點) |
 | **UI 元件 / 視覺設計 / 動效 / 多語系** | UI (含多語系): `docs/DESIGN_SYSTEM.md` -> `docs/COMPONENTS.md` (<=22000); 動效: `docs/DESIGN_SYSTEM.md` -> `docs/DECISIONS.md` (<=18000) | `docs/PLAYBOOKS.md`, 全域 `gemini-frontend-design` Skill |
 | **中繼回流 / 里程碑收尾 / 發版** | `PROJECT_STATE.md` -> `CHANGELOG.md` (<=18000) | 全域 `backport-and-release` / `git-workflow-and-versioning` |
 | **新對話全盤接手 / 規劃排程** | `PROJECT_STATE.md` -> `docs/DECISIONS.md` (<=24000) | `CHANGELOG.md`, 依子任務再查對應分冊 |
