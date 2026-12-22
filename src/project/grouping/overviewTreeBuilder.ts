@@ -1,7 +1,7 @@
 /**
- * Pure headless Overview Hierarchy Tree builder with ADR-40 stage-semantic
+ * Pure headless Overview Hierarchy Tree builder with ADR-040 stage-semantic
  * aggregation, Compact Folders single-chain path compression, auxiliary
- * classification (`conv`/`test` and ADR-40 auxiliary groups), search filtering,
+ * classification (`conv`/`test` and ADR-040 auxiliary groups), search filtering,
  * and depth-0 initial expansion helpers.
  *
  * Architecture invariant: zero React, Three.js, DOM, IndexedDB, Node.js, or WASM dependencies.
@@ -354,11 +354,11 @@ export function compactOverviewNodes(
 /**
  * Build the complete headless Overview Hierarchy Tree unifying:
  * 1. Electronic structure groups (`buildElectronicGroups` or caller-provided groups
- *    including manual overrides), preserving `ADR-40` stage aggregation and multi-variant
+ *    including manual overrides), preserving `ADR-040` stage aggregation and multi-variant
  *    folder expansion.
  * 2. Pure 3D structure containers (merging sibling `relax` / `scf` stages under the same
  *    material container without duplicating stages).
- * 3. `conv` / `test` subtrees and `ADR-40` auxiliary groups tagged with `isAuxiliary: true`.
+ * 3. `conv` / `test` subtrees and `ADR-040` auxiliary groups tagged with `isAuxiliary: true`.
  * 4. Compact Folders single-chain pure-directory path compression.
  */
 export function buildProjectOverviewTree(

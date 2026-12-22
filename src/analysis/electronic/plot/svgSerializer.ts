@@ -1,7 +1,7 @@
 /**
  * Standalone lossless XML SVG serializer for VASP electronic structure plots,
- * guaranteeing 1:1 geometric parity with the interactive SVG canvas (ADR-35)
- * and Publication Light / high-DPI PNG rasterization compatibility (ADR-39).
+ * guaranteeing 1:1 geometric parity with the interactive SVG canvas (ADR-035)
+ * and Publication Light / high-DPI PNG rasterization compatibility (ADR-039).
  *
  * Pure TypeScript: zero React, DOM, Three.js, Node, or WASM dependencies.
  */

@@ -3,7 +3,7 @@
  *
  * Lifecycle policy:
  * - Spawns a dedicated ES Module Web Worker per unfolding request via
- *   `new URL('../../workers/bandUnfolding.worker.ts', import.meta.url)` (ADR-09 safe)
+ *   `new URL('../../workers/bandUnfolding.worker.ts', import.meta.url)` (ADR-009 safe)
  *   and calls `worker.terminate()` immediately upon completion, error, or abort so
  *   large complex plane-wave buffers never linger in memory.
  * - Guards against race conditions with monotonic request sequence numbers and

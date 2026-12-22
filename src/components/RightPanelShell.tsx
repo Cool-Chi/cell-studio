@@ -58,7 +58,7 @@ export interface RightPanelShellProps {
 /**
  * Shared 4-state responsive right panel shell (`docked`, `overlay-drawer`,
  * `compact-landscape`, and `bottom-sheet`) preserving zero-rerender GPU motion
- * and ADR-13/50/54 invariants across 3D Inspector and Electronic Control panels.
+ * and ADR-013/ADR-050/ADR-054 invariants across 3D Inspector and Electronic Control panels.
  */
 export const RightPanelShell = memo(function RightPanelShell({
   inspectorMode,

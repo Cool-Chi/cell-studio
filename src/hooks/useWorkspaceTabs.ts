@@ -119,7 +119,7 @@ export interface UseWorkspaceTabsParams {
   readonly onCloseImportModal: () => void;
   readonly onInfoNotice: Dispatch<SetStateAction<string | null>>;
   readonly getTabLimitNotice: (maxTabs: number) => string;
-  /** Optional cross-project background dirty flag (ADR-66) merged into global beforeunload protection. */
+  /** Optional cross-project background dirty flag (ADR-066) merged into global beforeunload protection. */
   readonly hasBackgroundDirtyTabs?: boolean;
 }
 

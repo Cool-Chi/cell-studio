@@ -200,7 +200,7 @@ function makeMinimalElectronicWorkspace(
   };
 }
 
-describe('hooks/usePersistedSectionState (ADR-68 pure storage & sparse manual overrides)', () => {
+describe('hooks/usePersistedSectionState (ADR-068 pure storage & sparse manual overrides)', () => {
   let storageMock: ReturnType<typeof createMemoryStorageSpy>;
 
   beforeEach(() => {
@@ -244,7 +244,7 @@ describe('hooks/usePersistedSectionState (ADR-68 pure storage & sparse manual ov
     });
   });
 
-  it('performs strictly 1 storage write per toggle under React 19 StrictMode (ADR-68 zero updater side effects)', async () => {
+  it('performs strictly 1 storage write per toggle under React 19 StrictMode (ADR-068 zero updater side effects)', async () => {
     const keys = ['rendering', 'geometry'] as const;
     const countSectionWrites = () =>
       storageMock.setItemSpy.mock.calls.filter(([key]) => key === PANEL_SECTIONS_STORAGE_KEY).length;

@@ -121,7 +121,7 @@ export interface AppHeaderLayoutFlags {
  * Pure layout allocation helper for the four-tier overflow-proof AppHeader.
  * Progressively exposes context and actions as horizontal room increases while
  * keeping ultra-narrow phones overflow-free and right-side actions locked at
- * 0px horizontal shift across 3D and Band & DOS view transitions (ADR-57).
+ * 0px horizontal shift across 3D and Band & DOS view transitions (ADR-057).
  */
 export function resolveAppHeaderLayout(
   headerTier: HeaderTier,

@@ -2,7 +2,7 @@
  * Pure TypeScript headless state machine and 4-slot RAM LRU hot cache pool for
  * v1.2 Phase 4 Multi-Tab Electronic Structure Workspaces.
  *
- * Architecture invariant (ADR-67): strictly zero React, DOM, Three.js, Node.js, or WASM imports.
+ * Architecture invariant (ADR-067): strictly zero React, DOM, Three.js, Node.js, or WASM imports.
  */
 import type {
   ElectronicGroup,
@@ -177,7 +177,7 @@ export function buildStandaloneElectronicCacheKey(tabId: string): string {
 
 /**
  * Formats a compact leaf title for display inside `WorkspaceTabBar` without
- * importing any UI component helpers (respecting ADR-63 & ADR-67).
+ * importing any UI component helpers (respecting ADR-063 & ADR-067).
  */
 export function formatElectronicLeafTitle(
   fullPath: string | null | undefined,

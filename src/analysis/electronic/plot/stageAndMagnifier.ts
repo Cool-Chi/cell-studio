@@ -86,7 +86,7 @@ const MOBILE_HUD_FADE_SPAN_PX = 56;
 const MOBILE_HUD_RESERVE_DECAY_SPAN_PX = 72;
 
 /**
- * Pure portrait-mobile stage reframing & HUD clearance solver (ADR-54).
+ * Pure portrait-mobile stage reframing & HUD clearance solver (ADR-054).
  *
  * Keeps the SVG stage wrapper box-model constant (`p-2`) so switching between
  * `collapsed` and `half` never triggers CSS padding reflows. Reserves `48px`

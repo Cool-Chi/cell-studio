@@ -266,7 +266,7 @@ describe('useTactilePress reversible mobile touch behavior & desktop parity', ()
     expect(button.style.transform).toContain('scale(');
     expect(button.style.getPropertyValue('--tactile-dim-alpha')).not.toBe('');
 
-    // Zero React re-renders during the entire RAF press/slide-out/re-enter lifecycle (ADR-15)
+    // Zero React re-renders during the entire RAF press/slide-out/re-enter lifecycle (ADR-015)
     expect(mounted.getRenderCount()).toBe(initialRenders);
 
     // 4. Lift finger inside button -> triggers onClick synchronously via el.click() once

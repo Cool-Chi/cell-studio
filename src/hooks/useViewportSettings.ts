@@ -245,7 +245,7 @@ export function useViewportSettings({
     [settings.colorPalette, globalElementColors, settings.elementColorOverrides],
   );
 
-  // Strictly ref-only + useState-setter context for ADR-64 callback identity stability
+  // Strictly ref-only + useState-setter context for ADR-064 callback identity stability
   const actions = useMemo(() => {
     const runtimeCtx: ViewportRuntimeContext = {
       refs: {

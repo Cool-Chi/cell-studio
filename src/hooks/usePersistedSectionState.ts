@@ -117,7 +117,7 @@ export interface UsePersistedSectionStateReturn<TKey extends string> {
 
 /**
  * Persist only user-toggled collapsible section overrides per panel namespace
- * through `PLATFORM_STORAGE_ADAPTER` (ADR-68 StrictMode pure state updates:
+ * through `PLATFORM_STORAGE_ADAPTER` (ADR-068 StrictMode pure state updates:
  * zero storage writes inside React `setState` updaters).
  *
  * Untouched sections remain `undefined` in `overrides` so each panel preserves

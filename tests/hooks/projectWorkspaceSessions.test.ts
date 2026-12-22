@@ -121,7 +121,7 @@ describe('hooks/project/projectWorkspaceSessions pure session manager', () => {
     expect(fresh.activeCanvasView).toBe('3d');
   });
 
-  it('tracks per-project dirty counts (Q2) and cross-project global dirty status (ADR-66)', () => {
+  it('tracks per-project dirty counts (Q2) and cross-project global dirty status (ADR-066)', () => {
     const cleanA = createFreshProjectSession('proj-a');
     const sessionB = createFreshProjectSession('proj-b');
     const tabB = sessionB.tabs3D.tabs[0]!;
@@ -214,7 +214,7 @@ describe('hooks/project/projectWorkspaceSessions pure session manager', () => {
     expect(selectNextFallbackProjectId([], 'proj-active')).toBeNull();
   });
 
-  it('preserves 3D and electronic tab order and tabGroups inside per-project workspace sessions (ADR-73)', () => {
+  it('preserves 3D and electronic tab order and tabGroups inside per-project workspace sessions (ADR-073)', () => {
     const sA = createFreshProjectSession('proj-a');
     const tab3DId = sA.tabs3D.tabs[0]!.id;
     const grouped3D = {
@@ -488,7 +488,7 @@ describe('hooks/useProjectElectronicBridge per-project session isolation, Q2 rem
     expect(mounted.result.current.mainView).toBe('3d');
     expect(mounted.result.current.editorSession.editor.isDirty).toBe(true);
     expect(mounted.result.current.editorSession.consumePendingCameraState()).toEqual(CAMERA_A);
-    // ADR-62: cameraResetKey did NOT bump on session restore (isFreshLoad: false)
+    // ADR-062: cameraResetKey did NOT bump on session restore (isFreshLoad: false)
     expect(mounted.result.current.editorSession.cameraResetKey).toBe(cameraResetBeforeSwitch);
 
     // Switch back to Project B -> restores 'electronic' view!

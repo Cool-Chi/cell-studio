@@ -1,10 +1,10 @@
 /**
  * Pure TypeScript headless controller for band unfolding computation,
  * Cache-First / Write-Through `electronic_cache` persistence (DW-03),
- * AbortController cancellation with committed-state rollback (DW-02 / ADR-73),
- * and RAM-only standalone `WAVECAR` attachment (ADR-38 / ADR-41).
+ * AbortController cancellation with committed-state rollback (DW-02 / ADR-073),
+ * and RAM-only standalone `WAVECAR` attachment (ADR-038 / ADR-041).
  *
- * Architecture invariant (ADR-67): strictly zero React, DOM, Three.js, or `src/components/` imports.
+ * Architecture invariant (ADR-067): strictly zero React, DOM, Three.js, or `src/components/` imports.
  */
 import {
   parseExplicitUnfoldingKpoints,

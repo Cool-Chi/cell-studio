@@ -595,7 +595,7 @@ export const ElectronicUnfoldingSection = memo(function ElectronicUnfoldingSecti
       testId="electronic-unfolding-section"
     >
       <div className="space-y-3">
-        {/* Hidden file inputs strictly omit accept= per ADR-02 */}
+        {/* Hidden file inputs strictly omit accept= per ADR-002 */}
         <input
           ref={wavecarInputRef}
           type="file"

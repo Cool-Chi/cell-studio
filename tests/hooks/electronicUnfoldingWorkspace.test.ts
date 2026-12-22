@@ -742,7 +742,7 @@ describe('hooks/useElectronicWorkspace band unfolding lifecycle, caching, ghost-
     await mounted.unmount();
   });
 
-  it('aborts in-flight Worker on cancelBandUnfolding and restores previously committed unfolded state (DW-02 / ADR-73)', async () => {
+  it('aborts in-flight Worker on cancelBandUnfolding and restores previously committed unfolded state (DW-02 / ADR-073)', async () => {
     const { kpathSpec, wavecarBuffer } = makeKPathAndWavecar(0.0);
     const fixture = buildProjectFixtureWithWavecar(['matA', 'matB'], wavecarBuffer);
     const { backend } = createSpyElectronicBackend();
@@ -1188,7 +1188,7 @@ describe('hooks/useElectronicWorkspace band unfolding lifecycle, caching, ghost-
     expect(baseline.unfoldingKpointsInitialMatrix).toBeNull();
     expect(baseline.hasAnyPrimaryModalOpen).toBe(false);
 
-    // Unrelated parent re-render keeps exact reference identity (ADR-64)
+    // Unrelated parent re-render keeps exact reference identity (ADR-064)
     await act(async () => {
       mounted.result.current.bump();
     });

@@ -52,7 +52,7 @@ export function getStrokeDasharrayForLineStyle(
 }
 
 /**
- * Compute SVG viewBox font sizes clamped strictly >= 13 (ADR-39).
+ * Compute SVG viewBox font sizes clamped strictly >= 13 (ADR-039).
  */
 export function computePlotFontSizes(fontScale: number): PlotFontSizes {
   const safeScale = fontScale < 0.9 ? 0.9 : fontScale > 1.35 ? 1.35 : fontScale;

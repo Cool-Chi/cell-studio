@@ -878,7 +878,7 @@ export function WorkspaceTabBar({
     syncScrollMask();
   }, [renderItems3D, renderItemsElectronic, isElectronicMode, scrollRef, syncScrollMask]);
 
-  // Map vertical mouse wheel to horizontal tab-strip scrolling when overflowing (ADR-17)
+  // Map vertical mouse wheel to horizontal tab-strip scrolling when overflowing (ADR-017)
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;

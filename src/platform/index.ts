@@ -112,7 +112,7 @@ export function downloadBlobFile(
 
 /**
  * Download plain text or structure file content through the active `PlatformBridge`
- * (defaults to `'application/octet-stream'` per ADR-05).
+ * (defaults to `'application/octet-stream'` per ADR-005).
  */
 export function downloadTextFile(
   content: string,

@@ -321,7 +321,7 @@ export interface OverviewMaterialNode {
   /** Linked `ElectronicGroup.id`, or `null` for pure 3D / non-electronic material containers. */
   readonly electronicGroupId: string | null;
   readonly capabilities: OverviewMaterialCapabilities;
-  /** `true` for `conv`/`test` subtrees and `ADR-40` auxiliary groups (e.g. `bulk/*`). */
+  /** `true` for `conv`/`test` subtrees and `ADR-040` auxiliary groups (e.g. `bulk/*`). */
   readonly isAuxiliary: boolean;
   /** All constituent calculation node IDs aggregated into this material item. */
   readonly memberNodeIds: readonly string[];

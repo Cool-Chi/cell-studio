@@ -1400,7 +1400,7 @@ describe('v1.2 Phase 1: Multi-project switching, isSameEntry handle deduplicatio
     await mounted.unmount();
   });
 
-  it('switches projects instantly from cache without full rescan (ADR-56), stops previous watcher (DW-05), and auto-mounts or marks reconnect in background (Q3)', async () => {
+  it('switches projects instantly from cache without full rescan (ADR-056), stops previous watcher (DW-05), and auto-mounts or marks reconnect in background (Q3)', async () => {
     const memoryBackend = createMemoryProjectStorage();
     const clock = new FakeClock();
     const winTarget = new FakeEventTarget();
@@ -1463,7 +1463,7 @@ describe('v1.2 Phase 1: Multi-project switching, isSameEntry handle deduplicatio
       expect(mounted.result.current.projectIndex?.name).toBe('GrantedDir');
       expect(mounted.result.current.handlePermission).toBe('granted');
       expect(mounted.result.current.isHandleMounted).toBe(true);
-      // ADR-56: No extra full directory scan during cached switch
+      // ADR-056: No extra full directory scan during cached switch
       expect(dirGranted.getScanStartCount()).toBe(scansAfterGrantedImport);
 
       // Switch to promptId: opens cached tree and marks handlePermission='prompt' (needs reconnect)

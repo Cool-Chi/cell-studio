@@ -5,7 +5,7 @@
  * - Full directory handle rescan execution with observed-metadata alignment
  * - Mounted local `.zip` file handle fingerprint & Central Directory rescan execution
  *
- * Every async boundary checks `isStopped()` to uphold ADR-65 `DW-05`.
+ * Every async boundary checks `isStopped()` to uphold ADR-065 `DW-05`.
  */
 import type {
   FileSystemDirectoryHandleLike,

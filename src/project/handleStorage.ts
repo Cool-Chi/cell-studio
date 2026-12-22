@@ -165,7 +165,7 @@ export function pickProjectDirectoryHandle(
 
 /**
  * Prompt the user to select a local `.zip` archive handle without any extension filter
- * (strict ADR-02 compliance), verifying ZIP validity via header magic bytes and returning
+ * (strict ADR-002 compliance), verifying ZIP validity via header magic bytes and returning
  * both the handle and the already-fetched `File` snapshot so callers avoid a second
  * `fileHandle.getFile()` IPC call. Returns `null` if the user cancels the picker.
  */
@@ -178,7 +178,7 @@ export function pickProjectZipFileWithHandle(
 
 /**
  * Prompt the user to select a local `.zip` archive handle without any extension filter
- * (strict ADR-02 compliance), verifying ZIP validity via header magic bytes.
+ * (strict ADR-002 compliance), verifying ZIP validity via header magic bytes.
  * Returns `null` if the user cancels the picker.
  */
 export async function pickProjectZipFileHandle(

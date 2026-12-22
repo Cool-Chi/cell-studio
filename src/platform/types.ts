@@ -27,7 +27,7 @@ export interface PlatformFilePicker {
     readonly id?: string;
   }): Promise<FileSystemDirectoryHandleLike | null>;
   /**
-   * Open native archive file picker with zero extension filtering (ADR-02/43;
+   * Open native archive file picker with zero extension filtering (ADR-002/ADR-043;
    * callers validate ZIP magic bytes). Returns `null` if cancelled.
    */
   pickZipArchive(options?: {
@@ -52,7 +52,7 @@ export interface PlatformExporter {
   ): void;
   /**
    * Download plain text or crystal structure content (default MIME
-   * `'application/octet-stream'` per ADR-05 to prevent browsers appending `.txt`).
+   * `'application/octet-stream'` per ADR-005 to prevent browsers appending `.txt`).
    */
   downloadText(
     content: string,

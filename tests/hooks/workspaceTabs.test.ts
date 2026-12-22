@@ -595,7 +595,7 @@ describe('workspaceTabs M10.8.3 global base palette sync and transient polyhedra
     if (!addedC.ok) throw new Error('expected ok');
     state = addedC.state;
 
-    // Tab A also has an explicit per-tab element color override for Br (ADR-23: Palette < Global < Per-Tab)
+    // Tab A also has an explicit per-tab element color override for Br (ADR-023: Palette < Global < Per-Tab)
     state = updateTabSnapshot(state, 'tab-a', {
       settings: {
         ...state.tabs[0]!.settings,
@@ -619,7 +619,7 @@ describe('workspaceTabs M10.8.3 global base palette sync and transient polyhedra
     expect(nextC.settings.colorPalette).toBe('muted');
     expect(nextC.hasCustomColorPalette).toBe(true);
 
-    // Verify ADR-23 3-tier resolution on tab-a: Per-Tab Br wins, Global Pb wins, Palette Cs updates to VESTA
+    // Verify ADR-023 3-tier resolution on tab-a: Per-Tab Br wins, Global Pb wins, Palette Cs updates to VESTA
     const globalOverrides = { Pb: '#ABCDEF' };
     expect(
       resolveElementColor('Br', nextA.settings.colorPalette, globalOverrides, nextA.settings.elementColorOverrides),
