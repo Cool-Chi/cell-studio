@@ -6,8 +6,8 @@
 | 欄 | 值 |
 | :--- | :--- |
 | **專案名稱** | CellStudio (Repo: `cell-studio`) |
-| **目前版本** | `v1.3.0` (尚未打標推送, 待基準文件遷移與發版前內容調整完成後正式發布) |
-| **當前階段** | `v1.3.0` Phase 0~5 與第二輪治理工具升級已完成並併入 `main` (分支 `feat/v1.3-band-unfolding` 凍結保留, 待基準文件遷移與正式發版) |
+| **目前版本** | `v1.3.0` |
+| **當前階段** | `v1.3.0` Phase 0~5, 第二輪治理工具升級與基準文件模板遷移已完成並併入 `main` (分支 `feat/v1.3-band-unfolding` 凍結保留) |
 | **現行實測基準** | 原始碼 283 TS/TSX + 1 CSS (`src/` 284 檔); 測試 88 測試檔 / 774 測試案例; `npm run guard` 0 違規 / 0 循環依賴; 主包 `< 500 kB` (0 警告); ADR 80 筆 |
 | **最後更新** | 2026-12-23 |
 
@@ -37,7 +37,7 @@
 | **v1.0.1** | `v1.0.1` | 收尾微調: 輔助 Hook 參照穩定化, `React.Profiler` 重繪探針與 DW-04/DW-06 競態回歸補強 | 已完成 | `docs/archive/PROJECT_STATE_ARCHIVE.md` |
 | **v1.1.0** | `v1.1.0` | 程式碼健檢與模組化重構 (Phase 1A~6B): 0 循環依賴, 嚴格模式與解析防呆, i18n/電子繪圖/專案/Hook/視口無環拆解與 UX 精進 | 已完成 | `docs/archive/PHASE0_AUDIT_REPORT.md`, `docs/archive/PRE_PHASE6_AUDIT_REPORT.md`, `docs/archive/PROJECT_STATE_ARCHIVE.md` |
 | **v1.2.0** | `v1.2.0` | 多專案工作區 (Phase 1~5): IDB v3 多專案與動態配額, 雙軌側欄, 唯讀文字檢視器, 能帶多分頁與熱池, 語意分頁群組與四級頂部列 | 已完成 | `docs/archive/V1_2_SPEC.md`, `docs/archive/PROJECT_STATE_ARCHIVE.md` |
-| **v1.3.0** | `v1.3.0` | 超胞能帶反折疊 (Phase 0~5): 無頭反折疊核心, `WAVECAR` 隔離與三源切片, ES Web Worker, 向量 SVG 散點與雙 UI 入口 (待正式打標發布) | 進行中 | `docs/archive/V1_3_SPEC.md`, `docs/archive/PROJECT_STATE_ARCHIVE.md` |
+| **v1.3.0** | `v1.3.0` | 超胞能帶反折疊 (Phase 0~5): 無頭反折疊核心, `WAVECAR` 隔離與三源切片, ES Web Worker, 向量 SVG 散點與雙 UI 入口 | 已完成 | `docs/archive/V1_3_SPEC.md`, `docs/archive/PROJECT_STATE_ARCHIVE.md` |
 
 ## 3. 檔案結構索引
 
@@ -63,5 +63,5 @@
 
 ## 4. 下一步
 
-1. **完成基準文件模板遷移**: 完成各基準文件與 `docs/PLAYBOOKS.md` (SOP 4 / SOP 5 / SOP 7) 之模板對齊與瘦身驗證, 並於後續階段統一補齊模板標記.
-2. **執行 `v1.3.0` 正式發版 (`docs/archive/V1_3_SPEC.md`)**: 依 `docs/PLAYBOOKS.md` SOP 5 完成預設 `/` 與子路徑 `/cell-studio/` 雙路徑 `LOCAL_VERIFY_CMD` 總檢, 確認 `CHANGELOG.md` 與版本宣告同步後, 推送 `v1.3.0` Annotated Tag 至 `origin` (保留 `feat/v1.3-band-unfolding` 分支).
+1. **完成 `v1.3.0` 正式發版與線上驗收**: 依 `docs/PLAYBOOKS.md` SOP 5 完成雙路徑 `LOCAL_VERIFY_CMD` 總檢後, 推送 `v1.3.0` Annotated Tag 至 `origin` (保留 `feat/v1.3-band-unfolding` 分支), 並於 GitHub Pages 實機驗收.
+2. **同步 AI Studio 副本並規劃下一里程碑**: 派發後續雙端 Feature Phase 前同步 AI Studio 副本.
