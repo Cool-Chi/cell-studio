@@ -11,16 +11,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  build:
     outputs:
       deployed: ${{ steps.latest_tag.outputs.is_latest }}
     permissions:
       contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -97,14 +92,24 @@ jobs:
         with:
           path: ./dist
 
+  deploy:
+    needs: build
+    if: needs.build.outputs.deployed == 'true'
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
       - name: Deploy to GitHub Pages
-        if: steps.latest_tag.outputs.is_latest == 'true'
         id: deployment
         uses: actions/deploy-pages@v4
 
   release:
-    needs: deploy
-    if: needs.deploy.outputs.deployed == 'true' && github.ref_type == 'tag' && endsWith(github.ref_name, '.0')
+    needs: [build, deploy]
+    if: needs.build.outputs.deployed == 'true' && github.ref_type == 'tag' && endsWith(github.ref_name, '.0')
     permissions:
       contents: write
     runs-on: ubuntu-latest
