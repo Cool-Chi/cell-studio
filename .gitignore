@@ -36,3 +36,6 @@ desktop.ini
 .bridge_tmp/
 .local-plans/
 metadata.json
+
+# Local-only historical archive
+docs/archive/
