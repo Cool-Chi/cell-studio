@@ -6,6 +6,7 @@ import {
   getElementByZ,
   normalizeElementSymbol,
 } from '../../src/core/elements';
+import { CORDERO_COVALENT_RADII } from '../../src/viewer/bondChemistry';
 
 describe('periodic table', () => {
   it('contains Z = 1–118 with unique symbols and positive radii', () => {
@@ -25,6 +26,46 @@ describe('periodic table', () => {
     expect(getElementByZ(119)).toBeUndefined();
     expect(covalentRadius('C')).toBeCloseTo(0.76, 10);
     expect(covalentRadius('Xx')).toBeUndefined();
+  });
+
+  it('keeps all 118 covalent radii identical to bondChemistry CORDERO_COVALENT_RADII', () => {
+    expect(Object.keys(CORDERO_COVALENT_RADII)).toHaveLength(118);
+    for (const el of ELEMENTS) {
+      const bondChemRadius = CORDERO_COVALENT_RADII[el.symbol];
+      expect(bondChemRadius, `missing radius for ${el.symbol}`).toBeDefined();
+      expect(Math.abs(el.covalentRadius - bondChemRadius!)).toBeLessThan(1e-12);
+    }
+  });
+
+  it('locks key Cordero (2008) covalent radii for core perovskite and semiconductor elements', () => {
+    const expectedCordero: Readonly<Record<string, number>> = {
+      H: 0.31,
+      C: 0.76,
+      N: 0.71,
+      O: 0.66,
+      Si: 1.11,
+      S: 1.05,
+      Cl: 1.02,
+      Ti: 1.60,
+      Mn: 1.39,
+      Fe: 1.32,
+      Ge: 1.20,
+      Br: 1.20,
+      Sr: 1.95,
+      Sn: 1.39,
+      I: 1.39,
+      Cs: 2.44,
+      Ba: 2.15,
+      Pb: 1.46,
+    };
+
+    for (const [symbol, expectedRadius] of Object.entries(expectedCordero)) {
+      expect(covalentRadius(symbol), `core radius for ${symbol}`).toBeCloseTo(expectedRadius, 12);
+      expect(CORDERO_COVALENT_RADII[symbol], `bondChemistry radius for ${symbol}`).toBeCloseTo(
+        expectedRadius,
+        12,
+      );
+    }
   });
 });
 

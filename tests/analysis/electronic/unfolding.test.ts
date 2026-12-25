@@ -4,6 +4,9 @@ import type { Mat3, Vec3 } from '../../../src/core/types';
 import {
   BRAVAIS_PATH_PRESETS,
   UnfoldingError,
+  VASP_AUTOA,
+  VASP_HSQDTM,
+  VASP_RYTOEV,
   areSuperKPointsEquivalent,
   detectBravaisPresetFromLattice,
   foldPrimitiveKPoint,
@@ -907,4 +910,210 @@ describe('Matrix inference, KPOINTS round-trip, and Bravais metric presets', () 
     );
     expect(triclinic.confidence).toBe('fallback');
   });
+});
+
+describe('Independent VASP physics constants, FFT G-vector ordering, and asymmetric non-diagonal M', () => {
+  it('matches exact VASP constant.inc values for AUTOA, RYTOEV, and HSQDTM', () => {
+    expect(VASP_AUTOA).toBeCloseTo(0.529177249, 12);
+    expect(VASP_RYTOEV).toBeCloseTo(13.605826, 12);
+    expect(VASP_HSQDTM).toBeCloseTo(13.605826 * 0.529177249 * 0.529177249, 12);
+    expect(VASP_HSQDTM).toBeCloseTo(3.8100198740807945, 12);
+  });
+
+  it('produces independently hand-derived nG and exact VASP FFT G-vector order for a fixed cubic cell', async () => {
+    // Simple cubic cell a = 5.0 A, k = (0,0,0), ENCUT = 27.0 eV.
+    // |b| = 2*pi / 5.0 A^-1 => E_1 = HSQDTM * |b|^2 ~= 6.016542 eV.
+    // Shells with E_1 * |G|^2 < 27.0 eV are |G|^2 in {0, 1, 2, 3, 4}:
+    //   |G|^2 = 0:  1 vector
+    //   |G|^2 = 1:  6 vectors
+    //   |G|^2 = 2: 12 vectors
+    //   |G|^2 = 3:  8 vectors
+    //   |G|^2 = 4:  6 vectors
+    //   Total nG = 1 + 6 + 12 + 8 + 6 = 33 (next shell |G|^2 = 5 is ~30.08 eV > 27.0 eV).
+    const cubic5: Mat3 = [
+      [5.0, 0, 0],
+      [0, 5.0, 0],
+      [0, 0, 5.0],
+    ];
+    const encut = 27.0;
+    const gAll = generateGvectors(cubic5, encut, [0, 0, 0]);
+    const nG = gAll.length / 3;
+    expect(nG).toBe(33);
+
+    // Exact VASP FFT ordering (gz outer, gy middle, gx inner; each axis: 0, 1, ..., +half, -half, ..., -1).
+    // Hand-enumerated leading 15 vectors (entire gz=0 plane of 13 vectors plus start of gz=1):
+    const expectedLeading: readonly Vec3[] = [
+      // gz = 0, gy = 0 (gx = 0, 1, 2, -2, -1)
+      [0, 0, 0],
+      [1, 0, 0],
+      [2, 0, 0],
+      [-2, 0, 0],
+      [-1, 0, 0],
+      // gz = 0, gy = 1 (gx = 0, 1, -1)
+      [0, 1, 0],
+      [1, 1, 0],
+      [-1, 1, 0],
+      // gz = 0, gy = 2
+      [0, 2, 0],
+      // gz = 0, gy = -2
+      [0, -2, 0],
+      // gz = 0, gy = -1 (gx = 0, 1, -1)
+      [0, -1, 0],
+      [1, -1, 0],
+      [-1, -1, 0],
+      // gz = 1, gy = 0 (gx = 0, 1)
+      [0, 0, 1],
+      [1, 0, 1],
+    ];
+
+    for (let i = 0; i < expectedLeading.length; i++) {
+      const b = i * 3;
+      expect([gAll[b], gAll[b + 1], gAll[b + 2]]).toEqual(expectedLeading[i]);
+    }
+
+    // Also verify tail order on negative gz (-2 before -1 in FFT order)
+    const lastBase = (nG - 1) * 3;
+    expect([gAll[lastBase], gAll[lastBase + 1], gAll[lastBase + 2]]).toEqual([-1, -1, -1]);
+    expect(findGIndex(gAll, 0, 0, -2)).toBeLessThan(findGIndex(gAll, 0, 0, -1));
+
+    // Independently construct a minimal single-precision WAVECAR header with nplw = 33
+    // (without calling generateGvectors) and verify readWavecarHeader accepts it.
+    const recl = 512;
+    const buf = new ArrayBuffer(4 * recl);
+    const view = new DataView(buf);
+    view.setFloat64(0, recl, true);
+    view.setFloat64(8, 1, true);
+    view.setFloat64(16, 45200, true);
+    view.setFloat64(recl + 0, 1, true); // nkpts
+    view.setFloat64(recl + 8, 1, true); // nbands
+    view.setFloat64(recl + 16, encut, true);
+    for (let r = 0; r < 3; r++) {
+      for (let c = 0; c < 3; c++) {
+        view.setFloat64(recl + 24 + (r * 3 + c) * 8, cubic5[r]![c]!, true);
+      }
+    }
+    view.setFloat64(recl + 96, 0.0, true);
+    // k-point 0 header (Record 2)
+    view.setFloat64(2 * recl + 0, 33, true); // independent hand-computed nplw = 33
+    view.setFloat64(2 * recl + 8, 0, true);
+    view.setFloat64(2 * recl + 16, 0, true);
+    view.setFloat64(2 * recl + 24, 0, true);
+    view.setFloat64(2 * recl + 32, -1.25, true); // band 0 energy
+    view.setFloat64(2 * recl + 48, 1.0, true); // band 0 occ
+    // band 0 coeff (Record 3): unit G=(0,0,0)
+    view.setFloat32(3 * recl, 1.0, true);
+
+    const header = await readWavecarHeader(createMemorySliceReader(buf, 'hand-built-cubic5-WAVECAR'));
+    expect(header.nplws[0]).toBe(33);
+    expect(header.isSpinorSoc).toBe(false);
+    expect(header.isGammaOnly).toBe(false);
+  });
+
+  it('folds primitive k-points and unfolds plane waves accurately for asymmetric non-diagonal M != M^T', async () => {
+    // Asymmetric sheared supercell matrix M (det = 2, M != M^T):
+    //   A_S = M * A_p  =>  B_p = M^T * B_S  =>  K_c = k_p * M^T
+    //   K_c = (2*kx + ky, ky, kz), whereas buggy k_p * M would give (2*kx, kx + ky, kz).
+    const asymM: Mat3 = [
+      [2, 1, 0],
+      [0, 1, 0],
+      [0, 0, 1],
+    ];
+    const superLat = mulMat3(asymM, PRIM_CUBIC);
+
+    // 1. Direct foldPrimitiveKPoint analytical verification
+    const foldedYQuarter = foldPrimitiveKPoint([0, 0.25, 0], asymM);
+    expect(foldedYQuarter.superContinuous).toEqual([0.25, 0.25, 0]);
+    expect(foldedYQuarter.g0).toEqual([0, 0, 0]);
+    expect(foldedYQuarter.superFolded).toEqual([0.25, 0.25, 0]);
+
+    const foldedYHalf = foldPrimitiveKPoint([0, 0.5, 0], asymM);
+    expect(foldedYHalf.superContinuous).toEqual([0.5, 0.5, 0]);
+    expect(areSuperKPointsEquivalent(foldedYHalf.superFolded, [0.5, 0.5, 0])).toBe(true);
+
+    const foldedXHalf = foldPrimitiveKPoint([0.5, 0, 0], asymM);
+    expect(foldedXHalf.superContinuous).toEqual([1, 0, 0]);
+    expect(foldedXHalf.g0).toEqual([1, 0, 0]);
+    expect(foldedXHalf.superFolded).toEqual([0, 0, 0]);
+
+    // 2. End-to-end unfoldWavecar with asymmetric M:
+    //    For G_S in supercell reciprocal basis, G_S * (M^T)^-1 = ((Gx - Gy)/2, Gy, Gz).
+    //    At K_s = (0,0,0):
+    //      - G_S = (1, 1, 0) has (Gx - Gy)/2 = 0 (integer) => unfolds with weight 1.0 to k_p = (0,0,0) and 0.0 to k_p = (0.5,0,0).
+    //      - G_S = (1, 0, 0) has (Gx + 1 - Gy)/2 = 1 (integer for g0=(1,0,0)) => unfolds with weight 0.0 to k_p = (0,0,0) and 1.0 to k_p = (0.5,0,0).
+    //    Along Gamma -> Y, primitive k-points (0, 0.25, 0) and (0, 0.5, 0) must match supercell
+    //    K_s = (0.25, 0.25, 0) and (0.5, 0.5, 0) with 0 missing k-points.
+    const { reader } = buildSyntheticWavecar({
+      lattice: superLat,
+      encut: 50,
+      eFermi: 0,
+      kPoints: [
+        {
+          kFrac: [0, 0, 0],
+          energiesUp: [-1.0, 1.5],
+          buildCoeffs: (_ispin, iband, gAll, nplw) => {
+            const arr = new Float64Array(nplw * 2);
+            const targetIdx =
+              iband === 0 ? findGIndex(gAll, 1, 1, 0) : findGIndex(gAll, 1, 0, 0);
+            expect(targetIdx).toBeGreaterThanOrEqual(0);
+            arr[targetIdx * 2] = 1.0;
+            return arr;
+          },
+        },
+        {
+          kFrac: [0.25, 0.25, 0],
+          energiesUp: [-0.4, 2.0],
+        },
+        {
+          kFrac: [0.5, 0.5, 0],
+          energiesUp: [0.2, 2.6],
+        },
+        {
+          kFrac: [0.5, 0, 0],
+          energiesUp: [-0.2, 2.2],
+        },
+      ],
+    });
+
+    const result = await unfoldWavecar({
+      reader,
+      transformMatrix: asymM,
+      vertices: [
+        { label: 'G', frac: [0, 0, 0] },
+        { label: 'Y', frac: [0, 0.5, 0] },
+        { label: 'X', frac: [0.5, 0, 0], breakBefore: true },
+        { label: 'G', frac: [0, 0, 0] },
+      ],
+      pointsPerSegment: 2,
+      energyWindowRel: [-10, 10],
+    });
+
+    expect(result.missingKpoints).toBe(0);
+    // Prim k-points:
+    //   0: G (0,0,0)     -> K_s[0] = (0,0,0)
+    //   1: (0,0.25,0)    -> K_s[1] = (0.25,0.25,0)
+    //   2: Y (0,0.5,0)   -> K_s[2] = (0.5,0.5,0)
+    //   3: X (0.5,0,0)   -> K_s[0] = (0,0,0)
+    //   4: (0.25,0,0)    -> K_s[3] = (0.5,0,0)
+    //   5: G (0,0,0)     -> K_s[0] = (0,0,0)
+    expect(result.unfolded.primToSuperKIndex[0]).toBe(0);
+    expect(result.unfolded.primToSuperKIndex[1]).toBe(1);
+    expect(result.unfolded.primToSuperKIndex[2]).toBe(2);
+    expect(result.unfolded.primToSuperKIndex[3]).toBe(0);
+    expect(result.unfolded.primToSuperKIndex[4]).toBe(3);
+    expect(result.unfolded.primToSuperKIndex[5]).toBe(0);
+
+    const wUp = result.unfolded.weightsUp;
+    const nb = 2;
+    // At G (p=0): band 0 (G_S=(1,1,0)) = 1, band 1 (G_S=(1,0,0)) = 0
+    expect(wUp[0 * nb + 0]).toBeCloseTo(1.0, 6);
+    expect(wUp[0 * nb + 1]).toBeCloseTo(0.0, 6);
+    // At X (p=3): band 0 (G_S=(1,1,0)) = 0, band 1 (G_S=(1,0,0)) = 1
+    expect(wUp[3 * nb + 0]).toBeCloseTo(0.0, 6);
+    expect(wUp[3 * nb + 1]).toBeCloseTo(1.0, 6);
+  });
+
+  // Reserved golden fixture slot:
+  // Once a minimal (< 20 KB) real VASP WAVECAR (e.g., 2-atom supercell, low ENCUT, 1-2 k-points)
+  // with companion POSCAR/KPOINTS is committed under tests/fixtures/wavecar/, add an end-to-end
+  // readWavecarHeader + unfoldWavecar regression test here to cross-check against real VASP binary output.
 });

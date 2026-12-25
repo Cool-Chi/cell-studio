@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { setAtomPosition, type Mat3 } from '../../src/core';
+import { analyzeStructure } from '../../src/analysis/structure';
 import {
   DEFAULT_VIEWER_SETTINGS,
   autoDetectPolyhedronRules,
@@ -154,9 +155,9 @@ describe('buildPolyhedra & buildRenderScene integration', () => {
     expect(sceneClipped.polyhedra.polyhedra).toHaveLength(0);
   });
 
-  it('computes positive Baur distortion index Δd > 0 for distorted coordination polyhedra', () => {
+  it('computes exact Baur distortion index Δd for distorted coordination polyhedra and matches octahedralMetrics', () => {
     const cspbbr3 = loadSampleStructure('cspbbr3');
-    // Displace the Pb atom (index 1) slightly along +a by +0.02 fractional (~0.1174 Å)
+    // Displace the Pb atom (index 1) along +a by +0.02 fractional (delta = 0.02 * 5.87 = 0.1174 Å)
     const distorted = setAtomPosition(cspbbr3, 1, [0.52, 0.5, 0.5], 'Direct');
     const rules = autoDetectPolyhedronRules(distorted, {
       bondTolerance: 1.2,
@@ -173,12 +174,38 @@ describe('buildPolyhedra & buildRenderScene integration', () => {
     const polyData = buildPolyhedra(distorted, scene.atoms, settings);
     expect(polyData.polyhedra).toHaveLength(1);
 
+    // Closed-form analytical Baur distortion index D = (1/6) * sum(|l_i - l_bar| / l_bar):
+    // Ideal half-edge L0 = 5.87 / 2 = 2.935 Å; displacement delta = 0.02 * 5.87 = 0.1174 Å.
+    // 1 shorter axial bond (L0 - delta), 1 longer axial bond (L0 + delta),
+    // 4 equatorial bonds sqrt(L0^2 + delta^2).
+    const l0 = 2.935;
+    const delta = 0.02 * 5.87;
+    const lShort = l0 - delta;
+    const lLong = l0 + delta;
+    const lEq = Math.hypot(l0, delta);
+    const expectedMean = (lShort + lLong + 4 * lEq) / 6;
+    const expectedD =
+      (Math.abs(lShort - expectedMean) +
+        Math.abs(lLong - expectedMean) +
+        4 * Math.abs(lEq - expectedMean)) /
+      (6 * expectedMean);
+
     const oct = polyData.polyhedra[0]!;
     expect(oct.metrics.coordinationNumber).toBe(6);
-    expect(oct.metrics.distortionIndex).toBeGreaterThan(0);
-    expect(oct.metrics.minBondLength).toBeLessThan(oct.metrics.avgBondLength);
-    expect(oct.metrics.maxBondLength).toBeGreaterThan(oct.metrics.avgBondLength);
+    expectClose(oct.metrics.minBondLength, lShort, 1e-10);
+    expectClose(oct.metrics.maxBondLength, lLong, 1e-10);
+    expectClose(oct.metrics.avgBondLength, expectedMean, 1e-10);
+    expectClose(oct.metrics.distortionIndex, expectedD, 1e-10);
     expect(oct.metrics.volume).toBeGreaterThan(0);
+
+    // Cross-check against src/analysis/structure/octahedralMetrics.ts on the exact same structure
+    const analysis = analyzeStructure(distorted);
+    expect(analysis.octahedral.octahedra).toHaveLength(1);
+    const analysisOct = analysis.octahedral.octahedra[0]!;
+    expect(analysisOct.valid).toBe(true);
+    expect(analysisOct.distortionIndexD).not.toBeNull();
+    expectClose(oct.metrics.distortionIndex, analysisOct.distortionIndexD!, 1e-12);
+    expectClose(oct.metrics.avgBondLength, analysisOct.meanBondLength!, 1e-12);
   });
 
   it('synchronizes polyhedra cutoffs and Boundary Mode 2 external ligands with active bondSpecs', () => {
