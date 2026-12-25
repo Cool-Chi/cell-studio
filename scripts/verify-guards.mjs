@@ -113,26 +113,28 @@ function checkDesignSystem(uiAndStyleFiles) {
     findPatternViolations(
       absPath,
       content,
-      /\b(?:slate|sky|emerald)-\d{2,3}\b/,
+      /\b(?:slate|gray|zinc|neutral|stone|sky|emerald)-\d{2,3}\b/,
       'design/no-hardcoded-palette',
-      'Forbidden hardcoded Tailwind slate/sky/emerald color class',
+      'Forbidden hardcoded Tailwind neutral/brand palette class (use design system tokens)',
     );
 
-    findPatternViolations(
-      absPath,
-      content,
-      /—| – /,
-      'design/no-em-or-spaced-en-dash',
-      'Forbidden em-dash (—) or spaced en-dash ( – )',
-    );
-
-    findPatternViolations(
-      absPath,
-      content,
-      /<input\b[^>]*\baccept\s*=|\baccept\s*=\s*["'][^"']*["']/,
-      'design/no-file-accept',
-      'Forbidden accept= attribute on file input (ADR-002)',
-    );
+    if (rel.endsWith('.html')) {
+      const withoutHtmlComments = content.replace(/<!--[\s\S]*?-->/g, (m) => m.replace(/[^\n]/g, ' '));
+      findPatternViolations(
+        absPath,
+        withoutHtmlComments,
+        /\u2014| \u2013 /,
+        'design/no-em-or-spaced-en-dash',
+        'Forbidden em-dash or spaced en-dash in visible HTML text',
+      );
+      findPatternViolations(
+        absPath,
+        withoutHtmlComments,
+        /<input\b[^>]*\baccept\s*=/,
+        'design/no-file-accept',
+        'Forbidden accept= attribute on file input (ADR-002)',
+      );
+    }
   }
 }
 
@@ -187,7 +189,8 @@ function isHeadlessZeroReactHookSubdir(relPath) {
   );
 }
 
-const HEADLESS_LAYERS = new Set(['core', 'editor', 'io', 'viewer', 'analysis']);
+const HEADLESS_LAYERS = new Set(['core', 'editor', 'io', 'viewer', 'analysis', 'project']);
+const FORBIDDEN_UI_DASH_RE = /\u2014| \u2013 /;
 
 function isPackageMatch(specifier, pkg) {
   return specifier === pkg || specifier.startsWith(`${pkg}/`);
@@ -225,7 +228,7 @@ function checkImportBoundary(absPath, relPath, specifier, isTypeOnly, line) {
     addViolation('arch/three-boundary', absPath, line, `three may only be imported in src/renderer/ (found in ${relPath})`);
   }
 
-  // Headless core/editor/io/viewer/analysis rules
+  // Headless core/editor/io/viewer/analysis/project rules
   if (HEADLESS_LAYERS.has(layer)) {
     if (
       isPackageMatch(specifier, 'react') ||
@@ -319,7 +322,64 @@ function checkAstGuards(tsFiles) {
       }
     };
 
+    const isUiCopyFile =
+      relPath.startsWith('src/i18n/') ||
+      relPath.endsWith('.tsx') ||
+      relPath.startsWith('src/components/');
+
     const visit = (node) => {
+      // AST-scoped <input accept=...> guard (ADR-002; ignores non-<input> components & comments)
+      if (
+        (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
+        ts.isIdentifier(node.tagName) &&
+        node.tagName.text === 'input'
+      ) {
+        for (const prop of node.attributes.properties) {
+          if (ts.isJsxAttribute(prop) && ts.isIdentifier(prop.name) && prop.name.text === 'accept') {
+            const { line } = sf.getLineAndCharacterOfPosition(prop.getStart(sf));
+            addViolation(
+              'design/no-file-accept',
+              absPath,
+              line + 1,
+              'Forbidden accept= attribute on <input> element (ADR-002)',
+            );
+          }
+        }
+      }
+
+      // User-visible text dash guard (src/i18n/, .tsx JSX text & component strings; allows code comments)
+      if (isUiCopyFile) {
+        if (ts.isJsxText(node) && FORBIDDEN_UI_DASH_RE.test(node.text)) {
+          const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+          addViolation(
+            'design/no-em-or-spaced-en-dash',
+            absPath,
+            line + 1,
+            'Forbidden em-dash or spaced en-dash in JSX display text',
+          );
+        } else if (
+          (ts.isStringLiteral(node) ||
+            ts.isNoSubstitutionTemplateLiteral(node) ||
+            ts.isTemplateHead(node) ||
+            ts.isTemplateMiddle(node) ||
+            ts.isTemplateTail(node)) &&
+          !isTypeContextNode(node) &&
+          !(
+            (ts.isImportDeclaration(node.parent) || ts.isExportDeclaration(node.parent)) &&
+            node.parent.moduleSpecifier === node
+          ) &&
+          FORBIDDEN_UI_DASH_RE.test(node.text)
+        ) {
+          const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+          addViolation(
+            'design/no-em-or-spaced-en-dash',
+            absPath,
+            line + 1,
+            'Forbidden em-dash or spaced en-dash in user-visible UI text',
+          );
+        }
+      }
+
       // Static import
       if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
         const clause = node.importClause;
@@ -434,9 +494,9 @@ function checkAstGuards(tsFiles) {
         }
       }
 
-      // Headless analysis must not instantiate Web Workers directly
+      // Headless layers must not instantiate Web Workers directly
       if (
-        layer === 'analysis' &&
+        HEADLESS_LAYERS.has(layer) &&
         ts.isNewExpression(node) &&
         ((ts.isIdentifier(node.expression) && node.expression.text === 'Worker') ||
           (ts.isPropertyAccessExpression(node.expression) &&
@@ -448,11 +508,51 @@ function checkAstGuards(tsFiles) {
       ) {
         const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
         addViolation(
-          'arch/analysis-no-worker',
+          'arch/headless-no-worker',
           absPath,
           line + 1,
-          'src/analysis/ must remain headless and must not instantiate new Worker(...)',
+          `Headless layer (${layer}) must not instantiate new Worker(...)`,
         );
+      }
+
+      // Headless layers must not access global DOM objects (document / window)
+      if (HEADLESS_LAYERS.has(layer) && !isTypeContextNode(node)) {
+        if (
+          ts.isPropertyAccessExpression(node) &&
+          (node.name.text === 'document' || node.name.text === 'window') &&
+          ts.isIdentifier(node.expression) &&
+          (node.expression.text === 'globalThis' || node.expression.text === 'self')
+        ) {
+          const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+          addViolation(
+            'arch/headless-no-dom',
+            absPath,
+            line + 1,
+            `Headless layer (${layer}) must not access ${node.getText(sf)}`,
+          );
+        } else if (
+          ts.isIdentifier(node) &&
+          (node.text === 'document' || node.text === 'window') &&
+          !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node) &&
+          !(ts.isPropertyAssignment(node.parent) && node.parent.name === node) &&
+          !(ts.isPropertySignature(node.parent) && node.parent.name === node) &&
+          !(ts.isMethodDeclaration(node.parent) && node.parent.name === node) &&
+          !(ts.isMethodSignature(node.parent) && node.parent.name === node) &&
+          !(ts.isParameter(node.parent) && node.parent.name === node) &&
+          !(ts.isVariableDeclaration(node.parent) && node.parent.name === node) &&
+          !(ts.isBindingElement(node.parent) && node.parent.propertyName === node) &&
+          !(ts.isImportSpecifier(node.parent) && node.parent.propertyName === node) &&
+          !(ts.isExportSpecifier(node.parent) && node.parent.propertyName === node) &&
+          !(ts.isLabeledStatement(node.parent) && node.parent.label === node)
+        ) {
+          const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+          addViolation(
+            'arch/headless-no-dom',
+            absPath,
+            line + 1,
+            `Headless layer (${layer}) must not access global ${node.text}`,
+          );
+        }
       }
 
       ts.forEachChild(node, visit);
