@@ -1,6 +1,6 @@
 /**
  * Single authority for version declarations and CHANGELOG heading rules.
- * Imported by scripts/verify-guards.mjs and scripts/release.mjs.
+ * Imported by scripts/verify-guards.mjs (and optional local release helpers).
  * Keep the regexes here only; do not duplicate them elsewhere.
  * (.github/workflows/deploy.yml carries its own CI-side copy of the heading rule.)
  */

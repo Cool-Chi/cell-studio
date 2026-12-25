@@ -39,3 +39,12 @@ metadata.json
 
 # Local-only historical archive
 docs/archive/
+
+# Local-only maintenance & release scripts
+scripts/goal-assert.ps1
+scripts/goal-snapshot.ps1
+scripts/phase-closeout.ps1
+scripts/check-audit-refs.mjs
+scripts/release.mjs
+scripts/test-sensitive-words.ps1
+scripts/sensitive-scan-whitelist.txt
