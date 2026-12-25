@@ -26,8 +26,10 @@ import {
   LARGE_STRUCTURE_ATOM_THRESHOLD,
   MAX_ELECTRONIC_TABS,
   MAX_WORKSPACE_TABS,
+  confirmDiscardAndApplyPwaUpdate,
   createDefaultWorkspaceTab,
   loadGlobalColorPalette,
+  requestApplyPwaUpdate,
   useAppVersionCheck,
   useDeviceProfile,
   useEditorSession,
@@ -754,17 +756,19 @@ export function App() {
   const { applyUpdate } = appVersion;
 
   const handleRequestApplyUpdate = useCallback(() => {
-    if (workspaceTabs.anyTabDirty) {
-      modals.openPendingUpdateConfirm();
-      return;
-    }
-    void applyUpdate();
+    requestApplyPwaUpdate({
+      anyTabDirty: workspaceTabs.anyTabDirty,
+      openPendingUpdateConfirm: modals.openPendingUpdateConfirm,
+      applyUpdate,
+    });
   }, [workspaceTabs.anyTabDirty, modals.openPendingUpdateConfirm, applyUpdate]);
 
   const handleConfirmDiscardAndUpdate = useCallback(() => {
-    modals.closePendingUpdateConfirm();
-    allowNextUnloadOnce();
-    void applyUpdate();
+    confirmDiscardAndApplyPwaUpdate({
+      closePendingUpdateConfirm: modals.closePendingUpdateConfirm,
+      allowNextUnloadOnce,
+      applyUpdate,
+    });
   }, [modals.closePendingUpdateConfirm, allowNextUnloadOnce, applyUpdate]);
 
   const handleDismissParseError = useCallback(() => setParseError(null), []);

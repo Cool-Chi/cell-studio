@@ -2641,4 +2641,191 @@ describe('v1.2 Phase 1: IndexedDB v3 multi-project registry, v2->v3 atomic migra
       activeEntry!.cachedElectronicBytes,
     );
   });
+
+  it('executes real IndexedDB v3 transactions for dual-project isolation, clearProjectCacheData, deleteProjectData, and cross-project LRU eviction', async () => {
+    const fakeIdb = createFakeIdbFactory();
+    const backend = createIndexedDbProjectStorage(fakeIdb.factory)!;
+    const estimateGenerous = async () => ({ usage: 0, quota: 4 * 1024 * 1024 * 1024 });
+
+    const indexA = scanProjectFiles([{ path: 'IdbMatA/relax/CONTCAR', size: 22 }], {
+      projectName: 'IdbMatA',
+      sourceType: 'folder',
+    });
+    const indexB = scanProjectFiles([{ path: 'IdbMatB/relax/CONTCAR', size: 22 }], {
+      projectName: 'IdbMatB',
+      sourceType: 'folder',
+    });
+
+    // Save Project A + handle + electronic cache via real IDB backend
+    await savePersistedProject(
+      { index: indexA, referenceNodeId: null, expandedNodeIds: [], activeNodeId: 'relax' },
+      new Map([['relax/CONTCAR', 'IDB_CONTCAR_PROJECT_A']]),
+      {
+        backend,
+        sourceKind: 'directory-handle',
+        rootPathLabel: 'IdbMatA',
+        now: () => 10_000,
+      },
+    );
+    await persistActiveProjectHandle(
+      'directory',
+      makeMockDirectoryHandle('IdbMatA', {}, { initial: 'granted' }),
+      { backend, projectId: indexA.id, savedAt: 10_001 },
+    );
+
+    // Save Project B + handle + electronic cache via real IDB backend
+    await savePersistedProject(
+      { index: indexB, referenceNodeId: null, expandedNodeIds: [], activeNodeId: 'relax' },
+      new Map([['relax/CONTCAR', 'IDB_CONTCAR_PROJECT_B']]),
+      {
+        backend,
+        sourceKind: 'directory-handle',
+        rootPathLabel: 'IdbMatB',
+        now: () => 20_000,
+      },
+    );
+    await persistActiveProjectHandle(
+      'directory',
+      makeMockDirectoryHandle('IdbMatB', {}, { initial: 'granted' }),
+      { backend, projectId: indexB.id, savedAt: 20_001 },
+    );
+
+    const elecKeyA = buildElectronicCacheKey('IdbMatA', 'sigA');
+    const elecKeyB = buildElectronicCacheKey('IdbMatB', 'sigB');
+    await saveElectronicCacheEntry(
+      elecKeyA,
+      {
+        band: null,
+        projected: null,
+        dos: makeSampleDosPayload(32, 1.25),
+        fermi: { eFermi: 1.25, source: 'sibling-doscar', sourceLabel: 'DOSCAR', nonScfWarning: false },
+      },
+      { backend, projectId: indexA.id, sourcePaths: ['dos/DOSCAR'], estimateStorage: estimateGenerous, now: () => 20_100 },
+    );
+    await saveElectronicCacheEntry(
+      elecKeyB,
+      {
+        band: null,
+        projected: null,
+        dos: makeSampleDosPayload(32, 2.5),
+        fermi: { eFermi: 2.5, source: 'sibling-doscar', sourceLabel: 'DOSCAR', nonScfWarning: false },
+      },
+      { backend, projectId: indexB.id, sourcePaths: ['dos/DOSCAR'], estimateStorage: estimateGenerous, now: () => 20_200 },
+    );
+
+    // 1. Verify strict dual-project isolation in real IDB stores
+    expect(fakeIdb.getVersion()).toBe(3);
+    expect(await loadCachedProjectFile('relax/CONTCAR', { backend, projectId: indexA.id })).toBe(
+      'IDB_CONTCAR_PROJECT_A',
+    );
+    expect(await loadCachedProjectFile('relax/CONTCAR', { backend, projectId: indexB.id })).toBe(
+      'IDB_CONTCAR_PROJECT_B',
+    );
+    expect(fakeIdb.stores.get(PROJECT_CACHE_PROJECTS_STORE)?.size).toBe(2);
+    expect(fakeIdb.stores.get(PROJECT_CACHE_HANDLES_STORE)?.size).toBe(2);
+
+    // 2. clearProjectCacheData(A) clears ONLY A's files & electronic cache;
+    //    A/B projects registry, A/B handles, A/B meta, and B's files & electronic cache must all survive.
+    const cleared = await clearProjectCacheData(indexA.id, { backend });
+    expect(cleared.cleared).toBe(true);
+    expect(await loadCachedProjectFile('relax/CONTCAR', { backend, projectId: indexA.id })).toBeNull();
+    expect(
+      (await loadElectronicCacheEntry(elecKeyA, { backend, projectId: indexA.id })).data,
+    ).toBeNull();
+
+    // Registry and handles for BOTH A and B survive intact
+    const listedAfterClear = await listRegisteredProjects({ backend });
+    expect(listedAfterClear.projects.map((p) => p.projectId).sort()).toEqual(
+      [indexA.id, indexB.id].sort(),
+    );
+    expect(fakeIdb.stores.get(PROJECT_CACHE_PROJECTS_STORE)?.size).toBe(2);
+    expect(fakeIdb.stores.get(PROJECT_CACHE_HANDLES_STORE)?.size).toBe(2);
+    expect((await restorePersistedProjectHandle({ backend, projectId: indexA.id })).record?.name).toBe(
+      'IdbMatA',
+    );
+    expect((await restorePersistedProjectHandle({ backend, projectId: indexB.id })).record?.name).toBe(
+      'IdbMatB',
+    );
+    // Project B's files and electronic cache are completely untouched
+    expect(await loadCachedProjectFile('relax/CONTCAR', { backend, projectId: indexB.id })).toBe(
+      'IDB_CONTCAR_PROJECT_B',
+    );
+    expect(
+      (await loadElectronicCacheEntry(elecKeyB, { backend, projectId: indexB.id })).data,
+    ).not.toBeNull();
+
+    // 3. deleteProjectData(A) via removePersistedProject deletes ONLY A while keeping B fully intact
+    const removedA = await removePersistedProject(indexA.id, { backend });
+    expect(removedA.removed).toBe(true);
+    expect(removedA.nextActiveProjectId).toBe(indexB.id);
+    expect(fakeIdb.stores.get(PROJECT_CACHE_PROJECTS_STORE)?.size).toBe(1);
+    expect(fakeIdb.stores.get(PROJECT_CACHE_HANDLES_STORE)?.size).toBe(1);
+    expect((await loadPersistedProject({ backend, projectId: indexA.id })).state).toBeNull();
+    expect((await restorePersistedProjectHandle({ backend, projectId: indexA.id })).record).toBeNull();
+    expect(await loadCachedProjectFile('relax/CONTCAR', { backend, projectId: indexB.id })).toBe(
+      'IDB_CONTCAR_PROJECT_B',
+    );
+    expect((await restorePersistedProjectHandle({ backend, projectId: indexB.id })).record?.name).toBe(
+      'IdbMatB',
+    );
+
+    // 4. Cross-project LRU eviction on real IDB: add older project C, keep B active, evict C first
+    const indexC = scanProjectFiles([{ path: 'IdbMatC/relax/CONTCAR', size: 22 }], {
+      projectName: 'IdbMatC',
+      sourceType: 'folder',
+    });
+    await savePersistedProject(
+      { index: indexC, referenceNodeId: null, expandedNodeIds: [], activeNodeId: 'relax' },
+      new Map([['relax/CONTCAR', 'IDB_CONTCAR_PROJECT_C']]),
+      { backend, now: () => 5_000 },
+    );
+    await setActiveProjectId(indexB.id, { backend, now: () => 30_000 });
+
+    const elecKeyC = buildElectronicCacheKey('IdbMatC', 'sigC');
+    await saveElectronicCacheEntry(
+      elecKeyC,
+      {
+        band: null,
+        projected: null,
+        dos: makeSampleDosPayload(32, 0.75),
+        fermi: { eFermi: 0.75, source: 'sibling-doscar', sourceLabel: 'DOSCAR', nonScfWarning: false },
+      },
+      { backend, projectId: indexC.id, sourcePaths: ['dos/DOSCAR'], estimateStorage: estimateGenerous, now: () => 30_100 },
+    );
+
+    const quotaBeforeEvict = await computeProjectCacheQuotaSummary({
+      backend,
+      estimateStorage: estimateGenerous,
+    });
+    const perEntry = quotaBeforeEvict.usedElectronicBytes / 2;
+    const elecKeyB2 = buildElectronicCacheKey('IdbMatB', 'sigB2');
+    const savedB2 = await saveElectronicCacheEntry(
+      elecKeyB2,
+      {
+        band: null,
+        projected: null,
+        dos: makeSampleDosPayload(32, 3.25),
+        fermi: { eFermi: 3.25, source: 'sibling-doscar', sourceLabel: 'DOSCAR', nonScfWarning: false },
+      },
+      {
+        backend,
+        projectId: indexB.id,
+        sourcePaths: ['dos2/DOSCAR'],
+        maxTotalElectronicBytes: Math.ceil(perEntry * 2.2),
+        estimateStorage: estimateGenerous,
+        now: () => 30_200,
+      },
+    );
+    expect(savedB2.saved).toBe(true);
+    expect(savedB2.evictedKeys).toContain(elecKeyC);
+    expect(
+      (await loadElectronicCacheEntry(elecKeyC, { backend, projectId: indexC.id })).data,
+    ).toBeNull();
+    expect(
+      (await loadElectronicCacheEntry(elecKeyB, { backend, projectId: indexB.id })).data,
+    ).not.toBeNull();
+    expect(
+      (await loadElectronicCacheEntry(elecKeyB2, { backend, projectId: indexB.id })).data,
+    ).not.toBeNull();
+  });
 });

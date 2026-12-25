@@ -526,6 +526,46 @@ export function createAppVersionController(
   };
 }
 
+export interface RequestApplyPwaUpdateDeps {
+  readonly anyTabDirty: boolean;
+  readonly openPendingUpdateConfirm: () => void;
+  readonly applyUpdate: () => Promise<void> | void;
+}
+
+export type PwaUpdateRequestOutcome = 'confirm-required' | 'applying';
+
+/**
+ * Single source of truth for dirty-tab PWA update interception.
+ * Shared by App.tsx and integration tests so dirty-tab protection is never duplicated.
+ */
+export function requestApplyPwaUpdate(
+  deps: RequestApplyPwaUpdateDeps,
+): PwaUpdateRequestOutcome {
+  if (deps.anyTabDirty) {
+    deps.openPendingUpdateConfirm();
+    return 'confirm-required';
+  }
+  void deps.applyUpdate();
+  return 'applying';
+}
+
+export interface ConfirmDiscardAndApplyPwaUpdateDeps {
+  readonly closePendingUpdateConfirm: () => void;
+  readonly allowNextUnloadOnce: () => void;
+  readonly applyUpdate: () => Promise<void> | void;
+}
+
+/**
+ * Single source of truth for confirming dirty-tab discard before applying a PWA update.
+ */
+export function confirmDiscardAndApplyPwaUpdate(
+  deps: ConfirmDiscardAndApplyPwaUpdateDeps,
+): void {
+  deps.closePendingUpdateConfirm();
+  deps.allowNextUnloadOnce();
+  void deps.applyUpdate();
+}
+
 export const appVersionController = createAppVersionController();
 
 export function initPwaVersionUpdates(registerSwFn: RegisterSwFn): void {

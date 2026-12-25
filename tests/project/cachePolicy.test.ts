@@ -234,6 +234,25 @@ describe('Phase 1: Dynamic cache quota formulas and cross-project LRU eviction p
       'proj-mid::band/EIGENVAL',
     ]);
     expect(plan.freedBytes).toBe(115);
+
+    // Tight budget (existing = 215, incoming = 50, budget = 50 -> need >= 215 freed,
+    // which exceeds all non-active projects' 115 bytes combined):
+    // even after exhausting every non-active file, proj-active files must NEVER be evicted.
+    const tightPlan = planCrossProjectFileEvictions({
+      existingFiles: files,
+      projects,
+      activeProjectId: 'proj-active',
+      incomingBytes: 50,
+      effectiveFileBudgetBytes: 50,
+    });
+    expect(tightPlan.evictedFiles.map((f) => f.storageKey)).toEqual([
+      'proj-old::dos/DOSCAR',
+      'proj-old::relax/alt.cif',
+      'proj-old::relax/CONTCAR',
+      'proj-mid::band/EIGENVAL',
+    ]);
+    expect(tightPlan.evictedFiles.some((f) => f.projectId === 'proj-active')).toBe(false);
+    expect(tightPlan.freedBytes).toBe(115);
   });
 
   it('enforces strict 3-stage cross-project combined eviction order (non-active electronic -> non-active files -> active electronic)', () => {

@@ -5,8 +5,10 @@ import { createEditorState } from '../../src/editor';
 import {
   MAX_ELECTRONIC_TABS,
   MAX_WORKSPACE_TABS,
+  confirmDiscardAndApplyPwaUpdate,
   createAppVersionController,
   createDefaultWorkspaceTab,
+  requestApplyPwaUpdate,
   resolveDeviceProfile,
   useAppVersionCheck,
   useEditorSession,
@@ -950,19 +952,21 @@ describe('hooks/workspaceMemoAndTabs (A3-03 memo stability, DW-06 dirty ref sync
         getTabLimitNotice,
       });
 
-      // Exact App.tsx:667-679 dirty-tab update interception wiring
+      // Shared production dirty-tab update interception wiring used by App.tsx
       const handleRequestApplyUpdate = useCallback(() => {
-        if (workspaceTabs.anyTabDirty) {
-          modals.openPendingUpdateConfirm();
-          return;
-        }
-        void versionController.applyUpdate();
+        requestApplyPwaUpdate({
+          anyTabDirty: workspaceTabs.anyTabDirty,
+          openPendingUpdateConfirm: modals.openPendingUpdateConfirm,
+          applyUpdate: versionController.applyUpdate,
+        });
       }, [workspaceTabs.anyTabDirty, modals.openPendingUpdateConfirm]);
 
       const handleConfirmDiscardAndUpdate = useCallback(() => {
-        modals.closePendingUpdateConfirm();
-        workspaceTabs.allowNextUnloadOnce();
-        void versionController.applyUpdate();
+        confirmDiscardAndApplyPwaUpdate({
+          closePendingUpdateConfirm: modals.closePendingUpdateConfirm,
+          allowNextUnloadOnce: workspaceTabs.allowNextUnloadOnce,
+          applyUpdate: versionController.applyUpdate,
+        });
       }, [modals.closePendingUpdateConfirm, workspaceTabs.allowNextUnloadOnce]);
 
       return {
