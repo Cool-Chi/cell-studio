@@ -1477,4 +1477,146 @@ describe('hooks/useElectronicWorkspace concurrency, DW-02 cancellation, and DW-0
 
     await mounted.unmount();
   });
+
+  it('drops late non-streaming EIGENVAL/DOSCAR response from group A after switching to faster group B (isRequestStale guard)', async () => {
+    // Non-PROCAR fixture: relies strictly on isRequestStale (readNodeFileText does not take an AbortSignal)
+    const filesByPath = new Map<string, string>([
+      ['matA/band/POSCAR', SAMPLE_POSCAR],
+      ['matA/band/KPOINTS', SAMPLE_KPOINTS],
+      ['matA/band/EIGENVAL', makeEigenvalText(1.4)],
+      ['matA/dos/DOSCAR', makeDoscarText(0.1)],
+      ['matB/band/POSCAR', SAMPLE_POSCAR],
+      ['matB/band/KPOINTS', SAMPLE_KPOINTS],
+      ['matB/band/EIGENVAL', makeEigenvalText(2.8)],
+      ['matB/dos/DOSCAR', makeDoscarText(0.4)],
+    ]);
+
+    const encoder = new TextEncoder();
+    const projectIndex = scanProjectFiles(
+      Array.from(filesByPath.entries()).map(([path, text]) => ({
+        path,
+        size: encoder.encode(text).byteLength,
+        lastModified: 1_720_000_000_000,
+      })),
+      { projectName: 'NonProcarRaceProject', sourceType: 'folder' },
+    );
+
+    const groups = buildElectronicGroups(projectIndex);
+    const groupA = groups.find((g) => g.displayName === 'matA')!;
+    const groupB = groups.find((g) => g.displayName === 'matB')!;
+    expect(groupA).toBeDefined();
+    expect(groupB).toBeDefined();
+
+    const { backend, savedRecords } = createSpyElectronicBackend();
+    const cacheGuardHarness = makeStatefulElectronicCacheGuard();
+    const matAEigenvalGate = createDeferred<ReadNodeFileTextResult>();
+    const matAEigenvalEntered = createDeferred<void>();
+
+    const readNodeFileText = async (
+      nodeId: string,
+      overrideFilePath?: string,
+    ): Promise<ReadNodeFileTextResult> => {
+      const targetPath = overrideFilePath ?? '';
+      if (targetPath === 'matA/band/EIGENVAL') {
+        matAEigenvalEntered.resolve();
+        return matAEigenvalGate.promise;
+      }
+      const resolved = findEntryOnNode(projectIndex, nodeId, targetPath);
+      const text = filesByPath.get(targetPath);
+      if (!resolved || text === undefined) {
+        return { ok: false, code: 'file-not-found', message: `Missing ${targetPath}` };
+      }
+      return {
+        ok: true,
+        text,
+        node: resolved.node,
+        fileEntry: resolved.fileEntry,
+      };
+    };
+
+    const mounted = await renderHook<UseElectronicWorkspaceReturn, UseElectronicWorkspaceOptions>(
+      (props) => useElectronicWorkspace(props),
+      {
+        initialProps: {
+          projectIndex,
+          electronicGroups: groups,
+          readNodeFileText,
+          readProjectFileTailText: async () => ({
+            ok: false,
+            code: 'file-not-found',
+            message: 'No OUTCAR',
+          }),
+          openProjectFileStream: async () => ({
+            ok: false,
+            code: 'file-not-found',
+            message: 'No PROCAR',
+          }),
+          resolveEffectiveElementColor: DEFAULT_COLOR_RESOLVER,
+          electronicCacheOptions: { backend },
+          electronicCacheGuard: cacheGuardHarness.guard,
+          plotPrefsStorage: null,
+        },
+      },
+    );
+
+    // 1. Begin loading group A -> stalls on non-streaming EIGENVAL read
+    let loadAPromise!: Promise<boolean>;
+    await act(async () => {
+      loadAPromise = mounted.result.current.loadElectronicFromGroup(groupA);
+      await matAEigenvalEntered.promise;
+    });
+
+    // 2. Immediately switch to faster group B -> finishes cleanly and populates state + cache
+    await act(async () => {
+      const okB = await mounted.result.current.loadElectronicFromGroup(groupB);
+      expect(okB).toBe(true);
+      await flushMicrotasks(12);
+    });
+
+    expect(mounted.result.current.status).toBe('ready');
+    expect(mounted.result.current.groupName).toBe('matB');
+    const cbmBAfterB =
+      mounted.result.current.bandData!.energiesUp[
+        getBandValueIndex(0, 1, mounted.result.current.bandData!.nBands)
+      ];
+    expect(cbmBAfterB).toBeCloseTo(2.8, 4);
+    expect(mounted.result.current.resolvedFermi.eFermi).toBeCloseTo(0.4, 4);
+    expect(savedRecords).toHaveLength(1);
+    expect((savedRecords[0]!.sourcePaths ?? []).some((p) => p.startsWith('matB/'))).toBe(true);
+
+    // 3. Release stalled group A EIGENVAL read -> late response MUST be dropped without mutating state or cache
+    const resolvedA = findEntryOnNode(projectIndex, groupA.bandNodeId!, 'matA/band/EIGENVAL')!;
+    await act(async () => {
+      matAEigenvalGate.resolve({
+        ok: true,
+        text: filesByPath.get('matA/band/EIGENVAL')!,
+        node: resolvedA.node,
+        fileEntry: resolvedA.fileEntry,
+      });
+      const okA = await loadAPromise;
+      expect(okA).toBe(false);
+      await flushMicrotasks(16);
+    });
+
+    // Final view and binary cache strictly retain ONLY group B
+    expect(mounted.result.current.status).toBe('ready');
+    expect(mounted.result.current.groupName).toBe('matB');
+    expect(mounted.result.current.activeGroup?.displayName).toBe('matB');
+    const finalCbm =
+      mounted.result.current.bandData!.energiesUp[
+        getBandValueIndex(0, 1, mounted.result.current.bandData!.nBands)
+      ];
+    expect(finalCbm).toBeCloseTo(2.8, 4);
+    expect(mounted.result.current.resolvedFermi.eFermi).toBeCloseTo(0.4, 4);
+    expect(savedRecords).toHaveLength(1);
+    expect(
+      savedRecords.every(
+        (rec) =>
+          (rec.sourcePaths ?? []).length > 0 &&
+          (rec.sourcePaths ?? []).every((p) => p.startsWith('matB/')),
+      ),
+    ).toBe(true);
+
+    await mounted.unmount();
+  });
 });
