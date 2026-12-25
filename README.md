@@ -182,7 +182,7 @@ npm run dev
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | 單向資料流、無頭與渲染分層隔離矩陣、座標／`renderOrder` 慣例與 `manualChunks` 分包策略 |
 | [`docs/COMPONENTS.md`](docs/COMPONENTS.md) | UI 元件索引與切片邊界（`RightPanelShell`、`InspectorPanel`、`ProjectTreeSidebar`、繪圖圖層與彈窗） |
 | [`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md) | Porcelain／Obsidian 色彩 Token、字級規範、6 項靜態紅線與零 Re-render 動效契約 |
-| [`docs/DECISIONS.md`](docs/DECISIONS.md) | 架構決策記錄(`ADR-001` 至 `ADR-077`),涵蓋物理邊界,VASP I/O 防呆,反折疊,快取與競態防線 |
+| [`docs/DECISIONS.md`](docs/DECISIONS.md) | 架構決策記錄索引（收錄筆數見 [`PROJECT_STATE.md`](PROJECT_STATE.md)），涵蓋物理邊界、VASP I/O 防呆、反折疊、快取與競態防線 |
 | [`docs/PLAYBOOKS.md`](docs/PLAYBOOKS.md) | 新增 3D 圖層、可 Undo 操作、電子結構功能、UI 元件與 Tag 發版檢核清單 |
 
 ---
@@ -341,7 +341,7 @@ Available scripts in `package.json`:
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Unidirectional data flow, headless/renderer isolation matrix, coordinate/`renderOrder` math, and `manualChunks` splitting |
 | [`docs/COMPONENTS.md`](docs/COMPONENTS.md) | UI component inventory and slice boundaries (`RightPanelShell`, `InspectorPanel`, `ProjectTreeSidebar`, plot layers, lazy modals) |
 | [`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md) | Porcelain/Obsidian semantic tokens, typography rules, 6 static scan redlines, and zero-re-render motion contracts |
-| [`docs/DECISIONS.md`](docs/DECISIONS.md) | Architecture Decision Records (`ADR-001`–`ADR-077`) covering physics bounds, VASP I/O guards, band unfolding, caching, and async races |
+| [`docs/DECISIONS.md`](docs/DECISIONS.md) | Architecture Decision Records index (current count tracked in [`PROJECT_STATE.md`](PROJECT_STATE.md)) covering physics bounds, VASP I/O guards, band unfolding, caching, and async races |
 | [`docs/PLAYBOOKS.md`](docs/PLAYBOOKS.md) | Step-by-step checklists for adding 3D layers, undoable edits, electronic features, UI components, and tag releases |
 
 ---

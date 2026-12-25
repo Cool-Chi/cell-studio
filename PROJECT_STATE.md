@@ -9,7 +9,7 @@
 | **目前版本** | `v1.3.0` |
 | **當前階段** | `v1.3.0` Phase 0~5, 第二輪治理工具升級與基準文件模板遷移已完成並併入 `main` (分支 `feat/v1.3-band-unfolding` 凍結保留) |
 | **現行實測基準** | 原始碼 283 TS/TSX + 1 CSS (`src/` 284 檔); 測試 88 測試檔 / 774 測試案例; `npm run guard` 0 違規 / 0 循環依賴; 主包 `< 500 kB` (0 警告); ADR 80 筆 |
-| **最後更新** | 2026-12-23 |
+| **最後更新** | 2026-12-25 |
 
 ---
 
@@ -28,16 +28,16 @@
 
 ## 2. 路線圖與里程碑
 
-| 里程碑 | 版本 | 核心交付摘要 | 狀態 | 歸檔規格書 |
+| 里程碑 | 版本 | 核心交付摘要 | 狀態 | 本機歸檔規格書 (local-only) |
 | :--- | :--- | :--- | :--- | :--- |
-| **M1~M7** | `v0.1.0~v0.8.0` | 無頭核心引擎, 3D 檢視器與 PWA, 互動編輯器, 多面體與對稱性引擎, 多格式互通, 晶面/切層/向量場, 設計系統與雙語文件體系 | 已完成 | `docs/archive/M1_SPEC.md` ~ `docs/archive/M7_SPEC.md` |
-| **M8~M9.9** | `v0.9.0~v0.10.9` | 行動裝置與多晶體分頁工作區, 零重渲染物理動效, 定量結構分析與批次表, 視覺渲染與三層配色, 專案檔案樹/惰性 ZIP/IDB 快取, 三層混合化學鍵引擎 | 已完成 | `docs/archive/M8_SPEC.md` ~ `docs/archive/M9_9_SPEC.md` |
-| **M10~M10.8.4** | `v0.11.0~v0.13.3` | VASP 能帶與 DOS 繪圖工作區, 階段電子群組與原生句柄持久化, 雙視圖統一與 Zen 模式, 雙軸裝置自適應與串流進度快取 | 已完成 | `docs/archive/M10_SPEC.md` ~ `docs/archive/M10_8_SPEC.md` |
-| **v1.0.0** | `v1.0.0` | 系統強化 (Phase 1~3): 跨平台抽象 `src/platform/`, 非同步世代與離屏防線, 動態分包與巨型模組拆解, 高價值測試與雙路徑總檢 | 已完成 | `docs/archive/V1_0_HARDENING_SPEC.md`, `docs/archive/V1_AUDIT_LEDGER.md`, `docs/archive/PROJECT_STATE_ARCHIVE.md` |
-| **v1.0.1** | `v1.0.1` | 收尾微調: 輔助 Hook 參照穩定化, `React.Profiler` 重繪探針與 DW-04/DW-06 競態回歸補強 | 已完成 | `docs/archive/PROJECT_STATE_ARCHIVE.md` |
-| **v1.1.0** | `v1.1.0` | 程式碼健檢與模組化重構 (Phase 1A~6B): 0 循環依賴, 嚴格模式與解析防呆, i18n/電子繪圖/專案/Hook/視口無環拆解與 UX 精進 | 已完成 | `docs/archive/PHASE0_AUDIT_REPORT.md`, `docs/archive/PRE_PHASE6_AUDIT_REPORT.md`, `docs/archive/PROJECT_STATE_ARCHIVE.md` |
-| **v1.2.0** | `v1.2.0` | 多專案工作區 (Phase 1~5): IDB v3 多專案與動態配額, 雙軌側欄, 唯讀文字檢視器, 能帶多分頁與熱池, 語意分頁群組與四級頂部列 | 已完成 | `docs/archive/V1_2_SPEC.md`, `docs/archive/PROJECT_STATE_ARCHIVE.md` |
-| **v1.3.0** | `v1.3.0` | 超胞能帶反折疊 (Phase 0~5): 無頭反折疊核心, `WAVECAR` 隔離與三源切片, ES Web Worker, 向量 SVG 散點與雙 UI 入口 | 已完成 | `docs/archive/V1_3_SPEC.md`, `docs/archive/PROJECT_STATE_ARCHIVE.md` |
+| **M1~M7** | `v0.1.0~v0.8.0` | 無頭核心引擎, 3D 檢視器與 PWA, 互動編輯器, 多面體與對稱性引擎, 多格式互通, 晶面/切層/向量場, 設計系統與雙語文件體系 | 已完成 | `docs/archive/M1_SPEC.md` ~ `M7_SPEC.md` (local-only) |
+| **M8~M9.9** | `v0.9.0~v0.10.9` | 行動裝置與多晶體分頁工作區, 零重渲染物理動效, 定量結構分析與批次表, 視覺渲染與三層配色, 專案檔案樹/惰性 ZIP/IDB 快取, 三層混合化學鍵引擎 | 已完成 | `docs/archive/M8_SPEC.md` ~ `M9_9_SPEC.md` (local-only) |
+| **M10~M10.8.4** | `v0.11.0~v0.13.3` | VASP 能帶與 DOS 繪圖工作區, 階段電子群組與原生句柄持久化, 雙視圖統一與 Zen 模式, 雙軸裝置自適應與串流進度快取 | 已完成 | `docs/archive/M10_SPEC.md` ~ `M10_8_SPEC.md` (local-only) |
+| **v1.0.0** | `v1.0.0` | 系統強化 (Phase 1~3): 跨平台抽象 `src/platform/`, 非同步世代與離屏防線, 動態分包與巨型模組拆解, 高價值測試與雙路徑總檢 | 已完成 | `docs/archive/V1_0_HARDENING_SPEC.md`, `V1_AUDIT_LEDGER.md`, `PROJECT_STATE_ARCHIVE.md` (local-only) |
+| **v1.0.1** | `v1.0.1` | 收尾微調: 輔助 Hook 參照穩定化, `React.Profiler` 重繪探針與 DW-04/DW-06 競態回歸補強 | 已完成 | `docs/archive/PROJECT_STATE_ARCHIVE.md` (local-only) |
+| **v1.1.0** | `v1.1.0` | 程式碼健檢與模組化重構 (Phase 1A~6B): 0 循環依賴, 嚴格模式與解析防呆, i18n/電子繪圖/專案/Hook/視口無環拆解與 UX 精進 | 已完成 | `docs/archive/PHASE0_AUDIT_REPORT.md`, `PRE_PHASE6_AUDIT_REPORT.md`, `PROJECT_STATE_ARCHIVE.md` (local-only) |
+| **v1.2.0** | `v1.2.0` | 多專案工作區 (Phase 1~5): IDB v3 多專案與動態配額, 雙軌側欄, 唯讀文字檢視器, 能帶多分頁與熱池, 語意分頁群組與四級頂部列 | 已完成 | `docs/archive/V1_2_SPEC.md`, `PROJECT_STATE_ARCHIVE.md` (local-only) |
+| **v1.3.0** | `v1.3.0` | 超胞能帶反折疊 (Phase 0~5): 無頭反折疊核心, `WAVECAR` 隔離與三源切片, ES Web Worker, 向量 SVG 散點與雙 UI 入口 | 已完成 | `docs/archive/V1_3_SPEC.md`, `PROJECT_STATE_ARCHIVE.md` (local-only) |
 
 ## 3. 檔案結構索引
 
@@ -58,8 +58,8 @@
 | `src/components/` | React UI 元件, 雙視圖工作區, `React.lazy` 對話框與 `React.memo` 切片面板 |
 | `src/i18n/` | 零依賴 `en` / `zh-TW` 雙語領域子字典 (`locales/`) 與 Context |
 | `tests/` | Vitest 單元與整合測試套件 (對應 `src/` 分層結構, 含 `helpers/` 與 `scripts/`) |
-| `docs/` | 治理與架構基準文件, `decisions/` ADR 葉節點與 `archive/` 歷史歸檔 |
-| `scripts/` | 靜態守門 (`verify-guards.mjs`), 引用檢查 (`check-audit-refs.mjs`), 敏感字掃描, 階段收尾與發版腳本 (`release.mjs`) |
+| `docs/` | 治理與架構基準文件, `decisions/` ADR 葉節點 (`archive/` 為本機歸檔, local-only) |
+| `scripts/` | 公開版控腳本: 靜態守門 (`verify-guards.mjs`) 與版號規則 (`lib/versionRules.mjs`); 其餘 7 檔 (快照/斷言/收尾/引用檢查/敏感字掃描與白名單/發版輔助) 為本機專屬 (local-only) |
 
 ## 4. 下一步
 

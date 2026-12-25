@@ -18,12 +18,12 @@
 | `LOCAL_VERIFY_CMD` | `npm.cmd run check` |
 | `GUARD_CMD` | `npm run guard` (`scripts/verify-guards.mjs`) |
 | `CODE_DIRS` / `TEST_DIRS` | `src/` / `tests/` |
-| `LOCAL_ONLY_FILES` | `AGENTS.md`, `PROJECT_STATE.md`, `CHANGELOG.md`, `docs/skills/`, `package.json`, `package-lock.json`, `vite.config.ts`, `tsconfig.json`, `CITATION.cff`, `scripts/`, `.local-plans/`, `.github/`, `.aistudio-relay.json`, `src/hooks/appVersionController.ts`, `tests/hooks/appVersionController.test.ts` (必含項見 §5.3; 須同步寫入 `.aistudio-relay.json` `excludePaths`) |
+| `LOCAL_ONLY_FILES` | `AGENTS.md`, `PROJECT_STATE.md`, `CHANGELOG.md`, `docs/skills/`, `docs/archive/` (local-only), `package.json`, `package-lock.json`, `vite.config.ts`, `tsconfig.json`, `CITATION.cff`, `scripts/` (其中 `verify-guards.mjs` 與 `lib/versionRules.mjs` 維持公開版控; 其餘 7 檔為 local-only), `.local-plans/`, `.github/`, `.aistudio-relay.json`, `src/hooks/appVersionController.ts`, `tests/hooks/appVersionController.test.ts` (必含項見 §5.3; 須同步寫入 `.aistudio-relay.json` `excludePaths`) |
 | `READONLY_DIRS` | `src/core/` |
 | `VERSION_FILE_1` | `package.json` |
-| `SENSITIVE_SCAN_SCRIPT` | `scripts/test-sensitive-words.ps1` (搭配 `scripts/sensitive-scan-whitelist.txt`) |
-| `PHASE_CLOSEOUT_SCRIPT` | `scripts/phase-closeout.ps1` |
-| `AUDIT_REF_SCRIPT` / `RELEASE_SCRIPT` | `scripts/check-audit-refs.mjs` / `scripts/release.mjs` |
+| `SENSITIVE_SCAN_SCRIPT` | `scripts/test-sensitive-words.ps1` (local-only; 搭配 `scripts/sensitive-scan-whitelist.txt` local-only) |
+| `PHASE_CLOSEOUT_SCRIPT` | `scripts/phase-closeout.ps1` (local-only) |
+| `AUDIT_REF_SCRIPT` / `RELEASE_SCRIPT` | `scripts/check-audit-refs.mjs` (local-only) / `scripts/release.mjs` (local-only) |
 
 ---
 
@@ -31,7 +31,7 @@
 
 - **嚴禁全量盲讀**: 開工前僅讀對應權威文件.
 - **同對話防重讀**: 同一對話內已讀且未異動之基準文件不重複讀取.
-- **歷史歸檔禁讀**: `docs/archive/*` 預設禁讀, 僅使用者明確點名考古時可查.
+- **歷史歸檔禁讀**: `docs/archive/*` (local-only, 已退出版控並列入 `.gitignore`) 預設禁讀, 僅使用者明確點名考古時可於本機查閱.
 - **技能邊界**: 全域 `.agents/skills/*` 與 `.gemini/config/skills/*` 通用不入庫; `docs/skills/*` 僅本機寫 (`excludePaths` 防覆蓋, 可供讀), 觸及才讀; `docs/decisions/*` 遵 §5.3 (收尾可寫, 一般 Phase 附草稿); `docs/*_SPEC.md` 僅現行規格存在時按需讀取指定章節.
 
 | 任務類型 | 必讀文件 (上限) | 按需延伸 |
@@ -103,8 +103,8 @@
 - **提問分流**: 技術類且無重大歧異之問題 (架構, 型別, 效能, 演算法, 邊界容錯) 由本機 Agent 依工程專業直接答覆; 產品取捨, 視覺風格, 互動習慣或個人偏好才經 `/grill-me` (`ask_question`) 交使用者決策.
 
 ### 5.3 雙端檔案寫入邊界與 Milestone 收尾
-- **本機專屬檔 (嚴禁 AI Studio 修改或回流覆蓋)**: 即 §0 `LOCAL_ONLY_FILES`, 必含 `AGENTS.md`, `PROJECT_STATE.md`, `CHANGELOG.md`, `docs/skills/`, `.local-plans/`, `.github/`, `.aistudio-relay.json`, 版號宣告檔 (`package.json`, `src/hooks/appVersionController.ts`, `tests/hooks/appVersionController.test.ts`), 根目錄組態 (`package-lock.json`, `vite.config.ts`, `tsconfig.json`, `CITATION.cff`) 與 `scripts/` (含守門, 引用驗證, 敏感字掃描, 快照斷言, 階段收尾與發版腳本); 須同步寫入 `.aistudio-relay.json` `excludePaths` (腳本層雙重鎖).
-- **`.local-plans/`**: 僅放本機編排進度檔, 臨時草稿與稽核工具, 列入 `.gitignore` 與 `excludePaths`, 嚴禁 AI Studio 讀取; 版本更新大綱仍置於 `docs/*_SPEC.md`, 結案後歸檔至 `docs/archive/`.
+- **本機專屬檔 (嚴禁 AI Studio 修改或回流覆蓋)**: 即 §0 `LOCAL_ONLY_FILES`, 必含 `AGENTS.md`, `PROJECT_STATE.md`, `CHANGELOG.md`, `docs/skills/`, `docs/archive/` (local-only, 已退出版控), `.local-plans/`, `.github/`, `.aistudio-relay.json`, 版號宣告檔 (`package.json`, `src/hooks/appVersionController.ts`, `tests/hooks/appVersionController.test.ts`), 根目錄組態 (`package-lock.json`, `vite.config.ts`, `tsconfig.json`, `CITATION.cff`) 與 `scripts/` (其中 `verify-guards.mjs` 與 `lib/versionRules.mjs` 維持公開版控; `goal-assert.ps1`, `goal-snapshot.ps1`, `phase-closeout.ps1`, `check-audit-refs.mjs`, `release.mjs`, `test-sensitive-words.ps1`, `sensitive-scan-whitelist.txt` 共 7 檔為 local-only 且已退出版控); 須同步寫入 `.aistudio-relay.json` `excludePaths` (腳本層雙重鎖).
+- **`.local-plans/`**: 僅放本機編排進度檔, 臨時草稿與稽核工具, 列入 `.gitignore` 與 `excludePaths`, 嚴禁 AI Studio 讀取; 版本更新大綱仍置於 `docs/*_SPEC.md`, 結案後移入本機歸檔 `docs/archive/` (local-only).
 - **AI Studio 負責範圍**: `CODE_DIRS` (`src/` 排除上述版號檔), `TEST_DIRS` (`tests/` 排除上述版號測試), 收尾 Phase 受影響之 `docs/` 基準分冊 (含 `docs/ARCHITECTURE.md`, `docs/COMPONENTS.md`, `docs/DECISIONS.md`, `docs/decisions/*`, `docs/DESIGN_SYSTEM.md`, `docs/PLAYBOOKS.md`; 排除 `docs/archive/`, `docs/skills/*`; 禁改版號字樣; 一般 Phase 決策以草稿附於回覆末段, 由本機於收尾 Phase 寫入); `READONLY_DIRS` (`src/core/`) 禁改.
 - **回流**: 自 `aistudio` 僅依上列「AI Studio 負責範圍」白名單提取, 預設不帶 `-Force`, 並列出遠端 `D` 狀態檔案 (細節見 SOP 7.4).
 - **收尾 Phase 數據包**: `PROJECT_STATE.md` 屬本機專屬, AI Studio 於收尾 Phase 回覆末段附最新檔數, 測試總數與索引更新摘要 (數據包), 由本機回流時統一寫入 `PROJECT_STATE.md` (統計僅寫 `PROJECT_STATE.md`, 他處以指標引用).
