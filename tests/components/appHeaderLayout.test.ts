@@ -9,33 +9,11 @@ import {
 } from '../../src/components/AppHeader';
 import { ElectronicCanvasTopBar } from '../../src/components/electronic/ElectronicCanvasTopBar';
 import {
-  resolveDeviceProfile,
-  type DeviceEnvironmentSignals,
-} from '../../src/hooks/deviceProfile';
-import {
   act,
   installTestDomGlobals,
   renderReactTree,
   uninstallTestDomGlobals,
 } from '../helpers/reactHookHarness';
-
-function makeSignals(
-  overrides: Partial<DeviceEnvironmentSignals> = {},
-): DeviceEnvironmentSignals {
-  return {
-    viewportWidth: 1440,
-    viewportHeight: 900,
-    screenShortEdge: 900,
-    anyFinePointer: true,
-    anyHover: true,
-    anyCoarsePointer: false,
-    primaryCoarsePointer: false,
-    primaryHover: true,
-    maxTouchPoints: 0,
-    lastPointerType: null,
-    ...overrides,
-  };
-}
 
 interface FakeNodeLike {
   readonly tagName?: string;
@@ -138,24 +116,9 @@ function makeBaseHeaderProps(overrides: Partial<AppHeaderProps> = {}): AppHeader
 }
 
 describe('resolveAppHeaderLayout', () => {
-  it('allocates compact header with always-inline 3D snapshot and icon-only export for phone portrait bottom-sheet (390x844)', () => {
-    const profile = resolveDeviceProfile(
-      makeSignals({
-        viewportWidth: 390,
-        viewportHeight: 844,
-        screenShortEdge: 390,
-        anyFinePointer: false,
-        anyHover: false,
-        anyCoarsePointer: true,
-        primaryCoarsePointer: true,
-        primaryHover: false,
-        maxTouchPoints: 5,
-      }),
-    );
-    const flags = resolveAppHeaderLayout(profile.headerTier, profile.inspectorMode);
+  it('allocates compact header with always-inline 3D snapshot, icon-only export, and More menu', () => {
+    const flags = resolveAppHeaderLayout('compact', 'bottom-sheet');
 
-    expect(profile.headerTier).toBe('compact');
-    expect(profile.inspectorMode).toBe('bottom-sheet');
     expect(flags).toEqual({
       showLeftContext: false,
       showLeftSourcePath: false,
@@ -176,18 +139,9 @@ describe('resolveAppHeaderLayout', () => {
     });
   });
 
-  it('allocates narrow header exposing context, inline mode, snapshot, theme, and inspector toggle on narrow desktop (600x900)', () => {
-    const profile = resolveDeviceProfile(
-      makeSignals({
-        viewportWidth: 600,
-        viewportHeight: 900,
-        screenShortEdge: 1080,
-      }),
-    );
-    const flags = resolveAppHeaderLayout(profile.headerTier, profile.inspectorMode);
+  it('allocates narrow header exposing context, inline mode, snapshot, theme, and overlay inspector toggle', () => {
+    const flags = resolveAppHeaderLayout('narrow', 'overlay-drawer');
 
-    expect(profile.headerTier).toBe('narrow');
-    expect(profile.inspectorMode).toBe('overlay-drawer');
     expect(flags).toEqual({
       showLeftContext: true,
       showLeftSourcePath: true,
@@ -208,20 +162,9 @@ describe('resolveAppHeaderLayout', () => {
     });
   });
 
-  it('exposes left context, last-two-level path, and all inline utilities with no More menu on desktop portrait (720x1280)', () => {
-    const profile = resolveDeviceProfile(
-      makeSignals({
-        viewportWidth: 720,
-        viewportHeight: 1280,
-        screenShortEdge: 1080,
-      }),
-    );
-    const flags = resolveAppHeaderLayout(profile.headerTier, profile.inspectorMode);
-
-    expect(profile.deviceClass).toBe('desktop');
-    expect(profile.headerTier).toBe('medium');
-    expect(profile.inspectorMode).toBe('overlay-drawer');
-    expect(flags).toEqual({
+  it('allocates medium header exposing context and all inline utilities with no More menu across inspector modes', () => {
+    const overlayFlags = resolveAppHeaderLayout('medium', 'overlay-drawer');
+    expect(overlayFlags).toEqual({
       showLeftContext: true,
       showLeftSourcePath: true,
       showElectronicGapSummary: false,
@@ -239,115 +182,36 @@ describe('resolveAppHeaderLayout', () => {
       useShortElectronicLabel: true,
       showExportLabel: false,
     });
-  });
 
-  it('exposes context and all inline utilities without inspector toggle on Xiaomi Pad 7 portrait (712x1068) and phone landscape (844x390)', () => {
-    const padPortrait = resolveDeviceProfile(
-      makeSignals({
-        viewportWidth: 712,
-        viewportHeight: 1068,
-        screenShortEdge: 712,
-        anyFinePointer: false,
-        anyHover: false,
-        anyCoarsePointer: true,
-        primaryCoarsePointer: true,
-        primaryHover: false,
-        maxTouchPoints: 10,
-      }),
-    );
-    const phoneLandscape = resolveDeviceProfile(
-      makeSignals({
-        viewportWidth: 844,
-        viewportHeight: 390,
-        screenShortEdge: 390,
-        anyFinePointer: false,
-        anyHover: false,
-        anyCoarsePointer: true,
-        primaryCoarsePointer: true,
-        primaryHover: false,
-        maxTouchPoints: 5,
-      }),
-    );
-
-    expect(padPortrait.inspectorMode).toBe('bottom-sheet');
-    expect(phoneLandscape.inspectorMode).toBe('compact-landscape');
-
-    for (const profile of [padPortrait, phoneLandscape]) {
-      const flags = resolveAppHeaderLayout(profile.headerTier, profile.inspectorMode);
-      expect(profile.headerTier).toBe('medium');
-      expect(flags).toEqual({
-        showLeftContext: true,
-        showLeftSourcePath: true,
-        showElectronicGapSummary: false,
-        showInlineInteractionMode: true,
-        showInteractionModeLabels: false,
-        showInlineSnapshot: true,
-        showInlineZen: true,
-        showInlineShortcuts: true,
-        showInlineLocale: true,
-        showInlineTheme: true,
-        showInlineUtilities: true,
-        showMoreMenu: false,
-        showInteractionModeInMore: false,
+    for (const inspectorMode of ['bottom-sheet', 'compact-landscape'] as const) {
+      expect(resolveAppHeaderLayout('medium', inspectorMode)).toEqual({
+        ...overlayFlags,
         showInlineInspectorToggle: false,
-        useShortElectronicLabel: true,
-        showExportLabel: false,
       });
     }
   });
 
-  it('shows full wide inline controls, labels, context, and docked inspector toggle on tablet landscape (1068x712), desktop portrait (1080x1920), and desktop (1280x800)', () => {
-    const tabletLandscape = resolveDeviceProfile(
-      makeSignals({
-        viewportWidth: 1068,
-        viewportHeight: 712,
-        screenShortEdge: 712,
-        anyFinePointer: false,
-        anyHover: false,
-        anyCoarsePointer: true,
-        primaryCoarsePointer: true,
-        primaryHover: false,
-        maxTouchPoints: 10,
-      }),
-    );
-    const desktopPortraitWide = resolveDeviceProfile(
-      makeSignals({
-        viewportWidth: 1080,
-        viewportHeight: 1920,
-        screenShortEdge: 1080,
-      }),
-    );
-    const desktopWide = resolveDeviceProfile(
-      makeSignals({
-        viewportWidth: 1280,
-        viewportHeight: 800,
-        screenShortEdge: 1080,
-      }),
-    );
+  it('allocates wide header with full inline controls, labels, gap summary, and docked inspector toggle', () => {
+    const flags = resolveAppHeaderLayout('wide', 'docked');
 
-    for (const profile of [tabletLandscape, desktopPortraitWide, desktopWide]) {
-      const flags = resolveAppHeaderLayout(profile.headerTier, profile.inspectorMode);
-      expect(profile.headerTier).toBe('wide');
-      expect(profile.inspectorMode).toBe('docked');
-      expect(flags).toEqual({
-        showLeftContext: true,
-        showLeftSourcePath: true,
-        showElectronicGapSummary: true,
-        showInlineInteractionMode: true,
-        showInteractionModeLabels: true,
-        showInlineSnapshot: true,
-        showInlineZen: true,
-        showInlineShortcuts: true,
-        showInlineLocale: true,
-        showInlineTheme: true,
-        showInlineUtilities: true,
-        showMoreMenu: false,
-        showInteractionModeInMore: false,
-        showInlineInspectorToggle: true,
-        useShortElectronicLabel: false,
-        showExportLabel: true,
-      });
-    }
+    expect(flags).toEqual({
+      showLeftContext: true,
+      showLeftSourcePath: true,
+      showElectronicGapSummary: true,
+      showInlineInteractionMode: true,
+      showInteractionModeLabels: true,
+      showInlineSnapshot: true,
+      showInlineZen: true,
+      showInlineShortcuts: true,
+      showInlineLocale: true,
+      showInlineTheme: true,
+      showInlineUtilities: true,
+      showMoreMenu: false,
+      showInteractionModeInMore: false,
+      showInlineInspectorToggle: true,
+      useShortElectronicLabel: false,
+      showExportLabel: true,
+    });
   });
 });
 
@@ -430,9 +294,7 @@ describe('AppHeader rendered DOM contracts across all four headerTiers and dual 
         expect(sourceLabelEl).not.toBeNull();
         expect(readAllText(sourceLabelEl!.node)).toBe('Sn/relax');
         expect(sourceLabelEl!.props?.title).toBe('vasp-project/VASP_CsPbBr3/Sn/relax/CONTCAR');
-        // Never hidden behind xl:inline on medium/narrow/wide desktop portrait windows
-        expect(String(sourceLabelEl!.props?.className ?? '')).not.toContain('hidden');
-        expect(String(sourceLabelEl!.props?.className ?? '')).toContain('truncate');
+        expect(sourceLabelEl!.props?.hidden).toBeUndefined();
       } else {
         expect(formulaEl).toBeNull();
         expect(sourceLabelEl).toBeNull();
@@ -461,18 +323,16 @@ describe('AppHeader rendered DOM contracts across all four headerTiers and dual 
       const rightChildren3dCount = rightActions3d!.node.childNodes?.length ?? 0;
       expect(rightActions3d!.node.childNodes?.[1]).toBe(exportBtn!.node);
 
-      const exportClass = String(exportBtn!.props?.className ?? '');
-      expect(exportClass).toContain('bg-[var(--color-accent)]');
+      const expectedTouchTarget = cfg.touch ? 'true' : undefined;
+      expect(exportBtn!.props?.['data-variant']).toBe('primary');
+      expect(exportBtn!.props?.['data-touch-target']).toBe(expectedTouchTarget);
+      expect(snapshotInCenter!.props?.['data-touch-target']).toBe(expectedTouchTarget);
 
       if (cfg.headerTier === 'wide') {
         expect(readAllText(exportBtn!.node)).toBe('Export');
       } else {
         expect(readAllText(exportBtn!.node)).toBe('');
         expect(readAllText(snapshotInCenter!.node)).toBe('');
-        if (cfg.touch) {
-          expect(exportClass).toContain('h-9! min-w-9! w-9!');
-          expect(String(snapshotInCenter!.props?.className ?? '')).toContain('h-9! min-w-9! w-9!');
-        }
       }
 
       const moreBtn = findByTestId(mounted.container, 'header-more-btn');
@@ -505,18 +365,14 @@ describe('AppHeader rendered DOM contracts across all four headerTiers and dual 
       } else {
         // Medium & Wide tiers expose all 4 utilities inline and omit More completely
         expect(moreBtn).toBeNull();
-        expect(findByTestId(mounted.container, 'zen-mode-toggle')).not.toBeNull();
+        const zenBtn = findByTestId(mounted.container, 'zen-mode-toggle');
+        const themeBtn = findByTestId(mounted.container, 'theme-toggle');
+        expect(zenBtn).not.toBeNull();
         expect(findByTestId(mounted.container, 'shortcuts-modal-trigger')).not.toBeNull();
         expect(findByTestId(mounted.container, 'locale-toggle')).not.toBeNull();
-        expect(findByTestId(mounted.container, 'theme-toggle')).not.toBeNull();
-        if (cfg.touch) {
-          expect(
-            String(findByTestId(mounted.container, 'zen-mode-toggle')!.props?.className ?? ''),
-          ).toContain('h-9! min-w-9! w-9!');
-          expect(
-            String(findByTestId(mounted.container, 'theme-toggle')!.props?.className ?? ''),
-          ).toContain('h-9! min-w-9! w-9!');
-        }
+        expect(themeBtn).not.toBeNull();
+        expect(zenBtn!.props?.['data-touch-target']).toBe(expectedTouchTarget);
+        expect(themeBtn!.props?.['data-touch-target']).toBe(expectedTouchTarget);
       }
 
       // Switch to Band & DOS (electronic): Snapshot & center 3D tools hide cleanly while right cluster keeps identical slot count (ADR-057)

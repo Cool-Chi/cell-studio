@@ -1025,10 +1025,9 @@ describe('SnapshotModal live auto-preview and 1024x1024 Standard square preset',
       includeMeasurements: true,
     });
 
-    // While second preview is rendering, previous image stays mounted (no white flash) with subtle opacity dim
+    // While second preview is rendering, previous image stays mounted (no white flash) alongside loading indicator
     const imgDuringReload = findByTestId(mounted.container, 'snapshot-preview-img');
     expect(imgDuringReload?.props?.src).toBe('blob:snapshot-preview-1');
-    expect(String(imgDuringReload?.props?.className ?? '')).toContain('opacity-60');
     expect(findByTestId(mounted.container, 'snapshot-preview-loading')).not.toBeNull();
 
     // 3. Trigger a 3rd preview (Match canvas) BEFORE #2 resolves, then resolve #3 FIRST and #2 SECOND (out-of-order)

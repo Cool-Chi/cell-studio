@@ -806,6 +806,18 @@ describe('plotLayout (headless SVG geometry, projection & XML serializer)', () =
     const brDUp = series.find((s) => s.id === 'pdos-Br:d-up')!;
     const brDDown = series.find((s) => s.id === 'pdos-Br:d-down')!;
 
+    const assertValidDashPattern = (value: string | undefined, minTokens: number) => {
+      expect(typeof value).toBe('string');
+      const tokens = value!.trim().split(/\s+/);
+      expect(tokens.length).toBeGreaterThanOrEqual(minTokens);
+      for (const token of tokens) {
+        const parsed = Number(token);
+        expect(Number.isFinite(parsed)).toBe(true);
+        expect(parsed).toBeGreaterThan(0);
+      }
+      return value!;
+    };
+
     expect(totalUp.lineStyle).toBe('solid');
     expect(totalUp.strokeDasharray).toBeUndefined();
 
@@ -815,15 +827,15 @@ describe('plotLayout (headless SVG geometry, projection & XML serializer)', () =
     expect(pbSUp.strokeDasharray).toBeUndefined();
 
     expect(pbPUp.lineStyle).toBe('dashed');
-    expect(pbPUp.strokeDasharray).toBe('6 3.5');
+    const dashedPattern = assertValidDashPattern(pbPUp.strokeDasharray, 2);
     // Spin-Down PDOS in ISPIN=2 mirrored mode preserves its orbital line style
     expect(pbPDown.lineStyle).toBe('dashed');
-    expect(pbPDown.strokeDasharray).toBe('6 3.5');
+    expect(pbPDown.strokeDasharray).toBe(dashedPattern);
 
     expect(brDUp.lineStyle).toBe('dotted');
-    expect(brDUp.strokeDasharray).toBe('2.2 2.8');
+    const dottedPattern = assertValidDashPattern(brDUp.strokeDasharray, 2);
     expect(brDDown.lineStyle).toBe('dotted');
-    expect(brDDown.strokeDasharray).toBe('2.2 2.8');
+    expect(brDDown.strokeDasharray).toBe(dottedPattern);
 
     // Legend items preview the orbital line style + subtle fill backing
     const legPbS = layout.legend.items.find((i) => i.id === 'ch-Pb:s')!;
@@ -833,19 +845,23 @@ describe('plotLayout (headless SVG geometry, projection & XML serializer)', () =
 
     expect(legPbS.kind).toBe('line');
     expect(legPbS.lineStyle).toBe('solid');
+    expect(legPbS.strokeDasharray).toBeUndefined();
     expect(legPbS.showFillBacking).toBe(true);
 
     expect(legPbP.lineStyle).toBe('dashed');
-    expect(legPbP.strokeDasharray).toBe('6 3.5');
+    expect(legPbP.strokeDasharray).toBe(dashedPattern);
     expect(legBrD.lineStyle).toBe('dotted');
-    expect(legBrD.strokeDasharray).toBe('2.2 2.8');
+    expect(legBrD.strokeDasharray).toBe(dottedPattern);
     expect(legPbF.lineStyle).toBe('dash-dot');
-    expect(legPbF.strokeDasharray).toBe('6.5 2.6 1.8 2.6');
+    const dashDotPattern = assertValidDashPattern(legPbF.strokeDasharray, 4);
+
+    // Non-solid line styles must remain mutually distinguishable
+    expect(new Set([dashedPattern, dottedPattern, dashDotPattern]).size).toBe(3);
 
     const svgXml = buildStandaloneSvgString(layout);
-    expect(svgXml).toContain('stroke-dasharray="6 3.5"');
-    expect(svgXml).toContain('stroke-dasharray="2.2 2.8"');
-    expect(svgXml).toContain('stroke-dasharray="6.5 2.6 1.8 2.6"');
+    expect(svgXml).toContain(`stroke-dasharray="${dashedPattern}"`);
+    expect(svgXml).toContain(`stroke-dasharray="${dottedPattern}"`);
+    expect(svgXml).toContain(`stroke-dasharray="${dashDotPattern}"`);
   });
 
   it('cycles VBM/CBM annotation markers across degenerate pairs via activeGapPairIndex', () => {

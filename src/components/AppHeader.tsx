@@ -411,6 +411,7 @@ export function AppHeader({
           aria-label={t('header.projectTreeAria')}
           title={t('header.projectTreeTitle')}
           data-testid="project-tree-toggle"
+          data-touch-target={useTouchTargetSizing ? 'true' : undefined}
           className={`relative shrink-0 ${iconButtonSizeClass} ${
             !zenMode && projectTreeOpen
               ? 'bg-[var(--color-accent-subtle)] text-[var(--color-accent)]'
@@ -531,6 +532,7 @@ export function AppHeader({
                 aria-label={t('header.snapshotAria')}
                 title={t('header.snapshotAria')}
                 data-testid="header-snapshot-btn"
+                data-touch-target={useTouchTargetSizing ? 'true' : undefined}
                 className={
                   headerTier === 'wide'
                     ? useTouchTargetSizing
@@ -574,6 +576,8 @@ export function AppHeader({
           aria-label={exportAriaLabel}
           title={exportAriaLabel}
           data-testid="header-export-btn"
+          data-variant="primary"
+          data-touch-target={useTouchTargetSizing ? 'true' : undefined}
           className={
             layout.showExportLabel
               ? useTouchTargetSizing
@@ -604,6 +608,7 @@ export function AppHeader({
                 aria-label={zenButtonTitle}
                 title={zenButtonTitle}
                 data-testid="zen-mode-toggle"
+                data-touch-target={useTouchTargetSizing ? 'true' : undefined}
                 className={`${iconButtonSizeClass} ${
                   zenMode
                     ? 'bg-[var(--color-accent-subtle)] text-[var(--color-accent)]'
@@ -627,6 +632,7 @@ export function AppHeader({
                 aria-label={t('header.shortcutsAria')}
                 title={t('header.shortcutsTitle')}
                 data-testid="shortcuts-modal-trigger"
+                data-touch-target={useTouchTargetSizing ? 'true' : undefined}
                 className={`${iconButtonSizeClass} text-[var(--color-text)]`}
               >
                 <HelpCircle className="h-4 w-4" aria-hidden="true" />
@@ -640,6 +646,7 @@ export function AppHeader({
                 onClick={toggleLocale}
                 data-testid="locale-toggle"
                 data-locale={locale}
+                data-touch-target={useTouchTargetSizing ? 'true' : undefined}
                 aria-label={t('header.switchLocaleAria')}
                 title={t('header.switchLocaleTitle')}
                 className={
@@ -661,6 +668,7 @@ export function AppHeader({
                 aria-label={themeToggleLabel}
                 title={themeToggleLabel}
                 data-testid="theme-toggle"
+                data-touch-target={useTouchTargetSizing ? 'true' : undefined}
                 className={iconButtonSizeClass}
               >
                 {theme === 'dark' ? (
@@ -687,6 +695,7 @@ export function AppHeader({
               aria-label={t('header.moreActionsAria')}
               title={t('header.moreActionsAria')}
               data-testid="header-more-btn"
+              data-touch-target={useTouchTargetSizing ? 'true' : undefined}
               className={`${iconButtonSizeClass} text-[var(--color-text)]`}
             >
               <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
@@ -845,6 +854,7 @@ export function AppHeader({
                 : t('header.showInspectorTitle')
             }
             data-testid="inspector-toggle"
+            data-touch-target={useTouchTargetSizing ? 'true' : undefined}
             className={`shrink-0 ${iconButtonSizeClass} ${
               !zenMode && inspectorOpen && inspectorMode === 'overlay-drawer'
                 ? 'bg-[var(--color-accent-subtle)] text-[var(--color-accent)]'

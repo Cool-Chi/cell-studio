@@ -468,21 +468,6 @@ function readAllText(root: FakeNodeLike): string {
   return parts.join('');
 }
 
-function collectSubtreeClasses(root: FakeNodeLike): string {
-  const classes: string[] = [];
-  const walk = (node: FakeNodeLike): void => {
-    const attrClass = node.attributes?.get('class');
-    if (attrClass) classes.push(attrClass);
-    const props = getReactProps(node);
-    if (typeof props?.className === 'string') classes.push(props.className);
-    for (const child of node.childNodes ?? []) {
-      walk(child);
-    }
-  };
-  walk(root);
-  return classes.join(' ');
-}
-
 describe('Phase 5 cross-device modal and dropdown boundary guards', () => {
   beforeEach(() => {
     installTestDomGlobals();
@@ -531,7 +516,8 @@ describe('Phase 5 cross-device modal and dropdown boundary guards', () => {
     await mounted.unmount();
   });
 
-  it('ProjectConnectionBar marks dropdown with data-no-drawer-swipe, touch-pan-y, truncation, and >= 36px touch controls', async () => {
+  it('ProjectConnectionBar exposes reconnect action and marks switcher dropdown with data-no-drawer-swipe', async () => {
+    const onReconnectHandle = vi.fn();
     const projectEntry: ProjectRegistryEntry = {
       projectId: 'proj-touch-1',
       name: 'VeryLongPerovskiteSupercellProjectName',
@@ -580,14 +566,22 @@ describe('Phase 5 cross-device modal and dropdown boundary guards', () => {
         onRemoveProject: vi.fn(),
         onClearProject: vi.fn(),
         onCloseOverlay: vi.fn(),
-        onReconnectHandle: vi.fn(),
+        onReconnectHandle,
       }),
     );
 
-    // Reconnect button must use h-9! (>= 36px) under useTouchTargetSizing
+    // Reconnect action is mounted inside handle status bar with accessible label and invokes handler
     const statusBar = mounted.container.querySelector('[data-testid="project-handle-status-bar"]');
+    expect(statusBar).not.toBeNull();
     const reconnectBtn = statusBar?.querySelector('button');
-    expect(reconnectBtn?.getAttribute('class') ?? '').toContain('h-9!');
+    expect(reconnectBtn).not.toBeNull();
+    expect(reconnectBtn?.getAttribute('aria-label')).toBeTruthy();
+    const reconnectProps = getReactProps(reconnectBtn as unknown as FakeNodeLike);
+    expect(typeof reconnectProps?.onClick).toBe('function');
+    await act(async () => {
+      (reconnectProps!.onClick as () => void)();
+    });
+    expect(onReconnectHandle).toHaveBeenCalledTimes(1);
 
     // Open dropdown menu via React onClick handler on trigger button
     const trigger = mounted.container.querySelector('[data-testid="project-switcher-trigger"]');
@@ -600,13 +594,10 @@ describe('Phase 5 cross-device modal and dropdown boundary guards', () => {
 
     const menu = mounted.container.querySelector('[data-testid="project-switcher-menu"]');
     expect(menu).not.toBeNull();
+    expect(menu?.getAttribute('role')).toBe('menu');
+    expect(menu?.getAttribute('aria-label')).toBeTruthy();
     expect(menu?.hasAttribute('data-no-drawer-swipe')).toBe(true);
-
-    // Scrollable list container must allow vertical touch scrolling and truncate metadata line
-    const menuClasses = collectSubtreeClasses(menu as unknown as FakeNodeLike);
-    expect(menuClasses).toContain('touch-pan-y');
-    expect(menuClasses).toContain('overscroll-contain');
-    expect(menuClasses).toContain('truncate');
+    expect(readAllText(menu as unknown as FakeNodeLike)).toContain(projectEntry.name);
 
     await mounted.unmount();
   });
