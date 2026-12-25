@@ -510,7 +510,16 @@ describe('ViewportSnapshotExporter', () => {
       expect.objectContaining({ size: expect.any(Number) }),
       { transparentBg: true },
     );
-    expect(h.canvasCtx2d.fillText).toHaveBeenCalled();
+    expect(h.canvasCtx2d.fillText).toHaveBeenCalledWith(
+      '2.500 Å',
+      expect.any(Number),
+      expect.any(Number),
+    );
+    expect(h.canvasCtx2d.fillText).toHaveBeenCalledWith(
+      '90.00°',
+      expect.any(Number),
+      expect.any(Number),
+    );
 
     // Offscreen canvas dimensions immediately zeroed (DW-07)
     expect(h.createdCanvas.width).toBe(0);
@@ -733,7 +742,9 @@ describe('ViewportSnapshotExporter', () => {
       scratch,
     );
     expect(texts).toContain('90.00°');
-    expect(ctx.strokeText).toHaveBeenCalled();
+    expect(ctx.strokeText).toHaveBeenCalledTimes(3);
+    expect(ctx.strokeText).toHaveBeenCalledWith('2.000 Å', expect.any(Number), expect.any(Number));
+    expect(ctx.strokeText).toHaveBeenCalledWith('90.00°', expect.any(Number), expect.any(Number));
   });
 
   it('exports 1024x1024 Standard square snapshot cleanly with fog isolation and offscreen canvas zeroing', async () => {

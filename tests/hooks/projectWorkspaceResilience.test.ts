@@ -868,7 +868,8 @@ describe('hooks/useProjectWorkspace resilience (DW-04 hydrate race, DW-05 stop()
     expect(mountedMissing.result.current.handlePermission).toBe('denied');
     expect(mountedMissing.result.current.isHandleMounted).toBe(false);
     expect(mountedMissing.result.current.importProgress.status).toBe('error');
-    expect(mountedMissing.result.current.importProgress.errorMessage).toBeTruthy();
+    expect(mountedMissing.result.current.importProgress.errorMessage).toContain('MissingProj.zip');
+    expect(mountedMissing.result.current.importProgress.errorMessage).toMatch(/could not be found/i);
     expect(mountedMissing.result.current.projectIndex?.name).toBe('MissingProj');
     // Cached structure remains readable
     const cachedNodeId = mountedMissing.result.current.projectIndex!.rootNodes[0]!.id;
@@ -914,7 +915,8 @@ describe('hooks/useProjectWorkspace resilience (DW-04 hydrate race, DW-05 stop()
     expect(mountedCorrupt.result.current.handlePermission).toBe('denied');
     expect(mountedCorrupt.result.current.isHandleMounted).toBe(false);
     expect(mountedCorrupt.result.current.importProgress.status).toBe('error');
-    expect(mountedCorrupt.result.current.importProgress.errorMessage).toBeTruthy();
+    expect(mountedCorrupt.result.current.importProgress.errorMessage).toContain('CorruptProj.zip');
+    expect(mountedCorrupt.result.current.importProgress.errorMessage).toMatch(/unreadable|corrupted/i);
     expect(mountedCorrupt.result.current.projectIndex?.name).toBe('CorruptProj');
     await mountedCorrupt.unmount();
 
@@ -956,7 +958,8 @@ describe('hooks/useProjectWorkspace resilience (DW-04 hydrate race, DW-05 stop()
     expect(mountedReconnect.result.current.handlePermission).toBe('denied');
     expect(mountedReconnect.result.current.isHandleMounted).toBe(false);
     expect(mountedReconnect.result.current.importProgress.status).toBe('error');
-    expect(mountedReconnect.result.current.importProgress.errorMessage).toBeTruthy();
+    expect(mountedReconnect.result.current.importProgress.errorMessage).toContain('ReconnectProj.zip');
+    expect(mountedReconnect.result.current.importProgress.errorMessage).toMatch(/could not be found/i);
     expect(mountedReconnect.result.current.projectIndex?.name).toBe('ReconnectProj');
     await mountedReconnect.unmount();
 

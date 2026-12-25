@@ -359,6 +359,29 @@ describe('ViewportRenderLoop lifecycle, deduplication, and fenceSync', () => {
     expect(env.gl.deleteSync).toHaveBeenCalledTimes(2);
   });
 
+  it('deletes an in-flight WebGLSync and clears references when dispose() interrupts polling', () => {
+    const env = setupRenderLoopTestEnv({ isSoftwareGl: true, useWebGL2: true });
+    const finishCb = vi.fn();
+
+    env.loop.afterDraw(finishCb);
+    expect(env.gl.fenceSync).toHaveBeenCalledTimes(1);
+    expect(env.loop.getActiveFenceSync()).toBe(env.gl.syncToken);
+    expect(env.gl.deleteSync).not.toHaveBeenCalled();
+
+    env.loop.dispose();
+
+    expect(env.gl.deleteSync).toHaveBeenCalledTimes(1);
+    expect(env.gl.deleteSync).toHaveBeenCalledWith(env.gl.syncToken);
+    expect(env.loop.getActiveFenceSync()).toBeNull();
+    expect(env.loop.getActiveFenceGl()).toBeNull();
+
+    // Repeated dispose or advancing timers must not double-delete or invoke finishCb
+    env.loop.dispose();
+    vi.advanceTimersByTime(500);
+    expect(env.gl.deleteSync).toHaveBeenCalledTimes(1);
+    expect(finishCb).not.toHaveBeenCalled();
+  });
+
   it('aborts fenceSync polling cleanly when WebGL context becomes lost mid-poll', () => {
     const env = setupRenderLoopTestEnv({ isSoftwareGl: true, useWebGL2: true });
     const done = vi.fn();
@@ -377,8 +400,11 @@ describe('ViewportRenderLoop lifecycle, deduplication, and fenceSync', () => {
 
   it('locks rendering on webglcontextlost and unlocks + resumes on webglcontextrestored', () => {
     const env = setupRenderLoopTestEnv({ isSoftwareGl: false });
+    env.onMaterialsDirty.mockClear();
 
-    env.dom.emit('webglcontextlost', { preventDefault: vi.fn() });
+    const preventDefault = vi.fn();
+    env.dom.emit('webglcontextlost', { preventDefault });
+    expect(preventDefault).toHaveBeenCalledTimes(1);
     expect(env.loop.isContextUnavailable()).toBe(true);
     expect(env.onContextLostChange).toHaveBeenCalledWith(true);
 
@@ -389,11 +415,12 @@ describe('ViewportRenderLoop lifecycle, deduplication, and fenceSync', () => {
     expect(env.renderer.render).not.toHaveBeenCalled();
     expect(env.loop.rebuildEnvironment()).toBe(false);
 
-    // Context restored unlocks and reschedules render
+    // Context restored unlocks, marks materials dirty, and reschedules render
     env.dom.emit('webglcontextrestored');
     expect(env.loop.isContextUnavailable()).toBe(false);
     expect(env.onContextLostChange).toHaveBeenLastCalledWith(false);
     expect(env.onContextRestoredResources).toHaveBeenCalledTimes(1);
+    expect(env.onMaterialsDirty).toHaveBeenCalledTimes(1);
     expect(env.fakeWindow.requestAnimationFrame).toHaveBeenCalledTimes(1);
 
     env.loop.dispose();

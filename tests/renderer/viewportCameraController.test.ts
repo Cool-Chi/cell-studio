@@ -246,7 +246,7 @@ describe('ViewportCameraController', () => {
       // Portrait framing via resetView expands orthoHalfHeight to fit horizontal span
       controller.resetView([0, 0, 0], 5);
       expect(controller.getOrthoHalfHeight()).toBeCloseTo((5 * 1.32) / (400 / 500), 5);
-      expect(onRequestRender).toHaveBeenCalled();
+      expect(onRequestRender).toHaveBeenCalledTimes(2);
 
       // Clearing inset disables viewOffset
       expect(controller.setViewportBottomInset(0)).toBe(true);
