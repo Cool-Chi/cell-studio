@@ -462,32 +462,6 @@ function fileTierEvictionPriority(tier: CachePlanTier): number {
 }
 
 /**
- * Determine which existing `electronic_cache` keys must be evicted in oldest-first
- * LRU order to fit `incomingBytes` within `effectiveBudgetBytes`.
- */
-export function selectElectronicLruEvictions(
-  existing: readonly ElectronicCacheEntrySummary[],
-  incomingKey: string,
-  incomingBytes: number,
-  effectiveBudgetBytes: number,
-): string[] {
-  const others = existing
-    .filter((item) => item.key !== incomingKey)
-    .sort((a, b) => a.lastAccessedAt - b.lastAccessedAt);
-
-  let usedBytes = others.reduce((sum, item) => sum + Math.max(0, item.approxBytes), 0);
-  const evictKeys: string[] = [];
-
-  for (const candidate of others) {
-    if (usedBytes + incomingBytes <= effectiveBudgetBytes) break;
-    evictKeys.push(candidate.key);
-    usedBytes -= Math.max(0, candidate.approxBytes);
-  }
-
-  return evictKeys;
-}
-
-/**
  * Plan cross-project LRU evictions for `electronic_cache` entries:
  * 1. Non-active projects' `electronic_cache` first (oldest project `lastOpenedAt`, then oldest `lastAccessedAt`).
  * 2. Active project's `electronic_cache` last (oldest `lastAccessedAt`).

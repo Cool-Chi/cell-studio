@@ -1,7 +1,7 @@
 /**
  * Core immutable data structures for CellStudio.
  *
- * Conventions (see docs/M1_SPEC.md §3):
+ * Conventions (see docs/ARCHITECTURE.md and docs/DECISIONS.md):
  * - Lattice matrix rows are the lattice vectors a1, a2, a3 (Å).
  * - r = f · A,  f = r · A⁻¹  (row-vector convention).
  */

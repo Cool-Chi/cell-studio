@@ -2,7 +2,7 @@
  * VASP POSCAR / CONTCAR parser.
  *
  * Pure headless TypeScript (zero DOM/Node dependencies).
- * See docs/M1_SPEC.md §5.3 for all required edge cases.
+ * See docs/ARCHITECTURE.md and docs/DECISIONS.md for invariants and edge cases.
  */
 import { normalizeElementSymbol } from './elements';
 import { PoscarParseError } from './errors';

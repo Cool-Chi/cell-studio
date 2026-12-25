@@ -36,7 +36,6 @@ import {
   supportsFileHandlePicker,
 } from '../platform/webTypes';
 import {
-  deletePersistedProjectHandle,
   listPersistedProjectHandles,
   loadPersistedProjectHandle,
   PROJECT_CACHE_HANDLE_KEY,
@@ -282,19 +281,6 @@ export async function restorePersistedProjectHandle(
     permission,
     warning: loaded.warning,
   };
-}
-
-/**
- * Remove a persisted handle for `projectId` (or active project).
- */
-export async function removePersistedProjectHandle(
-  projectId?: string,
-  options?: ProjectStorageOptions,
-): Promise<void> {
-  await deletePersistedProjectHandle({
-    ...options,
-    ...(projectId ? { projectId } : {}),
-  });
 }
 
 /**

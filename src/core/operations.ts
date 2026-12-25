@@ -2,7 +2,7 @@
  * Pure, immutable structure editing operations.
  *
  * Every function returns a new `StructureState` and never mutates its input.
- * See docs/M1_SPEC.md §5.5.
+ * See docs/ARCHITECTURE.md and docs/DECISIONS.md.
  */
 import { normalizeElementSymbol } from './elements';
 import { StructureOperationError } from './errors';
