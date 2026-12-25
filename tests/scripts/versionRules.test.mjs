@@ -28,7 +28,6 @@ function createTempRepo(version, projectStateContent, changelogContent) {
   write('package.json', JSON.stringify({ name: 'cell-studio', version }, null, 2));
   write('vite.config.ts', `export default { define: { __APP_VERSION__: JSON.stringify('${version}') } };\n`);
   write('src/hooks/appVersionController.ts', `export const FALLBACK_APP_VERSION = '${version}';\n`);
-  write('tests/hooks/appVersionController.test.ts', `expect(FALLBACK_APP_VERSION).toBe('${version}');\n`);
   write('CITATION.cff', `version: "${version}"\n`);
   if (projectStateContent !== undefined) {
     write('PROJECT_STATE.md', projectStateContent);
@@ -131,6 +130,34 @@ describe('versionRules: PROJECT_STATE.md dual-format parsing', () => {
   it('skips PROJECT_STATE.md when releaseMode is false', () => {
     const dir = createTempRepo('1.3.0', '# empty\n');
     expect(checkVersionDeclarations(dir).errors).toEqual([]);
+  });
+
+  it('catches version mismatch in appVersionController.ts or vite.config.ts without requiring version literals in tests', () => {
+    const dir = createTempRepo('1.3.0', '| **目前版本** | `v1.3.0` |\n');
+    expect(checkVersionDeclarations(dir, { releaseMode: true }).errors).toEqual([]);
+
+    fs.writeFileSync(
+      path.join(dir, 'src/hooks/appVersionController.ts'),
+      "export const FALLBACK_APP_VERSION = '1.2.9';\n",
+      'utf8',
+    );
+    expect(checkVersionDeclarations(dir).errors).toEqual([
+      'src/hooks/appVersionController.ts: FALLBACK_APP_VERSION is 1.2.9 but package.json is 1.3.0',
+    ]);
+
+    fs.writeFileSync(
+      path.join(dir, 'src/hooks/appVersionController.ts'),
+      "export const FALLBACK_APP_VERSION = '1.3.0';\n",
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(dir, 'vite.config.ts'),
+      "export default { define: { __APP_VERSION__: JSON.stringify('1.2.9') } };\n",
+      'utf8',
+    );
+    expect(checkVersionDeclarations(dir).errors).toEqual([
+      'vite.config.ts: __APP_VERSION__ is 1.2.9 but package.json is 1.3.0',
+    ]);
   });
 });
 

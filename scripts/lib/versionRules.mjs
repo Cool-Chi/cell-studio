@@ -27,7 +27,6 @@ const PROJECT_STATE_MAX_LINES = 20;
 export const VERSION_SITES = [
   { file: 'vite.config.ts', label: '__APP_VERSION__', re: /__APP_VERSION__:\s*JSON\.stringify\('([^']+)'\)/, releaseOnly: false },
   { file: 'src/hooks/appVersionController.ts', label: 'FALLBACK_APP_VERSION', re: /FALLBACK_APP_VERSION\s*=\s*'([^']+)'/, releaseOnly: false },
-  { file: 'tests/hooks/appVersionController.test.ts', label: 'appVersionController test', re: /expect\(FALLBACK_APP_VERSION\)\.toBe\('([^']+)'\)/, releaseOnly: false },
   { file: 'CITATION.cff', label: 'CITATION.cff version', re: /^version:\s*["']?([^"'\r\n]+)["']?/m, releaseOnly: false },
   {
     file: 'PROJECT_STATE.md',
