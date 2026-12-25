@@ -3,7 +3,7 @@ name: Deploy CellStudio to GitHub Pages
 on:
   push:
     tags:
-      - 'v*'
+      - 'v*.*.*'
   workflow_dispatch:
 
 concurrency:
@@ -32,7 +32,7 @@ jobs:
             exit 0
           fi
           git fetch --tags --force
-          LATEST_TAG=$(git tag --list 'v*' --sort=-v:refname | head -n 1)
+          LATEST_TAG=$(git tag --list 'v*.*.*' --sort=-v:refname | head -n 1)
           echo "Current tag: $TAG | Latest tag: $LATEST_TAG"
           if [ "$TAG" != "$LATEST_TAG" ]; then
             echo "Skipping build and Pages deploy because $TAG is not the latest tag ($LATEST_TAG)."
@@ -50,6 +50,10 @@ jobs:
           const pkg = require('./package.json');
           const expected = `v${pkg.version}`;
           const actual = process.env.TAG || '';
+          if (!/^v\d+\.\d+\.\d+$/.test(actual)) {
+            console.error(`::error::Tag (${actual}) 不符合 vX.Y.Z 格式。`);
+            process.exit(1);
+          }
           if (actual !== expected) {
             console.error(`::error::Tag (${actual}) 與 package.json 版本 (${expected}) 不一致。`);
             process.exit(1);
@@ -71,6 +75,10 @@ jobs:
       - name: Typecheck
         if: steps.latest_tag.outputs.is_latest == 'true'
         run: npm run typecheck
+
+      - name: Run static guards
+        if: steps.latest_tag.outputs.is_latest == 'true'
+        run: npm run guard
 
       - name: Run unit tests
         if: steps.latest_tag.outputs.is_latest == 'true'
