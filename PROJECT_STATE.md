@@ -8,7 +8,7 @@
 | **專案名稱** | CellStudio (Repo: `cell-studio`) |
 | **目前版本** | `v1.3.0` |
 | **當前階段** | `v1.3.0` Phase 0~5, 第二輪治理工具升級與基準文件模板遷移已完成並併入 `main` (分支 `feat/v1.3-band-unfolding` 凍結保留) |
-| **現行實測基準** | 原始碼 283 TS/TSX + 1 CSS (`src/` 284 檔); 測試 88 測試檔 / 774 測試案例; `npm run guard` 0 違規 / 0 循環依賴; 主包 `< 500 kB` (0 警告); ADR 80 筆 |
+| **現行實測基準** | 原始碼 283 TS/TSX + 1 CSS (`src/` 284 檔); 測試 90 測試檔 / 785 測試案例; `npm run guard` 0 違規 / 0 循環依賴; 主包 `< 500 kB` (0 警告); ADR 80 筆 |
 | **最後更新** | 2026-12-25 |
 
 ---
@@ -24,7 +24,7 @@
 | `/goal` 連續執行與熔斷 | `docs/PLAYBOOKS.md` SOP 7 |
 | 各版變更與歷史測試規模 | `CHANGELOG.md` |
 | 寫入邊界與本機專屬檔 | `AGENTS.md` §5.3 |
-| 版號宣告與四處同步 | `VERSION_FILE_1`; `AGENTS.md` §6.2 |
+| 版號宣告與 6 處同步 | `VERSION_FILE_1`; `scripts/lib/versionRules.mjs`; `AGENTS.md` §6.2 |
 
 ## 2. 路線圖與里程碑
 

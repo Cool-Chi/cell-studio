@@ -43,21 +43,10 @@
 - 單一強調色; 每區/頂部列/Modal Footer 至多 1 個 `primary` 按鈕; 禁巢狀圓角卡片, 裝飾膠囊與 `uppercase`+`tracking-` 眉標; 英文採 Sentence case (ADR-026, ADR-045, ADR-074)
 - 零 `transition-all` 或 `transition: all` (Guard design/no-transition-all)
 - 零 `< 13px` 字級 (禁 `text-xs`/SVG `< 13`) (ADR-039, Guard design/min-font-size-13px, Guard design/svg-min-font-size-13)
-- 零硬編碼 `slate`/`sky`/`emerald` 色盤 (Guard design/no-hardcoded-palette)
-- 零 `\u2014` 與 `\s\u2013\s` 破折號 (Guard design/no-em-or-spaced-en-dash)
+- 零硬編碼 Tailwind 中性灰與品牌近似色盤 (`slate`/`gray`/`zinc`/`neutral`/`stone`/`sky`/`emerald`) (Guard design/no-hardcoded-palette)
+- 使用者可見 UI 文案與 `src/i18n/` 零 `\u2014` 與 `\s\u2013\s` 破折號 (程式碼註解豁免; Guard design/no-em-or-spaced-en-dash)
 - 選檔禁 `accept=` 與 picker `types` (ADR-002, ADR-043, Guard design/no-file-accept, Guard design/no-picker-extension-filter)
-
-### PowerShell 靜態違規掃描指令 (須全數無輸出)
-
-```powershell
-$ui = @("index.html","src/index.css","src/App.tsx") + (Get-ChildItem src/components -Recurse -Filter *.tsx).FullName
-Select-String -Path $ui -Pattern 'transition-all|transition:\s*all'
-Select-String -Path $ui -Pattern 'text-[(8|9|10|11|12)px]|\btext-xs\b'
-Select-String -Path $ui -Pattern '\u2014| \u2013 '
-Select-String -Path $ui -Pattern '\b(slate|sky|emerald)-\d{2,3}\b'
-Select-String -Path $ui -Pattern 'uppercase.*tracking-|tracking-.*uppercase'
-Select-String -Path $ui -Pattern 'accept='
-```
+- 靜態檢核唯一自動化權威為 `npm run guard` (`scripts/verify-guards.mjs`), 嚴禁維護平行手動 PowerShell 掃描指令.
 
 ## 4. 多語系與術語對照
 

@@ -18,7 +18,7 @@
 | `LOCAL_VERIFY_CMD` | `npm.cmd run check` |
 | `GUARD_CMD` | `npm run guard` (`scripts/verify-guards.mjs`) |
 | `CODE_DIRS` / `TEST_DIRS` | `src/` / `tests/` |
-| `LOCAL_ONLY_FILES` | `AGENTS.md`, `PROJECT_STATE.md`, `CHANGELOG.md`, `docs/skills/`, `docs/archive/` (local-only), `package.json`, `package-lock.json`, `vite.config.ts`, `tsconfig.json`, `CITATION.cff`, `scripts/` (其中 `verify-guards.mjs` 與 `lib/versionRules.mjs` 維持公開版控; 其餘 7 檔為 local-only), `.local-plans/`, `.github/`, `.aistudio-relay.json`, `src/hooks/appVersionController.ts`, `tests/hooks/appVersionController.test.ts` (必含項見 §5.3; 須同步寫入 `.aistudio-relay.json` `excludePaths`) |
+| `LOCAL_ONLY_FILES` | `AGENTS.md`, `PROJECT_STATE.md`, `CHANGELOG.md`, `docs/skills/`, `docs/archive/` (local-only), `package.json`, `package-lock.json`, `vite.config.ts`, `tsconfig.json`, `CITATION.cff`, `scripts/` (其中 `verify-guards.mjs` 與 `lib/versionRules.mjs` 維持公開版控; 其餘 7 檔為 local-only), `.local-plans/`, `.github/`, `.aistudio-relay.json`, `src/hooks/appVersionController.ts` (必含項見 §5.3; 須同步寫入 `.aistudio-relay.json` `excludePaths`) |
 | `READONLY_DIRS` | `src/core/` |
 | `VERSION_FILE_1` | `package.json` |
 | `SENSITIVE_SCAN_SCRIPT` | `scripts/test-sensitive-words.ps1` (local-only; 搭配 `scripts/sensitive-scan-whitelist.txt` local-only) |
@@ -83,18 +83,27 @@
 | :--- | :--- |
 | **物理與數學契約** | 晶格矩陣採 VASP 列向量慣例 (`r = f * A`, `f = r * A^-1`); `moyo-wasm` `basis` 須先 `wrapFrac`; PBC 最短距離禁止僅用 `df - Math.round(df)`, 須採 `src/core/math.ts` 自適應非正交 MIC (`>= 27` 影像) 或動態格層 Periodic Image Shell Search (詳見 `docs/DECISIONS.md`). |
 | **VASP I/O 與快取邊界** | `POSCAR` / `KPOINTS` 匯出強制 Unix `LF`, 無 BOM, `application/octet-stream` 下載並保留 `POTCAR` 警示; 嚴禁將原始 `PROCAR` / `OUTCAR` / `WAVECAR` / `CHGCAR` 寫入 IndexedDB; `OUTCAR` 僅讀檔尾 `256 KB`; `WAVECAR` 掃描期 0 次 `getFile()` 且僅透過 O(1) 切片與壓縮結果快取; 維持 `bondTolerance: 1.15`, `> 2000` 原子自動降載, `SnapshotModal <= 1280px` 預覽與 Android 前景 `'active-only'` 探測. |
-| **設計系統 6 項紅線** | 全站 0 命中: (1) 零 `transition-all` / `transition: all`; (2) 零 `< 13px` 文字 (含電子結構 SVG `fontSize >= 13`); (3) 零硬編碼 Tailwind `slate` / `sky` / `emerald` 色票; (4) 零嵌套圓角卡片與裝飾性膠囊; (5) 零 em-dash (`\u2014`) 與空白 en-dash (`\s\u2013\s`); (6) 所有 `<input type="file">` 零 `accept=` 且 `showOpenFilePicker()` 禁傳 `types` 白名單 (詳見 `docs/DESIGN_SYSTEM.md`). |
+| **設計系統 6 項紅線** | 全站 0 命中: (1) 零 `transition-all` / `transition: all`; (2) 零 `< 13px` 文字 (含電子結構 SVG `fontSize >= 13`); (3) 零硬編碼 Tailwind 中性灰與品牌近似色票 (`slate` / `gray` / `zinc` / `neutral` / `stone` / `sky` / `emerald`); (4) 零嵌套圓角卡片與裝飾性膠囊; (5) 使用者可見 UI 文案與 `src/i18n/` 零 em-dash (`\u2014`) 與空白 en-dash (`\s\u2013\s`) (程式碼註解豁免); (6) 所有 `<input type="file">` 零 `accept=` 且 `showOpenFilePicker()` 禁傳 `types` 白名單 (詳見 `docs/DESIGN_SYSTEM.md`). |
 | **雙語 100% 同步** | 新增或修改 UI 文案, 通知與歷史標籤須同步維護 `src/i18n/locales/en/*.ts` 與 `src/i18n/locales/zh-TW/*.ts`, 確保鍵值與 `{param}` 佔位符 100% 一致並通過 `tests/i18n/i18n.test.ts`. |
 | **靜態守門** | 提交前必須通過 `GUARD_CMD` (`npm run guard` / `scripts/verify-guards.mjs`) 全部設計系統, 分層隔離, 宿主旁路與 0 循環依賴檢核. |
+
+### 4.3 測試與自檢防止復發規則 (Wave 1 + Wave 2)
+1. **禁以被測演算自生物理夾具且須含非對稱矩陣**: 物理與數值測試 (`tests/core/`, `tests/analysis/`, `tests/symmetry/`, `tests/viewer/`) 嚴禁呼叫被測生產函式 (如 `generateGvectors`) 生成預期資料或假檔案再自測; 預期值須來自獨立解析公式, 文獻常數, 獨立暴力參考或真實外部 VASP 輸出, 涉及矩陣運算者須至少含一組非對稱非對角矩陣 ($M \neq M^T$).
+2. **禁對物理指標僅做 `> 0` 弱斷言**: 具明確物理定義之數值量 (如 Baur 畸變 $D$, 體積, 帶隙, 鍵長, $d_{hkl}$, 118 元素共價半徑表) 須驗證封閉解析值或表間一致性, 不得以 `toBeGreaterThan(0)` 充數.
+3. **禁測試手抄生產邏輯或僅測假後端 / 降級路徑**: 跨層協調邏輯 (如 `App.tsx` 髒分頁更新攔截) 須抽為可匯入之生產純函式, 嚴禁於測試檔複製實作自測; 凡同時存在記憶體替身或降級路徑之真實宿主模組 (`idbConnection.ts`, `bandUnfolding.worker.ts`), 須保留至少 1 組直接驅動真實實作路徑的整合測試.
+4. **禁對 Tailwind 與像素外觀細節做脆弱斷言**: 元件與繪圖測試僅驗證語意結構 (`role`, `aria-*`, `data-testid`, `data-touch-target`, `data-no-drawer-swipe`), 幾何 / 物理不變量與字級下限 (`>= 13px`), 嚴禁斷言尺寸, 色票, 透明度或固定虛線像素字串 (如 `h-9! min-w-9! w-9!`, `bg-[var(--color-accent)]`, `opacity-60`, `'2.2 2.8'`).
+5. **單一自動化守門與 CI / Deploy 一致**: 所有部署產物之 GitHub Actions 工作流 (含 `.github/workflows/deploy.yml`) 須執行與 `ci.yml` 同等級之 `npm run guard`; 已納入 `scripts/verify-guards.mjs` 之檢核嚴禁於 `docs/` 保留平行手動掃描指令.
+6. **快取失效涵蓋完整程式與組態輸入**: 本機驗證快取機制 (`scripts/phase-closeout.ps1`) 凡 `src/`, `tests/`, `scripts/`, `package.json`, `vite.config.ts`, `tsconfig.json`, `index.html` 任一異動即強制失效並實跑 `LOCAL_VERIFY_CMD`.
+7. **版號由單一規則模組守門**: 版號同步統一由 `scripts/lib/versionRules.mjs` 守門 (6 處宣告檔), 單元測試嚴禁硬寫當前版號字面量, 須改測行為與 SemVer 格式.
 
 ---
 
 ## 5. 開發工作流, 驗證門檻與雙端職責
 
 ### 5.1 驗證模式
-- **Mode A 雲端可驗證 (Web / PWA)**: AI Studio 完整執行 `VERIFY_CMD` 全綠後交付. 本機對「經中繼且已通過雲端驗證」之一般 Phase 預設**沿用快取** (明標「沿用快取」, 判定機制見 SOP 7.4 `PHASE_CLOSEOUT_SCRIPT`), 不重跑測試與建置; 僅「本機改動 `CODE_DIRS` / 組態 / 版號」, 「純本地改碼」, 「使用者明確要求」或「正式發版前」才實跑 `LOCAL_VERIFY_CMD` (明標「實跑」).
+- **Mode A 雲端可驗證 (Web / PWA)**: AI Studio 完整執行 `VERIFY_CMD` 全綠後交付. 本機對「經中繼且已通過雲端驗證」之一般 Phase 預設**沿用快取** (明標「沿用快取」, 判定機制見 SOP 7.4 `PHASE_CLOSEOUT_SCRIPT`), 不重跑測試與建置; 僅「本機改動 `src/` / `tests/` / `scripts/` / 根組態 (`package.json`, `vite.config.ts`, `tsconfig.json`, `index.html`) / 版號」, 「純本地改碼」, 「使用者明確要求」或「正式發版前」才實跑 `LOCAL_VERIFY_CMD` (明標「實跑」).
 - **基準與腳本慣例**: 實測基準與易變統計數統一見 `PROJECT_STATE.md`; Windows PowerShell 腳本一律以 `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ...` 呼叫, 逾 60 秒之長腳本須內建逾時.
-- **發版與連續執行**: 發版, 建置與分發流程 (含升版前本機子路徑 `/cell-studio/` 與預設 `/` 雙重 `LOCAL_VERIFY_CMD` 驗證矩陣) 統一見 `docs/PLAYBOOKS.md` SOP 5 (優先呼叫 `RELEASE_SCRIPT`); `/goal` 連續執行, 雙軌熔斷, 卡住偵測與橋接細節見 `docs/PLAYBOOKS.md` SOP 7.
+- **發版與連續執行**: 發版, 建置與分發流程 (含升版前本機預設 `/` 完整實跑 1 次 `LOCAL_VERIFY_CMD` + 子路徑 `VITE_BASE_PATH='/cell-studio/'` 實跑 1 次 `npm.cmd run build` 並檢核 `dist/index.html`, 以及 `v*.*.*` Tag 觸發規則) 統一見 `docs/PLAYBOOKS.md` SOP 5 (優先呼叫 `RELEASE_SCRIPT`); `/goal` 連續執行, 雙軌熔斷, 卡住偵測與橋接細節見 `docs/PLAYBOOKS.md` SOP 7.
 
 ### 5.2 AI Studio 中繼與自動決策授權
 - **派工**: 程式碼實作預設經全域 `aistudio-plan-relay` Skill 派發 (開新對話; 規劃 `<Plan Mode>` 模型 `<4 Neon>`, 實作強制切換 `<Max Mode>`; 配額不足時回報並依指示換備援模型). 只能使用 `aistudio_bridge.py` 既有旗標 (含 `--clear-overlay`), 嚴禁臨時自動化腳本; 旗標, 結束碼與重試熔斷見 SOP 7.1 / 7.2, **遇橋接異常或重試前必先讀**.
@@ -103,9 +112,9 @@
 - **提問分流**: 技術類且無重大歧異之問題 (架構, 型別, 效能, 演算法, 邊界容錯) 由本機 Agent 依工程專業直接答覆; 產品取捨, 視覺風格, 互動習慣或個人偏好才經 `/grill-me` (`ask_question`) 交使用者決策.
 
 ### 5.3 雙端檔案寫入邊界與 Milestone 收尾
-- **本機專屬檔 (嚴禁 AI Studio 修改或回流覆蓋)**: 即 §0 `LOCAL_ONLY_FILES`, 必含 `AGENTS.md`, `PROJECT_STATE.md`, `CHANGELOG.md`, `docs/skills/`, `docs/archive/` (local-only, 已退出版控), `.local-plans/`, `.github/`, `.aistudio-relay.json`, 版號宣告檔 (`package.json`, `src/hooks/appVersionController.ts`, `tests/hooks/appVersionController.test.ts`), 根目錄組態 (`package-lock.json`, `vite.config.ts`, `tsconfig.json`, `CITATION.cff`) 與 `scripts/` (其中 `verify-guards.mjs` 與 `lib/versionRules.mjs` 維持公開版控; `goal-assert.ps1`, `goal-snapshot.ps1`, `phase-closeout.ps1`, `check-audit-refs.mjs`, `release.mjs`, `test-sensitive-words.ps1`, `sensitive-scan-whitelist.txt` 共 7 檔為 local-only 且已退出版控); 須同步寫入 `.aistudio-relay.json` `excludePaths` (腳本層雙重鎖).
+- **本機專屬檔 (嚴禁 AI Studio 修改或回流覆蓋)**: 即 §0 `LOCAL_ONLY_FILES`, 必含 `AGENTS.md`, `PROJECT_STATE.md`, `CHANGELOG.md`, `docs/skills/`, `docs/archive/` (local-only, 已退出版控), `.local-plans/`, `.github/`, `.aistudio-relay.json`, 版號宣告檔 (`package.json`, `src/hooks/appVersionController.ts`), 根目錄組態 (`package-lock.json`, `vite.config.ts`, `tsconfig.json`, `CITATION.cff`) 與 `scripts/` (其中 `verify-guards.mjs` 與 `lib/versionRules.mjs` 維持公開版控; `goal-assert.ps1`, `goal-snapshot.ps1`, `phase-closeout.ps1`, `check-audit-refs.mjs`, `release.mjs`, `test-sensitive-words.ps1`, `sensitive-scan-whitelist.txt` 共 7 檔為 local-only 且已退出版控); 須同步寫入 `.aistudio-relay.json` `excludePaths` (腳本層雙重鎖).
 - **`.local-plans/`**: 僅放本機編排進度檔, 臨時草稿與稽核工具, 列入 `.gitignore` 與 `excludePaths`, 嚴禁 AI Studio 讀取; 版本更新大綱仍置於 `docs/*_SPEC.md`, 結案後移入本機歸檔 `docs/archive/` (local-only).
-- **AI Studio 負責範圍**: `CODE_DIRS` (`src/` 排除上述版號檔), `TEST_DIRS` (`tests/` 排除上述版號測試), 收尾 Phase 受影響之 `docs/` 基準分冊 (含 `docs/ARCHITECTURE.md`, `docs/COMPONENTS.md`, `docs/DECISIONS.md`, `docs/decisions/*`, `docs/DESIGN_SYSTEM.md`, `docs/PLAYBOOKS.md`; 排除 `docs/archive/`, `docs/skills/*`; 禁改版號字樣; 一般 Phase 決策以草稿附於回覆末段, 由本機於收尾 Phase 寫入); `READONLY_DIRS` (`src/core/`) 禁改.
+- **AI Studio 負責範圍**: `CODE_DIRS` (`src/` 排除上述版號檔), `TEST_DIRS` (`tests/`), 收尾 Phase 受影響之 `docs/` 基準分冊 (含 `docs/ARCHITECTURE.md`, `docs/COMPONENTS.md`, `docs/DECISIONS.md`, `docs/decisions/*`, `docs/DESIGN_SYSTEM.md`, `docs/PLAYBOOKS.md`; 排除 `docs/archive/`, `docs/skills/*`; 禁改版號字樣; 一般 Phase 決策以草稿附於回覆末段, 由本機於收尾 Phase 寫入); `READONLY_DIRS` (`src/core/`) 禁改.
 - **回流**: 自 `aistudio` 僅依上列「AI Studio 負責範圍」白名單提取, 預設不帶 `-Force`, 並列出遠端 `D` 狀態檔案 (細節見 SOP 7.4).
 - **收尾 Phase 數據包**: `PROJECT_STATE.md` 屬本機專屬, AI Studio 於收尾 Phase 回覆末段附最新檔數, 測試總數與索引更新摘要 (數據包), 由本機回流時統一寫入 `PROJECT_STATE.md` (統計僅寫 `PROJECT_STATE.md`, 他處以指標引用).
 
@@ -119,7 +128,7 @@
 - **提交與版號契約**: 同一對話首次 `commit` / `merge` / `tag` 前, 先載入一次全域 `git-workflow-and-versioning` Skill (英文 Conventional Commits / Annotated Tag, 繁體中文 `CHANGELOG.md`).
 
 ### 6.2 雙遠端, 分支, 提交與版號同步
-- **雙遠端邊界**: 主遠端 `origin` 可寫 (僅常駐 `main` 與 `v*` Tags); 同步遠端 `aistudio` **僅作唯讀 `git fetch` 來源, 嚴禁對其執行任何 `git push` 或 `git merge aistudio/main`**.
+- **雙遠端邊界**: 主遠端 `origin` 可寫 (僅常駐 `main` 與 `v*.*.*` Tags); 同步遠端 `aistudio` **僅作唯讀 `git fetch` 來源, 嚴禁對其執行任何 `git push` 或 `git merge aistudio/main`**.
 - **分級分支預設**: `vX.Y.0` 凍結保留 / 大規模 Patch 合併後刪除 / 小 Patch 與文件直接線性提交.
-- **版號與文件標頭規則**: 版號同步於 `VERSION_FILE_1` / `PROJECT_STATE.md` / `CHANGELOG.md` `## [vX.Y.Z]` / Git Tag (完整七處版號同步與本機雙路徑驗證矩陣見 `docs/PLAYBOOKS.md` SOP 5); 文件標頭 (H1 與前言) 禁含版號 (L11); 平時變更持續累積於 `CHANGELOG.md` `## [Unreleased]`, 小修版區段可採單行摘要. 顯式路徑原子提交與兩段式推送見 `docs/PLAYBOOKS.md` SOP 4 / SOP 5 (發版優先呼叫 `RELEASE_SCRIPT`, 預設 `--dry-run`).
+- **版號與文件標頭規則**: 版號同步統一由 `scripts/lib/versionRules.mjs` 守門 (6 處宣告檔 + `v*.*.*` Git Annotated Tag; 完整 6 處同步清單與簡化雙路徑驗證矩陣見 `docs/PLAYBOOKS.md` SOP 4 / SOP 5); 文件標頭 (H1 與前言) 禁含版號 (L11); 平時變更持續累積於 `CHANGELOG.md` `## [Unreleased]`, 小修版區段可採單行摘要. 顯式路徑原子提交與兩段式推送見 `docs/PLAYBOOKS.md` SOP 4 / SOP 5 (發版優先呼叫 `RELEASE_SCRIPT`, 預設 `--dry-run`).
 - **敏感字掃描**: 樣式僅定義於 `SENSITIVE_SCAN_SCRIPT` (搭配 `scripts/sensitive-scan-whitelist.txt`), 全域 Skill 樣式不適用.

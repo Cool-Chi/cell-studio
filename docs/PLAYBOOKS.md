@@ -28,7 +28,7 @@
 
 ## SOP 4: 分支治理, 提交與引用驗證
 
-- [ ] **雙遠端邊界 (自訂)**: 主遠端 `origin` (`https://github.com/Cool-Chi/cell-studio.git`) 常駐 `main` 與 `v*` tags (`.agent/` 僅供本機且不入庫); 同步遠端 `aistudio` (`https://github.com/Cool-Chi/cell-studio-aistudio.git`) 僅供唯讀 `git fetch`, 嚴禁 `git push` 或 `git merge aistudio/main`.
+- [ ] **雙遠端邊界 (自訂)**: 主遠端 `origin` (`https://github.com/Cool-Chi/cell-studio.git`) 常駐 `main` 與 `v*.*.*` tags (`.agent/` 僅供本機且不入庫); 同步遠端 `aistudio` (`https://github.com/Cool-Chi/cell-studio-aistudio.git`) 僅供唯讀 `git fetch`, 嚴禁 `git push` 或 `git merge aistudio/main`.
 - [ ] **分級分支治理預設 (自訂)**:
   - Minor / Major (`vX.Y.0`): 自最新 `main` 切出 `feat/vX.Y-<topic>`, 驗收後一律以 `--no-ff` 合併回 `main` 並打標; 封版後凍結保留作為歷史基準, 嚴禁刪除或追加提交.
   - 短期修補與重構分支 (`fix/*`, `patch/*`, `refactor/*`, 如大規模 Patch `>= 3` 筆提交或觸及核心架構): 自 `main` 切出, 驗收後以 `--no-ff` 合併回 `main`, 確認無誤後刪除該本地分支.
@@ -36,7 +36,7 @@
   - 維持本機 `branch.main.mergeoptions = "--no-ff"` 與 `pull.ff = only`.
 - [ ] **提交格式與版號規範 (社區規範)**: Commit 訊息採英文 Conventional Commits 1.0.0; 版號採 SemVer 2.0.0 (禁前導零); Tag 採英文 Git Annotated Tag (`git tag -a vX.Y.Z -m "..."`).
 - [ ] **顯式路徑原子提交與敏感字掃描 (自訂)**: 一律以顯式路徑 `git add -- <路徑>` (禁止 `git add .`, 必要時以 pathspec 限定 `git commit`), 提交前執行 `SENSITIVE_SCAN_SCRIPT` (`scripts/test-sensitive-words.ps1`, local-only), 嚴禁於派工單寫死 commit 訊息.
-- [ ] **版號同步清單 (自訂)**: 規則權威為 `scripts/lib/versionRules.mjs`, 同步以下 7 處: `package.json` (`"version"`), `vite.config.ts` (`__APP_VERSION__`), `src/hooks/appVersionController.ts` (`FALLBACK_APP_VERSION`, 核對 `tests/hooks/appVersionController.test.ts`), `CITATION.cff` (`version` / `date-released`), `PROJECT_STATE.md`, `CHANGELOG.md` (`## [vX.Y.Z] - YYYY-MM-DD`), Git Annotated Tag (嚴禁於 `AGENTS.md` 或其他 `docs/*.md` 複製版號標頭).
+- [ ] **版號同步清單 (自訂)**: 規則權威為 `scripts/lib/versionRules.mjs`, 同步以下 6 處宣告檔並搭配 `v*.*.*` Git Annotated Tag: `package.json` (`"version"`), `vite.config.ts` (`__APP_VERSION__`), `src/hooks/appVersionController.ts` (`FALLBACK_APP_VERSION`), `CITATION.cff` (`version` / `date-released`), `PROJECT_STATE.md`, `CHANGELOG.md` (`## [vX.Y.Z] - YYYY-MM-DD`). `tests/hooks/appVersionController.test.ts` 僅測行為與 SemVer 格式, 不再硬寫版號字面量 (嚴禁於 `AGENTS.md` 或其他 `docs/*.md` 複製版號標頭).
 - [ ] **唯讀盤點報告引用驗證 (自訂)**: 盤點報告回流後執行 `node scripts/check-audit-refs.mjs <報告.md>` (`local-only`) 驗證 `file:line`, `ADR-NNN` 與 `Guard N`, 失敗數須為 `0` (獨立工具, 不併入日常 `GUARD_CMD`).
 
 ## SOP 5: 里程碑收尾, 打標與發版分發
@@ -46,14 +46,14 @@
 - [ ] **發版說明來源 (自訂)**: 自 `CHANGELOG.md` 當前 tag 區段擷取繁體中文發版說明; 歷史 tag 缺口不回補.
 - [ ] **收尾驗證, 合併與打標 (自訂)**: 依 `AGENTS.md` §5.1 完成發版前實跑驗證 (`LOCAL_VERIFY_CMD`), 執行 `SENSITIVE_SCAN_SCRIPT`, 依 SOP 4 完成原子提交, 分級合併 (版本特性分支 `feat/vX.Y-*` 保留作為歷史基準, 短期修補分支 `fix/*` / `patch/*` / `refactor/*` 合併後刪除) 與 Annotated Tag.
 - [ ] **兩段式推送 (自訂)**: 開發期預設不主動推送; 僅於使用者明確指示發版時, 依「先推 `main`, 再單獨推 `vX.Y.Z` tag」兩段式推送至 `origin`.
-- [ ] **Web / PWA 專屬檢核 (自訂)**: 執行子路徑 `VITE_BASE_PATH='/cell-studio/'` 與預設 `/` 雙重 `npm.cmd run check` (`scripts/release.mjs --execute` 已內建, local-only; 最後以 `/` 收尾); 推 tag 觸發 `.github/workflows/deploy.yml` 全 tag 部署 (Minor / Major `vX.Y.0` 另自動建繁中 Release); 於 `https://cool-chi.github.io/cell-studio/` 實機驗收載入, 離線快取, 無副檔名 `POSCAR`, 專案同步, 3D / 能帶 DOS 切換, Zen 與行動手勢.
+- [ ] **Web / PWA 專屬檢核 (自訂)**: 預設 `/` 完整實跑 1 次 `npm.cmd run check`, 接著加跑 1 次子路徑 `VITE_BASE_PATH='/cell-studio/' npm.cmd run build` 並檢核 `dist/index.html` 含 `/cell-studio/` (`scripts/release.mjs --execute` 已內建, local-only; 最後以 `/` 建置收尾); 推 `v*.*.*` Tag 觸發 `.github/workflows/deploy.yml` (含 `npm run guard`) 全 `v*.*.*` Tag 部署 (Minor / Major `vX.Y.0` 另自動建繁中 Release); 於 `https://cool-chi.github.io/cell-studio/` 實機驗收載入, 離線快取, 無副檔名 `POSCAR`, 專案同步, 3D / 能帶 DOS 切換, Zen 與行動手勢.
 
 ## SOP 6: 新增 UI Modal, 側欄面板或互動控制
 
 - [ ] **設計系統, 平台邊界與原語 (`src/components/ui/` + `src/platform/`)**: Modal 一律使用 `ModalShell.tsx` (輸入型標記 `isTextInput`, 數值欄位加 `inputMode="decimal"` / `"numeric"`); 表單優先採用 `src/components/ui/` 原語; 頂部列與 Modal Footer 至多保留 1 個 `variant="primary"` 主 CTA; 右側面板沿用 `RightPanelShell.tsx`; 剪貼簿, Blob 下載, 選檔/目錄挑選器與鍵值儲存一律經 `src/platform/index.ts` 與 `useCopyFeedback.ts` 呼叫.
 - [ ] **動效, 手勢與容錯 (`src/motion/` + `ErrorBoundary.tsx`)**: 自訂互動按鈕接入 `useTactilePress.ts` (指標捕獲共用 `pointerCapture.ts`); 連續動畫或抽屜手勢一律以 DOM `ref` 操作合成屬性並支援 `prefers-reduced-motion: reduce` (`AGENTS.md` §3); 獨立高風險視圖須納入 `ErrorBoundary.tsx` 保護.
 - [ ] **紅線與快捷鍵**: 遵守 `AGENTS.md` §4.2 與 `docs/DESIGN_SYSTEM.md` 6 項紅線 (含全站檔案選擇器嚴禁加 `accept=`, 零 `\u2014` 與 `\s\u2013\s`); 新增鍵盤快捷鍵須於 `useKeyboardShortcuts.ts` 確保 `3D` 與 `Band & DOS` 雙視圖嚴格隔離並補入 `ShortcutsModal.tsx`.
-- [ ] **雙語, 掛載與驗證**: 同步 `src/i18n/types.ts` 與 `src/i18n/locales/{en,zh-TW}/*.ts` 並通過 `tests/i18n/i18n.test.ts`; 元件依實際路徑直接匯入 (不建頂層桶檔), 新 Modal 以 `React.lazy` 掛載於 `WorkspaceModalsHost.tsx` 並由 `useWorkspaceModalControls.ts` 管理, 大型面板屬性納入 `useWorkspacePanelSlices.ts` 維持 `React.memo` 切片隔離; 更新 `docs/COMPONENTS.md` 並通過 6 項靜態掃描 (`docs/DESIGN_SYSTEM.md` 第 3 節) 與 `npm run check`.
+- [ ] **雙語, 掛載與驗證**: 同步 `src/i18n/types.ts` 與 `src/i18n/locales/{en,zh-TW}/*.ts` 並通過 `tests/i18n/i18n.test.ts`; 元件依實際路徑直接匯入 (不建頂層桶檔), 新 Modal 以 `React.lazy` 掛載於 `WorkspaceModalsHost.tsx` 並由 `useWorkspaceModalControls.ts` 管理, 大型面板屬性納入 `useWorkspacePanelSlices.ts` 維持 `React.memo` 切片隔離; 更新 `docs/COMPONENTS.md` 並通過 `npm run guard` (`scripts/verify-guards.mjs`) 與 `npm run check`.
 
 <!-- tpl: SOP7 v1.1 | snapshot: tpl-2026.12.4 -->
 ## SOP 7: `/goal` 連續執行, 手動推進與雙軌熔斷規範
@@ -94,13 +94,11 @@
 
 ### 7.4 本機配套腳本規格清單
 1. **`.local-plans/`** (通則見 `AGENTS.md` §5.3): 存放多 Phase 進度檔 (僅由 `PHASE_CLOSEOUT_SCRIPT` 於全部成功後回寫 `[x]`) 與 `.local-plans/tools/goal_transcript_audit.py` 稽核工具.
-2. **`scripts/goal-snapshot.ps1` 與 `scripts/goal-assert.ps1` (`local-only`)**: 開工快照目前分支, 所有 `refs/remotes/origin`, Tag 清單與 7 處鎖定檔 (`package.json`, `vite.config.ts`, `src/hooks/appVersionController.ts`, `tests/hooks/appVersionController.test.ts`, `CITATION.cff`, `PROJECT_STATE.md`, `CHANGELOG.md`) 之 SHA-256 雜湊至 `.local-plans/goal-snapshot.json`; `/goal` 結束前與每次 `phase-closeout` 必須執行 `goal-assert.ps1`, 不符即非 `0` 結束.
-3. **`PHASE_CLOSEOUT_SCRIPT`** (`scripts/phase-closeout.ps1`, `local-only`; 參數: `-Phase`, `-CommitMessage`, 可選 `-StagePaths` / `-PlanPath` / `-SkipSync` / `-DryRun`): 依序執行 `goal-assert` -> 無 `-Force` 白名單回流並列出遠端 `D` 檔案 -> 靜態守門與單元測試 (依自上次綠燈提交後 `CODE_DIRS` 無差異機械判定「沿用快取」或「實跑」並彙總測試數與失敗數) -> `SENSITIVE_SCAN_SCRIPT` -> 顯式路徑 `git add` 與 pathspec `git commit` -> 全過才回寫進度檔 `[x]` -> 輸出 `<= 10` 行摘要.
+2. **`scripts/goal-snapshot.ps1` 與 `scripts/goal-assert.ps1` (`local-only`)**: 開工快照目前分支, 所有 `refs/remotes/origin`, Tag 清單與 6 處鎖定檔 (`package.json`, `vite.config.ts`, `src/hooks/appVersionController.ts`, `CITATION.cff`, `PROJECT_STATE.md`, `CHANGELOG.md`) 之 SHA-256 雜湊至 `.local-plans/goal-snapshot.json`; `/goal` 結束前與每次 `phase-closeout` 必須執行 `goal-assert.ps1`, 不符即非 `0` 結束.
+3. **`PHASE_CLOSEOUT_SCRIPT`** (`scripts/phase-closeout.ps1`, `local-only`; 參數: `-Phase`, `-CommitMessage`, 可選 `-StagePaths` / `-PlanPath` / `-SkipSync` / `-DryRun`): 依序執行 `goal-assert` -> 無 `-Force` 白名單回流並列出遠端 `D` 檔案 -> 靜態守門與單元測試 (依自上次綠燈提交後 `src/`, `tests/`, `scripts/`, `package.json`, `vite.config.ts`, `tsconfig.json`, `index.html` 均無差異才機械判定「沿用快取」, 任一異動強制「實跑」並彙總測試數與失敗數) -> `SENSITIVE_SCAN_SCRIPT` -> 顯式路徑 `git add` 與 pathspec `git commit` -> 全過才回寫進度檔 `[x]` -> 輸出 `<= 10` 行摘要.
 4. **`SENSITIVE_SCAN_SCRIPT`** (`scripts/test-sensitive-words.ps1`, `local-only`; 搭配 `scripts/sensitive-scan-whitelist.txt`, `local-only`): 專案唯一敏感字正則定義處, 最多印出 20 行未白名單命中並以非 `0` 結束.
 5. **`AUDIT_REF_SCRIPT`** (`scripts/check-audit-refs.mjs`, `local-only`): 唯讀盤點報告引用驗證, 缺少報告路徑直接 `exit 2`, 內建 60 秒逾時保護.
-6. **`RELEASE_SCRIPT`** (`scripts/release.mjs`, `local-only`): 預設 `--dry-run` 絕不自動 `git push`; 整合公開之 `scripts/lib/versionRules.mjs` 版號同步檢查, `SENSITIVE_SCAN_SCRIPT` 與子路徑 `VITE_BASE_PATH='/cell-studio/'` + 預設 `/` 雙重 `npm.cmd run check` (內建 300 秒逾時保護).
-
-> 文件格式檢核: 專案備有模板庫之 docs-lint 工具時, 於回流驗證前執行.
+6. **`RELEASE_SCRIPT`** (`scripts/release.mjs`, `local-only`): 預設 `--dry-run` 絕不自動 `git push`; 整合公開之 `scripts/lib/versionRules.mjs` 6 處版號同步檢查, `SENSITIVE_SCAN_SCRIPT`, 以及預設 `/` 完整 `npm.cmd run check` + 子路徑 `VITE_BASE_PATH='/cell-studio/' npm.cmd run build` (`dist/index.html` 檢核, 內建 300 秒逾時保護).
 
 ### 7.6 模板版號管理
 - **兩層版號**: 模板庫各模板獨立採 `vMAJOR.MINOR`; 專案實例保留首行與 SOP 7 前一行 `<!-- tpl: <名稱> v<版號> | snapshot: <快照 tag> -->` 記錄實例化當下依據之版本.
