@@ -361,9 +361,21 @@ describe('versionRules: CHANGELOG section extraction and deploy.yml fixture', ()
     expect(emptyBeforeLinks.status).toBe(1);
     expect(emptyBeforeLinks.notes).toBeNull();
 
-    const patchTag = runFixture('v1.3.1', '# CHANGELOG\n');
-    expect(patchTag.status).toBe(0);
-    expect(patchTag.output).toContain('should_release=false');
-    expect(patchTag.notes).toBeNull();
+    const patchWithNotes = runFixture(
+      'v1.3.1',
+      ['# CHANGELOG', '', '## [v1.3.1] - 2026-12-29', '', '- Patch release notes.'].join('\n'),
+    );
+    expect(patchWithNotes.status).toBe(0);
+    expect(patchWithNotes.output).toContain('should_release=true');
+    expect(patchWithNotes.notes).toBe('- Patch release notes.\n');
+
+    const patchMissingSection = runFixture('v1.3.1', '# CHANGELOG\n');
+    expect(patchMissingSection.status).toBe(1);
+    expect(patchMissingSection.notes).toBeNull();
+
+    const prereleaseTag = runFixture('v1.3.1-rc.1', '# CHANGELOG\n');
+    expect(prereleaseTag.status).toBe(0);
+    expect(prereleaseTag.output).toContain('should_release=false');
+    expect(prereleaseTag.notes).toBeNull();
   });
 });
