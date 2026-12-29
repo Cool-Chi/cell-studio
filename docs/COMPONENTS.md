@@ -30,7 +30,7 @@
 | 態密度 SVG 圖層 | `src/components/electronic/layers/PlotDosSvgLayer.tsx` | 記憶化渲染總態密度與投影態密度填充曲線 (含雙自旋鏡像) 與費米基準線 | ADR-035, ADR-082, Guard design/svg-min-font-size-13 |
 | 圖例與十字游標圖層 | `src/components/electronic/layers/PlotLegendAndCursorLayer.tsx` | 分離靜態圖例框 (支援主舞台相對座標零重渲染拖曳) 與動態十字游標線/吸附點 | ADR-015, ADR-035, ADR-082 |
 | 觸控微距放大鏡浮層 | `src/components/electronic/layers/PlotLoupeOverlay.tsx` | 承載 2.5x 向量圓形放大鏡定位與裁切, 共用 SVG 場景達成無損即時放大 | ADR-052 |
-| 電子畫布固定頂列 | `src/components/electronic/ElectronicCanvasTopBar.tsx` | 鎖定固定高度顯示群組路徑與重連提示, 載入或反折疊時原地替換為進度條 | ADR-055, ADR-058 |
+| 電子畫布固定頂列 | `src/components/electronic/ElectronicCanvasTopBar.tsx` | 依 ResizeObserver 容器寬度自適應 (< 920px 切純圖示與精簡能隙鈕, 支援滾輪橫捲與邊緣漸層), 載入或反折疊時原地替換進度條 | ADR-055, ADR-058 |
 | 電子視圖空態引導 | `src/components/electronic/ElectronicEmptyState.tsx` | 無活躍群組時呈現零截斷可搜尋群組清單與雙軌散檔拖放區, 選檔禁設 accept | ADR-002, ADR-040, Guard design/no-file-accept |
 | 十字游標軌域讀數列 | `src/components/electronic/PlotCrosshairHud.tsx` | 單行 tabular-nums 呈現能量, 能帶, 反折疊權重與前 3 大元素/軌域投影 | ADR-077 |
 | 狀態與警示橫幅 | `src/components/WarningBanner.tsx` | 語意色票呈現錯誤與警示, 電子視圖隱藏 3D 警示, 資訊提示首載自動淡出 | ADR-046, ADR-062 |
@@ -86,4 +86,4 @@
 
 ## 4. UI 原語
 
-基礎 UI 原語清單與硬性紅線統一維護於 `docs/DESIGN_SYSTEM.md` §3, 本檔不重複列舉.
+基礎 UI 原語清單與硬性紅線統一維護於 `docs/DESIGN_SYSTEM.md` §3, 本檔不重複列舉. 其中 `SegmentedControl` (`src/components/ui/SegmentedControl.tsx`) 支援選項 `icon` 14px 圖示與 `iconOnly` 純圖示模式 (含自動 `title`/`aria-label` 回退並與液態對比層同步).

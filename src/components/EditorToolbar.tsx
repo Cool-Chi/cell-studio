@@ -10,6 +10,7 @@ import {
   Loader2,
   Plus,
   Redo2,
+  Replace,
   RotateCcw,
   Route,
   Sparkles,
@@ -360,9 +361,12 @@ export function ViewportEditorBars({
                 variant="secondary"
                 size="sm"
                 disabled={!canSubmitCustom}
-                className={`${dockBtnMinH} px-2!`}
+                aria-label={t('selection.subBtn')}
+                title={t('selection.subBtn')}
+                className={`${dockBtnMinH} gap-1! px-1.5! sm:px-2!`}
               >
-                {t('selection.subBtn')}
+                <Replace className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">{t('selection.subBtn')}</span>
               </Button>
             </form>
 

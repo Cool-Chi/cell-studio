@@ -1,5 +1,5 @@
 import { memo } from 'react';
-import { AlertCircle, Loader2, RefreshCw } from 'lucide-react';
+import { AlertCircle, Box, Cuboid, Loader2, RefreshCw } from 'lucide-react';
 import type { StructureState } from '../core';
 import { useI18n, type TranslationKey } from '../i18n';
 import {
@@ -298,7 +298,9 @@ export const SymmetryPanel = memo(function SymmetryPanel({
               >
                 {isStandardizing ? (
                   <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
-                ) : null}
+                ) : (
+                  <Cuboid className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                )}
                 <span className="truncate">
                   {isStandardizing ? t('symmetry.converting') : t('symmetry.toConventional')}
                 </span>
@@ -314,7 +316,9 @@ export const SymmetryPanel = memo(function SymmetryPanel({
               >
                 {isStandardizing ? (
                   <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
-                ) : null}
+                ) : (
+                  <Box className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                )}
                 <span className="truncate">
                   {isStandardizing ? t('symmetry.converting') : t('symmetry.toPrimitive')}
                 </span>

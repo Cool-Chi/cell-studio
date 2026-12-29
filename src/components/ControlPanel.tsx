@@ -1,4 +1,14 @@
-import { memo, useMemo } from 'react';
+import { memo, useMemo, type ReactNode } from 'react';
+import {
+  Atom,
+  Circle,
+  CircleDot,
+  Contrast,
+  Layers,
+  Minus,
+  Pentagon,
+  Sparkles,
+} from 'lucide-react';
 import { normalizeElementSymbol, type StructureState } from '../core';
 import { usePersistedSectionState } from '../hooks';
 import type { BondSpecPatch } from '../hooks/useViewportSettings';
@@ -72,7 +82,7 @@ const DEFAULT_EXPANDED_SECTIONS: Record<DisplaySectionKey, boolean> = {
 };
 
 const CHOICE_BTN_BASE =
-  'flex min-h-9 items-center justify-center rounded-md border px-2.5 py-1.5 text-center text-[length:var(--text-sm)] leading-[1.35] transition-[background-color,border-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]';
+  'flex min-h-9 items-center justify-center gap-1.5 rounded-md border px-2.5 py-1.5 text-center text-[length:var(--text-sm)] leading-[1.35] transition-[background-color,border-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]';
 
 export const ControlPanel = memo(function ControlPanel({
   structure,
@@ -110,22 +120,58 @@ export const ControlPanel = memo(function ControlPanel({
     togglePersistedSection(key, DEFAULT_EXPANDED_SECTIONS[key]);
   };
 
-  const shadingOptions = useMemo<readonly { readonly value: ShadingStyle; readonly label: string }[]>(
+  const shadingOptions = useMemo<
+    readonly { readonly value: ShadingStyle; readonly label: string; readonly icon: ReactNode }[]
+  >(
     () => [
-      { value: 'standard', label: t('display.shadingStandard') },
-      { value: 'glossy', label: t('display.shadingGlossy') },
-      { value: 'matte', label: t('display.shadingMatte') },
-      { value: 'toon', label: t('display.shadingToon') },
+      {
+        value: 'standard',
+        label: t('display.shadingStandard'),
+        icon: <Circle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />,
+      },
+      {
+        value: 'glossy',
+        label: t('display.shadingGlossy'),
+        icon: <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />,
+      },
+      {
+        value: 'matte',
+        label: t('display.shadingMatte'),
+        icon: <Contrast className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />,
+      },
+      {
+        value: 'toon',
+        label: t('display.shadingToon'),
+        icon: <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />,
+      },
     ],
     [t],
   );
 
-  const styleOptions = useMemo<readonly { readonly value: DisplayStyle; readonly label: string }[]>(
+  const styleOptions = useMemo<
+    readonly { readonly value: DisplayStyle; readonly label: string; readonly icon: ReactNode }[]
+  >(
     () => [
-      { value: 'ball-and-stick', label: t('display.styleBallStick') },
-      { value: 'space-filling', label: t('display.styleSpaceFill') },
-      { value: 'stick', label: t('display.styleStick') },
-      { value: 'polyhedral', label: t('display.stylePolyhedral') },
+      {
+        value: 'ball-and-stick',
+        label: t('display.styleBallStick'),
+        icon: <Atom className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />,
+      },
+      {
+        value: 'space-filling',
+        label: t('display.styleSpaceFill'),
+        icon: <CircleDot className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />,
+      },
+      {
+        value: 'stick',
+        label: t('display.styleStick'),
+        icon: <Minus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />,
+      },
+      {
+        value: 'polyhedral',
+        label: t('display.stylePolyhedral'),
+        icon: <Pentagon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />,
+      },
     ],
     [t],
   );
@@ -247,7 +293,8 @@ export const ControlPanel = memo(function ControlPanel({
                       : 'border-[var(--color-border)] bg-[var(--color-surface-subtle)] font-medium text-[var(--color-text-muted)] hover:border-[var(--color-border-strong)] hover:text-[var(--color-text)]'
                   }`}
                 >
-                  {opt.label}
+                  {opt.icon}
+                  <span className="truncate">{opt.label}</span>
                 </button>
               );
             })}
@@ -330,7 +377,8 @@ export const ControlPanel = memo(function ControlPanel({
                       : 'border-[var(--color-border)] bg-[var(--color-surface-subtle)] font-medium text-[var(--color-text-muted)] hover:border-[var(--color-border-strong)] hover:text-[var(--color-text)]'
                   }`}
                 >
-                  {opt.label}
+                  {opt.icon}
+                  <span className="truncate">{opt.label}</span>
                 </button>
               );
             })}
@@ -342,9 +390,10 @@ export const ControlPanel = memo(function ControlPanel({
               <button
                 type="button"
                 onClick={() => setSection('polyhedra', true)}
-                className="font-medium text-[var(--color-accent)] underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+                className="inline-flex items-center gap-1.5 font-medium text-[var(--color-accent)] underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
               >
-                {t('display.polyhedralExpandAction')}
+                <Pentagon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{t('display.polyhedralExpandAction')}</span>
               </button>
             </div>
           )}

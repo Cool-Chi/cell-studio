@@ -8,6 +8,7 @@ import {
   type ChangeEvent,
   type MouseEvent as ReactMouseEvent,
 } from 'react';
+import { FolderTree, ListTree } from 'lucide-react';
 import type { ProjectImportProgress, ProjectTreeMode } from '../hooks';
 import { useI18n } from '../i18n';
 import {
@@ -297,8 +298,16 @@ export const ProjectTreeSidebar = memo(function ProjectTreeSidebar({
     readonly SegmentedControlOption<ProjectSidebarView>[]
   >(
     () => [
-      { value: 'overview', label: t('projectTree.viewOverview') },
-      { value: 'files', label: t('projectTree.viewFiles') },
+      {
+        value: 'overview',
+        label: t('projectTree.viewOverview'),
+        icon: <ListTree className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />,
+      },
+      {
+        value: 'files',
+        label: t('projectTree.viewFiles'),
+        icon: <FolderTree className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />,
+      },
     ],
     [t],
   );

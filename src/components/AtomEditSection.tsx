@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useState, type FormEvent } from 'react';
-import { AlertTriangle, Check, X } from 'lucide-react';
+import { AlertTriangle, ArrowDownToLine, Check, Lock, Unlock, X } from 'lucide-react';
 import {
   cartToFrac,
   fracToCart,
@@ -385,7 +385,8 @@ export const AtomEditSection = memo(function AtomEditSection({
             fullWidth
             disabled={!singleCoordCheck?.valid || singleCoordCheck.unchanged}
           >
-            {t('atomEdit.applyPosition')}
+            <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>{t('atomEdit.applyPosition')}</span>
           </Button>
         </form>
 
@@ -475,7 +476,8 @@ export const AtomEditSection = memo(function AtomEditSection({
             onClick={onClearSelection}
             className="min-h-7! px-2!"
           >
-            {t('atomEdit.clear')}
+            <X className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>{t('atomEdit.clear')}</span>
           </Button>
         </div>
         <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)] tabular-nums">
@@ -520,7 +522,8 @@ export const AtomEditSection = memo(function AtomEditSection({
             className="h-8 min-w-0 flex-1 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 text-[length:var(--text-body)] text-[var(--color-text)] placeholder:text-[var(--color-text-muted)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
           />
           <Button type="submit" variant="primary" size="sm" disabled={!canSubmitBatchElem}>
-            {t('atomEdit.applyToCount', { count: selectedIndices.length })}
+            <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>{t('atomEdit.applyToCount', { count: selectedIndices.length })}</span>
           </Button>
         </div>
         {batchElemNorm && (
@@ -590,7 +593,8 @@ export const AtomEditSection = memo(function AtomEditSection({
         </div>
 
         <Button type="submit" variant="secondary" size="sm" fullWidth disabled={!shiftNonZero}>
-          {t('atomEdit.applyShift')}
+          <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>{t('atomEdit.applyShift')}</span>
         </Button>
       </form>
 
@@ -610,6 +614,7 @@ export const AtomEditSection = memo(function AtomEditSection({
             title={t('atomEdit.fixAllTitle')}
             className="min-w-0 overflow-hidden px-1.5!"
           >
+            <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span className="truncate">{t('atomEdit.fixAll')}</span>
           </Button>
           <Button
@@ -622,6 +627,7 @@ export const AtomEditSection = memo(function AtomEditSection({
             title={t('atomEdit.relaxAllTitle')}
             className="min-w-0 overflow-hidden px-1.5!"
           >
+            <Unlock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span className="truncate">{t('atomEdit.relaxAll')}</span>
           </Button>
           <Button
@@ -634,6 +640,7 @@ export const AtomEditSection = memo(function AtomEditSection({
             title={t('atomEdit.fixZTitle')}
             className="min-w-0 overflow-hidden px-1.5!"
           >
+            <ArrowDownToLine className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span className="truncate">{t('atomEdit.fixZ')}</span>
           </Button>
         </div>

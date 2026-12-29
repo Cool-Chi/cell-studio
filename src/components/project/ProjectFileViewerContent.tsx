@@ -644,7 +644,8 @@ export const ProjectFileViewerContent = memo(function ProjectFileViewerContent({
                 onClick={onReconnectHandle}
                 className="min-h-9!"
               >
-                {t('fileViewer.reconnectAndLoad')}
+                <KeyRound className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{t('fileViewer.reconnectAndLoad')}</span>
               </Button>
             )}
           </div>
