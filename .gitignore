@@ -37,8 +37,9 @@ desktop.ini
 .local-plans/
 metadata.json
 
-# Local-only historical archive
-docs/archive/
+# Local-only historical archive (keep CHANGELOG_ARCHIVE.md tracked when created)
+docs/archive/*
+!docs/archive/CHANGELOG_ARCHIVE.md
 
 # Local-only maintenance & release scripts
 scripts/goal-assert.ps1
