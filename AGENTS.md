@@ -76,7 +76,7 @@
 
 ### 4.1 跨專案固定紅線
 - **零未核准依賴**: 未經使用者明確核准, 嚴禁新增任何第三方套件或外部依賴至 `package.json`.
-- **文案與標點通則**: 新增內容全文一律採半形標點 (L13); UI 文案, 程式碼與註解嚴禁出現 em-dash (`\u2014`) 或前後帶空白之 en-dash (`\s\u2013\s`). ADR 引用一律以 `ADR-NNN` 三位補零 (含程式碼註解與測試名稱; 回流檢查見 L21(4)).
+- **文案與標點通則**: 新增內容全文一律採半形標點 (L13); 使用者可見 UI 文案, 文件與 `src/i18n/` 嚴禁出現 em-dash (`\u2014`) 或前後帶空白之 en-dash (`\s\u2013\s`) (程式碼註解豁免). ADR 引用一律以 `ADR-NNN` 三位補零 (含程式碼註解與測試名稱; 回流檢查見 L21(4)).
 - **台灣繁體慣用語**: 所有繁體中文介面, 文件與發版說明一律採台灣慣用語 (使用「文件」, 嚴禁 `\u6587\u6A94`).
 
 ### 4.2 專案專屬紅線矩陣
@@ -135,7 +135,7 @@
 ### 6.2 雙遠端, 分支, 提交與版號同步
 - **雙遠端邊界**: 主遠端 `origin` 可寫 (僅常駐 `main` 與 `v*.*.*` Tags); 同步遠端 `aistudio` **僅作唯讀 `git fetch` 來源, 嚴禁對其執行任何 `git push` 或 `git merge aistudio/main`**.
 - **分級分支預設**: `vX.Y.0` 凍結保留 / 大規模 Patch 合併後刪除 / 小 Patch 與文件直接線性提交.
-- **版號與文件標頭規則**: 版號同步統一由 `scripts/lib/versionRules.mjs` 守門 (6 處宣告檔 + `v*.*.*` Git Annotated Tag; 完整 6 處同步清單與簡化雙路徑驗證矩陣見 `docs/PLAYBOOKS.md` SOP 4 / SOP 5); 文件標頭 (H1 與前言) 禁含版號 (L11); 平時變更持續累積於 `CHANGELOG.md` `## [Unreleased]`, 小修版區段可採單行摘要. 顯式路徑原子提交與兩段式推送見 `docs/PLAYBOOKS.md` SOP 4 / SOP 5 (發版優先呼叫 `RELEASE_SCRIPT`, 預設 `--dry-run`).
+- **版號與文件標頭規則**: 版號同步統一由 `scripts/lib/versionRules.mjs` 守門 (6 處宣告檔 + `v*.*.*` Git Annotated Tag; 完整 6 處同步清單與簡化雙路徑驗證矩陣見 `docs/PLAYBOOKS.md` SOP 4 / SOP 5); 文件標頭 (H1 與前言) 禁含版號 (L11); 平時變更持續累積於 `CHANGELOG.md` `## [Unreleased]` (小修版可採單行摘要, 撰寫格式見 `docs/PLAYBOOKS.md` SOP 5). 顯式路徑原子提交與兩段式推送見 `docs/PLAYBOOKS.md` SOP 4 / SOP 5 (發版優先呼叫 `RELEASE_SCRIPT`, 預設 `--dry-run`).
 - **全版號正式發版與 Draft Release**: 所有 `vX.Y.Z` (含 patch 版) 一律走正式發版流程, 並透過 GitHub Draft Release (`--draft`) 經人工核對後發布.
 - **實作與發版提交分離**: 實作與發版 commit 嚴格分離; 單次發版僅允許 1 筆 `chore(release): prepare release vX.Y.Z` (僅動版號宣告檔, `PROJECT_STATE.md`, `CHANGELOG.md`), Git Tag 必指向該發版提交.
 - **敏感字掃描**: 樣式僅定義於 `SENSITIVE_SCAN_SCRIPT` (搭配 `scripts/sensitive-scan-whitelist.txt`), 全域 Skill 樣式不適用.
