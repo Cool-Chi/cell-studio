@@ -12,7 +12,7 @@
 | 右側四態面板骨架 | `src/components/RightPanelShell.tsx` | 統一承載右側面板四態容器 (docked/drawer/compact-landscape/bottom-sheet) | ADR-013, ADR-049, ADR-050, ADR-054 |
 | 頂部浮動橫幅與拖放層 | `src/components/WorkspaceBannerStack.tsx` | 垂直堆疊更新提示, 磁碟異動條, 警示橫幅與全窗拖放提示, 脫離文件流 | ADR-042, ADR-046 |
 | 延遲載入對話框宿主 | `src/components/WorkspaceModalsHost.tsx` | 以 React.lazy 按需載入專業對話框, 並內建未存檔與髒更新等輕量確認框 | ADR-064, ADR-066, ADR-070 |
-| 頂部導覽列 | `src/components/AppHeader.tsx` | 四級寬度漸進外顯且 Zen 下保留, 雙視圖右側零位移, 3D 主 Export 鈕展開結構與截圖選單 | ADR-045, ADR-051, ADR-057, ADR-081 |
+| 頂部導覽列 | `src/components/AppHeader.tsx` | 四級寬度漸進外顯且 Zen 下保留, 主視圖切換器 < wide 採純圖示附雙語提示, 雙視圖右側零位移, 3D 主 Export 鈕展開結構與截圖選單 | ADR-045, ADR-051, ADR-057, ADR-081 |
 | 雙視圖工作區分頁列 | `src/components/WorkspaceTabBar.tsx` | 雙視圖共用分頁列, 支援群組收合保留畫布, 鍵盤導覽與零重渲染拖曳排序 | ADR-015, ADR-030, ADR-073, ADR-074 |
 | 分頁情境與群組氣泡 | `src/components/WorkspaceTabGroupMenus.tsx` | 以 body Portal 渲染於頂層, 提供分頁複製, 分組改名選色與觸控熱區保護 | ADR-051, ADR-074 |
 | 專案檔案樹面板 | `src/components/ProjectTreeSidebar.tsx` | 依裝置切換 docked 或左滑抽屜, 承載雙軌樹視圖, 單擊結構一律開固定分頁 | ADR-030, ADR-050, ADR-064, ADR-071 |

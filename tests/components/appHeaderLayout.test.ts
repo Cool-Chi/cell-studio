@@ -8,6 +8,7 @@ import {
   type AppHeaderProps,
 } from '../../src/components/AppHeader';
 import { ElectronicCanvasTopBar } from '../../src/components/electronic/ElectronicCanvasTopBar';
+import { I18nProvider } from '../../src/i18n';
 import {
   act,
   createTestEvent,
@@ -135,7 +136,7 @@ describe('resolveAppHeaderLayout', () => {
       showMoreMenu: true,
       showInteractionModeInMore: true,
       showInlineInspectorToggle: false,
-      useShortElectronicLabel: true,
+      showMainViewLabels: false,
       showExportLabel: false,
     });
   });
@@ -157,7 +158,7 @@ describe('resolveAppHeaderLayout', () => {
       showMoreMenu: true,
       showInteractionModeInMore: false,
       showInlineInspectorToggle: true,
-      useShortElectronicLabel: true,
+      showMainViewLabels: false,
       showExportLabel: false,
     });
   });
@@ -178,7 +179,7 @@ describe('resolveAppHeaderLayout', () => {
       showMoreMenu: false,
       showInteractionModeInMore: false,
       showInlineInspectorToggle: true,
-      useShortElectronicLabel: true,
+      showMainViewLabels: false,
       showExportLabel: false,
     });
 
@@ -207,7 +208,7 @@ describe('resolveAppHeaderLayout', () => {
       showMoreMenu: false,
       showInteractionModeInMore: false,
       showInlineInspectorToggle: true,
-      useShortElectronicLabel: false,
+      showMainViewLabels: true,
       showExportLabel: true,
     });
   });
@@ -411,6 +412,77 @@ describe('AppHeader rendered DOM contracts across all four headerTiers and dual 
       }
 
       await mounted.unmount();
+    }
+  });
+
+  it('renders main view switcher with icon+text on wide and pure icon-only with full bilingual aria-label/title on compact, narrow, and medium', async () => {
+    const locales: Array<{
+      readonly locale: 'en' | 'zh-TW';
+      readonly expected3d: string;
+      readonly expectedElectronic: string;
+    }> = [
+      { locale: 'en', expected3d: '3D', expectedElectronic: 'Band & DOS' },
+      { locale: 'zh-TW', expected3d: '3D', expectedElectronic: '能帶與 DOS' },
+    ];
+
+    const tiers: readonly AppHeaderProps['headerTier'][] = ['compact', 'narrow', 'medium', 'wide'];
+
+    for (const localeCase of locales) {
+      for (const tier of tiers) {
+        const mounted = await renderReactTree(
+          createElement(I18nProvider, {
+            initialLocale: localeCase.locale,
+            children: createElement(
+              AppHeader,
+              makeBaseHeaderProps({
+                headerTier: tier,
+                inspectorMode: tier === 'compact' ? 'bottom-sheet' : 'docked',
+                useTouchTargetSizing: tier === 'compact',
+                mainView: '3d',
+              }),
+            ),
+          }),
+        );
+
+        const rightActions = findByTestId(mounted.container, 'header-right-actions');
+        expect(rightActions).not.toBeNull();
+        const viewSwitchGroup = rightActions!.node.childNodes?.[0];
+        expect(viewSwitchGroup).toBeDefined();
+
+        const groupProps = getReactProps(viewSwitchGroup!);
+        expect(groupProps?.role).toBe('radiogroup');
+
+        const radios = collectElements(viewSwitchGroup!, (_node, props) => props?.role === 'radio');
+        expect(radios).toHaveLength(2);
+
+        const [radio3d, radioElectronic] = radios;
+        expect(radio3d!.props?.['aria-label']).toBe(localeCase.expected3d);
+        expect(radio3d!.props?.title).toBe(localeCase.expected3d);
+        expect(radioElectronic!.props?.['aria-label']).toBe(localeCase.expectedElectronic);
+        expect(radioElectronic!.props?.title).toBe(localeCase.expectedElectronic);
+
+        // Both options always render an icon SVG (Box / Activity)
+        expect(collectElements(radio3d!.node, (n) => n.tagName === 'SVG')).toHaveLength(1);
+        expect(collectElements(radioElectronic!.node, (n) => n.tagName === 'SVG')).toHaveLength(1);
+
+        if (tier === 'wide') {
+          expect(groupProps?.['data-icon-only']).toBe('false');
+          expect(radio3d!.props?.['data-icon-only']).toBe('false');
+          expect(radioElectronic!.props?.['data-icon-only']).toBe('false');
+          expect(readAllText(radio3d!.node)).toBe(localeCase.expected3d);
+          expect(readAllText(radioElectronic!.node)).toBe(localeCase.expectedElectronic);
+        } else {
+          expect(groupProps?.['data-icon-only']).toBe('true');
+          expect(radio3d!.props?.['data-icon-only']).toBe('true');
+          expect(radioElectronic!.props?.['data-icon-only']).toBe('true');
+          expect(readAllText(radio3d!.node)).toBe('');
+          expect(readAllText(radioElectronic!.node)).toBe('');
+          // Ensure neither buttons nor contrast overlay leak residual short labels (3D / Band / 能帶)
+          expect(readAllText(viewSwitchGroup!)).toBe('');
+        }
+
+        await mounted.unmount();
+      }
     }
   });
 

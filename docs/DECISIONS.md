@@ -67,13 +67,13 @@
 | **ADR-048** | 互動: 滑關抽屜與四邊界 | 左滑抽屜走 ref, 四區 ErrorBoundary, hooks 全 i18n; 禁止拖曳 setState, 移邊界或硬編碼英文. | ADR-048.md |
 | **ADR-049** | 版面: 雙軸裝置輸入引擎 | deviceProfile 代 767px 斷點; 禁止私呼 matchMedia(767px) 或桌機窄窗/平板入 bottom-sheet. | ADR-049.md |
 | **ADR-050** | 側欄: 平板抽屜與互斥 | <1180/900px 側欄退 overlay-drawer 且互斥; 禁止寫回衝突之 md:flex/md:hidden 或雙抽屜同開. | ADR-050.md |
-| **ADR-051** | 頂部列: 四級外顯與觸控區 | 四級外顯與 supportsHoverReveal; 禁止斷點代懸停, 重複 Import/Snapshot, 空 More 或熱區 <36px (相機鈕由 ADR-081 收斂進下載選單). | ADR-051.md |
+| **ADR-051** | 頂部列: 四級外顯與觸控區 | 四級外顯與 supportsHoverReveal, 主視圖切換器 < wide 採純圖示附雙語 title/aria-label; 禁止斷點代懸停, 重複 Import/Snapshot, 空 More 或熱區 <36px (相機鈕由 ADR-081 收斂進下載選單). | ADR-051.md |
 | **ADR-052** | 手勢: 雙向抽屜與指標分離 | 雙向滑關, 可逆觸控按壓, 分 pen/touch; 禁止觸控 setPointerCapture, 滑出作廢, pen -104px 或 pointerleave 清準星. | ADR-052.md |
 | **ADR-053** | 視口: 觸控自癒與DPR | 主指標與 visibilitychange 清殘留多指並動態設 DPR<=2; 禁止移 isSoftwareGl 鎖 DPR=1 或留指標鎖死拾取. | ADR-053.md |
 | **ADR-054** | 介面: HUD淨空與側欄 | 收合留 48px 淨空, 能量 ±8 eV, docked 側欄滑動; 禁止去淨空/展開, 用 transition-all 或套 compact-landscape. | ADR-054.md |
 | **ADR-055** | 進度: 串流真實值與讓步 | 串流取真實 totalBytes 與 PROCAR 讓步; 禁止寫死假進度, 引 DOM/React, 改物理值或用 transition-all. | ADR-055.md |
 | **ADR-056** | 快取: 全模式二進位快取 | 全模式共用 Cache-First 並依路徑失效; 禁止句柄跳過快取, 禁存原始 PROCAR/OUTCAR 及有快取時阻塞全掃. | ADR-056.md |
-| **ADR-057** | 頂部列: 雙向切換0位移 | 雙向切換鎖 Export 左維持右側 0px 位移與末兩層路徑; 禁止重複跳轉/Import 鈕, xl:inline 藏路徑或去 title (相機鈕由 ADR-081 收斂進下載選單). | ADR-057.md |
+| **ADR-057** | 頂部列: 雙向切換0位移 | 雙向切換 (< wide 純圖示, wide 圖示+完整字) 鎖 Export 左維持右側 0px 位移與末兩層路徑; 禁止重複跳轉/Import 鈕, xl:inline 藏路徑或去 title (相機鈕由 ADR-081 收斂進下載選單). | ADR-057.md |
 | **ADR-058** | 電子圖: 頂列進度與DOS軸 | 頂列原地換進度, dosMax 預設 120 跨群組保留; 禁止推擠畫布進度區, 重設 dosMax, 改動態上限或恢復能量窗雙鈕. | ADR-058.md |
 | **ADR-059** | 多面體: 樣式自動啟收 | 切入 polyhedral 自動啟收配位多面體; 禁止停用自動開啟, 強關手動接管態或將暫態旗標寫入 .cellstudio.json. | ADR-059.md |
 | **ADR-060** | 更新: Prompt與版本 | 注入 __APP_VERSION__ 採 prompt 更新; 禁止動 VITE_BASE_PATH/manifest/.wasm, 背景強重整或漏離線降級. | ADR-060.md |
