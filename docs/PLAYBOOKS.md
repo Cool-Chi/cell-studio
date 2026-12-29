@@ -1,4 +1,4 @@
-<!-- tpl: PLAYBOOKS v1.1 | snapshot: tpl-2026.12.5 -->
+<!-- tpl: PLAYBOOKS v1.2 | snapshot: tpl-2026.12.6 -->
 # CellStudio 標準作業劇本 (`docs/PLAYBOOKS.md`)
 
 > 執行前請先依 `AGENTS.md` §1 路由表讀取對應權威文件. 寫入權限見 `AGENTS.md` §5.3; 版號字樣不入本檔.
@@ -31,9 +31,9 @@
 - [ ] **雙遠端邊界 (自訂)**: 主遠端 `origin` (`https://github.com/Cool-Chi/cell-studio.git`) 常駐 `main` 與 `v*.*.*` tags (`.agent/` 僅供本機且不入庫); 同步遠端 `aistudio` (`https://github.com/Cool-Chi/cell-studio-aistudio.git`) 僅供唯讀 `git fetch`, 嚴禁 `git push` 或 `git merge aistudio/main`.
 - [ ] **分級分支治理預設 (自訂)**:
   - Minor / Major (`vX.Y.0`): 自最新 `main` 切出 `feat/vX.Y-<topic>` (或 `refactor/vX.Y-*`), 驗收後一律以 `--no-ff` 併回 `main` 並打標; 封版後凍結並永久保留作為歷史基準, 嚴禁刪除或追加提交.
-  - 大規模 Patch / 重構 (`>= 3` 筆提交或觸及核心架構): 自 `main` 切出 `fix/vX.Y-<topic>` 或 `refactor/vX.Y-<topic>`, 驗收後以 `--no-ff` 併回 `main`, 確認無誤後刪除該本地分支.
+  - 大規模 Patch / 重構 (`>= 3` 筆提交或觸及核心架構): 自 `main` 切出 `fix/vX.Y-<topic>` 或 `refactor/vX.Y-<topic>` (不使用 `patch/*` 前綴), 驗收後以 `--no-ff` 併回 `main`, 確認無誤後刪除該本地分支.
   - 一般小 Patch (`1~2` 筆) 與文件 / CI 更新: 直接於 `main` 線性提交.
-  - 維持本機 `branch.main.mergeoptions = "--no-ff"` 與 `pull.ff = only`.
+  - 專案專屬註記: 維持本機 `branch.main.mergeoptions = "--no-ff"` 與 `pull.ff = only`.
 - [ ] **提交格式與版號規範 (社區規範)**: Commit 訊息採英文 Conventional Commits 1.0.0; 版號採 SemVer 2.0.0 (禁前導零); Tag 採英文 Git Annotated Tag (`git tag -a vX.Y.Z -m "..."`).
 - [ ] **顯式路徑原子提交與敏感字掃描 (自訂)**: 一律以顯式路徑 `git add -- <路徑>` (禁止 `git add .`, 必要時以 pathspec 限定 `git commit`), 提交前執行 `SENSITIVE_SCAN_SCRIPT` (`scripts/test-sensitive-words.ps1`, local-only), 嚴禁於派工單寫死 commit 訊息.
 - [ ] **實作與發版提交分離 (自訂)**: 實作變更與發版準備 commit 嚴格分離; 單次發版僅允許 1 筆 `chore(release): prepare release vX.Y.Z` (僅動版號宣告檔, `PROJECT_STATE.md`, `CHANGELOG.md`), 不得夾帶程式碼或無關文件改動.
@@ -44,7 +44,7 @@
 
 - [ ] **自動化優先與貢獻者分流 (自訂)**: 手動同步 SOP 4 版號檔後, 優先執行 `node scripts/release.mjs` (`local-only, gitignored`, 預設 `--dry-run`, 確認後才加 `--execute`, 絕不自動 `git push`, 可加 `--no-push`). 外部貢獻者略過本機腳本改走 CI workflow. 腳本不處理規格歸檔, Pages 監看與線上驗收, 永不推 `aistudio`.
 - [ ] **白名單回流與規格歸檔 (自訂)**: 依 `AGENTS.md` §5.3 審核 `aistudio` Diff 並僅提取白名單路徑 (嚴禁 `git merge aistudio/main` 或推送 `aistudio`); 里程碑結案後將完成之 `docs/*_SPEC.md` 移入本機歸檔 `docs/archive/` (`local-only`), 並同步 `README.md` 與 `PROJECT_STATE.md`.
-- [ ] **發版說明來源與 `CHANGELOG.md` 撰寫規範 (自訂)**: 自 `CHANGELOG.md` 當前 tag 區段擷取繁體中文發版說明 (歷史 tag 缺口不回補). 各版本區段採 `> ...` 引用區塊撰寫版本前言, 內文採「粗體主題父項 + 階層式子條列」並維持精煉不摻內部代碼細節, 全文採半形標點與純文字 (禁 LaTeX 公式與 em-dash / 空白 en-dash), 並於檔尾維護 `[Unreleased]` 與各版本之 GitHub Compare 參考連結 (僅引用倉庫真實存在之 Tag).
+- [ ] **發版說明來源與 `CHANGELOG.md` 撰寫規範 (自訂)**: 自 `CHANGELOG.md` 當前 tag 區段擷取繁體中文發版說明 (歷史 tag 缺口不回補). 各版本區段採 `> ...` 引用區塊撰寫版本前言, 內文採「粗體主題父項 + 階層式子條列」並維持精煉不摻內部代碼細節, 統一不附測試/守門規模數字 (統計唯一家為 `PROJECT_STATE.md`), 全文採半形標點與純文字 (禁 LaTeX 公式與 em-dash / 空白 en-dash), 並於檔尾維護 `[Unreleased]` 與各版本之 GitHub Compare 參考連結 (僅引用倉庫真實存在之 Tag; 跳過未列段歷史 Patch Tag 時採相鄰區段 GitHub Compare 連結).
 - [ ] **收尾驗證, 合併與打標 (自訂)**: 依 `AGENTS.md` §5.1 實跑 `LOCAL_VERIFY_CMD` 與 `SENSITIVE_SCAN_SCRIPT`, 依 SOP 4 原子提交與分級合併 (Minor / Major 之 `feat/vX.Y-*` 或 `refactor/vX.Y-*` 凍結保留, 大規模 Patch / 重構之 `fix/vX.Y-*` 或 `refactor/vX.Y-*` 合併後刪除); 另以唯一 1 筆 `chore(release): prepare release vX.Y.Z` 定版, Annotated Tag 必指向該提交.
 - [ ] **全版號發版與 Draft Release (自訂)**: 所有 `v*.*.*` (含 patch 版) 一律觸發正式發版流程; CI workflow 須設定 `concurrency` 且 `cancel-in-progress: false` 序列化防競態; `gh release create` 一律加 `--draft`, 經人工核對後再發布.
 - [ ] **兩段式推送 (自訂)**: 開發期預設不主動推送; 僅於使用者明確指示發版時, 依「先推 `main`, 再單獨推 `vX.Y.Z` tag」兩段式推送至 `origin`.
@@ -57,7 +57,7 @@
 - [ ] **紅線與快捷鍵**: 遵守 `AGENTS.md` §4.2 與 `docs/DESIGN_SYSTEM.md` 6 項紅線 (含全站檔案選擇器嚴禁加 `accept=`, 零 `\u2014` 與 `\s\u2013\s`); 新增鍵盤快捷鍵須於 `useKeyboardShortcuts.ts` 確保 `3D` 與 `Band & DOS` 雙視圖嚴格隔離並補入 `ShortcutsModal.tsx`.
 - [ ] **雙語, 掛載與驗證**: 同步 `src/i18n/types.ts` 與 `src/i18n/locales/{en,zh-TW}/*.ts` 並通過 `tests/i18n/i18n.test.ts`; 元件依實際路徑直接匯入 (不建頂層桶檔), 新 Modal 以 `React.lazy` 掛載於 `WorkspaceModalsHost.tsx` 並由 `useWorkspaceModalControls.ts` 管理, 大型面板屬性納入 `useWorkspacePanelSlices.ts` 維持 `React.memo` 切片隔離; 更新 `docs/COMPONENTS.md` 並通過 `npm run guard` (`scripts/verify-guards.mjs`) 與 `npm run check`.
 
-<!-- tpl: SOP7 v1.2 | snapshot: tpl-2026.12.5 -->
+<!-- tpl: SOP7 v1.2 | snapshot: tpl-2026.12.6 -->
 ## SOP 7: `/goal` 連續執行, 手動推進與雙軌熔斷規範
 
 > 適用所有透過 `.local-plans/` 進度檔推進之多 Phase 任務; 單次 `/goal` 連續執行與分次手動推進共用同一份進度檔與同一組本機腳本 (`goal-snapshot`, `phase-closeout`, `goal-assert`). 通則以 `AGENTS.md` 為準: §5.1 (PowerShell 呼叫慣例與逾時), §5.2 (派工與審核), §5.3 (寫入邊界與 `.local-plans/`).

@@ -1,4 +1,4 @@
-<!-- tpl: PROJECT_STATE v1.0 | snapshot: tpl-2026.12.5 -->
+<!-- tpl: PROJECT_STATE v1.0 | snapshot: tpl-2026.12.6 -->
 # CellStudio 專案狀態 (`PROJECT_STATE.md`)
 
 > 本檔為本機專屬, AI Studio 嚴禁修改 (見 `AGENTS.md` §5.3); 收尾 Phase 之數據包由本機回流時統一寫入. 易變統計僅存於下表「現行實測基準」列, 他處以指標引用.

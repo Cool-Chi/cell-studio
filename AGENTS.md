@@ -1,4 +1,4 @@
-<!-- tpl: AGENTS v1.6 | snapshot: tpl-2026.12.5 -->
+<!-- tpl: AGENTS v1.7 | snapshot: tpl-2026.12.6 -->
 # CellStudio 專案治理憲法 (`AGENTS.md`)
 
 > 本檔為常駐單一權威來源 (SSoT), 派工單僅載當輪 Delta 與 1 行錨點. 易變統計與現行版號見 `PROJECT_STATE.md`; 發版 / 分支 / 推送細節見 `docs/PLAYBOOKS.md` SOP 4 / SOP 5; `/goal` 熔斷與橋接細節見 `docs/PLAYBOOKS.md` SOP 7.
@@ -134,8 +134,8 @@
 
 ### 6.2 雙遠端, 分支, 提交與版號同步
 - **雙遠端邊界**: 主遠端 `origin` 可寫 (僅常駐 `main` 與 `v*.*.*` Tags); 同步遠端 `aistudio` **僅作唯讀 `git fetch` 來源, 嚴禁對其執行任何 `git push` 或 `git merge aistudio/main`**.
-- **分級分支預設**: `vX.Y.0` 凍結保留 / 大規模 Patch 合併後刪除 / 小 Patch 與文件直接線性提交.
-- **版號與文件標頭規則**: 版號同步統一由 `scripts/lib/versionRules.mjs` 守門 (6 處宣告檔 + `v*.*.*` Git Annotated Tag; 完整 6 處同步清單與簡化雙路徑驗證矩陣見 `docs/PLAYBOOKS.md` SOP 4 / SOP 5); 文件標頭 (H1 與前言) 禁含版號 (L11); 平時變更持續累積於 `CHANGELOG.md` `## [Unreleased]` (小修版可採單行摘要, 撰寫格式見 `docs/PLAYBOOKS.md` SOP 5). 顯式路徑原子提交與兩段式推送見 `docs/PLAYBOOKS.md` SOP 4 / SOP 5 (發版優先呼叫 `RELEASE_SCRIPT`, 預設 `--dry-run`).
+- **分級分支預設**: `vX.Y.0` 凍結保留 / 大規模 Patch 合併後刪除 (不使用 `patch/*` 前綴) / 小 Patch 與文件直接線性提交.
+- **版號與文件標頭規則**: 版號同步統一由 `scripts/lib/versionRules.mjs` 守門 (6 處宣告檔 + `v*.*.*` Git Annotated Tag; 完整 6 處同步清單與簡化雙路徑驗證矩陣見 `docs/PLAYBOOKS.md` SOP 4 / SOP 5); 文件標頭 (H1 與前言) 禁含版號 (L11); 平時變更持續累積於 `CHANGELOG.md` `## [Unreleased]` (小修版可採單行摘要, 統一不附測試/守門規模數字, 統計唯一家為 `PROJECT_STATE.md`, 詳見 `docs/PLAYBOOKS.md` SOP 5). 顯式路徑原子提交與兩段式推送見 `docs/PLAYBOOKS.md` SOP 4 / SOP 5 (發版優先呼叫 `RELEASE_SCRIPT`, 預設 `--dry-run`).
 - **全版號正式發版與 Draft Release**: 所有 `vX.Y.Z` (含 patch 版) 一律走正式發版流程, 並透過 GitHub Draft Release (`--draft`) 經人工核對後發布.
 - **實作與發版提交分離**: 實作與發版 commit 嚴格分離; 單次發版僅允許 1 筆 `chore(release): prepare release vX.Y.Z` (僅動版號宣告檔, `PROJECT_STATE.md`, `CHANGELOG.md`), Git Tag 必指向該發版提交.
 - **敏感字掃描**: 樣式僅定義於 `SENSITIVE_SCAN_SCRIPT` (搭配 `scripts/sensitive-scan-whitelist.txt`), 全域 Skill 樣式不適用.

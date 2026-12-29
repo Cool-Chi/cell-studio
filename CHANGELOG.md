@@ -1,7 +1,7 @@
-<!-- tpl: CHANGELOG v1.0 | snapshot: tpl-2026.12.5 -->
+<!-- tpl: CHANGELOG v1.1 | snapshot: tpl-2026.12.6 -->
 # 更新日誌 (CHANGELOG)
 
-本文件記錄 CellStudio 自 `v1.1.0` 起的重大功能與架構里程碑變更 (版號同步與撰寫格式見 `AGENTS.md` §6.2 與 `docs/PLAYBOOKS.md` SOP 5: 版本前言採 `> ...` 引用區塊, 內文採精煉不摻代碼之階層式子條列, 全文半形標點與純文字, 檔尾維護 GitHub Compare 連結). 每次 `vX.Y.Z` 發布時, GitHub Actions 會自動擷取對應版本區段建立繁體中文 GitHub Draft Release (經人工核對後發布).
+本文件記錄 CellStudio 自 `v1.1.0` 起的重大功能與架構里程碑變更 (版號同步與撰寫格式見 `AGENTS.md` §6.2 與 `docs/PLAYBOOKS.md` SOP 5: 版本前言採 `> ...` 引用區塊, 內文採精煉不摻代碼之階層式子條列, 統一不附測試/守門規模數字, 統計唯一家為 `PROJECT_STATE.md`, 全文半形標點與純文字, 檔尾維護 GitHub Compare 連結). 每次 `vX.Y.Z` 發布時, GitHub Actions 會自動擷取對應版本區段建立繁體中文 GitHub Draft Release (經人工核對後發布).
 
 ## [Unreleased]
 
@@ -63,7 +63,7 @@
   - 維持主面板與工作區狀態參照穩定, 反折疊 `KPOINTS` 彈窗採按需懶載獨立分包.
 - **靜態守門與基準文件同步**
   - 於 `scripts/verify-guards.mjs` 新增 Worker 分層隔離規則, 維持全站 0 循環依賴與 0 分層違規.
-  - 同步更新架構, 元件與決策基準文件 (增補 `ADR-075` 至 `ADR-077`), 自動化回歸測試擴充至 87 個測試檔 / 763 項測試.
+  - 同步更新架構, 元件與決策基準文件 (增補 `ADR-075` 至 `ADR-077`), 並補齊反折疊核心與背景執行緒自動化回歸測試.
 
 ### 測試與工程品質
 - **基準文件重構**
@@ -115,7 +115,7 @@
 ### 工程品質守門與外觀更新
 - **零依賴自動化守門與測試擴充**
   - 新增純 Node + TypeScript Compiler API 靜態守門腳本 `scripts/verify-guards.mjs` 並接入 `npm run check`, 自動查核設計系統 6 項紅線, 分層隔離邊界, 宿主旁路與循環依賴.
-  - 補齊匯出與渲染層單元測試, 全量測試達 72 個測試檔 / 617 項測試.
+  - 補齊匯出與渲染層單元測試, 擴充全站自動化回歸覆蓋.
 - **基準文件與門面翻新**
   - 同步更新架構, 元件, 決策 (`ADR-067` 至 `ADR-069`), 專案狀態與歷史歸檔文件.
   - 全面更換 PWA 應用程式圖標 (`#0B0D10` 實底與 maskable 安全圈校準) 並翻新雙語 `README.md`.
