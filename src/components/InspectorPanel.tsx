@@ -7,7 +7,7 @@ import {
   type KeyboardEvent,
   type MutableRefObject,
 } from 'react';
-import { Trash2 } from 'lucide-react';
+import { BarChart3, Diamond, Eye, SlidersHorizontal, Trash2 } from 'lucide-react';
 import type { CutoffMode, PerovskiteSiteRole, StructureAnalysisReport } from '../analysis';
 import type { SelectiveDynamicsFlags, StructureState, Vec3 } from '../core';
 import { idsToIndices, type InteractionMode } from '../editor';
@@ -148,6 +148,8 @@ export interface InspectorPanelProps {
 
 type PanelTab = 'inspect' | 'display' | 'analysis' | 'symmetry';
 
+export const INSPECTOR_TABS_ICON_ONLY_WIDTH_PX = 300;
+
 const TAB_CONFIG: readonly {
   readonly id: PanelTab;
   readonly labelKey:
@@ -155,25 +157,29 @@ const TAB_CONFIG: readonly {
     | 'inspector.tabDisplay'
     | 'inspector.tabAnalysis'
     | 'inspector.tabSymmetry';
+  readonly icon: typeof Eye;
 }[] = [
-  { id: 'inspect', labelKey: 'inspector.tabInspect' },
-  { id: 'display', labelKey: 'inspector.tabDisplay' },
-  { id: 'analysis', labelKey: 'inspector.tabAnalysis' },
-  { id: 'symmetry', labelKey: 'inspector.tabSymmetry' },
+  { id: 'inspect', labelKey: 'inspector.tabInspect', icon: Eye },
+  { id: 'display', labelKey: 'inspector.tabDisplay', icon: SlidersHorizontal },
+  { id: 'analysis', labelKey: 'inspector.tabAnalysis', icon: BarChart3 },
+  { id: 'symmetry', labelKey: 'inspector.tabSymmetry', icon: Diamond },
 ];
 
-interface InspectorTabBarProps {
+export interface InspectorTabBarProps {
   readonly activeTab: PanelTab;
+  readonly inspectorMode: InspectorMode;
   readonly onChangeTab: (tab: PanelTab) => void;
 }
 
-const InspectorTabBar = memo(function InspectorTabBar({
+export const InspectorTabBar = memo(function InspectorTabBar({
   activeTab,
+  inspectorMode,
   onChangeTab,
 }: InspectorTabBarProps) {
   const { t } = useI18n();
   const activeTabIndex = TAB_CONFIG.findIndex((tab) => tab.id === activeTab);
   const tabButtonRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const [barWidth, setBarWidth] = useState<number | null>(null);
   const { containerRef, indicatorRef, registerItem } = useLiquidIndicator<
     HTMLDivElement,
     HTMLDivElement
@@ -181,6 +187,44 @@ const InspectorTabBar = memo(function InspectorTabBar({
     activeIndex: activeTabIndex >= 0 ? activeTabIndex : 0,
     itemCount: TAB_CONFIG.length,
   });
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const updateWidth = (rawWidth: number) => {
+      if (!Number.isFinite(rawWidth) || rawWidth <= 0) return;
+      const rounded = Math.round(rawWidth);
+      setBarWidth((prev) => (prev === rounded ? prev : rounded));
+    };
+
+    const initialWidth = typeof el.clientWidth === 'number' ? el.clientWidth : 0;
+    updateWidth(initialWidth);
+
+    if (typeof ResizeObserver === 'undefined') {
+      return;
+    }
+
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      const measured =
+        entry && entry.contentRect && entry.contentRect.width > 0
+          ? entry.contentRect.width
+          : typeof el.clientWidth === 'number'
+            ? el.clientWidth
+            : 0;
+      updateWidth(measured);
+    });
+
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+    };
+  }, [containerRef]);
+
+  const isIconOnly =
+    inspectorMode === 'compact-landscape' ||
+    (barWidth !== null && barWidth < INSPECTOR_TABS_ICON_ONLY_WIDTH_PX);
 
   const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
     const count = TAB_CONFIG.length;
@@ -207,10 +251,13 @@ const InspectorTabBar = memo(function InspectorTabBar({
       ref={containerRef}
       role="tablist"
       aria-label={t('inspector.tabsAria')}
+      data-testid="inspector-tab-bar"
+      data-icon-only={isIconOnly ? 'true' : 'false'}
       className="relative grid shrink-0 grid-cols-4 border-b border-[var(--color-border)] bg-[var(--color-surface)] px-2 pt-1"
     >
-      {TAB_CONFIG.map(({ id, labelKey }, index) => {
+      {TAB_CONFIG.map(({ id, labelKey, icon: Icon }, index) => {
         const isActive = activeTab === id;
+        const label = t(labelKey);
         return (
           <button
             key={id}
@@ -222,15 +269,23 @@ const InspectorTabBar = memo(function InspectorTabBar({
             role="tab"
             tabIndex={isActive ? 0 : -1}
             aria-selected={isActive}
+            aria-label={isIconOnly ? label : undefined}
+            title={label}
+            data-tab-id={id}
+            data-icon-only={isIconOnly ? 'true' : 'false'}
             onClick={() => onChangeTab(id)}
             onKeyDown={(event) => handleTabKeyDown(event, index)}
-            className={`inline-flex items-center justify-center border-b-2 border-transparent px-1.5 py-2.5 text-[length:var(--text-sm)] font-medium leading-[1.4] whitespace-nowrap transition-[color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${
+            className={`inline-flex min-h-9 min-w-0 items-center justify-center gap-1 overflow-hidden border-b-2 border-transparent px-1.5 py-2 text-[length:var(--text-sm)] font-medium leading-[1.4] whitespace-nowrap transition-[color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] ${
               isActive
                 ? 'text-[var(--color-text)]'
                 : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
             }`}
           >
-            <span>{t(labelKey)}</span>
+            <Icon
+              className={`${isIconOnly ? 'h-4 w-4' : 'h-3.5 w-3.5'} shrink-0`}
+              aria-hidden="true"
+            />
+            {!isIconOnly && <span className="min-w-0 truncate">{label}</span>}
           </button>
         );
       })}
@@ -328,7 +383,11 @@ export const InspectorPanel = memo(function InspectorPanel({
   const panelBody = (
     <div className="flex h-full min-h-0 flex-col bg-[var(--color-surface)] text-[var(--color-text)]">
       {/* Tab Switcher */}
-      <InspectorTabBar activeTab={activeTab} onChangeTab={setActiveTab} />
+      <InspectorTabBar
+        activeTab={activeTab}
+        inspectorMode={layout.inspectorMode}
+        onChangeTab={setActiveTab}
+      />
 
       {/* Content */}
       <div className="min-h-0 flex-1 overflow-y-auto p-3 md:p-4">

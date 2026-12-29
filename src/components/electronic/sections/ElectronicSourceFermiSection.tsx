@@ -514,18 +514,18 @@ export const ElectronicSourceFermiSection = memo(function ElectronicSourceFermiS
           </div>
         )}
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="secondary"
             size="sm"
             onClick={onTriggerAddFiles}
-            className="flex-1 justify-center"
+            className="min-w-0 flex-1 justify-center"
           >
             <Upload className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>{t('electronic.addFiles')}</span>
+            <span className="truncate">{t('electronic.addFiles')}</span>
           </Button>
           {(loadedFiles.length > 0 || uncachedFiles.length > 0) && (
-            <Button variant="ghost" size="sm" onClick={onClearWorkspace}>
+            <Button variant="ghost" size="sm" onClick={onClearWorkspace} className="shrink-0">
               <span>{t('electronic.clearWorkspace')}</span>
             </Button>
           )}

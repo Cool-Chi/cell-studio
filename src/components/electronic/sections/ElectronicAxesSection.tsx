@@ -397,7 +397,7 @@ export const ElectronicAxesSection = memo(function ElectronicAxesSection({
         />
 
         <div className="space-y-2.5 border-t border-[var(--color-border)] pt-2">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <Switch
               checked={plotSettings.showLegend}
               onChange={(checked) => onUpdatePlotSettings({ showLegend: checked })}

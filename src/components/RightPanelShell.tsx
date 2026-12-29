@@ -297,6 +297,7 @@ export const RightPanelShell = memo(function RightPanelShell({
             size="sm"
             onClick={() => onChangeMobileSheetSnap('collapsed')}
             aria-label={t('inspector.collapseSheet')}
+            title={t('inspector.collapseSheet')}
             className="min-h-7! shrink-0 px-2!"
           >
             <PanelRightClose className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -396,8 +397,11 @@ export const RightPanelShell = memo(function RightPanelShell({
                   variant="ghost"
                   size="sm"
                   tabIndex={isVisualExpanded ? 0 : -1}
+                  aria-label={isVisualFull ? t('inspector.halfHeight') : t('inspector.expandMore')}
+                  title={isVisualFull ? t('inspector.halfHeight') : t('inspector.expandMore')}
+                  data-testid="bottom-sheet-expand-toggle-btn"
                   onClick={() => magneticSheet.animateToSnap(isVisualFull ? 'half' : 'full')}
-                  className="min-h-7! shrink-0 px-2!"
+                  className="min-h-8! min-w-8! shrink-0 px-1.5! sm:min-w-0! sm:px-2!"
                 >
                   <ChevronUp
                     className={`h-3.5 w-3.5 shrink-0 transition-transform [transition-duration:150ms] [transition-timing-function:var(--ease-instrument)] ${
@@ -405,7 +409,7 @@ export const RightPanelShell = memo(function RightPanelShell({
                     }`}
                     aria-hidden="true"
                   />
-                  <span>
+                  <span className="hidden sm:inline">
                     {isVisualFull ? t('inspector.halfHeight') : t('inspector.expandMore')}
                   </span>
                 </Button>
@@ -413,15 +417,18 @@ export const RightPanelShell = memo(function RightPanelShell({
                   variant="ghost"
                   size="sm"
                   tabIndex={isVisualExpanded ? 0 : -1}
+                  aria-label={t('inspector.collapseSheet')}
+                  title={t('inspector.collapseSheet')}
+                  data-testid="bottom-sheet-collapse-btn"
                   onClick={() => magneticSheet.animateToSnap('collapsed')}
-                  className="min-h-7! shrink-0 px-2!"
+                  className="min-h-8! min-w-8! shrink-0 px-1.5! sm:min-w-0! sm:px-2!"
                 >
                   {isVisualFull ? (
                     <X className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   ) : (
                     <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   )}
-                  <span>{t('inspector.collapseSheet')}</span>
+                  <span className="hidden sm:inline">{t('inspector.collapseSheet')}</span>
                 </Button>
               </div>
             </div>

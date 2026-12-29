@@ -16,6 +16,7 @@ export type SegmentedControlSize = 'sm' | 'md';
 export interface SegmentedControlOption<T extends string> {
   readonly value: T;
   readonly label: ReactNode;
+  readonly icon?: ReactNode;
   readonly disabled?: boolean;
   readonly ariaLabel?: string;
   readonly title?: string;
@@ -29,6 +30,7 @@ export interface SegmentedControlProps<T extends string> {
   readonly ariaLabelledBy?: string;
   readonly size?: SegmentedControlSize;
   readonly fullWidth?: boolean;
+  readonly iconOnly?: boolean;
   readonly disabled?: boolean;
   readonly className?: string;
 }
@@ -38,15 +40,56 @@ const SIZE_CLASSES: Record<SegmentedControlSize, string> = {
   md: 'min-h-8 px-3 py-1.5 text-[length:var(--text-body)] leading-[1.5]',
 };
 
+const ICON_ONLY_SIZE_CLASSES: Record<SegmentedControlSize, string> = {
+  sm: 'min-h-7 min-w-7 px-2 py-1 text-[length:var(--text-sm)] leading-[1.4]',
+  md: 'min-h-8 min-w-8 px-2.5 py-1.5 text-[length:var(--text-body)] leading-[1.5]',
+};
+
 const OVERLAY_TEXT_SIZE_CLASSES: Record<SegmentedControlSize, string> = {
   sm: 'text-[length:var(--text-sm)] leading-[1.4]',
   md: 'text-[length:var(--text-body)] leading-[1.5]',
 };
 
+function getStringLabel(label: ReactNode): string | undefined {
+  return typeof label === 'string' && label.trim().length > 0 ? label : undefined;
+}
+
+function renderSegmentOptionContent<T extends string>(
+  option: SegmentedControlOption<T>,
+  isOptionIconOnly: boolean,
+): ReactNode {
+  const hasIcon = option.icon !== undefined && option.icon !== null;
+  if (isOptionIconOnly && hasIcon) {
+    return (
+      <span
+        className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center [&>svg]:h-3.5 [&>svg]:w-3.5"
+        aria-hidden="true"
+      >
+        {option.icon}
+      </span>
+    );
+  }
+  if (hasIcon) {
+    return (
+      <span className="inline-flex min-w-0 items-center gap-1.5">
+        <span
+          className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center [&>svg]:h-3.5 [&>svg]:w-3.5"
+          aria-hidden="true"
+        >
+          {option.icon}
+        </span>
+        <span className="min-w-0 truncate">{option.label}</span>
+      </span>
+    );
+  }
+  return <span className="truncate">{option.label}</span>;
+}
+
 interface SegmentButtonProps<T extends string> {
   readonly option: SegmentedControlOption<T>;
   readonly isSelected: boolean;
   readonly isDisabled: boolean;
+  readonly isIconOnly: boolean;
   readonly tabIndex: number;
   readonly fullWidth: boolean;
   readonly sizeClass: string;
@@ -59,6 +102,7 @@ function SegmentButton<T extends string>({
   option,
   isSelected,
   isDisabled,
+  isIconOnly,
   tabIndex,
   fullWidth,
   sizeClass,
@@ -75,14 +119,21 @@ function SegmentButton<T extends string>({
     onClick: onSelect,
   });
 
+  const fallbackLabel = getStringLabel(option.label);
+  const resolvedTitle =
+    option.title ?? (isIconOnly ? (fallbackLabel ?? option.ariaLabel) : undefined);
+  const resolvedAriaLabel =
+    option.ariaLabel ?? (isIconOnly ? (option.title ?? fallbackLabel) : undefined);
+
   return (
     <button
       ref={tactile.ref}
       type="button"
       role="radio"
       aria-checked={isSelected}
-      aria-label={option.ariaLabel}
-      title={option.title}
+      aria-label={resolvedAriaLabel}
+      title={resolvedTitle}
+      data-icon-only={isIconOnly ? 'true' : 'false'}
       disabled={isDisabled}
       tabIndex={tabIndex}
       onPointerDown={tactile.onPointerDown}
@@ -98,7 +149,7 @@ function SegmentButton<T extends string>({
           : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]'
       }`.trim()}
     >
-      <span className="truncate">{option.label}</span>
+      {renderSegmentOptionContent(option, isIconOnly)}
     </button>
   );
 }
@@ -111,6 +162,7 @@ export function SegmentedControl<T extends string>({
   ariaLabelledBy,
   size = 'sm',
   fullWidth = false,
+  iconOnly = false,
   disabled = false,
   className = '',
 }: SegmentedControlProps<T>) {
@@ -208,12 +260,14 @@ export function SegmentedControl<T extends string>({
       aria-label={ariaLabel}
       aria-labelledby={ariaLabelledBy}
       aria-disabled={disabled || undefined}
+      data-icon-only={iconOnly ? 'true' : 'false'}
       className={`relative ${fullWidth ? 'flex w-full' : 'inline-flex'} items-center gap-0.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-0.5 ${className}`.trim()}
     >
       {/* Interactive buttons stay as the first N direct children to preserve [&>button] / [&>button:nth-child(n)] selectors */}
       {options.map((opt, index) => {
         const isSelected = opt.value === value;
         const isDisabled = disabled || Boolean(opt.disabled);
+        const isOptionIconOnly = iconOnly && opt.icon !== undefined && opt.icon !== null;
         const tabIndex = isDisabled ? -1 : index === rovingIndex ? 0 : -1;
 
         return (
@@ -222,9 +276,10 @@ export function SegmentedControl<T extends string>({
             option={opt}
             isSelected={isSelected}
             isDisabled={isDisabled}
+            isIconOnly={isOptionIconOnly}
             tabIndex={tabIndex}
             fullWidth={fullWidth}
-            sizeClass={SIZE_CLASSES[size]}
+            sizeClass={isOptionIconOnly ? ICON_ONLY_SIZE_CLASSES[size] : SIZE_CLASSES[size]}
             onRegisterRef={(el) => {
               buttonRefs.current[index] = el;
               registerItem(index, el);
@@ -255,6 +310,7 @@ export function SegmentedControl<T extends string>({
       >
         {options.map((opt, index) => {
           const isDisabled = disabled || Boolean(opt.disabled);
+          const isOptionIconOnly = iconOnly && opt.icon !== undefined && opt.icon !== null;
           return (
             <span
               key={opt.value}
@@ -265,7 +321,7 @@ export function SegmentedControl<T extends string>({
                 isDisabled ? 'opacity-45' : ''
               }`.trim()}
             >
-              <span className="truncate">{opt.label}</span>
+              {renderSegmentOptionContent(opt, isOptionIconOnly)}
             </span>
           );
         })}

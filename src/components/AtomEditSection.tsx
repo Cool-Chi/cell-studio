@@ -595,11 +595,11 @@ export const AtomEditSection = memo(function AtomEditSection({
       </form>
 
       {/* Batch Selective Dynamics Presets */}
-      <div className="space-y-2 border-t border-[var(--color-border)] pt-3">
+      <div className="@container space-y-2 border-t border-[var(--color-border)] pt-3">
         <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)]">
           {t('atomEdit.batchSdTitle')}
         </span>
-        <div className="grid grid-cols-3 gap-1.5">
+        <div className="grid grid-cols-1 gap-1.5 @[240px]:grid-cols-3">
           <Button
             variant="secondary"
             size="sm"
@@ -608,9 +608,9 @@ export const AtomEditSection = memo(function AtomEditSection({
               onSetSelectiveDynamics(selectedIndices, { x: false, y: false, z: false })
             }
             title={t('atomEdit.fixAllTitle')}
-            className="px-2!"
+            className="min-w-0 overflow-hidden px-1.5!"
           >
-            {t('atomEdit.fixAll')}
+            <span className="truncate">{t('atomEdit.fixAll')}</span>
           </Button>
           <Button
             variant="secondary"
@@ -620,9 +620,9 @@ export const AtomEditSection = memo(function AtomEditSection({
               onSetSelectiveDynamics(selectedIndices, { x: true, y: true, z: true })
             }
             title={t('atomEdit.relaxAllTitle')}
-            className="px-2!"
+            className="min-w-0 overflow-hidden px-1.5!"
           >
-            {t('atomEdit.relaxAll')}
+            <span className="truncate">{t('atomEdit.relaxAll')}</span>
           </Button>
           <Button
             variant="secondary"
@@ -632,9 +632,9 @@ export const AtomEditSection = memo(function AtomEditSection({
               onSetSelectiveDynamics(selectedIndices, { x: true, y: true, z: false })
             }
             title={t('atomEdit.fixZTitle')}
-            className="px-2!"
+            className="min-w-0 overflow-hidden px-1.5!"
           >
-            {t('atomEdit.fixZ')}
+            <span className="truncate">{t('atomEdit.fixZ')}</span>
           </Button>
         </div>
         <p className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">

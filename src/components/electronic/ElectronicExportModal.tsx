@@ -521,7 +521,7 @@ export function ElectronicExportModal({
       bodyClassName="space-y-4"
     >
       {/* Format & Background */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <section className="space-y-2">
           <SectionHeader divider={false} title={t('electronic.exportFormatTitle')} />
           <SegmentedControl
@@ -573,6 +573,7 @@ export function ElectronicExportModal({
           ariaLabel={t('imageExport.aspectRatioAria')}
           size="sm"
           fullWidth
+          className="[&>button]:px-1.5! sm:[&>button]:px-2.5!"
         />
       </section>
 
