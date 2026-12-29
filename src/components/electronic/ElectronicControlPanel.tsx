@@ -48,6 +48,7 @@ import {
   resolveUnfoldingSectionDefaultExpanded,
   resolveWavecarSourceStatus,
 } from './sections/ElectronicUnfoldingSection';
+import { hasElectronicLegendItems } from './legendDragMath';
 
 export {
   DOS_MAX_SLIDER_MIN,
@@ -202,6 +203,33 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
     workspace.plotSettings.layoutMode,
     hasBand,
     hasDos,
+  );
+  const hasLegendItems = useMemo(
+    () =>
+      hasElectronicLegendItems({
+        resolvedLayout,
+        hasDos,
+        bandData: workspace.bandData,
+        projectedBand: workspace.projectedBand,
+        unfoldedBand: workspace.unfoldedBand,
+        showUnfolded: workspace.plotSettings.showUnfolded,
+        unfoldColorMode: workspace.plotSettings.unfoldColorMode,
+        projectionStyle: workspace.plotSettings.projectionStyle,
+        enabledChannelSpecies: workspace.projectionChannels
+          .filter((ch) => ch.enabled)
+          .map((ch) => ch.species),
+      }),
+    [
+      hasDos,
+      resolvedLayout,
+      workspace.bandData,
+      workspace.plotSettings.projectionStyle,
+      workspace.plotSettings.showUnfolded,
+      workspace.plotSettings.unfoldColorMode,
+      workspace.projectedBand,
+      workspace.projectionChannels,
+      workspace.unfoldedBand,
+    ],
   );
   const isHeavyColorline =
     hasProjectedBand && workspace.plotSettings.projectionStyle === 'colorline';
@@ -638,6 +666,8 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
               resolvedLayout={resolvedLayout}
               hasDos={hasDos}
               hasBandGap={workspace.bandGap !== null}
+              hasLegendItems={hasLegendItems}
+              fermiSource={workspace.resolvedFermi.source}
               activeSpinGap={activeSpinGap}
               plotSettings={workspace.plotSettings}
               activeEnergyWindow={activeEnergyWindow}
@@ -721,6 +751,7 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
               activeGapPairIndex={workspace.plotSettings.activeGapPairIndex}
               showGapMarkers={workspace.plotSettings.showGapMarkers}
               eFermi={workspace.resolvedFermi.eFermi}
+              fermiSource={workspace.resolvedFermi.source}
               fermiSourceLabel={workspace.resolvedFermi.sourceLabel}
               onCycleGapMarkerPair={workspace.cycleGapMarkerPair}
             />

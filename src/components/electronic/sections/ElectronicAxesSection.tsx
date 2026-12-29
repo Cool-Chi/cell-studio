@@ -1,11 +1,13 @@
 import { memo, useMemo } from 'react';
 import { RotateCcw } from 'lucide-react';
-import type {
-  DosOrientation,
-  EnergySliderTrackMode,
-  EnergySliderTrackResult,
-  PlotAspectRatioPreset,
-  SpinGapInfo,
+import {
+  resolveEnergyAxisTitle,
+  type DosOrientation,
+  type EnergySliderTrackMode,
+  type EnergySliderTrackResult,
+  type FermiSource,
+  type PlotAspectRatioPreset,
+  type SpinGapInfo,
 } from '../../../analysis/electronic';
 import {
   applyLockEnergyWindowToggle,
@@ -21,6 +23,25 @@ import {
   Switch,
   type SegmentedControlOption,
 } from '../../ui';
+import {
+  LEGEND_CORNER_POSITIONS,
+  matchesLegendCorner,
+  type LegendCornerKey,
+} from '../legendDragMath';
+
+const ENERGY_AXIS_TITLE_PRESET_VALUES = [
+  '',
+  'E - E_VBM (eV)',
+  'E - E_F (eV)',
+  'Energy (eV)',
+] as const;
+
+const LEGEND_CORNER_KEYS: readonly LegendCornerKey[] = [
+  'top-left',
+  'top-right',
+  'bottom-left',
+  'bottom-right',
+];
 
 export const DOS_MAX_SLIDER_MIN = 10;
 export const DOS_MAX_SLIDER_MAX = 200;
@@ -51,6 +72,8 @@ export interface ElectronicAxesSectionProps {
   readonly resolvedLayout: 'linked' | 'band' | 'dos';
   readonly hasDos: boolean;
   readonly hasBandGap: boolean;
+  readonly hasLegendItems?: boolean;
+  readonly fermiSource?: FermiSource | null;
   readonly activeSpinGap: SpinGapInfo | null;
   readonly plotSettings: ElectronicPlotSettings;
   readonly activeEnergyWindow: readonly [number, number];
@@ -76,6 +99,8 @@ export const ElectronicAxesSection = memo(function ElectronicAxesSection({
   resolvedLayout,
   hasDos,
   hasBandGap,
+  hasLegendItems = false,
+  fermiSource = null,
   activeSpinGap,
   plotSettings,
   activeEnergyWindow,
@@ -95,6 +120,22 @@ export const ElectronicAxesSection = memo(function ElectronicAxesSection({
   onResetAllPlotSettings,
 }: ElectronicAxesSectionProps) {
   const { t } = useI18n();
+
+  const autoEnergyAxisTitle = resolveEnergyAxisTitle({
+    fermiSource,
+    fallbackLabel: t('electronic.energyAxisTitle'),
+  });
+  const trimmedAxisOverride = plotSettings.energyAxisTitleOverride.trim();
+
+  const legendCornerLabels: Readonly<Record<LegendCornerKey, string>> = useMemo(
+    () => ({
+      'top-left': t('electronic.legendCornerTopLeft'),
+      'top-right': t('electronic.legendCornerTopRight'),
+      'bottom-left': t('electronic.legendCornerBottomLeft'),
+      'bottom-right': t('electronic.legendCornerBottomRight'),
+    }),
+    [t],
+  );
 
   const dosOrientationOptions = useMemo<readonly SegmentedControlOption<DosOrientation>[]>(
     () => [
@@ -292,6 +333,58 @@ export const ElectronicAxesSection = memo(function ElectronicAxesSection({
           />
         </div>
 
+        {/* Energy Axis Title Override */}
+        <div className="space-y-2 border-t border-[var(--color-border)] pt-2.5">
+          <label
+            htmlFor="electronic-energy-axis-title-input"
+            className="block text-[length:var(--text-sm)] font-medium text-[var(--color-text)]"
+          >
+            {t('electronic.energyAxisTitleLabel')}
+          </label>
+          <div
+            role="group"
+            aria-label={t('electronic.energyAxisTitlePresetsAria')}
+            data-testid="electronic-energy-axis-presets"
+            className="grid grid-cols-2 gap-1.5"
+          >
+            {ENERGY_AXIS_TITLE_PRESET_VALUES.map((preset) => {
+              const isActive =
+                preset === ''
+                  ? trimmedAxisOverride === ''
+                  : trimmedAxisOverride === preset;
+              const label = preset === '' ? t('electronic.presetAuto') : preset;
+              return (
+                <Button
+                  key={preset || 'auto'}
+                  variant={isActive ? 'secondary' : 'ghost'}
+                  size="sm"
+                  aria-pressed={isActive}
+                  data-testid={`electronic-energy-axis-preset-${preset === '' ? 'auto' : preset}`}
+                  onClick={() =>
+                    onUpdatePlotSettings({ energyAxisTitleOverride: preset })
+                  }
+                  className="min-w-0 justify-center truncate font-mono"
+                >
+                  <span className="truncate">{label}</span>
+                </Button>
+              );
+            })}
+          </div>
+          <input
+            id="electronic-energy-axis-title-input"
+            type="text"
+            maxLength={120}
+            value={plotSettings.energyAxisTitleOverride}
+            onChange={(e) =>
+              onUpdatePlotSettings({ energyAxisTitleOverride: e.target.value })
+            }
+            placeholder={autoEnergyAxisTitle}
+            aria-label={t('electronic.energyAxisTitleInputAria')}
+            data-testid="electronic-energy-axis-input"
+            className="h-8 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 font-mono text-[length:var(--text-sm)] text-[var(--color-text)] placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
+          />
+        </div>
+
         {/* Font Scale */}
         <SliderField
           label={t('electronic.fontScaleLabel')}
@@ -303,17 +396,71 @@ export const ElectronicAxesSection = memo(function ElectronicAxesSection({
           onChange={(v) => onSchedulePlotSettingsPatch({ fontScale: v })}
         />
 
-        <div className="flex items-center justify-between gap-2 border-t border-[var(--color-border)] pt-2">
-          <Switch
-            checked={plotSettings.showLegend}
-            onChange={(checked) => onUpdatePlotSettings({ showLegend: checked })}
-            label={t('electronic.showLegendLabel')}
-            size="sm"
-          />
-          <Button variant="ghost" size="sm" onClick={onResetAllPlotSettings}>
-            <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>{t('electronic.resetPlotSettings')}</span>
-          </Button>
+        <div className="space-y-2.5 border-t border-[var(--color-border)] pt-2">
+          <div className="flex items-center justify-between gap-2">
+            <Switch
+              checked={plotSettings.showLegend}
+              onChange={(checked) => onUpdatePlotSettings({ showLegend: checked })}
+              label={t('electronic.showLegendLabel')}
+              size="sm"
+            />
+            <Button variant="ghost" size="sm" onClick={onResetAllPlotSettings}>
+              <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{t('electronic.resetPlotSettings')}</span>
+            </Button>
+          </div>
+
+          {plotSettings.showLegend && hasLegendItems && (
+            <div
+              data-testid="electronic-legend-position-controls"
+              className="space-y-1.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[length:var(--text-sm)] font-medium text-[var(--color-text-muted)]">
+                  {t('electronic.legendPositionLabel')}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={plotSettings.legendPosition === null}
+                  data-testid="electronic-legend-reset-btn"
+                  onClick={() => onUpdatePlotSettings({ legendPosition: null })}
+                  className="min-h-7! px-2!"
+                >
+                  <span>{t('electronic.legendResetBtn')}</span>
+                </Button>
+              </div>
+              <div
+                role="group"
+                aria-label={t('electronic.legendPositionAria')}
+                className="grid grid-cols-2 gap-1.5"
+              >
+                {LEGEND_CORNER_KEYS.map((corner) => {
+                  const isActive = matchesLegendCorner(
+                    plotSettings.legendPosition,
+                    corner,
+                  );
+                  return (
+                    <Button
+                      key={corner}
+                      variant={isActive ? 'secondary' : 'ghost'}
+                      size="sm"
+                      aria-pressed={isActive}
+                      data-testid={`electronic-legend-corner-${corner}`}
+                      onClick={() =>
+                        onUpdatePlotSettings({
+                          legendPosition: LEGEND_CORNER_POSITIONS[corner],
+                        })
+                      }
+                      className="justify-center"
+                    >
+                      <span>{legendCornerLabels[corner]}</span>
+                    </Button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </CollapsibleSection>

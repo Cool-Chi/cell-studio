@@ -4,6 +4,7 @@ import type {
   BandProjectionStyle,
   PlotCrosshairHit,
   PlotLayoutMode,
+  PlotLegendPosition,
   UnfoldedBandData,
   UnfoldingColorMode,
 } from '../../analysis/electronic';
@@ -280,6 +281,13 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     [workspace.updatePlotSettings],
   );
 
+  const handleLegendCommitPosition = useCallback(
+    (legendPosition: PlotLegendPosition) => {
+      workspace.updatePlotSettings({ legendPosition });
+    },
+    [workspace.updatePlotSettings],
+  );
+
   const sharedTopBarProps: Omit<
     ElectronicCanvasTopBarProps,
     'hasData' | 'resolvedLayout'
@@ -435,6 +443,7 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
                 onPointerSvgMove={handlePointerSvgMove}
                 onPointerSvgLeave={handlePointerSvgLeave}
                 onLoupeActiveChange={setLoupeActive}
+                onLegendCommitPosition={handleLegendCommitPosition}
               />
             </div>
 

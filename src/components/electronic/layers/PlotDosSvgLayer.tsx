@@ -1,5 +1,6 @@
 import { memo } from 'react';
 import type { PlotLayoutResult } from '../../../analysis/electronic';
+import { SvgAxisTitleContent } from './SvgAxisTitleContent';
 
 const MAJOR_TICK_LEN = 6;
 const MINOR_TICK_LEN = 3.5;
@@ -302,7 +303,10 @@ export const PlotDosSvgLayer = memo(function PlotDosSvgLayer({
             fill={colors.textPrimary}
             className="font-sans"
           >
-            {dosPanel.dosAxisTitle}
+            <SvgAxisTitleContent
+              title={dosPanel.dosAxisTitle}
+              fontSize={fonts.axisTitle}
+            />
           </text>
           {dosPanel.energyAxisTitle && (
             <text
@@ -315,7 +319,10 @@ export const PlotDosSvgLayer = memo(function PlotDosSvgLayer({
               transform={`rotate(-90 ${dosPanel.energyTitleX} ${dosPanel.energyTitleY})`}
               className="font-sans"
             >
-              {dosPanel.energyAxisTitle}
+              <SvgAxisTitleContent
+                title={dosPanel.energyAxisTitle}
+                fontSize={fonts.axisTitle}
+              />
             </text>
           )}
         </>
@@ -349,7 +356,10 @@ export const PlotDosSvgLayer = memo(function PlotDosSvgLayer({
               fill={colors.textPrimary}
               className="font-sans"
             >
-              {dosPanel.energyAxisTitle}
+              <SvgAxisTitleContent
+                title={dosPanel.energyAxisTitle}
+                fontSize={fonts.axisTitle}
+              />
             </text>
           )}
           <text
@@ -362,7 +372,10 @@ export const PlotDosSvgLayer = memo(function PlotDosSvgLayer({
             transform={`rotate(-90 ${dosPanel.dosTitleX} ${dosPanel.dosTitleY})`}
             className="font-sans"
           >
-            {dosPanel.dosAxisTitle}
+            <SvgAxisTitleContent
+              title={dosPanel.dosAxisTitle}
+              fontSize={fonts.axisTitle}
+            />
           </text>
         </>
       )}

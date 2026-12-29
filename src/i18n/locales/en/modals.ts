@@ -161,6 +161,26 @@ export const enModals = {
   'snapshotModal.errPreview': 'Failed to generate snapshot preview.',
   'snapshotModal.errExport': 'Failed to export PNG snapshot.',
 
+  // Shared Decoupled Image Export Presets (Electronic Export & 3D Snapshot)
+  'imageExport.aspectRatioTitle': 'Aspect ratio',
+  'imageExport.aspectRatioAria': 'Export aspect ratio',
+  'imageExport.aspect1x1': '1:1',
+  'imageExport.aspect4x3': '4:3',
+  'imageExport.aspect16x9': '16:9',
+  'imageExport.aspect3x2': '3:2',
+  'imageExport.aspectCustom': 'Custom',
+  'imageExport.resolutionTitle': 'Resolution',
+  'imageExport.resolutionAria': 'Export resolution tier',
+  'imageExport.tierLow': 'Low',
+  'imageExport.tierMedium': 'Medium',
+  'imageExport.tierHigh': 'High',
+  'imageExport.tierCustom': 'Custom px',
+  'imageExport.customWidthLabel': 'Width (px)',
+  'imageExport.customHeightLabel': 'Height (px)',
+  'imageExport.customWidthAria': 'Custom export width in pixels',
+  'imageExport.customHeightAria': 'Custom export height in pixels',
+  'imageExport.dimsPx': '{width} × {height} px',
+
   // Supercell Modal
   'supercellModal.title': 'Build supercell',
   'supercellModal.closeLabel': 'Close supercell dialog',

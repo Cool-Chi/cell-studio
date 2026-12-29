@@ -163,6 +163,26 @@ export const zhTWModals = {
   'snapshotModal.errPreview': '無法產生截圖預覽。',
   'snapshotModal.errExport': '無法匯出 PNG 截圖。',
 
+  // Shared Decoupled Image Export Presets (Electronic Export & 3D Snapshot)
+  'imageExport.aspectRatioTitle': '輸出比例',
+  'imageExport.aspectRatioAria': '選擇輸出比例',
+  'imageExport.aspect1x1': '1:1',
+  'imageExport.aspect4x3': '4:3',
+  'imageExport.aspect16x9': '16:9',
+  'imageExport.aspect3x2': '3:2',
+  'imageExport.aspectCustom': '自訂',
+  'imageExport.resolutionTitle': '解析度',
+  'imageExport.resolutionAria': '選擇輸出解析度級距',
+  'imageExport.tierLow': '低',
+  'imageExport.tierMedium': '中',
+  'imageExport.tierHigh': '高',
+  'imageExport.tierCustom': '自訂像素',
+  'imageExport.customWidthLabel': '寬度 (px)',
+  'imageExport.customHeightLabel': '高度 (px)',
+  'imageExport.customWidthAria': '自訂輸出寬度（像素）',
+  'imageExport.customHeightAria': '自訂輸出高度（像素）',
+  'imageExport.dimsPx': '{width} × {height} px',
+
   // Supercell Modal
   'supercellModal.title': '建構超晶胞 (Supercell)',
   'supercellModal.closeLabel': '關閉擴胞對話框',

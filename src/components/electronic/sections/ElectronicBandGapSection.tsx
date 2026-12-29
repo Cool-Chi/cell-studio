@@ -1,6 +1,10 @@
 import { memo, useCallback } from 'react';
 import { Check, Copy, Crosshair } from 'lucide-react';
-import type { BandGapResult, SpinGapInfo } from '../../../analysis/electronic';
+import type {
+  BandGapResult,
+  FermiSource,
+  SpinGapInfo,
+} from '../../../analysis/electronic';
 import { useCopyFeedback } from '../../../hooks/useCopyFeedback';
 import { useI18n } from '../../../i18n';
 import { Button, CollapsibleSection } from '../../ui';
@@ -15,7 +19,7 @@ function formatExtremumLocation(
   return `${rel.toFixed(3)} eV${kPart}`;
 }
 
-function buildGapClipboardSummary(
+export function buildGapClipboardSummary(
   groupName: string | null,
   bandGap: BandGapResult,
   eFermi: number | null,
@@ -29,6 +33,7 @@ function buildGapClipboardSummary(
     readonly spinDown: string;
     readonly overall: string;
   },
+  fermiSource?: FermiSource | null,
 ): string {
   const lines: string[] = [];
   if (groupName) {
@@ -36,7 +41,8 @@ function buildGapClipboardSummary(
   }
   if (eFermi !== null) {
     const src = fermiSourceLabel ? ` (${fermiSourceLabel})` : '';
-    lines.push(`E_F = ${eFermi.toFixed(4)} eV${src}`);
+    const refPrefix = fermiSource === 'vbm' ? 'E_VBM' : 'E_F';
+    lines.push(`${refPrefix} = ${eFermi.toFixed(4)} eV${src}`);
   }
 
   const formatRow = (prefix: string, info: SpinGapInfo) => {
@@ -75,6 +81,7 @@ export interface ElectronicBandGapSectionProps {
   readonly activeGapPairIndex: number;
   readonly showGapMarkers: boolean;
   readonly eFermi: number | null;
+  readonly fermiSource?: FermiSource | null;
   readonly fermiSourceLabel: string | null;
   readonly onCycleGapMarkerPair: () => void;
 }
@@ -88,6 +95,7 @@ export const ElectronicBandGapSection = memo(function ElectronicBandGapSection({
   activeGapPairIndex,
   showGapMarkers,
   eFermi,
+  fermiSource = null,
   fermiSourceLabel,
   onCycleGapMarkerPair,
 }: ElectronicBandGapSectionProps) {
@@ -122,10 +130,20 @@ export const ElectronicBandGapSection = memo(function ElectronicBandGapSection({
         spinDown: t('electronic.gapSpinDown'),
         overall: t('electronic.gapOverall'),
       },
+      fermiSource,
     );
     if (!summaryText) return;
     await copyGapText(summaryText);
-  }, [activeGapPairIndex, bandGap, copyGapText, eFermi, fermiSourceLabel, groupName, t]);
+  }, [
+    activeGapPairIndex,
+    bandGap,
+    copyGapText,
+    eFermi,
+    fermiSource,
+    fermiSourceLabel,
+    groupName,
+    t,
+  ]);
 
   return (
     <CollapsibleSection
