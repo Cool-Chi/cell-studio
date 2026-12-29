@@ -1,5 +1,9 @@
 import { memo, type MutableRefObject } from 'react';
-import type { PlotCrosshairHit, PlotLayoutResult } from '../../../analysis/electronic';
+import type {
+  PlotCrosshairHit,
+  PlotLayoutResult,
+  PlotLegendPosition,
+} from '../../../analysis/electronic';
 import { usePlotPointerLoupe } from '../usePlotPointerLoupe';
 import { PlotBandSvgLayer } from './PlotBandSvgLayer';
 import { PlotDosSvgLayer } from './PlotDosSvgLayer';
@@ -13,6 +17,8 @@ interface ElectronicPlotSceneProps {
   readonly layout: PlotLayoutResult;
   /** Unique prefix (`"live"` or `"loupe"`) so `<clipPath>` and `<marker>` IDs never collide. */
   readonly clipPrefix: string;
+  readonly onLegendDragStart?: () => void;
+  readonly onLegendCommitPosition?: (position: PlotLegendPosition) => void;
 }
 
 /**
@@ -22,8 +28,11 @@ interface ElectronicPlotSceneProps {
 export const ElectronicPlotScene = memo(function ElectronicPlotScene({
   layout,
   clipPrefix,
+  onLegendDragStart,
+  onLegendCommitPosition,
 }: ElectronicPlotSceneProps) {
-  const { viewBox, colors, fonts, bandPanel, dosPanel, legend, axisBreak } = layout;
+  const { viewBox, colors, fonts, bandPanel, dosPanel, legend, legendBounds, axisBreak } = layout;
+  const isLegendInteractive = clipPrefix === 'live' && Boolean(onLegendCommitPosition);
   const bandClipId = bandPanel ? `${clipPrefix}-${bandPanel.clipId}` : '';
   const bandOuterClipId = bandPanel ? `${clipPrefix}-${bandPanel.outerClipId}` : '';
   const dosClipId = dosPanel ? `${clipPrefix}-${dosPanel.clipId}` : '';
@@ -114,7 +123,16 @@ export const ElectronicPlotScene = memo(function ElectronicPlotScene({
         />
       )}
 
-      <PlotLegendSvgLayer legend={legend} colors={colors} fonts={fonts} />
+      <PlotLegendSvgLayer
+        legend={legend}
+        legendBounds={isLegendInteractive ? legendBounds : undefined}
+        viewBox={isLegendInteractive ? viewBox : undefined}
+        colors={colors}
+        fonts={fonts}
+        interactive={isLegendInteractive}
+        onLegendDragStart={isLegendInteractive ? onLegendDragStart : undefined}
+        onLegendCommitPosition={isLegendInteractive ? onLegendCommitPosition : undefined}
+      />
     </>
   );
 });
@@ -130,6 +148,7 @@ export interface PlotSvgStageProps {
   readonly onPointerSvgMove: (svgX: number, svgY: number) => void;
   readonly onPointerSvgLeave: () => void;
   readonly onLoupeActiveChange: (active: boolean) => void;
+  readonly onLegendCommitPosition?: (position: PlotLegendPosition) => void;
 }
 
 /**
@@ -147,11 +166,13 @@ export const PlotSvgStage = memo(function PlotSvgStage({
   onPointerSvgMove,
   onPointerSvgLeave,
   onLoupeActiveChange,
+  onLegendCommitPosition,
 }: PlotSvgStageProps) {
   const {
     loupeActive,
     loupeMetrics,
     setSvgElementRef,
+    cancelPointerInteractions,
     handlePointerDown,
     handlePointerMove,
     handlePointerUpOrCancel,
@@ -200,7 +221,12 @@ export const PlotSvgStage = memo(function PlotSvgStage({
           className="block max-h-full max-w-full touch-none select-none [-webkit-touch-callout:none]"
         >
           {/* Memoized Pure Plot Scene (never re-renders on crosshair hover) */}
-          <ElectronicPlotScene layout={layout} clipPrefix="live" />
+          <ElectronicPlotScene
+            layout={layout}
+            clipPrefix="live"
+            onLegendDragStart={cancelPointerInteractions}
+            onLegendCommitPosition={onLegendCommitPosition}
+          />
 
           {/* Interactive Crosshair Overlay (hidden while magnifier loupe is active) */}
           {crosshair && !loupeActive && (

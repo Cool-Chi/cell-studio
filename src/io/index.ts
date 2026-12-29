@@ -9,3 +9,4 @@ export * from './cifWriter';
 export * from './xyzParser';
 export * from './xyzWriter';
 export * from './projectArchive';
+export * from './imageExportPresets';

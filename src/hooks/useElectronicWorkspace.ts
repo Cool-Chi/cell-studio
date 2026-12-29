@@ -20,15 +20,19 @@ import {
   resolveWorkspaceFermi,
 } from './electronic/electronicLoadHelpers';
 import {
+  clampActiveGapPairIndex,
   loadPersistedElectronicPlotPrefs,
   resolveElectronicPrefsStorage,
   resolveProjectionChannelsWithColors,
+  writeMemorizedGapPairIndex,
 } from './electronic/electronicPlotPrefs';
 import { createElectronicSessionActionsController } from './electronic/electronicSessionActions';
 import {
   createElectronicHotCachePool,
   createEmptyElectronicTabsState,
+  getActiveElectronicTab,
   toElectronicTabDisplayItems,
+  updateElectronicTab,
 } from './electronic/electronicTabs';
 import { createElectronicUnfoldingActionsController } from './electronic/electronicUnfoldingActions';
 import {
@@ -66,15 +70,25 @@ export { computeBundleCacheKey } from './electronic/electronicLoadHelpers';
 export {
   applyElectronicChannelColorOverride,
   applyLockEnergyWindowToggle,
+  clampActiveGapPairIndex,
+  clearGapPairMemory,
   clearPersistedElectronicPlotPrefs,
   extractPersistedElectronicPlotPrefs,
+  loadGapPairMemoryMap,
   loadPersistedElectronicPlotPrefs,
+  MAX_ENERGY_AXIS_TITLE_OVERRIDE_LENGTH,
+  readMemorizedGapPairIndex,
   resolveElectronicChannelColor,
   resolveElectronicChannelCustomOverride,
   resolvePlotSettingsForGroupSwitch,
   resolvePlotSettingsForTabSwitch,
+  sanitizeElectronicPlotSettingsPatch,
+  sanitizeEnergyAxisTitleOverride,
+  sanitizeLegendPosition,
   sanitizePersistedElectronicPlotPrefs,
   savePersistedElectronicPlotPrefs,
+  writeMemorizedGapPairIndex,
+  type ResolvePlotSettingsForTabSwitchOptions,
 } from './electronic/electronicPlotPrefs';
 export {
   addElectronicTabToGroup,
@@ -111,8 +125,10 @@ export {
 export {
   DEFAULT_ELECTRONIC_PLOT_SETTINGS,
   DEFAULT_ELECTRONIC_TAB_FERMI_OVERRIDE,
+  ELECTRONIC_GAP_PAIR_MEMORY_STORAGE_KEY,
   ELECTRONIC_PLOT_PREFS_STORAGE_KEY,
   EMPTY_ELECTRONIC_COLOR_OVERRIDES,
+  MAX_ELECTRONIC_GAP_PAIR_MEMORY_ENTRIES,
   MAX_ELECTRONIC_HOT_CACHE,
   MAX_ELECTRONIC_TABS,
   STANDALONE_ELECTRONIC_CACHE_PROJECT_ID,
@@ -422,6 +438,58 @@ export function useElectronicWorkspace(
   const electronicTabGroups = tabsState.tabGroups;
   const activeElectronicTabId = tabsState.activeTabId;
   const canAddElectronicTab = tabsState.tabs.length < MAX_ELECTRONIC_TABS;
+
+  // Safeguard restored activeGapPairIndex against resolved bandGap.degeneratePairs.length
+  // strictly outside any React setState updater (ADR-067).
+  useEffect(() => {
+    if (!bandGap) return;
+    const isSpinPol = bandData?.spinMode === 2 || dosData?.spinMode === 2;
+    const activeGap =
+      isSpinPol && plotSettings.spinDisplay === 'up' && bandGap.spinUp
+        ? bandGap.spinUp
+        : isSpinPol && plotSettings.spinDisplay === 'down' && bandGap.spinDown
+          ? bandGap.spinDown
+          : bandGap.overall;
+    const clampedIdx = clampActiveGapPairIndex(
+      plotSettings.activeGapPairIndex,
+      activeGap.degeneratePairs.length,
+    );
+    if (clampedIdx === plotSettings.activeGapPairIndex) return;
+
+    const nextPlotSettings: ElectronicPlotSettings = {
+      ...plotSettingsRef.current,
+      activeGapPairIndex: clampedIdx,
+    };
+    plotSettingsRef.current = nextPlotSettings;
+    setPlotSettings(nextPlotSettings);
+
+    const activeTab = getActiveElectronicTab(tabsStateRef.current);
+    if (activeTab && activeTab.activeGapPairIndex !== clampedIdx) {
+      const nextTabs = updateElectronicTab(tabsStateRef.current, activeTab.id, {
+        activeGapPairIndex: clampedIdx,
+      });
+      tabsStateRef.current = nextTabs;
+      setTabsState(nextTabs);
+    }
+    const cacheKey =
+      activeTab?.cacheKey ?? committedSessionSnapshotRef.current?.cacheKey ?? null;
+    if (cacheKey) {
+      writeMemorizedGapPairIndex(
+        cacheKey,
+        clampedIdx,
+        resolveElectronicPrefsStorage(plotPrefsStorageRef.current),
+      );
+    }
+  }, [
+    bandGap,
+    bandData,
+    dosData,
+    plotSettings.spinDisplay,
+    plotSettings.activeGapPairIndex,
+    activeElectronicTabId,
+    plotSettingsRef,
+    plotPrefsStorageRef,
+  ]);
 
   // Strictly ref-only + useState-setter context: never captures raw props, options, i18n, or state values.
   const controllers = useMemo(() => {

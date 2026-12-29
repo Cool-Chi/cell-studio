@@ -27,6 +27,7 @@ export interface UseKeyboardShortcutsParams {
   readonly onExitZenMode: () => void;
   readonly onToggleZenMode: () => void;
   readonly onOpenShortcuts?: () => void;
+  readonly onOpenSnapshot?: () => void;
 }
 
 export function useKeyboardShortcuts({
@@ -44,6 +45,7 @@ export function useKeyboardShortcuts({
   onExitZenMode,
   onToggleZenMode,
   onOpenShortcuts,
+  onOpenSnapshot,
 }: UseKeyboardShortcutsParams): void {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -81,8 +83,14 @@ export function useKeyboardShortcuts({
         return;
       }
 
-      // 3D-only structure editing shortcuts (strictly isolated from Band & DOS view)
+      // 3D-only structure editing & viewport shortcuts (strictly isolated from Band & DOS view)
       if (mainView !== '3d') return;
+
+      if (!mod && !event.altKey && event.shiftKey && key === 's' && onOpenSnapshot) {
+        event.preventDefault();
+        onOpenSnapshot();
+        return;
+      }
 
       if (mod && key === 'z' && !event.shiftKey) {
         event.preventDefault();
@@ -123,5 +131,6 @@ export function useKeyboardShortcuts({
     onExitZenMode,
     onToggleZenMode,
     onOpenShortcuts,
+    onOpenSnapshot,
   ]);
 }

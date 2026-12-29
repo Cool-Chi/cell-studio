@@ -716,6 +716,7 @@ export function App() {
     onExitZenMode: chrome.handleExitZenMode,
     onToggleZenMode: chrome.handleToggleZenMode,
     onOpenShortcuts: modals.openShortcuts,
+    onOpenSnapshot: modals.openSnapshot,
   });
 
   const handleCaptureSnapshot = useCallback(

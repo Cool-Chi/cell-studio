@@ -279,9 +279,10 @@ export const ElectronicSourceFermiSection = memo(function ElectronicSourceFermiS
         ? OVERRIDE_NONE_VALUE
         : activeOverride.fermiNodeId;
 
+  const refEnergyPrefix = resolvedFermi.source === 'vbm' ? 'E_VBM' : 'E_F';
   const sourceSummaryText =
     resolvedFermi.eFermi !== null
-      ? `E_F ${resolvedFermi.eFermi.toFixed(2)} eV`
+      ? `${refEnergyPrefix} ${resolvedFermi.eFermi.toFixed(2)} eV`
       : loadedFiles.length > 0
         ? String(loadedFiles.length)
         : undefined;

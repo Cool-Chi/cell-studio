@@ -299,6 +299,7 @@ export function openElectronicGroupTab(
     activeGroup: input.activeGroup ?? null,
     activeBundle: input.activeBundle ?? null,
     unfoldingConfig: cloneUnfoldingConfig(input.unfoldingConfig),
+    activeGapPairIndex: 0,
   };
 
   return {
@@ -357,6 +358,7 @@ export function openStandaloneElectronicTab(
     activeGroup: null,
     activeBundle: null,
     unfoldingConfig: cloneUnfoldingConfig(input.unfoldingConfig),
+    activeGapPairIndex: 0,
   };
 
   return {

@@ -54,6 +54,8 @@ CellStudio 為純前端 VASP 晶體結構編輯與電子結構分析 PWA. `src/A
 | `src/hooks/project/projectFileReader.ts#FILE_VIEWER_FULL_LIMIT_BYTES` | 唯讀檢視器全文與區間切片門檻 |
 | `src/analysis/electronic/procarParser.ts#MAX_PROCAR_WEIGHT_ELEMENTS` | PROCAR 投影權重防 OOM 上限 |
 | `src/analysis/electronic/plot/unfoldGeometry.ts#MAX_UNFOLD_PATH_BUCKETS` | 反折疊複合向量路徑分桶上限 |
+| `src/hooks/electronic/electronicWorkspaceTypes.ts#MAX_ELECTRONIC_GAP_PAIR_MEMORY_ENTRIES` | 每張電子圖簡併能隙配對 64 筆 LRU 記憶上限 |
+| `src/io/imageExportPresets.ts#IMAGE_EXPORT_RESOLUTION_MATRIX` | 3D 與電子出圖共用之比例與解析度解耦預設矩陣 |
 | `src/hooks/deviceProfile.ts#HeaderTier` | 頂部列外顯層級枚舉與跨裝置自適應 |
 | `src/hooks/appVersionController.ts#AppUpdateStatus` | PWA 更新狀態枚舉與手動檢測回饋 |
 | `src/components/WorkspaceModalsHost.tsx#WorkspaceModalsHost` | 延遲對話框集中掛載與錯誤隔離宿主 |
@@ -65,7 +67,7 @@ CellStudio 為純前端 VASP 晶體結構編輯與電子結構分析 PWA. `src/A
 - 化學鍵採三層混合偵測與中點上限夾限並留 `bondTolerance` 回退; Boundary Mode 2 僅單向補配體且分子 BFS 限純非金屬 (ADR-003, ADR-032, ADR-033)
 - 定量結構分析獨立於渲染層且嚴禁引用 `i18n`, ABX3 取 `Z=N_B`, 鍵長與陽離子間距分列, `t`/`mu` 採內建 Shannon 離子半徑 (ADR-019, ADR-020, ADR-021, ADR-022)
 - 表面切層以 SO(3) 對齊法向至 `+z` 並保留擴胞與 Selective dynamics 串接 (ADR-006)
-- 反折疊無頭核心採 VASP `constant.inc` 與反轉投影迴圈, 帶隙與游標吸附依光譜權重濾幽靈態並查表 PROCAR (ADR-076, ADR-077)
+- 反折疊無頭核心採 VASP `constant.inc` 與反轉投影迴圈, 能隙與游標吸附依光譜權重濾幽靈態並查表 PROCAR (ADR-076, ADR-077)
 
 為何如此: 晶格矩陣採 VASP 列向量慣例 (`src/core/math.ts`: `r = f * A`, `f = r * A^-1`); 送入 `@spglib/moyo-wasm` 前須以 `wrapFrac` 歸一座標至 `[0, 1)` 並串接三列基底 (`src/symmetry/moyoAdapter.ts`), 避免越界漂移誤判對稱性.
 
@@ -84,11 +86,11 @@ CellStudio 為純前端 VASP 晶體結構編輯與電子結構分析 PWA. `src/A
 - 原生句柄採 `handle-lazy` 限流與雙引擎同步, 權限失效保留樹; WAVECAR 掃描零 `getFile()`, 僅 O(1) 切片與 diff 失效 (ADR-027, ADR-042, ADR-044, ADR-075)
 - 全模式共用 Cache-First 電子快取與 RAM 熱池 (見 ARCH §2), 切專案須停監看逐熱池; 檢視器大檔切片零 IDB 寫入 (ADR-056, ADR-070, ADR-072, ADR-073)
 - 嚴禁 `setState` updater 含 I/O 或通知副作用; 保留世代/Abort 回滾, 寫穿守衛, IDB 自癒與 `openNodeSeqRef` 防護 (ADR-065, ADR-068)
-- 反折疊採 ES Worker 零複製回傳與降級執行; 繪圖與出版匯出採單源無頭 SVG 與字級紅線 (ADR-035, ADR-039, ADR-076, ADR-077, Guard design/svg-min-font-size-13)
+- 反折疊採 ES Worker 零複製回傳與降級執行; 繪圖與出版匯出採單源無頭 SVG (動態邊距, `E_VBM` 零點/下標與圖例相對座標 `(rx, ry)` 零重渲染拖曳) 與共用出圖比例/解析度解耦矩陣 (ADR-035, ADR-039, ADR-076, ADR-077, ADR-081, ADR-082, Guard design/svg-min-font-size-13)
 - 雙軸 `deviceProfile` 代固定斷點, 桌機窄窗與平板不入 bottom-sheet, 覆蓋抽屜互斥並區分 mouse/pen/touch 互動 (ADR-049, ADR-050, ADR-051, ADR-052, ADR-053)
-- PWA 採 prompt 更新並攔截全域未存檔頁, 保留單次 unload 放行; 快捷鍵分視圖隔離, 錯誤常駐, 資訊提示首載淡出 (ADR-045, ADR-046, ADR-060, ADR-062, ADR-066)
-- 四區獨立 `ErrorBoundary` 隔離容錯; 電子群組分主輔留 `groupOverrides`, 色盤與繪圖偏好經 `src/platform/` 持久化 (ADR-023, ADR-040, ADR-047, ADR-048, ADR-061)
-- 側欄分 Overview/Files 留批次分析, 單擊開固定頁且切換零位移; 進度原地換並留 DOS 軸與多面體意圖 (ADR-030, ADR-031, ADR-054, ADR-057, ADR-058, ADR-059, ADR-071, ADR-074)
+- PWA 採 prompt 更新並攔截全域未存檔頁, 保留單次 unload 放行; 快捷鍵分視圖隔離 (3D 專屬 `Shift+S` 截圖), 錯誤常駐, 資訊提示首載淡出 (ADR-045, ADR-046, ADR-060, ADR-062, ADR-066, ADR-081)
+- 四區獨立 `ErrorBoundary` 隔離容錯; 電子群組分主輔留 `groupOverrides`, 色盤, 繪圖偏好與每圖 64 筆能隙配對記憶經 `src/platform/` 持久化 (ADR-023, ADR-040, ADR-047, ADR-048, ADR-061, ADR-082)
+- 側欄分 Overview/Files 留批次分析, 單擊開固定頁且頂部列右側 0px 位移 (3D 截圖收斂至下載下拉選單); 進度原地換並留 DOS 軸與多面體意圖 (ADR-030, ADR-031, ADR-054, ADR-057, ADR-058, ADR-059, ADR-071, ADR-074, ADR-081)
 
 為何如此: 大檔串流與句柄懶載防行動端 OOM, 寫穿與世代守衛阻慢速非同步污染切換後工作區; 單視口與四區容錯確保異常不波及未存檔編輯.
 

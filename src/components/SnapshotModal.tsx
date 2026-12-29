@@ -1,6 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, Camera, Download, Loader2 } from 'lucide-react';
 import { useI18n } from '../i18n';
+import {
+  DEFAULT_3D_IMAGE_EXPORT_PRESET,
+  IMAGE_EXPORT_RESOLUTION_MATRIX,
+  MAX_CUSTOM_EXPORT_DIMENSION,
+  MIN_CUSTOM_EXPORT_DIMENSION,
+  resolveExportDimensions,
+  type ImageExportAspectRatio,
+  type ImageExportResolutionTier,
+} from '../io';
 import { downloadBlobFile } from '../platform';
 import type { SnapshotBackground, SnapshotOptions } from '../renderer';
 import {
@@ -15,27 +24,12 @@ import {
 export interface SnapshotModalProps {
   readonly open?: boolean;
   readonly sourceLabel: string;
-  readonly viewportSize: { readonly width: number; readonly height: number };
+  readonly viewportSize?: { readonly width: number; readonly height: number };
   readonly maxRenderSize: number;
   readonly hasSelection: boolean;
   readonly hasMeasurements: boolean;
   readonly onCapture: (options: SnapshotOptions) => Promise<Blob>;
   readonly onClose: () => void;
-}
-
-export type ResolutionPresetId =
-  | 'viewport'
-  | 'fhd'
-  | '2k'
-  | '4k'
-  | 'square1k'
-  | 'square';
-
-export interface ResolutionPreset {
-  readonly id: ResolutionPresetId;
-  readonly label: string;
-  readonly width: number;
-  readonly height: number;
 }
 
 interface SnapshotErrorState {
@@ -45,32 +39,6 @@ interface SnapshotErrorState {
 
 export const PREVIEW_MAX_EDGE = 1280;
 export const PREVIEW_DEBOUNCE_MS = 140;
-
-export function buildSnapshotPresets(
-  viewportSize: { readonly width: number; readonly height: number },
-  labels: {
-    readonly viewport: string;
-    readonly fhd: string;
-    readonly qhd2k: string;
-    readonly uhd4k: string;
-    readonly square1k: string;
-    readonly square: string;
-  },
-): readonly ResolutionPreset[] {
-  return [
-    {
-      id: 'viewport',
-      label: labels.viewport,
-      width: Math.max(1, Math.round(viewportSize.width)),
-      height: Math.max(1, Math.round(viewportSize.height)),
-    },
-    { id: 'fhd', label: labels.fhd, width: 1920, height: 1080 },
-    { id: '2k', label: labels.qhd2k, width: 2560, height: 1440 },
-    { id: '4k', label: labels.uhd4k, width: 3840, height: 2160 },
-    { id: 'square1k', label: labels.square1k, width: 1024, height: 1024 },
-    { id: 'square', label: labels.square, width: 2048, height: 2048 },
-  ];
-}
 
 export function clampSnapshotDimensions(
   width: number,
@@ -91,6 +59,12 @@ export function clampSnapshotDimensions(
   };
 }
 
+function parseDraftPixelEdge(raw: string): number | undefined {
+  const parsed = Number.parseInt(raw.trim(), 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) return undefined;
+  return parsed;
+}
+
 function sanitizeFileStem(label: string): string {
   const stem = label
     .replace(/\.[^.]+$/, '')
@@ -102,7 +76,6 @@ function sanitizeFileStem(label: string): string {
 export function SnapshotModal({
   open = true,
   sourceLabel,
-  viewportSize,
   maxRenderSize,
   hasSelection,
   hasMeasurements,
@@ -120,20 +93,43 @@ export function SnapshotModal({
     [t],
   );
 
-  const presets = useMemo<readonly ResolutionPreset[]>(
-    () =>
-      buildSnapshotPresets(viewportSize, {
-        viewport: t('snapshotModal.presetViewport'),
-        fhd: t('snapshotModal.presetFhd'),
-        qhd2k: t('snapshotModal.preset2k'),
-        uhd4k: t('snapshotModal.preset4k'),
-        square1k: t('snapshotModal.presetSquare1k'),
-        square: t('snapshotModal.presetSquare'),
-      }),
-    [viewportSize.width, viewportSize.height, t],
+  const aspectRatioOptions = useMemo<
+    readonly SegmentedControlOption<ImageExportAspectRatio>[]
+  >(
+    () => [
+      { value: '1:1', label: t('imageExport.aspect1x1') },
+      { value: '4:3', label: t('imageExport.aspect4x3') },
+      { value: '16:9', label: t('imageExport.aspect16x9') },
+      { value: '3:2', label: t('imageExport.aspect3x2') },
+      { value: 'custom', label: t('imageExport.aspectCustom') },
+    ],
+    [t],
   );
 
-  const [presetId, setPresetId] = useState<ResolutionPresetId>('2k');
+  const resolutionTierOptions = useMemo<
+    readonly SegmentedControlOption<ImageExportResolutionTier>[]
+  >(
+    () => [
+      { value: 'low', label: t('imageExport.tierLow') },
+      { value: 'medium', label: t('imageExport.tierMedium') },
+      { value: 'high', label: t('imageExport.tierHigh') },
+      { value: 'custom', label: t('imageExport.tierCustom') },
+    ],
+    [t],
+  );
+
+  const [aspectRatio, setAspectRatio] = useState<ImageExportAspectRatio>(
+    DEFAULT_3D_IMAGE_EXPORT_PRESET.aspectRatio,
+  );
+  const [resolutionTier, setResolutionTier] = useState<ImageExportResolutionTier>(
+    DEFAULT_3D_IMAGE_EXPORT_PRESET.resolutionTier,
+  );
+  const [customWidthDraft, setCustomWidthDraft] = useState<string>(
+    String(IMAGE_EXPORT_RESOLUTION_MATRIX['1:1'].low.width),
+  );
+  const [customHeightDraft, setCustomHeightDraft] = useState<string>(
+    String(IMAGE_EXPORT_RESOLUTION_MATRIX['1:1'].low.height),
+  );
   const [background, setBackground] = useState<SnapshotBackground>('transparent');
   const [includeGizmo, setIncludeGizmo] = useState<boolean>(true);
   const [includeSelection, setIncludeSelection] = useState<boolean>(false);
@@ -169,14 +165,45 @@ export function SnapshotModal({
     };
   }, []);
 
-  const fallbackPreset: ResolutionPreset = {
-    id: '2k',
-    label: '2K (16:9)',
-    width: 2560,
-    height: 1440,
+  const effectiveResolutionTier: ImageExportResolutionTier =
+    aspectRatio === 'custom' ? 'custom' : resolutionTier;
+
+  const targetDims = useMemo(() => {
+    const resolved = resolveExportDimensions({
+      aspectRatio,
+      resolutionTier: effectiveResolutionTier,
+      customWidth: parseDraftPixelEdge(customWidthDraft),
+      customHeight: parseDraftPixelEdge(customHeightDraft),
+      maxEdge: maxRenderSize,
+    });
+    return {
+      width: resolved.width,
+      height: resolved.height,
+      clamped: resolved.wasClampedToMaxEdge,
+    };
+  }, [
+    aspectRatio,
+    customHeightDraft,
+    customWidthDraft,
+    effectiveResolutionTier,
+    maxRenderSize,
+  ]);
+
+  const handleAspectRatioChange = (next: ImageExportAspectRatio) => {
+    if (next === 'custom' && aspectRatio !== 'custom') {
+      setCustomWidthDraft(String(targetDims.width));
+      setCustomHeightDraft(String(targetDims.height));
+    }
+    setAspectRatio(next);
   };
-  const activePreset = presets.find((p) => p.id === presetId) ?? presets[0] ?? fallbackPreset;
-  const targetDims = clampSnapshotDimensions(activePreset.width, activePreset.height, maxRenderSize);
+
+  const handleResolutionTierChange = (next: ImageExportResolutionTier) => {
+    if (next === 'custom' && resolutionTier !== 'custom') {
+      setCustomWidthDraft(String(targetDims.width));
+      setCustomHeightDraft(String(targetDims.height));
+    }
+    setResolutionTier(next);
+  };
 
   useEffect(() => {
     if (!open) {
@@ -290,6 +317,7 @@ export function SnapshotModal({
 
   const outputFilename = `${sanitizeFileStem(sourceLabel)}_snapshot.png`;
   const displayedError = errorState ? (errorState.message ?? t(errorState.fallbackKey)) : null;
+  const showCustomDimensionInputs = aspectRatio === 'custom' || resolutionTier === 'custom';
 
   return (
     <ModalShell
@@ -325,51 +353,125 @@ export function SnapshotModal({
           </span>
         </Button>
       }
-      bodyClassName="space-y-5"
+      bodyClassName="space-y-4"
     >
-      {/* Resolution Preset */}
-      <section className="space-y-2.5">
+      {/* Decoupled Output Aspect Ratio */}
+      <section className="space-y-2">
         <SectionHeader
           divider={false}
-          title={t('snapshotModal.resolution')}
+          title={t('imageExport.aspectRatioTitle')}
           action={
-            <span className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
-              {targetDims.clamped
-                ? t('snapshotModal.outputDimsClamped', {
-                    width: targetDims.width,
-                    height: targetDims.height,
-                    max: maxRenderSize,
-                  })
-                : t('snapshotModal.outputDims', {
-                    width: targetDims.width,
-                    height: targetDims.height,
-                  })}
-            </span>
+            aspectRatio === 'custom' ? (
+              <span
+                data-testid="snapshot-output-dims"
+                className="font-mono text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums"
+              >
+                {targetDims.clamped
+                  ? t('snapshotModal.outputDimsClamped', {
+                      width: targetDims.width,
+                      height: targetDims.height,
+                      max: maxRenderSize,
+                    })
+                  : t('snapshotModal.outputDims', {
+                      width: targetDims.width,
+                      height: targetDims.height,
+                    })}
+              </span>
+            ) : undefined
           }
         />
-        <label className="block space-y-1">
-          <span className="sr-only">{t('snapshotModal.presetAria')}</span>
-          <select
-            aria-label={t('snapshotModal.presetAria')}
-            value={presetId}
-            onChange={(e) => setPresetId(e.target.value as ResolutionPresetId)}
-            className="h-9 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 text-[length:var(--text-body)] leading-[1.5] text-[var(--color-text)] tabular-nums transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
-          >
-            {presets.map((preset) => {
-              const clamped = clampSnapshotDimensions(preset.width, preset.height, maxRenderSize);
-              return (
-                <option key={preset.id} value={preset.id}>
-                  {t('snapshotModal.presetOption', {
-                    label: preset.label,
-                    width: clamped.width,
-                    height: clamped.height,
-                  })}
-                </option>
-              );
-            })}
-          </select>
-        </label>
+        <SegmentedControl
+          options={aspectRatioOptions}
+          value={aspectRatio}
+          onChange={handleAspectRatioChange}
+          ariaLabel={t('imageExport.aspectRatioAria')}
+          size="sm"
+          fullWidth
+        />
       </section>
+
+      {/* Decoupled Resolution Tier */}
+      {aspectRatio !== 'custom' && (
+        <section className="space-y-2">
+          <SectionHeader
+            divider={false}
+            title={t('imageExport.resolutionTitle')}
+            action={
+              <span
+                data-testid="snapshot-output-dims"
+                className="font-mono text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums"
+              >
+                {targetDims.clamped
+                  ? t('snapshotModal.outputDimsClamped', {
+                      width: targetDims.width,
+                      height: targetDims.height,
+                      max: maxRenderSize,
+                    })
+                  : t('snapshotModal.outputDims', {
+                      width: targetDims.width,
+                      height: targetDims.height,
+                    })}
+              </span>
+            }
+          />
+          <SegmentedControl
+            options={resolutionTierOptions}
+            value={resolutionTier}
+            onChange={handleResolutionTierChange}
+            ariaLabel={t('imageExport.resolutionAria')}
+            size="sm"
+            fullWidth
+          />
+        </section>
+      )}
+
+      {/* Custom Pixel Inputs (Width x Height) */}
+      {showCustomDimensionInputs && (
+        <div data-testid="snapshot-custom-dims" className="grid grid-cols-2 gap-3">
+          <div className="space-y-1">
+            <label
+              htmlFor="snapshot-custom-width"
+              className="block text-[length:var(--text-sm)] font-medium text-[var(--color-text-muted)]"
+            >
+              {t('imageExport.customWidthLabel')}
+            </label>
+            <input
+              id="snapshot-custom-width"
+              type="number"
+              inputMode="numeric"
+              min={MIN_CUSTOM_EXPORT_DIMENSION}
+              max={MAX_CUSTOM_EXPORT_DIMENSION}
+              step={1}
+              value={customWidthDraft}
+              onChange={(e) => setCustomWidthDraft(e.target.value)}
+              aria-label={t('imageExport.customWidthAria')}
+              data-testid="snapshot-custom-width"
+              className="h-8 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 font-mono text-[length:var(--text-sm)] text-[var(--color-text)] tabular-nums focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
+            />
+          </div>
+          <div className="space-y-1">
+            <label
+              htmlFor="snapshot-custom-height"
+              className="block text-[length:var(--text-sm)] font-medium text-[var(--color-text-muted)]"
+            >
+              {t('imageExport.customHeightLabel')}
+            </label>
+            <input
+              id="snapshot-custom-height"
+              type="number"
+              inputMode="numeric"
+              min={MIN_CUSTOM_EXPORT_DIMENSION}
+              max={MAX_CUSTOM_EXPORT_DIMENSION}
+              step={1}
+              value={customHeightDraft}
+              onChange={(e) => setCustomHeightDraft(e.target.value)}
+              aria-label={t('imageExport.customHeightAria')}
+              data-testid="snapshot-custom-height"
+              className="h-8 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 font-mono text-[length:var(--text-sm)] text-[var(--color-text)] tabular-nums focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
+            />
+          </div>
+        </div>
+      )}
 
       {/* Background & Overlays */}
       <div className="grid grid-cols-1 gap-5 sm:grid-cols-[1.18fr_1fr]">

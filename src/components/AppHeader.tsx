@@ -4,6 +4,7 @@ import {
   Box,
   Camera,
   Download,
+  FileCode2,
   FolderTree,
   HelpCircle,
   Languages,
@@ -104,7 +105,6 @@ export interface AppHeaderLayoutFlags {
   readonly showElectronicGapSummary: boolean;
   readonly showInlineInteractionMode: boolean;
   readonly showInteractionModeLabels: boolean;
-  readonly showInlineSnapshot: boolean;
   readonly showInlineZen: boolean;
   readonly showInlineShortcuts: boolean;
   readonly showInlineLocale: boolean;
@@ -151,7 +151,6 @@ export function resolveAppHeaderLayout(
     showElectronicGapSummary: isWide,
     showInlineInteractionMode: !isCompact,
     showInteractionModeLabels: isWide,
-    showInlineSnapshot: true,
     showInlineZen,
     showInlineShortcuts,
     showInlineLocale,
@@ -226,8 +225,11 @@ export function AppHeader({
 }: AppHeaderProps) {
   const { locale, toggleLocale, t } = useI18n();
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const moreTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
+  const exportTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const layout = resolveAppHeaderLayout(headerTier, inspectorMode);
   const showZenInMore = !layout.showInlineZen && Boolean(onToggleZenMode);
@@ -247,15 +249,24 @@ export function AppHeader({
       showLocaleInMore ||
       showThemeInMore);
   const effectiveMoreOpen = shouldRenderMoreMenu && moreMenuOpen;
+  const effectiveExportMenuOpen = mainView === '3d' && exportMenuOpen;
 
   const { isRendered: moreMenuRendered, popoverRef: morePopoverRef } =
     usePopoverMotion<HTMLDivElement>(effectiveMoreOpen);
+  const { isRendered: exportMenuRendered, popoverRef: exportPopoverRef } =
+    usePopoverMotion<HTMLDivElement>(effectiveExportMenuOpen);
 
   useEffect(() => {
     if (!shouldRenderMoreMenu && moreMenuOpen) {
       setMoreMenuOpen(false);
     }
   }, [shouldRenderMoreMenu, moreMenuOpen]);
+
+  useEffect(() => {
+    if (mainView !== '3d' && exportMenuOpen) {
+      setExportMenuOpen(false);
+    }
+  }, [mainView, exportMenuOpen]);
 
   useEffect(() => {
     if (!effectiveMoreOpen) return;
@@ -282,6 +293,32 @@ export function AppHeader({
       window.removeEventListener('keydown', handleKeyDown, true);
     };
   }, [effectiveMoreOpen]);
+
+  useEffect(() => {
+    if (!effectiveExportMenuOpen) return;
+
+    const handlePointerDown = (event: PointerEvent) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(event.target as Node)) {
+        setExportMenuOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        setExportMenuOpen(false);
+        exportTriggerRef.current?.focus();
+      }
+    };
+
+    window.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown, true);
+    };
+  }, [effectiveExportMenuOpen]);
 
   const iconButtonSizeClass = useTouchTargetSizing
     ? 'h-9! min-w-9! w-9!'
@@ -505,53 +542,22 @@ export function AppHeader({
           ))}
       </div>
 
-      {/* Center: 3D-only interaction mode (Inspect / Measure) + always-inline Snapshot (keeps right cluster horizontally locked) */}
-      {mainView === '3d' &&
-        (layout.showInlineInteractionMode || layout.showInlineSnapshot) && (
-          <div
-            data-testid="header-center-3d-tools"
-            className={`flex shrink-0 items-center ${centerClusterGapClass}`}
-          >
-            {layout.showInlineInteractionMode && (
-              <SegmentedControl
-                options={modeOptions}
-                value={interactionMode}
-                onChange={onToggleMode}
-                ariaLabel={t('header.interactionModeAria')}
-                size="sm"
-                className={modeSegmentedClass}
-              />
-            )}
-
-            {layout.showInlineSnapshot && (
-              <Button
-                variant="secondary"
-                size="sm"
-                iconOnly={headerTier !== 'wide'}
-                onClick={onOpenSnapshot}
-                aria-label={t('header.snapshotAria')}
-                title={t('header.snapshotAria')}
-                data-testid="header-snapshot-btn"
-                data-touch-target={useTouchTargetSizing ? 'true' : undefined}
-                className={
-                  headerTier === 'wide'
-                    ? useTouchTargetSizing
-                      ? 'h-9! w-9! px-0! xl:w-auto! xl:px-3!'
-                      : 'w-8! px-0! xl:w-auto! xl:px-3!'
-                    : `${iconButtonSizeClass} px-0!`
-                }
-              >
-                <Camera
-                  className={headerTier === 'wide' ? 'h-3.5 w-3.5 shrink-0' : 'h-4 w-4 shrink-0'}
-                  aria-hidden="true"
-                />
-                {headerTier === 'wide' && (
-                  <span className="hidden xl:inline">{t('header.snapshot')}</span>
-                )}
-              </Button>
-            )}
-          </div>
-        )}
+      {/* Center: 3D-only interaction mode (Inspect / Measure); keeps right cluster horizontally locked */}
+      {mainView === '3d' && layout.showInlineInteractionMode && (
+        <div
+          data-testid="header-center-3d-tools"
+          className={`flex shrink-0 items-center ${centerClusterGapClass}`}
+        >
+          <SegmentedControl
+            options={modeOptions}
+            value={interactionMode}
+            onChange={onToggleMode}
+            ariaLabel={t('header.interactionModeAria')}
+            size="sm"
+            className={modeSegmentedClass}
+          />
+        </div>
+      )}
 
       {/* Right: Fixed-position [3D | Band & DOS] + Export + progressive inline utilities + overflow More + inspector toggle */}
       <div
@@ -567,31 +573,106 @@ export function AppHeader({
           className={viewSegmentedClass}
         />
 
-        <Button
-          variant="primary"
-          size="sm"
-          iconOnly={!layout.showExportLabel}
-          disabled={exportDisabled}
-          onClick={onOpenExport}
-          aria-label={exportAriaLabel}
-          title={exportAriaLabel}
-          data-testid="header-export-btn"
-          data-variant="primary"
-          data-touch-target={useTouchTargetSizing ? 'true' : undefined}
-          className={
-            layout.showExportLabel
-              ? useTouchTargetSizing
-                ? 'h-9! min-w-9! px-3!'
-                : 'px-3!'
-              : `${iconButtonSizeClass} px-0!`
-          }
+        <div
+          ref={exportMenuRef}
+          data-testid="header-export-container"
+          className="relative shrink-0"
         >
-          <Download
-            className={layout.showExportLabel ? 'h-3.5 w-3.5 shrink-0' : 'h-4 w-4 shrink-0'}
-            aria-hidden="true"
-          />
-          {layout.showExportLabel && <span>{t('header.export')}</span>}
-        </Button>
+          <Button
+            ref={exportTriggerRef}
+            variant="primary"
+            size="sm"
+            iconOnly={!layout.showExportLabel}
+            disabled={exportDisabled}
+            onClick={() => {
+              if (mainView === '3d') {
+                setMoreMenuOpen(false);
+                setExportMenuOpen((prev) => !prev);
+              } else {
+                onOpenExport();
+              }
+            }}
+            aria-haspopup={mainView === '3d' ? 'menu' : undefined}
+            aria-expanded={mainView === '3d' ? effectiveExportMenuOpen : undefined}
+            aria-label={exportAriaLabel}
+            title={exportAriaLabel}
+            data-testid="header-export-btn"
+            data-variant="primary"
+            data-touch-target={useTouchTargetSizing ? 'true' : undefined}
+            className={
+              layout.showExportLabel
+                ? useTouchTargetSizing
+                  ? 'h-9! min-w-9! px-3!'
+                  : 'px-3!'
+                : `${iconButtonSizeClass} px-0!`
+            }
+          >
+            <Download
+              className={layout.showExportLabel ? 'h-3.5 w-3.5 shrink-0' : 'h-4 w-4 shrink-0'}
+              aria-hidden="true"
+            />
+            {layout.showExportLabel && <span>{t('header.export')}</span>}
+          </Button>
+
+          {mainView === '3d' && exportMenuRendered && (
+            <div
+              ref={exportPopoverRef}
+              role="menu"
+              aria-label={t('header.exportMenuAria')}
+              aria-hidden={!effectiveExportMenuOpen || undefined}
+              data-testid="header-export-menu"
+              className={`absolute right-0 top-full z-40 mt-1.5 w-64 origin-top-right rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-1 shadow-xl ${
+                effectiveExportMenuOpen ? '' : 'pointer-events-none'
+              }`.trim()}
+            >
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="header-export-structure-item"
+                onClick={() => {
+                  setExportMenuOpen(false);
+                  onOpenExport();
+                }}
+                className="flex min-h-10 w-full items-start gap-2.5 rounded-lg px-3 py-2 text-left transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]"
+              >
+                <FileCode2
+                  className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-text-muted)]"
+                  aria-hidden="true"
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[length:var(--text-body)] font-medium leading-[1.35] text-[var(--color-text)]">
+                    {t('header.exportStructureLabel')}
+                  </span>
+                  <span className="block text-[length:var(--text-sm)] leading-[1.35] text-[var(--color-text-muted)]">
+                    {t('header.exportStructureDesc')}
+                  </span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="header-export-snapshot-item"
+                onClick={() => {
+                  setExportMenuOpen(false);
+                  onOpenSnapshot();
+                }}
+                className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]"
+              >
+                <Camera
+                  className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]"
+                  aria-hidden="true"
+                />
+                <span className="min-w-0 flex-1 text-[length:var(--text-body)] font-medium leading-[1.35] text-[var(--color-text)]">
+                  {t('header.exportSnapshotLabel')}
+                </span>
+                <kbd className="shrink-0 rounded border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-1.5 py-0.5 font-mono text-[length:var(--text-sm)] leading-[1.2] text-[var(--color-text-muted)]">
+                  Shift+S
+                </kbd>
+              </button>
+            </div>
+          )}
+        </div>
 
         {hasAnyInlineUtility && (
           <div
@@ -689,7 +770,10 @@ export function AppHeader({
               variant="ghost"
               size="sm"
               iconOnly
-              onClick={() => setMoreMenuOpen((prev) => !prev)}
+              onClick={() => {
+                setExportMenuOpen(false);
+                setMoreMenuOpen((prev) => !prev);
+              }}
               aria-haspopup="menu"
               aria-expanded={effectiveMoreOpen}
               aria-label={t('header.moreActionsAria')}

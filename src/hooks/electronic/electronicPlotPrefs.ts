@@ -4,19 +4,24 @@ import type {
   BandStructureData,
   DosData,
   PlotAspectRatioPreset,
+  PlotLegendPosition,
   UnfoldingColorMode,
 } from '../../analysis/electronic';
 import { PLATFORM_STORAGE_ADAPTER } from '../../platform';
 import type { StorageLike } from '../useViewportSettings';
 import {
   DEFAULT_ELECTRONIC_PLOT_SETTINGS,
+  ELECTRONIC_GAP_PAIR_MEMORY_STORAGE_KEY,
   ELECTRONIC_PLOT_PREFS_STORAGE_KEY,
+  MAX_ELECTRONIC_GAP_PAIR_MEMORY_ENTRIES,
   type ElectronicColorOverrides,
   type ElectronicPlotSettings,
   type ElectronicProjectionChannel,
   type PersistedElectronicPlotPrefs,
   type ResolvedElectronicProjectionChannel,
 } from './electronicWorkspaceTypes';
+
+export const MAX_ENERGY_AXIS_TITLE_OVERRIDE_LENGTH = 120;
 
 const VALID_ASPECT_RATIO_PRESETS = new Set<PlotAspectRatioPreset>(['auto', '16:9', '4:3']);
 const VALID_PROJECTION_STYLES = new Set<BandProjectionStyle>(['plain', 'colorline', 'fatband']);
@@ -176,37 +181,249 @@ export function clearPersistedElectronicPlotPrefs(
   }
 }
 
+export function sanitizeEnergyAxisTitleOverride(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  // Normalize line breaks/tabs to single spaces and strip ASCII control chars
+  let cleaned = '';
+  for (let i = 0; i < raw.length; i++) {
+    const code = raw.charCodeAt(i);
+    if (code === 9 || code === 10 || code === 13) {
+      cleaned += ' ';
+    } else if (code >= 32 && code !== 127) {
+      cleaned += raw[i]!;
+    }
+  }
+  const bounded = cleaned.slice(0, MAX_ENERGY_AXIS_TITLE_OVERRIDE_LENGTH);
+  return bounded.trim().length === 0 ? '' : bounded;
+}
+
+export function sanitizeLegendPosition(raw: unknown): PlotLegendPosition | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return null;
+  }
+  const obj = raw as Record<string, unknown>;
+  const rawRx = obj.rx;
+  const rawRy = obj.ry;
+  if (
+    typeof rawRx !== 'number' ||
+    !Number.isFinite(rawRx) ||
+    typeof rawRy !== 'number' ||
+    !Number.isFinite(rawRy)
+  ) {
+    return null;
+  }
+  const clamp01 = (v: number): number => {
+    const clamped = v < 0 ? 0 : v > 1 ? 1 : v;
+    return Math.round(clamped * 10000) / 10000;
+  };
+  return {
+    rx: clamp01(rawRx),
+    ry: clamp01(rawRy),
+  };
+}
+
+/**
+ * Clamp a degenerate band-gap pair index safely to `[0, totalPairs - 1]`.
+ * Invalid, non-integer, negative, or out-of-range indices always reset to `0`.
+ */
+export function clampActiveGapPairIndex(
+  rawIndex: unknown,
+  totalPairs?: number | null,
+): number {
+  if (
+    typeof rawIndex !== 'number' ||
+    !Number.isFinite(rawIndex) ||
+    !Number.isInteger(rawIndex) ||
+    rawIndex < 0
+  ) {
+    return 0;
+  }
+  if (totalPairs !== undefined && totalPairs !== null) {
+    if (!Number.isFinite(totalPairs) || totalPairs <= 0) {
+      return 0;
+    }
+    const maxCount = Math.floor(totalPairs);
+    if (rawIndex >= maxCount) {
+      return 0;
+    }
+  }
+  return rawIndex;
+}
+
+export function sanitizeElectronicPlotSettingsPatch(
+  patch: Partial<ElectronicPlotSettings>,
+): Partial<ElectronicPlotSettings> {
+  let next: Partial<ElectronicPlotSettings> = patch;
+  const ensureCopy = (): Record<string, unknown> => {
+    if (next === patch) {
+      next = { ...patch };
+    }
+    return next as Record<string, unknown>;
+  };
+
+  if ('energyAxisTitleOverride' in patch) {
+    ensureCopy().energyAxisTitleOverride = sanitizeEnergyAxisTitleOverride(
+      patch.energyAxisTitleOverride,
+    );
+  }
+  if ('legendPosition' in patch) {
+    ensureCopy().legendPosition = sanitizeLegendPosition(patch.legendPosition);
+  }
+  if ('activeGapPairIndex' in patch) {
+    ensureCopy().activeGapPairIndex = clampActiveGapPairIndex(
+      patch.activeGapPairIndex,
+    );
+  }
+  return next;
+}
+
+/**
+ * Load the per-plot degenerate band-gap pair memory table (oldest -> newest, max 64 LRU).
+ */
+export function loadGapPairMemoryMap(
+  storage: StorageLike | null = PLATFORM_STORAGE_ADAPTER,
+): Map<string, number> {
+  const result = new Map<string, number>();
+  if (!storage) return result;
+  try {
+    const rawText = storage.getItem(ELECTRONIC_GAP_PAIR_MEMORY_STORAGE_KEY);
+    if (!rawText) return result;
+    const parsed: unknown = JSON.parse(rawText);
+    const appendEntry = (key: unknown, val: unknown): void => {
+      if (typeof key !== 'string') return;
+      const trimmed = key.trim();
+      if (!trimmed) return;
+      const safeIndex = clampActiveGapPairIndex(val);
+      if (result.has(trimmed)) {
+        result.delete(trimmed);
+      }
+      result.set(trimmed, safeIndex);
+    };
+
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) {
+        if (Array.isArray(item) && item.length >= 2) {
+          appendEntry(item[0], item[1]);
+        }
+      }
+    } else if (parsed && typeof parsed === 'object') {
+      for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+        appendEntry(k, v);
+      }
+    }
+
+    while (result.size > MAX_ELECTRONIC_GAP_PAIR_MEMORY_ENTRIES) {
+      const oldestKey = result.keys().next().value;
+      if (oldestKey === undefined) break;
+      result.delete(oldestKey);
+    }
+  } catch {
+    return new Map<string, number>();
+  }
+  return result;
+}
+
+export function readMemorizedGapPairIndex(
+  cacheKey: string | null | undefined,
+  storage: StorageLike | null = PLATFORM_STORAGE_ADAPTER,
+  totalPairs?: number | null,
+): number {
+  if (!cacheKey || !cacheKey.trim()) return 0;
+  const map = loadGapPairMemoryMap(storage);
+  const hit = map.get(cacheKey.trim());
+  if (hit === undefined) return 0;
+  return clampActiveGapPairIndex(hit, totalPairs);
+}
+
+export function writeMemorizedGapPairIndex(
+  cacheKey: string | null | undefined,
+  pairIndex: number,
+  storage: StorageLike | null = PLATFORM_STORAGE_ADAPTER,
+): void {
+  if (!storage || !cacheKey) return;
+  const trimmedKey = cacheKey.trim();
+  if (!trimmedKey) return;
+  const safeIndex = clampActiveGapPairIndex(pairIndex);
+  try {
+    const map = loadGapPairMemoryMap(storage);
+    if (map.has(trimmedKey)) {
+      map.delete(trimmedKey);
+    }
+    map.set(trimmedKey, safeIndex);
+    while (map.size > MAX_ELECTRONIC_GAP_PAIR_MEMORY_ENTRIES) {
+      const oldestKey = map.keys().next().value;
+      if (oldestKey === undefined) break;
+      map.delete(oldestKey);
+    }
+    storage.setItem(
+      ELECTRONIC_GAP_PAIR_MEMORY_STORAGE_KEY,
+      JSON.stringify(Array.from(map.entries())),
+    );
+  } catch {
+    // Ignore storage quota or privacy-mode failures
+  }
+}
+
+export function clearGapPairMemory(
+  storage: StorageLike | null = PLATFORM_STORAGE_ADAPTER,
+): void {
+  if (!storage) return;
+  try {
+    if (typeof storage.removeItem === 'function') {
+      storage.removeItem(ELECTRONIC_GAP_PAIR_MEMORY_STORAGE_KEY);
+    } else {
+      storage.setItem(ELECTRONIC_GAP_PAIR_MEMORY_STORAGE_KEY, '');
+    }
+  } catch {
+    // Ignore storage removal failures
+  }
+}
+
+export interface ResolvePlotSettingsForTabSwitchOptions {
+  readonly activeGapPairIndex?: number;
+  readonly totalGapPairs?: number | null;
+}
+
 export function resolvePlotSettingsForGroupSwitch(
   prev: ElectronicPlotSettings,
   isSameGroup: boolean,
+  options?: ResolvePlotSettingsForTabSwitchOptions,
 ): ElectronicPlotSettings {
+  const targetGapPairIndex = clampActiveGapPairIndex(
+    options?.activeGapPairIndex ?? 0,
+    options?.totalGapPairs,
+  );
   if (isSameGroup) {
-    return prev.activeGapPairIndex === 0 ? prev : { ...prev, activeGapPairIndex: 0 };
+    return prev.activeGapPairIndex === targetGapPairIndex
+      ? prev
+      : { ...prev, activeGapPairIndex: targetGapPairIndex };
   }
   const nextEnergyWindow = prev.lockEnergyWindow ? prev.energyWindow : null;
   if (
     prev.energyWindow === nextEnergyWindow &&
-    prev.activeGapPairIndex === 0
+    prev.activeGapPairIndex === targetGapPairIndex
   ) {
     return prev;
   }
   return {
     ...prev,
     energyWindow: nextEnergyWindow,
-    activeGapPairIndex: 0,
+    activeGapPairIndex: targetGapPairIndex,
   };
 }
 
 /**
  * Applies global plot style sharing when switching between electronic tabs:
- * preserves visual aesthetics globally while resetting `activeGapPairIndex` and
- * respecting `lockEnergyWindow`.
+ * preserves visual aesthetics globally while restoring the target tab's memorized
+ * `activeGapPairIndex` (clamped safely against `totalGapPairs`) and respecting
+ * `lockEnergyWindow`.
  */
 export function resolvePlotSettingsForTabSwitch(
   prev: ElectronicPlotSettings,
   isSameTab: boolean,
+  options?: ResolvePlotSettingsForTabSwitchOptions,
 ): ElectronicPlotSettings {
-  return resolvePlotSettingsForGroupSwitch(prev, isSameTab);
+  return resolvePlotSettingsForGroupSwitch(prev, isSameTab, options);
 }
 
 export function applyLockEnergyWindowToggle(

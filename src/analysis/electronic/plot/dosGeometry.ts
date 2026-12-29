@@ -247,6 +247,8 @@ export interface BuildDosPanelParams {
   readonly colors: PlotThemeColors;
   readonly labels: ResolvedPlotLabels;
   readonly dataCache?: ElectronicPlotDataCache | null;
+  readonly yAxisTitleX: number;
+  readonly xAxisTitleY: number;
 }
 
 export interface BuildDosPanelResult {
@@ -276,6 +278,8 @@ export function buildDosPanelLayout(
     colors,
     labels,
     dataCache,
+    yAxisTitleX,
+    xAxisTitleY,
   } = params;
 
   const [eMin, eMax] = energyRange;
@@ -595,16 +599,16 @@ export function buildDosPanelLayout(
       series,
       energyAxisTitle: showEnergyTickLabels ? labels.energyAxisTitle : null,
       dosAxisTitle: labels.dosAxisTitle,
-      dosTitleX: isVertical ? round2(dosFrame.x + dosFrame.width * 0.5) : 22,
+      dosTitleX: isVertical ? round2(dosFrame.x + dosFrame.width * 0.5) : round2(yAxisTitleX),
       dosTitleY: isVertical
-        ? round2(dosFrame.y + dosFrame.height + 44)
+        ? round2(xAxisTitleY)
         : round2(dosFrame.y + dosFrame.height * 0.5),
       energyTitleX: isVertical
-        ? 22
+        ? round2(yAxisTitleX)
         : round2(dosFrame.x + dosFrame.width * 0.5),
       energyTitleY: isVertical
         ? round2(dosFrame.y + dosFrame.height * 0.5)
-        : round2(dosFrame.y + dosFrame.height + 46),
+        : round2(xAxisTitleY),
     },
     resolvedDosMax,
     legendItems,

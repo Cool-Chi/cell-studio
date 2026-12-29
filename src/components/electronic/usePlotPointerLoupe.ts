@@ -72,14 +72,14 @@ interface LoupeRenderState {
   readonly pointerKind: PlotPointerKind;
 }
 
-function clientToSvgCoords(
+export function clientToSvgCoords(
   svg: SVGSVGElement,
   clientX: number,
   clientY: number,
   viewBoxWidth: number,
   viewBoxHeight: number,
 ): { readonly x: number; readonly y: number } | null {
-  const ctm = svg.getScreenCTM();
+  const ctm = typeof svg.getScreenCTM === 'function' ? svg.getScreenCTM() : null;
   if (ctm && typeof DOMPoint === 'function') {
     try {
       const pt = new DOMPoint(clientX, clientY).matrixTransform(ctm.inverse());
@@ -96,6 +96,28 @@ function clientToSvgCoords(
     x: ((clientX - rect.left) / rect.width) * viewBoxWidth,
     y: ((clientY - rect.top) / rect.height) * viewBoxHeight,
   };
+}
+
+export function isLegendPointerTarget(target: EventTarget | null): boolean {
+  if (!target) return false;
+  const el = target as Element;
+  if (typeof el.closest === 'function') {
+    return el.closest('[data-panel="legend"]') !== null;
+  }
+  let cursor = target as {
+    getAttribute?: (name: string) => string | null;
+    parentNode?: unknown;
+  } | null;
+  while (cursor) {
+    if (
+      typeof cursor.getAttribute === 'function' &&
+      cursor.getAttribute('data-panel') === 'legend'
+    ) {
+      return true;
+    }
+    cursor = (cursor.parentNode as typeof cursor) ?? null;
+  }
+  return false;
 }
 
 function isPointInActivePlotFrame(
@@ -177,6 +199,16 @@ export function usePlotPointerLoupe({
     touchLoupeActiveRef.current = false;
     setLoupe((prev) => (prev === null ? prev : null));
   }, []);
+
+  const cancelPointerInteractions = useCallback(() => {
+    activeTouchPointerRef.current = null;
+    activePointerKindRef.current = null;
+    touchStartClientRef.current = null;
+    stageTouchStartRef.current = null;
+    clearLongPressTimer();
+    dismissLoupe();
+    onPointerSvgLeave();
+  }, [clearLongPressTimer, dismissLoupe, onPointerSvgLeave]);
 
   useEffect(() => {
     onLoupeActiveChange(loupe !== null);
@@ -304,6 +336,10 @@ export function usePlotPointerLoupe({
   }, []);
 
   const handlePointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (isLegendPointerTarget(event.target)) {
+      cancelPointerInteractions();
+      return;
+    }
     if (event.pointerType === 'touch' || event.pointerType === 'pen') {
       const pointerKind: 'pen' | 'touch' = event.pointerType === 'pen' ? 'pen' : 'touch';
       activeTouchPointerRef.current = event.pointerId;
@@ -338,6 +374,9 @@ export function usePlotPointerLoupe({
   };
 
   const handlePointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (event.pointerType === 'mouse' && isLegendPointerTarget(event.target)) {
+      return;
+    }
     if (event.pointerType === 'mouse') {
       lastMouseClientRef.current = { x: event.clientX, y: event.clientY };
       shiftHeldRef.current = event.shiftKey;
@@ -449,6 +488,7 @@ export function usePlotPointerLoupe({
 
   const handleStagePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.pointerType !== 'touch') return;
+    if (isLegendPointerTarget(event.target)) return;
     if (svgRef.current && svgRef.current.contains(event.target as Node)) return;
     stageTouchStartRef.current = {
       pointerId: event.pointerId,
@@ -497,6 +537,7 @@ export function usePlotPointerLoupe({
     loupeActive: loupe !== null,
     loupeMetrics,
     setSvgElementRef,
+    cancelPointerInteractions,
     handlePointerDown,
     handlePointerMove,
     handlePointerUpOrCancel,

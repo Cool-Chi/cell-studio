@@ -1,5 +1,6 @@
 import { memo } from 'react';
 import type { PlotLayoutResult } from '../../../analysis/electronic';
+import { SvgAxisTitleContent } from './SvgAxisTitleContent';
 
 const MAJOR_TICK_LEN = 6;
 const MINOR_TICK_LEN = 3.5;
@@ -310,7 +311,10 @@ export const PlotBandSvgLayer = memo(function PlotBandSvgLayer({
         transform={`rotate(-90 ${bandPanel.energyTitleX} ${bandPanel.energyTitleY})`}
         className="font-sans"
       >
-        {bandPanel.energyAxisTitle}
+        <SvgAxisTitleContent
+          title={bandPanel.energyAxisTitle}
+          fontSize={fonts.axisTitle}
+        />
       </text>
     </g>
   );

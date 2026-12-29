@@ -5,10 +5,11 @@
  *
  * Pure TypeScript: zero React, DOM, Three.js, Node, or WASM dependencies.
  */
-import type { BandGapResult, BandStructureData, DosData } from '../types';
+import type { BandGapResult, BandStructureData, DosData, FermiSource } from '../types';
 import type { UnfoldedBandData } from '../unfolding/types';
 import type {
   AxisBreakStatusReason,
+  AxisTitleSegment,
   EnergySliderTrackMode,
   EnergySliderTrackResult,
   PlotAxisBreakLayout,
@@ -23,6 +24,7 @@ import type {
 export const BAND_CULL_MARGIN_EV = 0.5;
 export const MAJOR_TICK_LEN = 6;
 export const MINOR_TICK_LEN = 3.5;
+export const MIN_SVG_FONT_SIZE = 13;
 const DEFAULT_FINE_ENERGY_HALF_SPAN_EV = 8;
 
 export function round2(n: number): number {
@@ -664,4 +666,178 @@ export function buildPanelClipAndBreakMarks(
       { x: midX, y: round2(frame.y + frame.height), orientation: 'horizontal-axis' },
     ],
   };
+}
+
+/**
+ * Resolve energy axis title with three-tier priority:
+ * 1. Non-empty custom `override` (after trim)
+ * 2. Automatic `'E - E_VBM (eV)'` when `fermiSource === 'vbm'`
+ * 3. Non-empty `fallbackLabel` (after trim) or `'E - E_F (eV)'`
+ */
+export function resolveEnergyAxisTitle(params: {
+  readonly override?: string;
+  readonly fermiSource?: FermiSource | null;
+  readonly fallbackLabel?: string;
+}): string {
+  const trimmedOverride = params.override?.trim();
+  if (trimmedOverride) return trimmedOverride;
+  if (params.fermiSource === 'vbm') return 'E - E_VBM (eV)';
+  const trimmedFallback = params.fallbackLabel?.trim();
+  return trimmedFallback || 'E - E_F (eV)';
+}
+
+/**
+ * Compute subscript `<tspan>` font size strictly clamped >= 13px (ADR-039).
+ */
+export function computeSubscriptFontSize(axisTitleFontSize: number): number {
+  const safeBase = Number.isFinite(axisTitleFontSize)
+    ? axisTitleFontSize
+    : MIN_SVG_FONT_SIZE;
+  return Math.max(MIN_SVG_FONT_SIZE, Math.round(safeBase * 0.82));
+}
+
+function isWordSubscriptChar(ch: string): boolean {
+  const code = ch.charCodeAt(0);
+  return (
+    (code >= 48 && code <= 57) || // 0-9
+    (code >= 65 && code <= 90) || // A-Z
+    (code >= 97 && code <= 122) // a-z
+  );
+}
+
+/**
+ * Parse inline subscript syntax (`E_F`, `E_VBM`, `E_{VBM}`) into flat segments
+ * shared between the standalone SVG serializer and interactive React SVG layer (ADR-035).
+ */
+export function parseAxisTitleSegments(title: string): readonly AxisTitleSegment[] {
+  if (!title) return [];
+  const segments: AxisTitleSegment[] = [];
+  let plainBuf = '';
+
+  const flushPlain = (): void => {
+    if (plainBuf.length > 0) {
+      segments.push({ text: plainBuf, subscript: false });
+      plainBuf = '';
+    }
+  };
+
+  let i = 0;
+  while (i < title.length) {
+    const ch = title[i]!;
+    const prev = i > 0 ? title[i - 1]! : '';
+    const hasNonSpacePrev = prev.length > 0 && !/\s/.test(prev);
+
+    if (ch === '_' && hasNonSpacePrev && i + 1 < title.length) {
+      const next = title[i + 1]!;
+      if (next === '{') {
+        const closeIdx = title.indexOf('}', i + 2);
+        if (closeIdx > i + 2) {
+          flushPlain();
+          segments.push({
+            text: title.slice(i + 2, closeIdx),
+            subscript: true,
+          });
+          i = closeIdx + 1;
+          continue;
+        }
+      } else if (isWordSubscriptChar(next)) {
+        let end = i + 2;
+        while (end < title.length && isWordSubscriptChar(title[end]!)) {
+          end += 1;
+        }
+        flushPlain();
+        segments.push({
+          text: title.slice(i + 1, end),
+          subscript: true,
+        });
+        i = end;
+        continue;
+      }
+    }
+
+    plainBuf += ch;
+    i += 1;
+  }
+
+  flushPlain();
+  return segments;
+}
+
+const NARROW_GLYPH_CHARS = new Set([
+  '.',
+  ',',
+  ':',
+  ';',
+  '!',
+  '|',
+  ' ',
+  "'",
+  '"',
+  '(',
+  ')',
+  '[',
+  ']',
+  'i',
+  'l',
+  'I',
+  'j',
+  't',
+  'r',
+  'f',
+]);
+
+/**
+ * Estimate rendered SVG horizontal width in viewBox px for sans-serif tick labels
+ * without touching the browser DOM (headless pure TypeScript).
+ */
+export function estimateSvgTextWidth(text: string, fontSize: number): number {
+  if (!text) return 0;
+  const safeSize = Math.max(
+    MIN_SVG_FONT_SIZE,
+    Number.isFinite(fontSize) ? fontSize : MIN_SVG_FONT_SIZE,
+  );
+  let units = 0;
+  for (const ch of text) {
+    const cp = ch.codePointAt(0) ?? 0;
+    if (NARROW_GLYPH_CHARS.has(ch)) {
+      units += 0.38;
+    } else if (
+      (cp >= 0x30 && cp <= 0x39) ||
+      ch === '-' ||
+      ch === '+' ||
+      ch === '\u2212' ||
+      ch === '='
+    ) {
+      units += 0.62;
+    } else if (
+      (cp >= 0x41 && cp <= 0x5a) ||
+      (cp >= 0x0370 && cp <= 0x03ff) ||
+      ch === '\u00d7'
+    ) {
+      units += 0.74;
+    } else if (
+      (cp >= 0x2e80 && cp <= 0x9fff) ||
+      (cp >= 0xf900 && cp <= 0xfaff) ||
+      (cp >= 0xff00 && cp <= 0xffef)
+    ) {
+      units += 1.0;
+    } else {
+      units += 0.58;
+    }
+  }
+  return round2(units * safeSize);
+}
+
+export function estimateMaxTickLabelWidth(
+  labels: readonly string[],
+  fontSize: number,
+): number {
+  let maxW = 0;
+  for (let i = 0; i < labels.length; i++) {
+    const label = labels[i];
+    if (!label) continue;
+    const w = estimateSvgTextWidth(label, fontSize);
+    if (w > maxW) maxW = w;
+  }
+  return round2(maxW);
 }

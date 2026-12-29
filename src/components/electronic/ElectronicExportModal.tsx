@@ -4,7 +4,6 @@ import {
   buildStandaloneSvgString,
   computeElectronicPlotLayout,
   type ElectronicPlotOptions,
-  type PlotAspectRatioPreset,
   type PlotLayoutResult,
   type PlotProjectionChannel,
   type PlotThemeMode,
@@ -13,6 +12,17 @@ import {
 } from '../../analysis/electronic';
 import type { UseElectronicWorkspaceReturn } from '../../hooks';
 import { useI18n } from '../../i18n';
+import {
+  DEFAULT_ELECTRONIC_IMAGE_EXPORT_PRESET,
+  IMAGE_EXPORT_RESOLUTION_MATRIX,
+  MAX_CUSTOM_EXPORT_DIMENSION,
+  MIN_CUSTOM_EXPORT_DIMENSION,
+  resolveExportDimensions,
+  type ImageExportAspectRatio,
+  type ImageExportDimensions,
+  type ImageExportFormat,
+  type ImageExportResolutionTier,
+} from '../../io';
 import { downloadBlobFile, downloadTextFile } from '../../platform';
 import {
   Button,
@@ -39,14 +49,59 @@ export interface ElectronicExportModalProps {
   readonly unfoldColorMode?: UnfoldingColorMode;
 }
 
-type ExportFormat = 'svg' | 'png';
 type ExportBackgroundMode = 'publication-light' | 'current' | 'transparent';
-type PngDpiPreset = '300' | '600';
 
-const DPI_TARGET_WIDTH: Record<PngDpiPreset, number> = {
-  '300': 2400,
-  '600': 4800,
-};
+const CUSTOM_VIEWBOX_ANCHOR_EDGE = 960;
+const MIN_PLOT_VIEWBOX_WIDTH = 420;
+const MIN_PLOT_VIEWBOX_HEIGHT = 320;
+
+/**
+ * Pure helper mapping decoupled export aspect ratio + pixel target dimensions to a
+ * publication-scale SVG viewBox. Standard ratios align 1:1 with the `low` tier
+ * matrix (`800x800`, `960x540`, `800x600`, `900x600`) so default low-res PNG output
+ * stays 1:1 pixel sharp and Low/Medium/High tiers preserve identical typography scale.
+ */
+export function resolveElectronicExportViewBox(
+  aspectRatio: ImageExportAspectRatio,
+  targetDimensions: ImageExportDimensions,
+): ImageExportDimensions {
+  if (aspectRatio !== 'custom') {
+    return IMAGE_EXPORT_RESOLUTION_MATRIX[aspectRatio].low;
+  }
+
+  const safeW = Math.max(1, targetDimensions.width);
+  const safeH = Math.max(1, targetDimensions.height);
+  const ratio = safeW / safeH;
+
+  let width: number;
+  let height: number;
+  if (ratio >= 1) {
+    width = CUSTOM_VIEWBOX_ANCHOR_EDGE;
+    height = Math.round(width / ratio);
+    if (height < MIN_PLOT_VIEWBOX_HEIGHT) {
+      height = MIN_PLOT_VIEWBOX_HEIGHT;
+      width = Math.round(height * ratio);
+    }
+  } else {
+    height = CUSTOM_VIEWBOX_ANCHOR_EDGE;
+    width = Math.round(height * ratio);
+    if (width < MIN_PLOT_VIEWBOX_WIDTH) {
+      width = MIN_PLOT_VIEWBOX_WIDTH;
+      height = Math.round(width / ratio);
+    }
+  }
+
+  return {
+    width: Math.max(MIN_PLOT_VIEWBOX_WIDTH, width),
+    height: Math.max(MIN_PLOT_VIEWBOX_HEIGHT, height),
+  };
+}
+
+function parseDraftPixelEdge(raw: string): number | undefined {
+  const parsed = Number.parseInt(raw.trim(), 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) return undefined;
+  return parsed;
+}
 
 async function rasterizeSvgToPngBlob(
   svgString: string,
@@ -114,10 +169,23 @@ export function ElectronicExportModal({
   unfoldColorMode,
 }: ElectronicExportModalProps) {
   const { t } = useI18n();
-  const [format, setFormat] = useState<ExportFormat>('svg');
+  const [format, setFormat] = useState<ImageExportFormat>(
+    DEFAULT_ELECTRONIC_IMAGE_EXPORT_PRESET.format,
+  );
   const [backgroundMode, setBackgroundMode] =
     useState<ExportBackgroundMode>('publication-light');
-  const [dpiPreset, setDpiPreset] = useState<PngDpiPreset>('300');
+  const [aspectRatio, setAspectRatio] = useState<ImageExportAspectRatio>(
+    DEFAULT_ELECTRONIC_IMAGE_EXPORT_PRESET.aspectRatio,
+  );
+  const [resolutionTier, setResolutionTier] = useState<ImageExportResolutionTier>(
+    DEFAULT_ELECTRONIC_IMAGE_EXPORT_PRESET.resolutionTier,
+  );
+  const [customWidthDraft, setCustomWidthDraft] = useState<string>(
+    String(IMAGE_EXPORT_RESOLUTION_MATRIX['16:9'].low.width),
+  );
+  const [customHeightDraft, setCustomHeightDraft] = useState<string>(
+    String(IMAGE_EXPORT_RESOLUTION_MATRIX['16:9'].low.height),
+  );
   const [isExporting, setIsExporting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -217,6 +285,25 @@ export function ElectronicExportModal({
     ],
   );
 
+  const effectiveResolutionTier: ImageExportResolutionTier =
+    aspectRatio === 'custom' ? 'custom' : resolutionTier;
+
+  const resolvedDimensions = useMemo(
+    () =>
+      resolveExportDimensions({
+        aspectRatio,
+        resolutionTier: effectiveResolutionTier,
+        customWidth: parseDraftPixelEdge(customWidthDraft),
+        customHeight: parseDraftPixelEdge(customHeightDraft),
+      }),
+    [aspectRatio, customHeightDraft, customWidthDraft, effectiveResolutionTier],
+  );
+
+  const exportViewBox = useMemo(
+    () => resolveElectronicExportViewBox(aspectRatio, resolvedDimensions),
+    [aspectRatio, resolvedDimensions],
+  );
+
   const exportLayout = useMemo<PlotLayoutResult | null>(() => {
     if (!hasData) return null;
     const { input, options } = buildElectronicPlotInputsAndOptions({
@@ -225,9 +312,11 @@ export function ElectronicExportModal({
       channels: plotChannels,
       labels: plotLabels,
       unfolding: unfoldingOverrides,
+      sizeOverride: exportViewBox,
     });
     return computeElectronicPlotLayout(input, options);
   }, [
+    exportViewBox,
     hasData,
     plotChannels,
     plotLabels,
@@ -240,6 +329,7 @@ export function ElectronicExportModal({
     workspace.previewContainerSize,
     workspace.projectedBand,
     workspace.resolvedFermi.eFermi,
+    workspace.resolvedFermi.source,
   ]);
 
   const svgString = useMemo<string | null>(() => {
@@ -273,30 +363,34 @@ export function ElectronicExportModal({
     };
   }, [svgString]);
 
-  const pngDimensions = useMemo(() => {
-    if (!exportLayout) {
-      return { width: 2400, height: 1400 };
+  const handleAspectRatioChange = (next: ImageExportAspectRatio) => {
+    if (next === 'custom' && aspectRatio !== 'custom') {
+      setCustomWidthDraft(String(resolvedDimensions.width));
+      setCustomHeightDraft(String(resolvedDimensions.height));
     }
-    const targetW = DPI_TARGET_WIDTH[dpiPreset];
-    const ratio = exportLayout.viewBox.height / Math.max(1, exportLayout.viewBox.width);
-    return {
-      width: targetW,
-      height: Math.max(1, Math.round(targetW * ratio)),
-    };
-  }, [dpiPreset, exportLayout]);
+    setAspectRatio(next);
+  };
+
+  const handleResolutionTierChange = (next: ImageExportResolutionTier) => {
+    if (next === 'custom' && resolutionTier !== 'custom') {
+      setCustomWidthDraft(String(resolvedDimensions.width));
+      setCustomHeightDraft(String(resolvedDimensions.height));
+    }
+    setResolutionTier(next);
+  };
 
   const outputFilename = buildElectronicExportFilename({
     groupName: workspace.groupName,
     resolvedLayout: exportLayout?.resolvedLayout,
     isUnfolded: Boolean(exportLayout?.bandPanel?.isUnfolded),
     format,
-    dpiPreset,
+    dimensions: format === 'png' ? resolvedDimensions : undefined,
   });
 
-  const formatOptions = useMemo<readonly SegmentedControlOption<ExportFormat>[]>(
+  const formatOptions = useMemo<readonly SegmentedControlOption<ImageExportFormat>[]>(
     () => [
-      { value: 'svg', label: t('electronic.exportFormatSvg') },
       { value: 'png', label: t('electronic.exportFormatPng') },
+      { value: 'svg', label: t('electronic.exportFormatSvg') },
     ],
     [t],
   );
@@ -310,21 +404,27 @@ export function ElectronicExportModal({
     [t],
   );
 
-  const dpiOptions = useMemo<readonly SegmentedControlOption<PngDpiPreset>[]>(
+  const aspectRatioOptions = useMemo<
+    readonly SegmentedControlOption<ImageExportAspectRatio>[]
+  >(
     () => [
-      { value: '300', label: t('electronic.exportDpi300') },
-      { value: '600', label: t('electronic.exportDpi600') },
+      { value: '1:1', label: t('imageExport.aspect1x1') },
+      { value: '4:3', label: t('imageExport.aspect4x3') },
+      { value: '16:9', label: t('imageExport.aspect16x9') },
+      { value: '3:2', label: t('imageExport.aspect3x2') },
+      { value: 'custom', label: t('imageExport.aspectCustom') },
     ],
     [t],
   );
 
-  const aspectRatioOptions = useMemo<
-    readonly SegmentedControlOption<PlotAspectRatioPreset>[]
+  const resolutionTierOptions = useMemo<
+    readonly SegmentedControlOption<ImageExportResolutionTier>[]
   >(
     () => [
-      { value: 'auto', label: t('electronic.aspectAuto') },
-      { value: '16:9', label: t('electronic.aspect16x9') },
-      { value: '4:3', label: t('electronic.aspect4x3') },
+      { value: 'low', label: t('imageExport.tierLow') },
+      { value: 'medium', label: t('imageExport.tierMedium') },
+      { value: 'high', label: t('imageExport.tierHigh') },
+      { value: 'custom', label: t('imageExport.tierCustom') },
     ],
     [t],
   );
@@ -343,8 +443,8 @@ export function ElectronicExportModal({
       } else {
         const pngBlob = await rasterizeSvgToPngBlob(
           svgString,
-          pngDimensions.width,
-          pngDimensions.height,
+          resolvedDimensions.width,
+          resolvedDimensions.height,
           exportLayout.colors.background,
         );
         if (!isActive()) return;
@@ -368,11 +468,13 @@ export function ElectronicExportModal({
           width: exportLayout.viewBox.width,
           height: exportLayout.viewBox.height,
         })
-      : t('electronic.exportDimsPng', {
-          width: pngDimensions.width,
-          height: pngDimensions.height,
-          dpi: dpiPreset,
+      : t('imageExport.dimsPx', {
+          width: resolvedDimensions.width,
+          height: resolvedDimensions.height,
         });
+
+  const showCustomDimensionInputs =
+    aspectRatio === 'custom' || (format === 'png' && resolutionTier === 'custom');
 
   return (
     <ModalShell
@@ -382,7 +484,11 @@ export function ElectronicExportModal({
       size="lg"
       closeLabel={t('electronic.exportCloseLabel')}
       footerLeading={
-        <span className="block truncate font-mono tabular-nums" title={outputFilename}>
+        <span
+          data-testid="electronic-export-filename"
+          className="block truncate font-mono tabular-nums"
+          title={outputFilename}
+        >
           {outputFilename}
         </span>
       }
@@ -414,8 +520,8 @@ export function ElectronicExportModal({
       }
       bodyClassName="space-y-4"
     >
-      {/* Format, Aspect Ratio & Background */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+      {/* Format & Background */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <section className="space-y-2">
           <SectionHeader divider={false} title={t('electronic.exportFormatTitle')} />
           <SegmentedControl
@@ -423,18 +529,6 @@ export function ElectronicExportModal({
             value={format}
             onChange={setFormat}
             ariaLabel={t('electronic.exportFormatAria')}
-            size="sm"
-            fullWidth
-          />
-        </section>
-
-        <section className="space-y-2">
-          <SectionHeader divider={false} title={t('electronic.aspectRatioLabel')} />
-          <SegmentedControl
-            options={aspectRatioOptions}
-            value={workspace.plotSettings.aspectRatioPreset}
-            onChange={(next) => workspace.updatePlotSettings({ aspectRatioPreset: next })}
-            ariaLabel={t('electronic.aspectRatioAria')}
             size="sm"
             fullWidth
           />
@@ -456,26 +550,109 @@ export function ElectronicExportModal({
         </section>
       </div>
 
+      {/* Decoupled Output Aspect Ratio (Modal-local state only) */}
+      <section className="space-y-2">
+        <SectionHeader
+          divider={false}
+          title={t('imageExport.aspectRatioTitle')}
+          action={
+            format === 'svg' ? (
+              <span
+                data-testid="electronic-export-dims-readout"
+                className="font-mono text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums"
+              >
+                {dimsReadout}
+              </span>
+            ) : undefined
+          }
+        />
+        <SegmentedControl
+          options={aspectRatioOptions}
+          value={aspectRatio}
+          onChange={handleAspectRatioChange}
+          ariaLabel={t('imageExport.aspectRatioAria')}
+          size="sm"
+          fullWidth
+        />
+      </section>
+
+      {/* Decoupled PNG Resolution Tier (hidden in SVG vector mode) */}
       {format === 'png' && (
         <section className="space-y-2">
           <SectionHeader
             divider={false}
-            title={t('electronic.exportResolutionTitle')}
+            title={t('imageExport.resolutionTitle')}
             action={
-              <span className="font-mono text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
+              <span
+                data-testid="electronic-export-dims-readout"
+                className="font-mono text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums"
+              >
                 {dimsReadout}
               </span>
             }
           />
-          <SegmentedControl
-            options={dpiOptions}
-            value={dpiPreset}
-            onChange={setDpiPreset}
-            ariaLabel={t('electronic.exportResolutionAria')}
-            size="sm"
-            fullWidth
-          />
+          {aspectRatio !== 'custom' && (
+            <SegmentedControl
+              options={resolutionTierOptions}
+              value={resolutionTier}
+              onChange={handleResolutionTierChange}
+              ariaLabel={t('imageExport.resolutionAria')}
+              size="sm"
+              fullWidth
+            />
+          )}
         </section>
+      )}
+
+      {/* Custom Pixel Inputs (Width x Height) */}
+      {showCustomDimensionInputs && (
+        <div
+          data-testid="electronic-export-custom-dims"
+          className="grid grid-cols-2 gap-3"
+        >
+          <div className="space-y-1">
+            <label
+              htmlFor="electronic-export-custom-width"
+              className="block text-[length:var(--text-sm)] font-medium text-[var(--color-text-muted)]"
+            >
+              {t('imageExport.customWidthLabel')}
+            </label>
+            <input
+              id="electronic-export-custom-width"
+              type="number"
+              inputMode="numeric"
+              min={MIN_CUSTOM_EXPORT_DIMENSION}
+              max={MAX_CUSTOM_EXPORT_DIMENSION}
+              step={1}
+              value={customWidthDraft}
+              onChange={(e) => setCustomWidthDraft(e.target.value)}
+              aria-label={t('imageExport.customWidthAria')}
+              data-testid="electronic-export-custom-width"
+              className="h-8 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 font-mono text-[length:var(--text-sm)] text-[var(--color-text)] tabular-nums focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
+            />
+          </div>
+          <div className="space-y-1">
+            <label
+              htmlFor="electronic-export-custom-height"
+              className="block text-[length:var(--text-sm)] font-medium text-[var(--color-text-muted)]"
+            >
+              {t('imageExport.customHeightLabel')}
+            </label>
+            <input
+              id="electronic-export-custom-height"
+              type="number"
+              inputMode="numeric"
+              min={MIN_CUSTOM_EXPORT_DIMENSION}
+              max={MAX_CUSTOM_EXPORT_DIMENSION}
+              step={1}
+              value={customHeightDraft}
+              onChange={(e) => setCustomHeightDraft(e.target.value)}
+              aria-label={t('imageExport.customHeightAria')}
+              data-testid="electronic-export-custom-height"
+              className="h-8 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 font-mono text-[length:var(--text-sm)] text-[var(--color-text)] tabular-nums focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
+            />
+          </div>
+        </div>
       )}
 
       {/* Publication Light explanation */}

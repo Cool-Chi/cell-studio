@@ -49,6 +49,8 @@ export interface BuildElectronicPlotParams {
   readonly labels: NonNullable<ElectronicPlotOptions['labels']>;
   readonly dataCache?: ElectronicPlotDataCache | null;
   readonly unfolding?: ElectronicUnfoldingPlotOverrides;
+  /** Optional explicit SVG viewBox override (used by decoupled publication export modal). */
+  readonly sizeOverride?: { readonly width: number; readonly height: number } | null;
 }
 
 export interface BuiltElectronicPlotConfig {
@@ -58,7 +60,7 @@ export interface BuiltElectronicPlotConfig {
 
 /**
  * Pure stateless single-source builder shared by ElectronicPlotCanvas (live interactive
- * preview) and ElectronicExportModal (lossless SVG / 300-600 DPI PNG publication export),
+ * preview) and ElectronicExportModal (lossless SVG / decoupled PNG publication export),
  * guaranteeing zero parameter drift between live canvas and offline export (ADR-035, ADR-039).
  */
 export function buildElectronicPlotInputsAndOptions({
@@ -68,10 +70,11 @@ export function buildElectronicPlotInputsAndOptions({
   labels,
   dataCache = null,
   unfolding,
+  sizeOverride = null,
 }: BuildElectronicPlotParams): BuiltElectronicPlotConfig {
   const { plotSettings } = workspace;
   const effectiveContainerSize =
-    plotSettings.aspectRatioPreset === 'auto'
+    sizeOverride === null && plotSettings.aspectRatioPreset === 'auto'
       ? workspace.previewContainerSize
       : null;
 
@@ -82,6 +85,7 @@ export function buildElectronicPlotInputsAndOptions({
       dosData: workspace.dosData,
       bandGap: workspace.bandGap,
       eFermi: workspace.resolvedFermi.eFermi,
+      fermiSource: workspace.resolvedFermi.source,
     },
     options: {
       layoutMode: plotSettings.layoutMode,
@@ -97,10 +101,14 @@ export function buildElectronicPlotInputsAndOptions({
       spinDownDashed: plotSettings.spinDownDashed,
       aspectRatioPreset: plotSettings.aspectRatioPreset,
       containerSize: effectiveContainerSize,
+      width: sizeOverride?.width,
+      height: sizeOverride?.height,
       showGapMarkers: plotSettings.showGapMarkers,
       activeGapPairIndex: plotSettings.activeGapPairIndex,
       skipBandGap: plotSettings.skipBandGap,
       showLegend: plotSettings.showLegend,
+      legendPosition: plotSettings.legendPosition,
+      energyAxisTitleOverride: plotSettings.energyAxisTitleOverride,
       fontScale: plotSettings.fontScale,
       theme,
       channels,
@@ -129,11 +137,13 @@ export interface BuildElectronicExportFilenameParams {
   readonly isUnfolded: boolean;
   readonly format: 'svg' | 'png';
   readonly dpiPreset?: '300' | '600';
+  readonly dimensions?: { readonly width: number; readonly height: number };
 }
 
 /**
  * Pure publication export filename resolver supporting folded and unfolded band suffixes
- * (`_unfolded_band` / `_unfolded_band_dos`).
+ * (`_unfolded_band` / `_unfolded_band_dos`), pixel dimension suffixes (`_960x540`),
+ * and backward-compatible `dpiPreset` suffixes.
  */
 export function buildElectronicExportFilename({
   groupName,
@@ -141,6 +151,7 @@ export function buildElectronicExportFilename({
   isUnfolded,
   format,
   dpiPreset = '300',
+  dimensions,
 }: BuildElectronicExportFilenameParams): string {
   const fileStem = sanitizeExportFileStem(groupName ?? 'electronic');
   const layoutSuffix =
@@ -153,9 +164,13 @@ export function buildElectronicExportFilename({
           ? 'unfolded_band'
           : 'band'
         : 'dos';
-  return format === 'svg'
-    ? `${fileStem}_${layoutSuffix}.svg`
-    : `${fileStem}_${layoutSuffix}_${dpiPreset}dpi.png`;
+  if (format === 'svg') {
+    return `${fileStem}_${layoutSuffix}.svg`;
+  }
+  if (dimensions) {
+    return `${fileStem}_${layoutSuffix}_${dimensions.width}x${dimensions.height}.png`;
+  }
+  return `${fileStem}_${layoutSuffix}_${dpiPreset}dpi.png`;
 }
 
 export interface UseElectronicPlotLayoutOptions {
@@ -282,6 +297,7 @@ export function useElectronicPlotLayout({
     workspace.previewContainerSize,
     workspace.projectedBand,
     workspace.resolvedFermi.eFermi,
+    workspace.resolvedFermi.source,
   ]);
 
   const evaluateCrosshairAt = useCallback(

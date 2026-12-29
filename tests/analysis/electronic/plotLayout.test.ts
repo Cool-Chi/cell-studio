@@ -10,18 +10,23 @@ import {
   computeMagnifierViewBox,
   computeMobilePlotStageMetrics,
   computeMobilePlotStageTransform,
+  computeSubscriptFontSize,
   createOrbitalBasis,
+  estimateSvgTextWidth,
   evaluatePlotCrosshair,
   getBandValueIndex,
   getPartialDosIndex,
   getProjectedWeightIndex,
+  parseAxisTitleSegments,
   prepareElectronicPlotDataCache,
+  resolveEnergyAxisTitle,
   resolveEnergySliderTrack,
   resolvePlotDimensions,
   type BandStructureData,
   type DosData,
   type PlotProjectionChannel,
   type ProjectedBandData,
+  type UnfoldedBandData,
 } from '../../../src/analysis/electronic';
 
 function createSyntheticBandData(options?: {
@@ -1288,5 +1293,340 @@ describe('plotLayout (headless SVG geometry, projection & XML serializer)', () =
     expect(oneSided.canExpandFull).toBe(false);
     expect(oneSided.fineBounds).toBeNull();
     expect(oneSided.trackBounds).toEqual([1, 10]);
+  });
+});
+
+describe('Phase 1 Task 1: Energy axis auto-linkage, subscripts, and dynamic margins', () => {
+  it('resolves energy axis title priority: override > fermiSource vbm > fallback > E - E_F (eV)', () => {
+    const bandData = createSyntheticBandData();
+
+    // Auto VBM mode
+    const vbmLayout = computeElectronicPlotLayout(
+      { bandData, projectedBand: null, dosData: null, bandGap: null, eFermi: 2.0, fermiSource: 'vbm' },
+      { layoutMode: 'band' },
+    );
+    expect(vbmLayout.bandPanel?.energyAxisTitle).toBe('E - E_VBM (eV)');
+
+    // Non-VBM Fermi sources fall back to E_F
+    for (const src of ['local-doscar', 'sibling-outcar', 'manual', null] as const) {
+      const efLayout = computeElectronicPlotLayout(
+        { bandData, projectedBand: null, dosData: null, bandGap: null, eFermi: 2.0, fermiSource: src },
+        { layoutMode: 'band' },
+      );
+      expect(efLayout.bandPanel?.energyAxisTitle).toBe('E - E_F (eV)');
+    }
+
+    // Custom override takes highest priority even when fermiSource === 'vbm'
+    const overrideLayout = computeElectronicPlotLayout(
+      { bandData, projectedBand: null, dosData: null, bandGap: null, eFermi: 2.0, fermiSource: 'vbm' },
+      { layoutMode: 'band', energyAxisTitleOverride: '  Binding Energy (eV)  ' },
+    );
+    expect(overrideLayout.bandPanel?.energyAxisTitle).toBe('Binding Energy (eV)');
+
+    // Blank override falls back cleanly to automatic VBM title
+    const blankOverrideLayout = computeElectronicPlotLayout(
+      { bandData, projectedBand: null, dosData: null, bandGap: null, eFermi: 2.0, fermiSource: 'vbm' },
+      { layoutMode: 'band', energyAxisTitleOverride: '   ' },
+    );
+    expect(blankOverrideLayout.bandPanel?.energyAxisTitle).toBe('E - E_VBM (eV)');
+
+    // Direct helper check for labels fallback when neither override nor vbm applies
+    expect(
+      resolveEnergyAxisTitle({
+        override: '',
+        fermiSource: 'local-doscar',
+        fallbackLabel: 'Custom Fallback (eV)',
+      }),
+    ).toBe('Custom Fallback (eV)');
+  });
+
+  it('parses inline subscripts and serializes SVG <tspan> with baseline reset and font-size >= 13', () => {
+    expect(parseAxisTitleSegments('E - E_F (eV)')).toEqual([
+      { text: 'E - E', subscript: false },
+      { text: 'F', subscript: true },
+      { text: ' (eV)', subscript: false },
+    ]);
+    expect(parseAxisTitleSegments('E - E_VBM (eV)')).toEqual([
+      { text: 'E - E', subscript: false },
+      { text: 'VBM', subscript: true },
+      { text: ' (eV)', subscript: false },
+    ]);
+    expect(parseAxisTitleSegments('E - E_{VBM} (eV)')).toEqual([
+      { text: 'E - E', subscript: false },
+      { text: 'VBM', subscript: true },
+      { text: ' (eV)', subscript: false },
+    ]);
+    expect(parseAxisTitleSegments('DOS (states/eV)')).toEqual([
+      { text: 'DOS (states/eV)', subscript: false },
+    ]);
+
+    // Subscript font size strictly clamped >= 13 even for tiny base sizes
+    expect(computeSubscriptFontSize(10)).toBe(13);
+    expect(computeSubscriptFontSize(14)).toBe(13);
+    expect(computeSubscriptFontSize(18)).toBe(15);
+
+    const bandData = createSyntheticBandData();
+    const dosData = createSyntheticDosData();
+
+    for (const fontScale of [0.5, 1.0, 1.3]) {
+      const layout = computeElectronicPlotLayout(
+        { bandData, projectedBand: null, dosData, bandGap: null, eFermi: 2.0, fermiSource: 'vbm' },
+        { layoutMode: 'linked', fontScale },
+      );
+      const svg = buildStandaloneSvgString(layout);
+      expect(svg).toContain('<tspan font-size="');
+      expect(svg).toContain('>VBM</tspan><tspan dy="-');
+
+      // Every rendered SVG <text> and <tspan> font-size must be >= 13
+      const fontMatches = Array.from(svg.matchAll(/font-size="([0-9.]+)"/g));
+      expect(fontMatches.length).toBeGreaterThan(0);
+      for (const m of fontMatches) {
+        expect(Number(m[1])).toBeGreaterThanOrEqual(13);
+      }
+    }
+  });
+
+  it('prevents axis title / tick collisions and edge clipping at fontScale 1.0 and 1.3 with long ticks (-12.5, 200, K|U)', () => {
+    const baseBand = createSyntheticBandData();
+    const bandWithLongLastTick: BandStructureData = {
+      ...baseBand,
+      ticks: [
+        { kDist: baseBand.kDistances[0]!, label: 'Γ', isDiscontinuity: false },
+        { kDist: baseBand.kDistances[5]!, label: 'X|W', isDiscontinuity: true },
+        { kDist: baseBand.kDistances[9]!, label: 'K|U', isDiscontinuity: false },
+      ],
+    };
+    const dosData = createSyntheticDosData();
+
+    for (const fontScale of [1.0, 1.3]) {
+      // 1. Linked Band + DOS with [-12.5, 12.5] Y ticks and 200 DOS X ticks
+      const linked = computeElectronicPlotLayout(
+        { bandData: bandWithLongLastTick, projectedBand: null, dosData, bandGap: null, eFermi: 2.0, fermiSource: 'vbm' },
+        { layoutMode: 'linked', energyWindow: [-12.5, 12.5], dosMax: 200, fontScale },
+      );
+      const bp = linked.bandPanel!;
+      const dp = linked.dosPanel!;
+      const { fonts } = linked;
+
+      const yTitleLeftEdge = bp.energyTitleX - Math.ceil(fonts.axisTitle * 0.75);
+      const yTitleRightEdge = bp.energyTitleX + Math.ceil(fonts.axisTitle * 0.62);
+      expect(yTitleLeftEdge).toBeGreaterThanOrEqual(14);
+
+      const longestYTickW = bp.yTicks
+        .filter((t) => t.isMajor && t.label.length > 0)
+        .reduce((acc, t) => Math.max(acc, estimateSvgTextWidth(t.label, fonts.tick)), 0);
+      const yTickLeftEdge = bp.frame.x - 10 - longestYTickW;
+      expect(yTickLeftEdge - yTitleRightEdge).toBeGreaterThanOrEqual(10);
+
+      // X-axis DOS title clear of ticks and >= 12px above bottom canvas edge
+      const xTickBottom = dp.frame.y + dp.frame.height + fonts.tick + 8 + Math.ceil(fonts.tick * 0.28);
+      const xTitleTop = dp.dosTitleY - Math.ceil(fonts.axisTitle * 0.78);
+      const xTitleBottom = dp.dosTitleY + Math.ceil(fonts.axisTitle * 0.5);
+      expect(xTitleTop).toBeGreaterThan(xTickBottom);
+      expect(linked.viewBox.height - xTitleBottom).toBeGreaterThanOrEqual(12);
+
+      // Rightmost DOS tick ('200') fits inside viewBox width
+      const lastDosTick = dp.dosTicks.filter((t) => t.isMajor && t.label).at(-1)!;
+      const lastDosTickHalfW = estimateSvgTextWidth(lastDosTick.label, fonts.tick) * 0.5;
+      expect(lastDosTick.coord + lastDosTickHalfW).toBeLessThanOrEqual(linked.viewBox.width);
+
+      // 2. Standalone pure Band with rightmost tick 'K|U'
+      const pureBand = computeElectronicPlotLayout(
+        { bandData: bandWithLongLastTick, projectedBand: null, dosData: null, bandGap: null, eFermi: 2.0 },
+        { layoutMode: 'band', energyWindow: [-12.5, 12.5], fontScale },
+      );
+      const lastKTick = pureBand.bandPanel!.kTicks.at(-1)!;
+      const lastKHalfW = estimateSvgTextWidth(lastKTick.label, pureBand.fonts.tick) * 0.5;
+      expect(lastKTick.x + lastKHalfW).toBeLessThanOrEqual(pureBand.viewBox.width);
+
+      // 3. Standalone horizontal DOS with dosMax = 200 on Y axis and [-12.5, 12.5] on X axis
+      const horizDos = computeElectronicPlotLayout(
+        { bandData: null, projectedBand: null, dosData, bandGap: null, eFermi: 2.0, fermiSource: 'vbm' },
+        { layoutMode: 'dos', dosOrientation: 'horizontal', energyWindow: [-12.5, 12.5], dosMax: 200, fontScale },
+      );
+      const hdp = horizDos.dosPanel!;
+      const hYTitleLeft = hdp.dosTitleX - Math.ceil(horizDos.fonts.axisTitle * 0.75);
+      const hYTitleRight = hdp.dosTitleX + Math.ceil(horizDos.fonts.axisTitle * 0.62);
+      expect(hYTitleLeft).toBeGreaterThanOrEqual(14);
+      const hLongestYTickW = hdp.dosTicks
+        .filter((t) => t.isMajor && t.label.length > 0)
+        .reduce((acc, t) => Math.max(acc, estimateSvgTextWidth(t.label, horizDos.fonts.tick)), 0);
+      expect(hdp.frame.x - 10 - hLongestYTickW - hYTitleRight).toBeGreaterThanOrEqual(10);
+
+      const hXTickBottom = hdp.frame.y + hdp.frame.height + horizDos.fonts.tick + 8 + Math.ceil(horizDos.fonts.tick * 0.28);
+      const hXTitleTop = hdp.energyTitleY - Math.ceil(horizDos.fonts.axisTitle * 0.78);
+      const hXTitleBottom = hdp.energyTitleY + Math.ceil(horizDos.fonts.axisTitle * 0.5);
+      expect(hXTitleTop).toBeGreaterThan(hXTickBottom);
+      expect(horizDos.viewBox.height - hXTitleBottom).toBeGreaterThanOrEqual(12);
+    }
+  });
+});
+
+describe('Phase 1 Task 2: Pure-band multi-series legend fix and Plot Area (rx, ry) clamping', () => {
+  const sampleChannels: PlotProjectionChannel[] = [
+    { id: 'Pb:p', species: 'Pb', orbital: 'p', label: 'Pb-p', color: '#2563EB', enabled: true },
+    { id: 'Br:p', species: 'Br', orbital: 'p', label: 'Br-p', color: '#DC2626', enabled: true },
+  ];
+
+  it('shows projected and unfolded legends in pure band layout even when DOS data is loaded, while keeping single-spin plain band legend empty', () => {
+    const bandData = createSyntheticBandData({ spinMode: 1 });
+    const projectedBand = createSyntheticProjectedBand(bandData);
+    const dosData = createSyntheticDosData(1);
+
+    // 1. Colorline pure band when project also has DOS -> legend must be visible with PROCAR channels
+    const colorlinePure = computeElectronicPlotLayout(
+      { bandData, projectedBand, dosData, bandGap: null, eFermi: 2.0 },
+      { layoutMode: 'band', projectionStyle: 'colorline', channels: sampleChannels },
+    );
+    expect(colorlinePure.resolvedLayout).toBe('band');
+    expect(colorlinePure.dosPanel).toBeNull();
+    expect(colorlinePure.legend.visible).toBe(true);
+    expect(colorlinePure.legend.items.map((item) => item.label)).toEqual(['Pb-p', 'Br-p']);
+
+    // 2. Fatband pure band when project also has DOS -> legend must be visible with swatch items
+    const fatbandPure = computeElectronicPlotLayout(
+      { bandData, projectedBand, dosData, bandGap: null, eFermi: 2.0 },
+      { layoutMode: 'band', projectionStyle: 'fatband', channels: sampleChannels },
+    );
+    expect(fatbandPure.legend.visible).toBe(true);
+    expect(fatbandPure.legend.items.map((item) => item.kind)).toEqual(['swatch', 'swatch']);
+
+    // 3. Unfolded projected pure band when project also has DOS -> legend must be visible
+    const unfoldedBand: UnfoldedBandData = {
+      spinMode: 1,
+      isSpinorSoc: false,
+      isGammaOnly: false,
+      nPrimKpoints: bandData.nKpoints,
+      nSuperBands: bandData.nBands,
+      transformMatrix: [
+        [2, 0, 0],
+        [0, 2, 0],
+        [0, 0, 1],
+      ],
+      kDistances: bandData.kDistances,
+      kPointsPrimFrac: bandData.kPointsFrac,
+      segmentBreaks: bandData.segmentBreaks,
+      ticks: bandData.ticks,
+      primToSuperKIndex: Int32Array.from({ length: bandData.nKpoints }, (_, i) => i),
+      energiesUp: bandData.energiesUp,
+      energiesDown: null,
+      weightsUp: new Float32Array(bandData.nKpoints * bandData.nBands).fill(0.85),
+      weightsDown: null,
+      eFermiFromWavecar: 2.0,
+      computedEnergyWindowRel: [-6, 6],
+    };
+    const unfoldedPure = computeElectronicPlotLayout(
+      { bandData, projectedBand, dosData, bandGap: null, eFermi: 2.0 },
+      {
+        layoutMode: 'band',
+        unfoldedBand,
+        showUnfolded: true,
+        unfoldColorMode: 'projected',
+        channels: sampleChannels,
+      },
+    );
+    expect(unfoldedPure.legend.visible).toBe(true);
+    expect(unfoldedPure.legend.items.map((item) => item.label)).toEqual(['Pb-p', 'Br-p']);
+
+    // 4. Plain non-spin-polarized band -> still no legend
+    const plainSingleSpin = computeElectronicPlotLayout(
+      { bandData, projectedBand, dosData, bandGap: null, eFermi: 2.0 },
+      { layoutMode: 'band', projectionStyle: 'plain', channels: sampleChannels },
+    );
+    expect(plainSingleSpin.legend.items).toHaveLength(0);
+    expect(plainSingleSpin.legend.visible).toBe(false);
+
+    // 5. Spin-polarized plain band -> Spin-Up / Spin-Down legend still shown
+    const spinBand = createSyntheticBandData({ spinMode: 2 });
+    const spinPlain = computeElectronicPlotLayout(
+      { bandData: spinBand, projectedBand: null, dosData, bandGap: null, eFermi: 2.0 },
+      { layoutMode: 'band', projectionStyle: 'plain' },
+    );
+    expect(spinPlain.legend.visible).toBe(true);
+    expect(spinPlain.legend.items.map((item) => item.id)).toEqual(['spin-up', 'spin-down']);
+  });
+
+  it('computes legendBounds (6px inset) and clamps (rx, ry) across (0,0), (1,1), (-0.5,2) with SVG coordinate parity', () => {
+    const bandData = createSyntheticBandData({ spinMode: 1 });
+    const projectedBand = createSyntheticProjectedBand(bandData);
+    const dosData = createSyntheticDosData(1);
+
+    // Single-panel legendBounds check
+    const singleLayout = computeElectronicPlotLayout(
+      { bandData, projectedBand, dosData: null, bandGap: null, eFermi: 2.0 },
+      { layoutMode: 'band', projectionStyle: 'colorline', channels: sampleChannels },
+    );
+    const bf = singleLayout.bandPanel!.frame;
+    expect(singleLayout.legendBounds).toEqual({
+      x: bf.x + 6,
+      y: bf.y + 6,
+      width: bf.width - 12,
+      height: bf.height - 12,
+    });
+
+    // Linked-mode union legendBounds check
+    const linkedBase = computeElectronicPlotLayout(
+      { bandData, projectedBand, dosData, bandGap: null, eFermi: 2.0 },
+      { layoutMode: 'linked', projectionStyle: 'colorline', channels: sampleChannels },
+    );
+    const lbf = linkedBase.bandPanel!.frame;
+    const ldf = linkedBase.dosPanel!.frame;
+    const unionMaxX = Math.max(lbf.x + lbf.width, ldf.x + ldf.width);
+    const unionMaxY = Math.max(lbf.y + lbf.height, ldf.y + ldf.height);
+    expect(linkedBase.legendBounds).toEqual({
+      x: lbf.x + 6,
+      y: lbf.y + 6,
+      width: unionMaxX - lbf.x - 12,
+      height: unionMaxY - lbf.y - 12,
+    });
+
+    // Relative positioning & strict clamping inside legendBounds
+    const positions = [
+      { rx: 0, ry: 0, expectLeft: true, expectTop: true },
+      { rx: 1, ry: 1, expectRight: true, expectBottom: true },
+      { rx: -0.5, ry: 2, expectLeft: true, expectBottom: true },
+      { rx: 0.5, ry: 0.5 },
+    ] as const;
+
+    for (const pos of positions) {
+      const laidOut = computeElectronicPlotLayout(
+        { bandData, projectedBand, dosData, bandGap: null, eFermi: 2.0 },
+        {
+          layoutMode: 'linked',
+          projectionStyle: 'colorline',
+          channels: sampleChannels,
+          legendPosition: { rx: pos.rx, ry: pos.ry },
+        },
+      );
+      const { legend, legendBounds } = laidOut;
+      expect(legend.x).toBeGreaterThanOrEqual(legendBounds.x - 0.01);
+      expect(legend.y).toBeGreaterThanOrEqual(legendBounds.y - 0.01);
+      expect(legend.x + legend.width).toBeLessThanOrEqual(legendBounds.x + legendBounds.width + 0.01);
+      expect(legend.y + legend.height).toBeLessThanOrEqual(legendBounds.y + legendBounds.height + 0.01);
+
+      if ('expectLeft' in pos && pos.expectLeft) {
+        expect(legend.x).toBeCloseTo(legendBounds.x, 2);
+      }
+      if ('expectTop' in pos && pos.expectTop) {
+        expect(legend.y).toBeCloseTo(legendBounds.y, 2);
+      }
+      if ('expectRight' in pos && pos.expectRight) {
+        expect(legend.x + legend.width).toBeCloseTo(legendBounds.x + legendBounds.width, 2);
+      }
+      if ('expectBottom' in pos && pos.expectBottom) {
+        expect(legend.y + legend.height).toBeCloseTo(legendBounds.y + legendBounds.height, 2);
+      }
+
+      // Serialized SVG legend rect coordinates match PlotLayoutResult.legend.{x, y}
+      const svg = buildStandaloneSvgString(laidOut);
+      const legMatch = svg.match(
+        /<g data-panel="legend">\s*<rect x="([^"]+)" y="([^"]+)" width="([^"]+)" height="([^"]+)"/,
+      );
+      expect(legMatch).not.toBeNull();
+      expect(Number(legMatch![1])).toBeCloseTo(legend.x, 2);
+      expect(Number(legMatch![2])).toBeCloseTo(legend.y, 2);
+      expect(Number(legMatch![3])).toBeCloseTo(legend.width, 2);
+      expect(Number(legMatch![4])).toBeCloseTo(legend.height, 2);
+    }
   });
 });

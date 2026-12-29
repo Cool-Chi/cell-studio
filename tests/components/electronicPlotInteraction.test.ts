@@ -132,6 +132,8 @@ describe('Electronic plot single-source builder & unfolded export filename helpe
     unfoldMinWeight: 0.03,
     unfoldPointScale: 1.0,
     unfoldColorMode: 'projected',
+    energyAxisTitleOverride: '',
+    legendPosition: null,
   };
 
   const minimalUnfoldedBand: UnfoldedBandData = {
