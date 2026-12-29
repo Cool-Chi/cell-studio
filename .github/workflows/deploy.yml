@@ -117,7 +117,7 @@ jobs:
 
   release:
     needs: [build, deploy]
-    if: needs.build.outputs.deployed == 'true' && github.ref_type == 'tag' && endsWith(github.ref_name, '.0')
+    if: needs.build.outputs.deployed == 'true' && github.ref_type == 'tag'
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -134,8 +134,8 @@ jobs:
           const fs = require('node:fs');
 
           const tag = process.env.TAG || '';
-          if (!/^v\d+\.\d+\.0$/.test(tag)) {
-            console.log(`Tag ${tag} 非 vX.Y.0 格式，跳過建立 Release。`);
+          if (!/^v\d+\.\d+\.\d+$/.test(tag)) {
+            console.log(`Tag ${tag} 不符合 vX.Y.Z 格式，跳過建立 Release。`);
             fs.appendFileSync(process.env.GITHUB_OUTPUT, 'should_release=false\n');
             process.exit(0);
           }
@@ -177,5 +177,5 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release edit "$TAG" --title "$TAG" --notes-file release-notes.md
           else
-            gh release create "$TAG" --title "$TAG" --notes-file release-notes.md
+            gh release create "$TAG" --draft --title "$TAG" --notes-file release-notes.md
           fi
