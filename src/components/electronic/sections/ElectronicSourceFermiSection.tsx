@@ -1,5 +1,13 @@
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, ChevronDown, ChevronUp, RotateCcw, Upload } from 'lucide-react';
+import {
+  AlertTriangle,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  RotateCcw,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import type { ResolvedFermiResult } from '../../../analysis/electronic';
 import type {
   ElectronicFermiMode,
@@ -526,6 +534,7 @@ export const ElectronicSourceFermiSection = memo(function ElectronicSourceFermiS
           </Button>
           {(loadedFiles.length > 0 || uncachedFiles.length > 0) && (
             <Button variant="ghost" size="sm" onClick={onClearWorkspace} className="shrink-0">
+              <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>{t('electronic.clearWorkspace')}</span>
             </Button>
           )}
@@ -569,7 +578,8 @@ export const ElectronicSourceFermiSection = memo(function ElectronicSourceFermiS
                 className="h-8 min-w-0 flex-1 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 font-mono text-[length:var(--text-sm)] text-[var(--color-text)] tabular-nums focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
               />
               <Button variant="secondary" size="sm" onClick={handleManualFermiCommit}>
-                eV
+                <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>eV</span>
               </Button>
             </div>
           )}

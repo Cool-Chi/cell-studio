@@ -8,11 +8,17 @@ import {
   type ChangeEvent,
 } from 'react';
 import {
+  Activity,
   AlertTriangle,
+  Circle,
+  Flame,
+  FolderOpen,
+  Palette,
   Play,
   Plus,
   RotateCcw,
   Route,
+  Sparkles,
   Trash2,
   Upload,
   X,
@@ -561,19 +567,36 @@ export const ElectronicUnfoldingSection = memo(function ElectronicUnfoldingSecti
     readonly SegmentedControlOption<BandDisplayModeChoice>[]
   >(
     () => [
-      { value: 'folded', label: t('electronic.unfoldingModeFolded') },
-      { value: 'unfolded', label: t('electronic.unfoldingModeUnfolded') },
+      {
+        value: 'folded',
+        label: t('electronic.unfoldingModeFolded'),
+        icon: <Activity className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />,
+      },
+      {
+        value: 'unfolded',
+        label: t('electronic.unfoldingModeUnfolded'),
+        icon: <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />,
+      },
     ],
     [t],
   );
 
   const colorModeOptions = useMemo<readonly SegmentedControlOption<UnfoldingColorMode>[]>(
     () => [
-      { value: 'monochrome', label: t('electronic.unfoldingColorMono') },
-      { value: 'weight-colormap', label: t('electronic.unfoldingColorHeatmap') },
+      {
+        value: 'monochrome',
+        label: t('electronic.unfoldingColorMono'),
+        icon: <Circle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />,
+      },
+      {
+        value: 'weight-colormap',
+        label: t('electronic.unfoldingColorHeatmap'),
+        icon: <Flame className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />,
+      },
       {
         value: 'projected',
         label: t('electronic.unfoldingColorProjected'),
+        icon: <Palette className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />,
         disabled: !hasProjectedBand,
       },
     ],
@@ -742,7 +765,8 @@ export const ElectronicUnfoldingSection = memo(function ElectronicUnfoldingSecti
                 size="sm"
                 onClick={() => localPoscarInputRef.current?.click()}
               >
-                {t('electronic.unfoldingInferLocalPoscar')}
+                <FolderOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{t('electronic.unfoldingInferLocalPoscar')}</span>
               </Button>
             </div>
             {inferenceInfo && !inferenceInfo.isNearInteger && (
@@ -980,7 +1004,8 @@ export const ElectronicUnfoldingSection = memo(function ElectronicUnfoldingSecti
                   data-testid="unfolding-clear-btn"
                   onClick={onClearUnfolding}
                 >
-                  {t('electronic.unfoldingClearBtn')}
+                  <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>{t('electronic.unfoldingClearBtn')}</span>
                 </Button>
               )}
             </div>

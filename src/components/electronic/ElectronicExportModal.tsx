@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, Download, Loader2 } from 'lucide-react';
+import { AlertCircle, Download, FileCode2, FileImage, Loader2 } from 'lucide-react';
 import {
   buildStandaloneSvgString,
   computeElectronicPlotLayout,
@@ -389,8 +389,16 @@ export function ElectronicExportModal({
 
   const formatOptions = useMemo<readonly SegmentedControlOption<ImageExportFormat>[]>(
     () => [
-      { value: 'png', label: t('electronic.exportFormatPng') },
-      { value: 'svg', label: t('electronic.exportFormatSvg') },
+      {
+        value: 'png',
+        label: t('electronic.exportFormatPng'),
+        icon: <FileImage className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />,
+      },
+      {
+        value: 'svg',
+        label: t('electronic.exportFormatSvg'),
+        icon: <FileCode2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />,
+      },
     ],
     [t],
   );

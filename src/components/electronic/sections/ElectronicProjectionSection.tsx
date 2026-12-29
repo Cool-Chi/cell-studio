@@ -1,5 +1,5 @@
-import { memo, useEffect, useMemo, useState } from 'react';
-import { Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { Atom, Orbit, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import {
   getStrokeDasharrayForLineStyle,
   resolveOrbitalLineStyle,
@@ -18,6 +18,17 @@ import {
   Switch,
   type SegmentedControlOption,
 } from '../../ui';
+
+export const PROJECTION_ADD_ICON_ONLY_WIDTH_PX = 280;
+
+export function shouldCollapseProjectionAddLabel(rowWidth: number | null): boolean {
+  return (
+    rowWidth !== null &&
+    Number.isFinite(rowWidth) &&
+    rowWidth > 0 &&
+    rowWidth < PROJECTION_ADD_ICON_ONLY_WIDTH_PX
+  );
+}
 
 export interface ElectronicProjectionSectionProps {
   readonly expanded: boolean;
@@ -69,12 +80,52 @@ export const ElectronicProjectionSection = memo(function ElectronicProjectionSec
   const { t } = useI18n();
   const [selectedSpecies, setSelectedSpecies] = useState('');
   const [selectedOrbital, setSelectedOrbital] = useState('p');
+  const addRowRef = useRef<HTMLDivElement | null>(null);
+  const [addRowWidth, setAddRowWidth] = useState<number | null>(null);
+  const hasSpecies = availableSpecies.length > 0;
 
   useEffect(() => {
     if (availableSpecies.length > 0 && !availableSpecies.includes(selectedSpecies)) {
       setSelectedSpecies(availableSpecies[0]!);
     }
   }, [availableSpecies, selectedSpecies]);
+
+  useEffect(() => {
+    if (!expanded || !hasSpecies) return;
+    const el = addRowRef.current;
+    if (!el) return;
+
+    const updateWidth = (rawWidth: number) => {
+      if (!Number.isFinite(rawWidth) || rawWidth <= 0) return;
+      const rounded = Math.round(rawWidth);
+      setAddRowWidth((prev) => (prev === rounded ? prev : rounded));
+    };
+
+    const initialWidth = typeof el.clientWidth === 'number' ? el.clientWidth : 0;
+    updateWidth(initialWidth);
+
+    if (typeof ResizeObserver === 'undefined') {
+      return;
+    }
+
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      const measured =
+        entry && entry.contentRect && entry.contentRect.width > 0
+          ? entry.contentRect.width
+          : typeof el.clientWidth === 'number'
+            ? el.clientWidth
+            : 0;
+      updateWidth(measured);
+    });
+
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+    };
+  }, [expanded, hasSpecies]);
+
+  const isAddButtonIconOnly = shouldCollapseProjectionAddLabel(addRowWidth);
 
   const spinDisplayOptions = useMemo<readonly SegmentedControlOption<SpinDisplayFilter>[]>(
     () => [
@@ -165,14 +216,16 @@ export const ElectronicProjectionSection = memo(function ElectronicProjectionSec
                 size="sm"
                 onClick={() => onApplyProjectionPreset('by-element')}
               >
-                {t('electronic.presetByElement')}
+                <Atom className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{t('electronic.presetByElement')}</span>
               </Button>
               <Button
                 variant="secondary"
                 size="sm"
                 onClick={() => onApplyProjectionPreset('by-shell')}
               >
-                {t('electronic.presetByShell')}
+                <Orbit className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{t('electronic.presetByShell')}</span>
               </Button>
               <Button variant="ghost" size="sm" onClick={onResetProjectionChannelColors}>
                 <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -181,7 +234,7 @@ export const ElectronicProjectionSection = memo(function ElectronicProjectionSec
             </div>
 
             {/* Add custom element + orbital channel */}
-            <div className="flex items-center gap-1.5">
+            <div ref={addRowRef} className="flex items-center gap-1.5">
               <select
                 value={selectedSpecies}
                 onChange={(e) => setSelectedSpecies(e.target.value)}
@@ -209,10 +262,15 @@ export const ElectronicProjectionSection = memo(function ElectronicProjectionSec
               <Button
                 variant="secondary"
                 size="sm"
+                iconOnly={isAddButtonIconOnly}
+                aria-label={t('electronic.addChannelButton')}
+                title={t('electronic.addChannelButton')}
+                data-testid="electronic-add-channel-btn"
+                data-icon-only={isAddButtonIconOnly ? 'true' : 'false'}
                 onClick={() => onAddProjectionChannel(selectedSpecies, selectedOrbital)}
               >
                 <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>{t('electronic.addChannelButton')}</span>
+                {!isAddButtonIconOnly && <span>{t('electronic.addChannelButton')}</span>}
               </Button>
             </div>
 

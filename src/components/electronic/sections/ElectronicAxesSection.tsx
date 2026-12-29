@@ -1,5 +1,14 @@
 import { memo, useMemo } from 'react';
-import { RotateCcw } from 'lucide-react';
+import {
+  ArrowDownLeft,
+  ArrowDownRight,
+  ArrowUpLeft,
+  ArrowUpRight,
+  Maximize2,
+  MoveHorizontal,
+  MoveVertical,
+  RotateCcw,
+} from 'lucide-react';
 import {
   resolveEnergyAxisTitle,
   type DosOrientation,
@@ -42,6 +51,13 @@ const LEGEND_CORNER_KEYS: readonly LegendCornerKey[] = [
   'bottom-left',
   'bottom-right',
 ];
+
+const LEGEND_CORNER_ICONS: Readonly<Record<LegendCornerKey, typeof ArrowUpLeft>> = {
+  'top-left': ArrowUpLeft,
+  'top-right': ArrowUpRight,
+  'bottom-left': ArrowDownLeft,
+  'bottom-right': ArrowDownRight,
+};
 
 export const DOS_MAX_SLIDER_MIN = 10;
 export const DOS_MAX_SLIDER_MAX = 200;
@@ -139,8 +155,16 @@ export const ElectronicAxesSection = memo(function ElectronicAxesSection({
 
   const dosOrientationOptions = useMemo<readonly SegmentedControlOption<DosOrientation>[]>(
     () => [
-      { value: 'horizontal', label: t('electronic.dosOrientHorizontal') },
-      { value: 'vertical', label: t('electronic.dosOrientVertical') },
+      {
+        value: 'horizontal',
+        label: t('electronic.dosOrientHorizontal'),
+        icon: <MoveHorizontal className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />,
+      },
+      {
+        value: 'vertical',
+        label: t('electronic.dosOrientVertical'),
+        icon: <MoveVertical className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />,
+      },
     ],
     [t],
   );
@@ -210,9 +234,16 @@ export const ElectronicAxesSection = memo(function ElectronicAxesSection({
                 onClick={onEnergyWindowAction}
                 className="min-h-7! px-2!"
               >
-                {energyWindowActionMode === 'to-full'
-                  ? t('electronic.energyTrackFullLabel')
-                  : t('electronic.presetAuto')}
+                {energyWindowActionMode === 'to-full' ? (
+                  <Maximize2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                ) : (
+                  <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                )}
+                <span>
+                  {energyWindowActionMode === 'to-full'
+                    ? t('electronic.energyTrackFullLabel')
+                    : t('electronic.presetAuto')}
+                </span>
               </Button>
             }
           />
@@ -275,7 +306,8 @@ export const ElectronicAxesSection = memo(function ElectronicAxesSection({
                 onClick={() => onUpdatePlotSettings({ dosMax: null })}
                 className="min-h-7! px-2!"
               >
-                {t('electronic.presetAuto')}
+                <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{t('electronic.presetAuto')}</span>
               </Button>
             }
           />
@@ -440,6 +472,7 @@ export const ElectronicAxesSection = memo(function ElectronicAxesSection({
                     plotSettings.legendPosition,
                     corner,
                   );
+                  const CornerIcon = LEGEND_CORNER_ICONS[corner];
                   return (
                     <Button
                       key={corner}
@@ -454,6 +487,7 @@ export const ElectronicAxesSection = memo(function ElectronicAxesSection({
                       }
                       className="justify-center"
                     >
+                      <CornerIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                       <span>{legendCornerLabels[corner]}</span>
                     </Button>
                   );
