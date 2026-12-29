@@ -7,6 +7,7 @@ import type {
   GammaHalfAxis,
   PlotAspectRatioPreset,
   PlotLayoutMode,
+  PlotLegendPosition,
   ProjectedBandData,
   ResolvedFermiResult,
   SpinDisplayFilter,
@@ -43,6 +44,8 @@ import type {
 export const OUTCAR_TAIL_BYTES = 256 * 1024;
 export const STANDALONE_FILE_CHUNK_BYTES = 256 * 1024;
 export const ELECTRONIC_PLOT_PREFS_STORAGE_KEY = 'cellstudio-electronic-plot-prefs-v1';
+export const ELECTRONIC_GAP_PAIR_MEMORY_STORAGE_KEY = 'cellstudio-electronic-gap-pair-memory-v1';
+export const MAX_ELECTRONIC_GAP_PAIR_MEMORY_ENTRIES = 64;
 
 /** Maximum number of pinned electronic structure tabs per project workspace. */
 export const MAX_ELECTRONIC_TABS = 16;
@@ -143,6 +146,10 @@ export interface ElectronicPlotSettings {
   readonly unfoldMinWeight: number;
   readonly unfoldPointScale: number;
   readonly unfoldColorMode: UnfoldingColorMode;
+  /** Session-only custom energy axis title override; blank falls back to automatic VBM/E_F title. */
+  readonly energyAxisTitleOverride: string;
+  /** Session-only relative legend position [0, 1] x [0, 1] inside legendBounds; null uses default top-right. */
+  readonly legendPosition: PlotLegendPosition | null;
 }
 
 export const DEFAULT_ELECTRONIC_PLOT_SETTINGS: ElectronicPlotSettings = {
@@ -168,6 +175,8 @@ export const DEFAULT_ELECTRONIC_PLOT_SETTINGS: ElectronicPlotSettings = {
   unfoldMinWeight: 0.03,
   unfoldPointScale: 1.0,
   unfoldColorMode: 'projected',
+  energyAxisTitleOverride: '',
+  legendPosition: null,
 };
 
 export interface PersistedElectronicPlotPrefs {
@@ -264,6 +273,8 @@ export interface ElectronicTab {
   readonly activeBundle: ResolvedElectronicBundle | null;
   /** Lightweight immutable band-unfolding configuration (never stores heavy typed arrays). */
   readonly unfoldingConfig: ElectronicTabUnfoldingConfig | null;
+  /** Per-tab memorized degenerate band-gap candidate pair index (defaults to 0). */
+  readonly activeGapPairIndex?: number;
 }
 
 export interface ElectronicTabsState {

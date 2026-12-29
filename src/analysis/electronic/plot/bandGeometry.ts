@@ -217,7 +217,7 @@ export interface BuildBandPanelParams {
   readonly axisBreak: PlotAxisBreakLayout;
   readonly energyToVerticalY: (eRel: number) => number;
   readonly isZeroEnergyVisible: boolean;
-  readonly hasDos: boolean;
+  readonly hasDosPanel: boolean;
   readonly spinDisplay: SpinDisplayFilter;
   readonly spinDownDashed: boolean;
   readonly requestedProjectionStyle: BandProjectionStyle;
@@ -229,6 +229,7 @@ export interface BuildBandPanelParams {
   readonly fontScale: number;
   readonly showGapMarkers: boolean;
   readonly activeGapPairIndex: number;
+  readonly energyTitleX: number;
 }
 
 export interface BuildBandPanelResult {
@@ -249,7 +250,7 @@ export function buildBandPanelLayout(
     axisBreak,
     energyToVerticalY,
     isZeroEnergyVisible,
-    hasDos,
+    hasDosPanel,
     spinDisplay,
     spinDownDashed,
     requestedProjectionStyle,
@@ -261,6 +262,7 @@ export function buildBandPanelLayout(
     fontScale,
     showGapMarkers,
     activeGapPairIndex,
+    energyTitleX,
   } = params;
 
   const [eMin, eMax] = energyRange;
@@ -574,7 +576,7 @@ export function buildBandPanelLayout(
   const legendItems: PlotLegendItem[] = [];
   if (effectiveProjectionStyle !== 'plain') {
     for (const matcher of matchedProcarChannels) {
-      if (hasDos) continue; // When DOS is also active, PDOS legend items carry orbital line styles
+      if (hasDosPanel) continue; // When DOS panel is also active, PDOS legend items carry orbital line styles
       legendItems.push({
         id: `ch-${matcher.channel.id}`,
         label: matcher.channel.label,
@@ -702,7 +704,7 @@ export function buildBandPanelLayout(
       fatbandRibbons,
       gapAnnotation,
       energyAxisTitle: labels.energyAxisTitle,
-      energyTitleX: 22,
+      energyTitleX: round2(energyTitleX),
       energyTitleY: round2(bandFrame.y + bandFrame.height * 0.5),
     },
     legendItems,

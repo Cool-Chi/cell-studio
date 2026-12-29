@@ -24,6 +24,9 @@ import {
   writeThroughGuardedElectronicCache,
 } from './electronicLoadHelpers';
 import {
+  clampActiveGapPairIndex,
+  loadGapPairMemoryMap,
+  resolveElectronicPrefsStorage,
   resolvePlotSettingsForTabSwitch,
   syncProjectionChannelsList,
 } from './electronicPlotPrefs';
@@ -71,6 +74,22 @@ export function createElectronicGroupLoaderController(
   const commitTabsState = (next: ElectronicTabsState): void => {
     refs.tabsStateRef.current = next;
     setters.setTabsState(next);
+  };
+
+  const resolveRestoredGapPairIndex = (
+    tab: ElectronicTab | null,
+    cacheKey: string | null | undefined,
+  ): number => {
+    const trimmedKey = cacheKey?.trim() ?? '';
+    if (trimmedKey) {
+      const memoryMap = loadGapPairMemoryMap(
+        resolveElectronicPrefsStorage(refs.plotPrefsStorageRef.current),
+      );
+      if (memoryMap.has(trimmedKey)) {
+        return clampActiveGapPairIndex(memoryMap.get(trimmedKey));
+      }
+    }
+    return clampActiveGapPairIndex(tab?.activeGapPairIndex);
   };
 
   const syncActiveHotEntryMetadata = (): void => {
@@ -207,9 +226,22 @@ export function createElectronicGroupLoaderController(
     setters.setChannelsState(nextChannels);
     setters.setColorOverrides(entry.colorOverrides);
 
+    const restoredGapPairIndex = resolveRestoredGapPairIndex(
+      tab,
+      tab.cacheKey ?? entry.cacheKey,
+    );
+    if (tab.activeGapPairIndex !== restoredGapPairIndex) {
+      commitTabsState(
+        updateElectronicTab(refs.tabsStateRef.current, tab.id, {
+          activeGapPairIndex: restoredGapPairIndex,
+        }),
+      );
+    }
+
     const nextPlotSettings = resolvePlotSettingsForTabSwitch(
       refs.plotSettingsRef.current,
       isSameTab,
+      { activeGapPairIndex: restoredGapPairIndex },
     );
     refs.plotSettingsRef.current = nextPlotSettings;
     setters.setPlotSettings(nextPlotSettings);
@@ -296,6 +328,15 @@ export function createElectronicGroupLoaderController(
       };
     }
 
+    const resolvedCacheKey =
+      p.sessionMeta?.cacheKey !== undefined
+        ? p.sessionMeta.cacheKey
+        : (existingTab?.cacheKey ?? null);
+    const restoredGapPairIndex = resolveRestoredGapPairIndex(
+      existingTab,
+      resolvedCacheKey,
+    );
+
     if (targetTabId && existingTab) {
       const nextFullPath = p.sessionMeta?.groupName ?? existingTab.fullPath;
       const baseSourcePaths = p.sessionMeta?.sourcePaths ?? existingTab.sourcePaths;
@@ -305,10 +346,7 @@ export function createElectronicGroupLoaderController(
         !baseSourcePaths.includes(nextUnfoldingConfig.wavecarPath)
           ? [...baseSourcePaths, nextUnfoldingConfig.wavecarPath]
           : baseSourcePaths;
-      const nextCacheKey =
-        p.sessionMeta?.cacheKey !== undefined
-          ? p.sessionMeta.cacheKey
-          : existingTab.cacheKey;
+      const nextCacheKey = resolvedCacheKey;
       const nextSourceMode =
         p.sessionMeta && p.sessionMeta.sourceMode !== 'none'
           ? p.sessionMeta.sourceMode
@@ -353,6 +391,7 @@ export function createElectronicGroupLoaderController(
             ? p.sessionMeta.activeBundle
             : existingTab.activeBundle,
         unfoldingConfig: nextUnfoldingConfig,
+        activeGapPairIndex: restoredGapPairIndex,
       });
       commitTabsState(nextTabsState);
 
@@ -385,6 +424,7 @@ export function createElectronicGroupLoaderController(
     const nextPlotSettings = resolvePlotSettingsForTabSwitch(
       refs.plotSettingsRef.current,
       p.isSameGroup,
+      { activeGapPairIndex: restoredGapPairIndex },
     );
     refs.plotSettingsRef.current = nextPlotSettings;
     setters.setPlotSettings(nextPlotSettings);

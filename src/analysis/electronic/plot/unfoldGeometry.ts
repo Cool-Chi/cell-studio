@@ -251,7 +251,7 @@ export interface BuildUnfoldedBandPanelParams {
   readonly axisBreak: PlotAxisBreakLayout;
   readonly energyToVerticalY: (eRel: number) => number;
   readonly isZeroEnergyVisible: boolean;
-  readonly hasDos: boolean;
+  readonly hasDosPanel: boolean;
   readonly spinDisplay: SpinDisplayFilter;
   readonly channels: readonly PlotProjectionChannel[];
   readonly theme: PlotThemeMode;
@@ -260,6 +260,7 @@ export interface BuildUnfoldedBandPanelParams {
   readonly fontScale: number;
   readonly showGapMarkers: boolean;
   readonly activeGapPairIndex: number;
+  readonly energyTitleX: number;
   readonly unfoldMinWeight?: number;
   readonly unfoldPointScale?: number;
   readonly unfoldColorMode?: UnfoldingColorMode;
@@ -283,7 +284,7 @@ export function buildUnfoldedBandPanelLayout(
     axisBreak,
     energyToVerticalY,
     isZeroEnergyVisible,
-    hasDos,
+    hasDosPanel,
     spinDisplay,
     channels,
     theme,
@@ -292,6 +293,7 @@ export function buildUnfoldedBandPanelLayout(
     fontScale,
     showGapMarkers,
     activeGapPairIndex,
+    energyTitleX,
   } = params;
 
   const [eMin, eMax] = energyRange;
@@ -535,7 +537,7 @@ export function buildUnfoldedBandPanelLayout(
       },
     );
   } else if (effectiveColorMode === 'projected') {
-    if (!hasDos) {
+    if (!hasDosPanel) {
       for (const matcher of matchedProcarChannels) {
         legendItems.push({
           id: `ch-${matcher.channel.id}`,
@@ -613,7 +615,7 @@ export function buildUnfoldedBandPanelLayout(
       batchedUnfoldDots,
       gapAnnotation,
       energyAxisTitle: labels.energyAxisTitle,
-      energyTitleX: 22,
+      energyTitleX: round2(energyTitleX),
       energyTitleY: round2(bandFrame.y + bandFrame.height * 0.5),
     },
     legendItems,

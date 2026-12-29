@@ -14,10 +14,13 @@ import {
   buildChannelLabel,
   buildDefaultChannels,
   buildShellPresetChannels,
+  clampActiveGapPairIndex,
   clearPersistedElectronicPlotPrefs,
   computeNextGapMarkerPlotSettings,
   resolveElectronicPrefsStorage,
+  sanitizeElectronicPlotSettingsPatch,
   savePersistedElectronicPlotPrefs,
+  writeMemorizedGapPairIndex,
 } from './electronicPlotPrefs';
 import {
   addElectronicTabToGroup as addElectronicTabToGroupState,
@@ -1018,17 +1021,73 @@ export function createElectronicSessionActionsController(
     setters.setChannelsState(next);
   };
 
+  const resolveActiveGapPairCount = (
+    spinDisplay: ElectronicPlotSettings['spinDisplay'],
+  ): number | null => {
+    const bandGap = refs.bandGapRef.current;
+    if (!bandGap) return null;
+    const isSpinPol =
+      refs.bandDataRef.current?.spinMode === 2 ||
+      refs.dosDataRef.current?.spinMode === 2;
+    const activeGap =
+      isSpinPol && spinDisplay === 'up' && bandGap.spinUp
+        ? bandGap.spinUp
+        : isSpinPol && spinDisplay === 'down' && bandGap.spinDown
+          ? bandGap.spinDown
+          : bandGap.overall;
+    return activeGap.degeneratePairs.length;
+  };
+
+  const syncActiveGapPairMemory = (pairIndex: number): void => {
+    const safeIdx = clampActiveGapPairIndex(pairIndex);
+    const activeTab = getActiveElectronicTab(refs.tabsStateRef.current);
+    if (activeTab && activeTab.activeGapPairIndex !== safeIdx) {
+      commitTabsState(
+        updateElectronicTab(refs.tabsStateRef.current, activeTab.id, {
+          activeGapPairIndex: safeIdx,
+        }),
+      );
+    }
+    const cacheKey =
+      activeTab?.cacheKey ?? refs.committedSessionSnapshotRef.current?.cacheKey ?? null;
+    if (cacheKey) {
+      writeMemorizedGapPairIndex(
+        cacheKey,
+        safeIdx,
+        resolveElectronicPrefsStorage(refs.plotPrefsStorageRef.current),
+      );
+    }
+  };
+
   // Phase 2A StrictMode-safe updater: persists outside any React setState updater callback.
   const updatePlotSettings: ElectronicSessionActionsController['updatePlotSettings'] = (
     patch,
   ) => {
-    const next: ElectronicPlotSettings = { ...refs.plotSettingsRef.current, ...patch };
+    const sanitizedPatch = sanitizeElectronicPlotSettingsPatch(patch);
+    const merged: ElectronicPlotSettings = {
+      ...refs.plotSettingsRef.current,
+      ...sanitizedPatch,
+    };
+    const next: ElectronicPlotSettings =
+      'activeGapPairIndex' in patch
+        ? {
+            ...merged,
+            activeGapPairIndex: clampActiveGapPairIndex(
+              merged.activeGapPairIndex,
+              resolveActiveGapPairCount(merged.spinDisplay),
+            ),
+          }
+        : merged;
+
     refs.plotSettingsRef.current = next;
     setters.setPlotSettings(next);
     savePersistedElectronicPlotPrefs(
       next,
       resolveElectronicPrefsStorage(refs.plotPrefsStorageRef.current),
     );
+    if ('activeGapPairIndex' in patch) {
+      syncActiveGapPairMemory(next.activeGapPairIndex);
+    }
   };
 
   const cycleGapMarkerPair: ElectronicSessionActionsController['cycleGapMarkerPair'] = () => {
@@ -1040,6 +1099,7 @@ export function createElectronicSessionActionsController(
     );
     refs.plotSettingsRef.current = next;
     setters.setPlotSettings(next);
+    syncActiveGapPairMemory(next.activeGapPairIndex);
   };
 
   const resetPlotSettings: ElectronicSessionActionsController['resetPlotSettings'] = () => {
@@ -1048,6 +1108,7 @@ export function createElectronicSessionActionsController(
     );
     refs.plotSettingsRef.current = DEFAULT_ELECTRONIC_PLOT_SETTINGS;
     setters.setPlotSettings(DEFAULT_ELECTRONIC_PLOT_SETTINGS);
+    syncActiveGapPairMemory(0);
   };
 
   const setPreviewContainerSize: ElectronicSessionActionsController['setPreviewContainerSize'] =

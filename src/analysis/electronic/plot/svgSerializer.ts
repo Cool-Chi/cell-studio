@@ -5,7 +5,14 @@
  *
  * Pure TypeScript: zero React, DOM, Three.js, Node, or WASM dependencies.
  */
-import { fmt2, MAJOR_TICK_LEN, MINOR_TICK_LEN } from './scalesAndTicks';
+import {
+  computeSubscriptFontSize,
+  fmt2,
+  MAJOR_TICK_LEN,
+  MINOR_TICK_LEN,
+  parseAxisTitleSegments,
+  round2,
+} from './scalesAndTicks';
 import type {
   PlotAxisBreakLayout,
   PlotAxisBreakMark,
@@ -21,6 +28,31 @@ function escapeXml(raw: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;');
+}
+
+function renderAxisTitleContentXml(title: string, axisTitleFontSize: number): string {
+  const segments = parseAxisTitleSegments(title);
+  if (segments.length === 0) return '';
+  if (!segments.some((seg) => seg.subscript)) {
+    return escapeXml(title);
+  }
+  const subFontSize = computeSubscriptFontSize(axisTitleFontSize);
+  const subDy = round2(axisTitleFontSize * 0.24);
+  let out = '';
+  let inSubscript = false;
+  for (const seg of segments) {
+    if (seg.subscript) {
+      const dyAttr = inSubscript ? '' : ` dy="${fmt2(subDy)}"`;
+      out += `<tspan font-size="${subFontSize}"${dyAttr}>${escapeXml(seg.text)}</tspan>`;
+      inSubscript = true;
+    } else if (inSubscript) {
+      out += `<tspan dy="${fmt2(-subDy)}">${escapeXml(seg.text)}</tspan>`;
+      inSubscript = false;
+    } else {
+      out += escapeXml(seg.text);
+    }
+  }
+  return out;
 }
 
 function appendBreakMarksSvg(
@@ -261,7 +293,7 @@ export function buildStandaloneSvgString(layout: PlotLayoutResult): string {
 
     // Rotated Y energy axis title
     parts.push(
-      `<text class="cs-txt" x="${fmt2(bp.energyTitleX)}" y="${fmt2(bp.energyTitleY)}" text-anchor="middle" font-size="${fonts.axisTitle}" font-weight="500" fill="${escapeXml(colors.textPrimary)}" transform="rotate(-90 ${fmt2(bp.energyTitleX)} ${fmt2(bp.energyTitleY)})">${escapeXml(bp.energyAxisTitle)}</text>`,
+      `<text class="cs-txt" x="${fmt2(bp.energyTitleX)}" y="${fmt2(bp.energyTitleY)}" text-anchor="middle" font-size="${fonts.axisTitle}" font-weight="500" fill="${escapeXml(colors.textPrimary)}" transform="rotate(-90 ${fmt2(bp.energyTitleX)} ${fmt2(bp.energyTitleY)})">${renderAxisTitleContentXml(bp.energyAxisTitle, fonts.axisTitle)}</text>`,
     );
 
     parts.push('</g>');
@@ -369,11 +401,11 @@ export function buildStandaloneSvgString(layout: PlotLayoutResult): string {
         }
       }
       parts.push(
-        `<text class="cs-txt" x="${fmt2(dp.dosTitleX)}" y="${fmt2(dp.dosTitleY)}" text-anchor="middle" font-size="${fonts.axisTitle}" font-weight="500" fill="${escapeXml(colors.textPrimary)}">${escapeXml(dp.dosAxisTitle)}</text>`,
+        `<text class="cs-txt" x="${fmt2(dp.dosTitleX)}" y="${fmt2(dp.dosTitleY)}" text-anchor="middle" font-size="${fonts.axisTitle}" font-weight="500" fill="${escapeXml(colors.textPrimary)}">${renderAxisTitleContentXml(dp.dosAxisTitle, fonts.axisTitle)}</text>`,
       );
       if (dp.energyAxisTitle) {
         parts.push(
-          `<text class="cs-txt" x="${fmt2(dp.energyTitleX)}" y="${fmt2(dp.energyTitleY)}" text-anchor="middle" font-size="${fonts.axisTitle}" font-weight="500" fill="${escapeXml(colors.textPrimary)}" transform="rotate(-90 ${fmt2(dp.energyTitleX)} ${fmt2(dp.energyTitleY)})">${escapeXml(dp.energyAxisTitle)}</text>`,
+          `<text class="cs-txt" x="${fmt2(dp.energyTitleX)}" y="${fmt2(dp.energyTitleY)}" text-anchor="middle" font-size="${fonts.axisTitle}" font-weight="500" fill="${escapeXml(colors.textPrimary)}" transform="rotate(-90 ${fmt2(dp.energyTitleX)} ${fmt2(dp.energyTitleY)})">${renderAxisTitleContentXml(dp.energyAxisTitle, fonts.axisTitle)}</text>`,
         );
       }
     } else {
@@ -408,11 +440,11 @@ export function buildStandaloneSvgString(layout: PlotLayoutResult): string {
       }
       if (dp.energyAxisTitle) {
         parts.push(
-          `<text class="cs-txt" x="${fmt2(dp.energyTitleX)}" y="${fmt2(dp.energyTitleY)}" text-anchor="middle" font-size="${fonts.axisTitle}" font-weight="500" fill="${escapeXml(colors.textPrimary)}">${escapeXml(dp.energyAxisTitle)}</text>`,
+          `<text class="cs-txt" x="${fmt2(dp.energyTitleX)}" y="${fmt2(dp.energyTitleY)}" text-anchor="middle" font-size="${fonts.axisTitle}" font-weight="500" fill="${escapeXml(colors.textPrimary)}">${renderAxisTitleContentXml(dp.energyAxisTitle, fonts.axisTitle)}</text>`,
         );
       }
       parts.push(
-        `<text class="cs-txt" x="${fmt2(dp.dosTitleX)}" y="${fmt2(dp.dosTitleY)}" text-anchor="middle" font-size="${fonts.axisTitle}" font-weight="500" fill="${escapeXml(colors.textPrimary)}" transform="rotate(-90 ${fmt2(dp.dosTitleX)} ${fmt2(dp.dosTitleY)})">${escapeXml(dp.dosAxisTitle)}</text>`,
+        `<text class="cs-txt" x="${fmt2(dp.dosTitleX)}" y="${fmt2(dp.dosTitleY)}" text-anchor="middle" font-size="${fonts.axisTitle}" font-weight="500" fill="${escapeXml(colors.textPrimary)}" transform="rotate(-90 ${fmt2(dp.dosTitleX)} ${fmt2(dp.dosTitleY)})">${renderAxisTitleContentXml(dp.dosAxisTitle, fonts.axisTitle)}</text>`,
       );
     }
 
@@ -432,12 +464,12 @@ export function buildStandaloneSvgString(layout: PlotLayoutResult): string {
       const cy = leg.y + 6 + (i + 0.5) * rowH;
       if (item.kind === 'swatch') {
         parts.push(
-          `<rect x="${fmt2(leg.x + 9)}" y="${fmt2(cy - 5)}" width="16" height="10" rx="1.5" fill="${escapeXml(item.color)}" fill-opacity="0.72" stroke="${escapeXml(item.color)}" stroke-width="1" />`,
+          `<rect x="${fmt2(leg.x + 10)}" y="${fmt2(cy - 5)}" width="14" height="10" rx="1.5" fill="${escapeXml(item.color)}" fill-opacity="0.72" stroke="${escapeXml(item.color)}" stroke-width="1" />`,
         );
       } else {
         if (item.showFillBacking) {
           parts.push(
-            `<rect x="${fmt2(leg.x + 8)}" y="${fmt2(cy - 4.5)}" width="18" height="9" rx="1.5" fill="${escapeXml(item.color)}" fill-opacity="0.22" stroke="none" />`,
+            `<rect x="${fmt2(leg.x + 9)}" y="${fmt2(cy - 4)}" width="16" height="8" rx="1" fill="${escapeXml(item.color)}" fill-opacity="0.22" stroke="none" />`,
           );
         }
         const resolvedDash =
@@ -446,7 +478,7 @@ export function buildStandaloneSvgString(layout: PlotLayoutResult): string {
           ? ` stroke-dasharray="${escapeXml(resolvedDash)}"`
           : '';
         parts.push(
-          `<line x1="${fmt2(leg.x + 8)}" y1="${fmt2(cy)}" x2="${fmt2(leg.x + 26)}" y2="${fmt2(cy)}" stroke="${escapeXml(item.color)}" stroke-width="2.2" stroke-linecap="round"${dashAttr} />`,
+          `<line x1="${fmt2(leg.x + 9)}" y1="${fmt2(cy)}" x2="${fmt2(leg.x + 25)}" y2="${fmt2(cy)}" stroke="${escapeXml(item.color)}" stroke-width="2.2" stroke-linecap="round"${dashAttr} />`,
         );
       }
       parts.push(

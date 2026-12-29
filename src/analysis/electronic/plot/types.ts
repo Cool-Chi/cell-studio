@@ -8,6 +8,7 @@ import type {
   BandGapResult,
   BandStructureData,
   DosData,
+  FermiSource,
   ProjectedBandData,
 } from '../types';
 import type {
@@ -77,6 +78,16 @@ export interface PlotProjectionChannel {
   readonly enabled: boolean;
 }
 
+export interface AxisTitleSegment {
+  readonly text: string;
+  readonly subscript: boolean;
+}
+
+export interface PlotLegendPosition {
+  readonly rx: number;
+  readonly ry: number;
+}
+
 export interface ResolvedPlotLabels {
   readonly energyAxisTitle: string;
   readonly dosAxisTitle: string;
@@ -115,6 +126,8 @@ export interface ElectronicPlotOptions {
   /** When true, collapses the band-gap energy interval using a broken energy axis for non-metals. */
   readonly skipBandGap?: boolean;
   readonly showLegend?: boolean;
+  /** Optional relative position [0, 1] x [0, 1] inside legendBounds; null uses default top-right. */
+  readonly legendPosition?: PlotLegendPosition | null;
   readonly theme?: PlotThemeMode;
   /** Explicit viewBox width override (default 960 linked, 760 single). */
   readonly width?: number;
@@ -135,6 +148,8 @@ export interface ElectronicPlotOptions {
   readonly unfoldPointScale?: number;
   /** Color mode for unfolded scatter dots (defaults to 'projected' when compatible PROCAR is active, else 'monochrome'). */
   readonly unfoldColorMode?: UnfoldingColorMode;
+  /** Optional user override for the energy axis title; empty/blank falls back to auto VBM/E_F title. */
+  readonly energyAxisTitleOverride?: string;
   /** Axis title strings (optional, defaults to standard physics journal English). */
   readonly labels?: {
     readonly energyAxisTitle?: string;
@@ -402,6 +417,7 @@ export interface PlotLayoutResult {
   readonly fonts: PlotFontSizes;
   readonly bandPanel: PlotBandPanelLayout | null;
   readonly dosPanel: PlotDosPanelLayout | null;
+  readonly legendBounds: PlotRect;
   readonly legend: {
     readonly visible: boolean;
     readonly x: number;
@@ -481,4 +497,5 @@ export interface ElectronicPlotInput {
   readonly dosData: DosData | null;
   readonly bandGap: BandGapResult | null;
   readonly eFermi: number | null;
+  readonly fermiSource?: FermiSource | null;
 }
