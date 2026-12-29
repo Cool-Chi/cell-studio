@@ -62,6 +62,6 @@
 | Fractional/Cartesian | 分數/笛卡兒座標 | Space group/Tolerance | 空間群/對稱容差 |
 | Selective dynamics | 選擇性動力學 | Standardize/Conv./Prim. | 標準化/慣用/原胞 |
 | Tolerance/Octahedral | 容忍/八面體因子 | Octahedral distortion | 八面體畸變/傾斜角 |
-| Band structure/DOS | 能帶結構/態密度 | Fermi level/Band gap | 費米能階/帶隙 |
+| Band structure/DOS | 能帶結構/態密度 | Fermi level/Band gap | 費米能階/能隙 |
 | Gaussian smearing | 高斯展寬 | Bond rules | 化學鍵規則 |
 | Zen/Publication light | 純淨展示/期刊白底 | Live folder sync | 動態資料夾同步 |

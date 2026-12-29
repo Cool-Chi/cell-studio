@@ -3,8 +3,8 @@ import * as THREE from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   PREVIEW_DEBOUNCE_MS,
+  PREVIEW_MAX_EDGE,
   SnapshotModal,
-  buildSnapshotPresets,
 } from '../../src/components/SnapshotModal';
 import type { AxisGizmo } from '../../src/renderer/AxisGizmo';
 import {
@@ -848,7 +848,7 @@ function readAllText(root: FakeNodeLike): string {
   return parts.join('').trim();
 }
 
-describe('SnapshotModal live auto-preview and 1024x1024 Standard square preset', () => {
+describe('SnapshotModal decoupled aspect/resolution presets and live auto-preview', () => {
   const originalCreateObjectURL = URL.createObjectURL;
   const originalRevokeObjectURL = URL.revokeObjectURL;
   let createdUrls: string[];
@@ -877,40 +877,13 @@ describe('SnapshotModal live auto-preview and 1024x1024 Standard square preset',
     URL.revokeObjectURL = originalRevokeObjectURL;
   });
 
-  it('orders Standard square (1024x1024) immediately before Square HD (2048x2048) while keeping 2K QHD default', async () => {
-    const presets = buildSnapshotPresets(
-      { width: 1200, height: 800 },
-      {
-        viewport: 'Current viewport',
-        fhd: 'Full HD',
-        qhd2k: '2K QHD',
-        uhd4k: '4K UHD',
-        square1k: 'Standard square',
-        square: 'Square HD',
-      },
-    );
-    expect(presets.map((p) => p.id)).toEqual([
-      'viewport',
-      'fhd',
-      '2k',
-      '4k',
-      'square1k',
-      'square',
-    ]);
-    expect(presets[4]).toEqual({
-      id: 'square1k',
-      label: 'Standard square',
-      width: 1024,
-      height: 1024,
-    });
-    expect(presets[5]).toEqual({
-      id: 'square',
-      label: 'Square HD',
-      width: 2048,
-      height: 2048,
+  it('defaults to 1:1 low resolution (800x800 PNG), clamps >1280px previews while exporting full dimensions, and supports custom pixel dimensions', async () => {
+    const capturedOptions: SnapshotOptions[] = [];
+    const onCapture = vi.fn(async (options: SnapshotOptions) => {
+      capturedOptions.push(options);
+      return new Blob(['png'], { type: 'image/png' });
     });
 
-    const onCapture = vi.fn(async () => new Blob(['png'], { type: 'image/png' }));
     const mounted = await renderReactTree(
       createElement(SnapshotModal, {
         open: true,
@@ -922,26 +895,103 @@ describe('SnapshotModal live auto-preview and 1024x1024 Standard square preset',
         onCapture,
         onClose: vi.fn(),
       }),
-      'zh-TW',
+      'en',
     );
     await act(async () => {
       await flushMicrotasks(8);
     });
 
-    const selectEl = collectElements(mounted.container, (node) => node.tagName === 'SELECT')[0];
-    expect(selectEl).toBeDefined();
-    expect(selectEl!.props?.value).toBe('2k');
-
-    const optionTexts = collectElements(
-      selectEl!.node,
-      (node) => node.tagName === 'OPTION',
-    ).map((opt) => readAllText(opt.node));
-    const idx1k = optionTexts.findIndex((text) => text.includes('標準方形') && text.includes('1024 × 1024'));
-    const idx2kSquare = optionTexts.findIndex(
-      (text) => text.includes('高清方形') && text.includes('2048 × 2048'),
+    // Default initial capture: 1:1 + low = 800x800, transparent background
+    expect(capturedOptions[0]).toEqual({
+      width: 800,
+      height: 800,
+      background: 'transparent',
+      includeGizmo: true,
+      includeSelection: false,
+      includeMeasurements: true,
+    });
+    expect(readAllText(findByTestId(mounted.container, 'snapshot-output-dims')!.node)).toContain(
+      '800 × 800 px',
     );
-    expect(idx1k).toBeGreaterThan(-1);
-    expect(idx2kSquare).toBe(idx1k + 1);
+
+    const findRadioByLabel = (label: string) =>
+      collectElements(
+        mounted.container,
+        (node, props) => node.tagName === 'BUTTON' && props?.role === 'radio',
+      ).find((b) => readAllText(b.node) === label);
+
+    // Switch to 16:9 + High (3840x2160): preview MUST stay clamped to <= 1280px (1280x720)
+    await act(async () => {
+      (findRadioByLabel('16:9')!.props?.onClick as () => void)();
+    });
+    await act(async () => {
+      (findRadioByLabel('High')!.props?.onClick as () => void)();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(PREVIEW_DEBOUNCE_MS);
+      await flushMicrotasks(8);
+    });
+
+    expect(readAllText(findByTestId(mounted.container, 'snapshot-output-dims')!.node)).toContain(
+      '3840 × 2160 px',
+    );
+    const highPreviewOpts = capturedOptions[capturedOptions.length - 1]!;
+    expect(highPreviewOpts.width).toBe(PREVIEW_MAX_EDGE);
+    expect(highPreviewOpts.height).toBe(720);
+    expect(Math.max(highPreviewOpts.width, highPreviewOpts.height)).toBeLessThanOrEqual(
+      PREVIEW_MAX_EDGE,
+    );
+
+    // Clicking Download PNG exports full 3840x2160 target dimensions
+    const downloadBtn = collectElements(
+      mounted.container,
+      (node) => node.tagName === 'BUTTON' && readAllText(node).includes('Download PNG'),
+    )[0]!;
+    await act(async () => {
+      (downloadBtn.props?.onClick as () => void)();
+      await flushMicrotasks(8);
+    });
+    const exportHighOpts = capturedOptions[capturedOptions.length - 1]!;
+    expect(exportHighOpts.width).toBe(3840);
+    expect(exportHighOpts.height).toBe(2160);
+
+    // Switch to Custom aspect ratio and enter 2000x1000: preview clamped to 1280x640, export 2000x1000
+    await act(async () => {
+      (findRadioByLabel('Custom')!.props?.onClick as () => void)();
+    });
+    const customWidthInput = findByTestId(mounted.container, 'snapshot-custom-width')!;
+    const customHeightInput = findByTestId(mounted.container, 'snapshot-custom-height')!;
+    await act(async () => {
+      (customWidthInput.props?.onChange as (e: { target: { value: string } }) => void)({
+        target: { value: '2000' },
+      });
+      (customHeightInput.props?.onChange as (e: { target: { value: string } }) => void)({
+        target: { value: '1000' },
+      });
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(PREVIEW_DEBOUNCE_MS);
+      await flushMicrotasks(8);
+    });
+
+    const customPreviewOpts = capturedOptions[capturedOptions.length - 1]!;
+    expect(customPreviewOpts.width).toBe(1280);
+    expect(customPreviewOpts.height).toBe(640);
+    expect(readAllText(findByTestId(mounted.container, 'snapshot-output-dims')!.node)).toContain(
+      '2000 × 1000 px',
+    );
+
+    const downloadBtnAfterCustom = collectElements(
+      mounted.container,
+      (node) => node.tagName === 'BUTTON' && readAllText(node).includes('Download PNG'),
+    )[0]!;
+    await act(async () => {
+      (downloadBtnAfterCustom.props?.onClick as () => void)();
+      await flushMicrotasks(8);
+    });
+    const customExportOpts = capturedOptions[capturedOptions.length - 1]!;
+    expect(customExportOpts.width).toBe(2000);
+    expect(customExportOpts.height).toBe(1000);
 
     await mounted.unmount();
   });
@@ -970,11 +1020,11 @@ describe('SnapshotModal live auto-preview and 1024x1024 Standard square preset',
       }),
     );
 
-    // 1. Initial open triggers automatic preview immediately (0ms) with <= 1280px cap
+    // 1. Initial open triggers automatic preview immediately (0ms) with default 1:1 low (800x800)
     expect(onCapture).toHaveBeenCalledTimes(1);
     expect(captureGates[0]!.options).toEqual({
-      width: 1280,
-      height: 720,
+      width: 800,
+      height: 800,
       background: 'transparent',
       includeGizmo: true,
       includeSelection: false,
@@ -998,19 +1048,20 @@ describe('SnapshotModal live auto-preview and 1024x1024 Standard square preset',
     expect(firstImg!.props?.src).toBe('blob:snapshot-preview-1');
     expect(findByTestId(mounted.container, 'snapshot-preview-loading')).toBeNull();
 
-    // 2. Rapidly switch preset to square1k then change background to white within debounce window -> coalesced to 1 capture
-    const selectEl = collectElements(mounted.container, (node) => node.tagName === 'SELECT')[0]!;
-    const bgButtons = collectElements(
+    // 2. Rapidly switch aspect ratio to 4:3, resolution to Medium (1600x1200 -> 1280x960 preview),
+    // and background to White within debounce window -> coalesced to 1 capture
+    const radioButtons = collectElements(
       mounted.container,
       (node, props) => node.tagName === 'BUTTON' && props?.role === 'radio',
     );
-    const whiteBtn = bgButtons.find((b) => readAllText(b.node) === 'White')!;
-    const currentBtn = bgButtons.find((b) => readAllText(b.node) === 'Match canvas')!;
+    const ratio43Btn = radioButtons.find((b) => readAllText(b.node) === '4:3')!;
+    const mediumTierBtn = radioButtons.find((b) => readAllText(b.node) === 'Medium')!;
+    const whiteBtn = radioButtons.find((b) => readAllText(b.node) === 'White')!;
+    const currentBtn = radioButtons.find((b) => readAllText(b.node) === 'Match canvas')!;
 
     await act(async () => {
-      (selectEl.props?.onChange as (e: { target: { value: string } }) => void)({
-        target: { value: 'square1k' },
-      });
+      (ratio43Btn.props?.onClick as () => void)();
+      (mediumTierBtn.props?.onClick as () => void)();
     });
     await act(async () => {
       vi.advanceTimersByTime(60);
@@ -1025,11 +1076,11 @@ describe('SnapshotModal live auto-preview and 1024x1024 Standard square preset',
       await flushMicrotasks(6);
     });
 
-    // Only ONE debounced capture fired with the latest combined parameters (1024x1024 + white)
+    // Only ONE debounced capture fired with the latest combined parameters (1280x960 clamped preview + white)
     expect(onCapture).toHaveBeenCalledTimes(2);
     expect(captureGates[1]!.options).toEqual({
-      width: 1024,
-      height: 1024,
+      width: 1280,
+      height: 960,
       background: 'white',
       includeGizmo: true,
       includeSelection: false,

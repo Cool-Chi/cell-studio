@@ -10,9 +10,11 @@ import {
 import { ElectronicCanvasTopBar } from '../../src/components/electronic/ElectronicCanvasTopBar';
 import {
   act,
+  createTestEvent,
   installTestDomGlobals,
   renderReactTree,
   uninstallTestDomGlobals,
+  type InstalledTestDom,
 } from '../helpers/reactHookHarness';
 
 interface FakeNodeLike {
@@ -116,7 +118,7 @@ function makeBaseHeaderProps(overrides: Partial<AppHeaderProps> = {}): AppHeader
 }
 
 describe('resolveAppHeaderLayout', () => {
-  it('allocates compact header with always-inline 3D snapshot, icon-only export, and More menu', () => {
+  it('allocates compact header with icon-only export, More menu, and no standalone snapshot flag', () => {
     const flags = resolveAppHeaderLayout('compact', 'bottom-sheet');
 
     expect(flags).toEqual({
@@ -125,7 +127,6 @@ describe('resolveAppHeaderLayout', () => {
       showElectronicGapSummary: false,
       showInlineInteractionMode: false,
       showInteractionModeLabels: false,
-      showInlineSnapshot: true,
       showInlineZen: false,
       showInlineShortcuts: false,
       showInlineLocale: false,
@@ -139,7 +140,7 @@ describe('resolveAppHeaderLayout', () => {
     });
   });
 
-  it('allocates narrow header exposing context, inline mode, snapshot, theme, and overlay inspector toggle', () => {
+  it('allocates narrow header exposing context, inline mode, theme, and overlay inspector toggle', () => {
     const flags = resolveAppHeaderLayout('narrow', 'overlay-drawer');
 
     expect(flags).toEqual({
@@ -148,7 +149,6 @@ describe('resolveAppHeaderLayout', () => {
       showElectronicGapSummary: false,
       showInlineInteractionMode: true,
       showInteractionModeLabels: false,
-      showInlineSnapshot: true,
       showInlineZen: false,
       showInlineShortcuts: false,
       showInlineLocale: false,
@@ -170,7 +170,6 @@ describe('resolveAppHeaderLayout', () => {
       showElectronicGapSummary: false,
       showInlineInteractionMode: true,
       showInteractionModeLabels: false,
-      showInlineSnapshot: true,
       showInlineZen: true,
       showInlineShortcuts: true,
       showInlineLocale: true,
@@ -200,7 +199,6 @@ describe('resolveAppHeaderLayout', () => {
       showElectronicGapSummary: true,
       showInlineInteractionMode: true,
       showInteractionModeLabels: true,
-      showInlineSnapshot: true,
       showInlineZen: true,
       showInlineShortcuts: true,
       showInlineLocale: true,
@@ -216,8 +214,10 @@ describe('resolveAppHeaderLayout', () => {
 });
 
 describe('AppHeader rendered DOM contracts across all four headerTiers and dual mainView', () => {
+  let dom: InstalledTestDom;
+
   beforeEach(() => {
-    installTestDomGlobals();
+    dom = installTestDomGlobals();
   });
 
   afterEach(() => {
@@ -300,39 +300,39 @@ describe('AppHeader rendered DOM contracts across all four headerTiers and dual 
         expect(sourceLabelEl).toBeNull();
       }
 
-      // 3D view: Snapshot is always inside header-center-3d-tools (left of view switcher & right actions)
+      // Standalone camera button is completely removed across all tiers (ADR-081)
       const center3d = findByTestId(mounted.container, 'header-center-3d-tools');
       const rightActions3d = findByTestId(mounted.container, 'header-right-actions');
-      expect(center3d).not.toBeNull();
       expect(rightActions3d).not.toBeNull();
+      expect(findByTestId(mounted.container, 'header-snapshot-btn')).toBeNull();
+      if (cfg.headerTier === 'compact') {
+        expect(center3d).toBeNull();
+      } else {
+        expect(center3d).not.toBeNull();
+      }
 
-      const snapshotInCenter = findByTestId(center3d!.node, 'header-snapshot-btn');
-      const snapshotInRight = findByTestId(rightActions3d!.node, 'header-snapshot-btn');
-      expect(snapshotInCenter).not.toBeNull();
-      expect(snapshotInRight).toBeNull();
-      expect(snapshotInCenter!.props?.['aria-label']).toBeTruthy();
-      expect(snapshotInCenter!.props?.title).toBeTruthy();
-
-      // Verify duplicate top-right Import button is removed across all tiers, and Export sits directly beside [3D | Band & DOS]
+      // Verify duplicate top-right Import button is removed across all tiers, and Export container sits directly beside [3D | Band & DOS]
       expect(findByTestId(mounted.container, 'header-import-btn')).toBeNull();
+      const exportContainer3d = findByTestId(mounted.container, 'header-export-container');
       const exportBtn = findByTestId(mounted.container, 'header-export-btn');
+      expect(exportContainer3d).not.toBeNull();
       expect(exportBtn).not.toBeNull();
       expect(exportBtn!.props?.['aria-label']).toBeTruthy();
       expect(exportBtn!.props?.title).toBeTruthy();
+      expect(exportBtn!.props?.['aria-haspopup']).toBe('menu');
+      expect(exportBtn!.props?.['aria-expanded']).toBe(false);
 
       const rightChildren3dCount = rightActions3d!.node.childNodes?.length ?? 0;
-      expect(rightActions3d!.node.childNodes?.[1]).toBe(exportBtn!.node);
+      expect(rightActions3d!.node.childNodes?.[1]).toBe(exportContainer3d!.node);
 
       const expectedTouchTarget = cfg.touch ? 'true' : undefined;
       expect(exportBtn!.props?.['data-variant']).toBe('primary');
       expect(exportBtn!.props?.['data-touch-target']).toBe(expectedTouchTarget);
-      expect(snapshotInCenter!.props?.['data-touch-target']).toBe(expectedTouchTarget);
 
       if (cfg.headerTier === 'wide') {
         expect(readAllText(exportBtn!.node)).toBe('Export');
       } else {
         expect(readAllText(exportBtn!.node)).toBe('');
-        expect(readAllText(snapshotInCenter!.node)).toBe('');
       }
 
       const moreBtn = findByTestId(mounted.container, 'header-more-btn');
@@ -375,7 +375,7 @@ describe('AppHeader rendered DOM contracts across all four headerTiers and dual 
         expect(themeBtn!.props?.['data-touch-target']).toBe(expectedTouchTarget);
       }
 
-      // Switch to Band & DOS (electronic): Snapshot & center 3D tools hide cleanly while right cluster keeps identical slot count (ADR-057)
+      // Switch to Band & DOS (electronic): center 3D tools hide cleanly while right cluster keeps identical slot count (ADR-057, ADR-081)
       await mounted.rerender(
         createElement(
           AppHeader,
@@ -394,11 +394,12 @@ describe('AppHeader rendered DOM contracts across all four headerTiers and dual 
       expect(findByTestId(mounted.container, 'header-snapshot-btn')).toBeNull();
       expect(findByTestId(mounted.container, 'header-import-btn')).toBeNull();
       const rightActionsElectronic = findByTestId(mounted.container, 'header-right-actions');
+      const exportContainerElectronic = findByTestId(mounted.container, 'header-export-container');
+      const exportBtnElectronic = findByTestId(mounted.container, 'header-export-btn');
       expect(rightActionsElectronic).not.toBeNull();
       expect(rightActionsElectronic!.node.childNodes?.length ?? 0).toBe(rightChildren3dCount);
-      expect(rightActionsElectronic!.node.childNodes?.[1]).toBe(
-        findByTestId(mounted.container, 'header-export-btn')!.node,
-      );
+      expect(rightActionsElectronic!.node.childNodes?.[1]).toBe(exportContainerElectronic!.node);
+      expect(exportBtnElectronic!.props?.['aria-haspopup']).toBeUndefined();
 
       const electronicGroupEl = findByTestId(mounted.container, 'header-electronic-group-name');
       if (cfg.expectLeftContext) {
@@ -411,6 +412,121 @@ describe('AppHeader rendered DOM contracts across all four headerTiers and dual 
 
       await mounted.unmount();
     }
+  });
+
+  it('expands 3D export dropdown with Structure Export and 3D Snapshot actions, supports Escape/outside dismiss, and invokes direct export in electronic view', async () => {
+    const onOpenExport = vi.fn();
+    const onOpenSnapshot = vi.fn();
+
+    const mounted = await renderReactTree(
+      createElement(
+        AppHeader,
+        makeBaseHeaderProps({
+          mainView: '3d',
+          headerTier: 'wide',
+          onOpenExport,
+          onOpenSnapshot,
+        }),
+      ),
+    );
+
+    const exportBtn = findByTestId(mounted.container, 'header-export-btn')!;
+    expect(findByTestId(mounted.container, 'header-export-menu')).toBeNull();
+
+    // 1. Click header-export-btn in 3D view opens dropdown without directly triggering callbacks
+    await act(async () => {
+      (exportBtn.props?.onClick as () => void)();
+    });
+    expect(onOpenExport).not.toHaveBeenCalled();
+    expect(onOpenSnapshot).not.toHaveBeenCalled();
+    expect(findByTestId(mounted.container, 'header-export-btn')!.props?.['aria-expanded']).toBe(
+      true,
+    );
+    expect(findByTestId(mounted.container, 'header-export-menu')).not.toBeNull();
+
+    // 2. Clicking Structure Export triggers onOpenExport and closes menu
+    const structureItem = findByTestId(mounted.container, 'header-export-structure-item')!;
+    expect(structureItem.props?.role).toBe('menuitem');
+    await act(async () => {
+      (structureItem.props?.onClick as () => void)();
+    });
+    expect(onOpenExport).toHaveBeenCalledTimes(1);
+    expect(onOpenSnapshot).not.toHaveBeenCalled();
+    expect(findByTestId(mounted.container, 'header-export-btn')!.props?.['aria-expanded']).toBe(
+      false,
+    );
+
+    // 3. Re-open and click 3D Snapshot triggers onOpenSnapshot and closes menu
+    await act(async () => {
+      (findByTestId(mounted.container, 'header-export-btn')!.props?.onClick as () => void)();
+    });
+    const snapshotItem = findByTestId(mounted.container, 'header-export-snapshot-item')!;
+    expect(snapshotItem.props?.role).toBe('menuitem');
+    await act(async () => {
+      (snapshotItem.props?.onClick as () => void)();
+    });
+    expect(onOpenSnapshot).toHaveBeenCalledTimes(1);
+    expect(findByTestId(mounted.container, 'header-export-btn')!.props?.['aria-expanded']).toBe(
+      false,
+    );
+
+    // 4. Escape dismisses open dropdown cleanly
+    await act(async () => {
+      (findByTestId(mounted.container, 'header-export-btn')!.props?.onClick as () => void)();
+    });
+    expect(findByTestId(mounted.container, 'header-export-btn')!.props?.['aria-expanded']).toBe(
+      true,
+    );
+    await act(async () => {
+      const stopPropagation = vi.fn();
+      const escEvent = Object.assign(createTestEvent('keydown'), {
+        key: 'Escape',
+        stopPropagation,
+      });
+      dom.window.dispatchEvent(escEvent);
+      expect(stopPropagation).toHaveBeenCalledTimes(1);
+    });
+    expect(findByTestId(mounted.container, 'header-export-btn')!.props?.['aria-expanded']).toBe(
+      false,
+    );
+
+    // 5. Outside pointerdown dismisses open dropdown cleanly
+    await act(async () => {
+      (findByTestId(mounted.container, 'header-export-btn')!.props?.onClick as () => void)();
+    });
+    expect(findByTestId(mounted.container, 'header-export-btn')!.props?.['aria-expanded']).toBe(
+      true,
+    );
+    await act(async () => {
+      const outsideTarget = dom.document.createElement('div');
+      const pointerEvent = Object.assign(createTestEvent('pointerdown'), {
+        target: outsideTarget,
+      });
+      dom.window.dispatchEvent(pointerEvent);
+    });
+    expect(findByTestId(mounted.container, 'header-export-btn')!.props?.['aria-expanded']).toBe(
+      false,
+    );
+
+    // 6. Electronic view invokes onOpenExport directly with a single click and renders no dropdown
+    await mounted.rerender(
+      createElement(
+        AppHeader,
+        makeBaseHeaderProps({
+          mainView: 'electronic',
+          headerTier: 'wide',
+          onOpenExport,
+          onOpenSnapshot,
+        }),
+      ),
+    );
+    await act(async () => {
+      (findByTestId(mounted.container, 'header-export-btn')!.props?.onClick as () => void)();
+    });
+    expect(onOpenExport).toHaveBeenCalledTimes(2);
+    expect(findByTestId(mounted.container, 'header-export-menu')).toBeNull();
+
+    await mounted.unmount();
   });
 
   it('renders last-two-level electronic group path with full title in ElectronicCanvasTopBar across wide and medium tiers', async () => {

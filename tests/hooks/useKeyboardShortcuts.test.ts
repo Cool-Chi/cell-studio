@@ -47,6 +47,7 @@ function createShortcutSpies() {
     onExitZenMode: vi.fn(),
     onToggleZenMode: vi.fn(),
     onOpenShortcuts: vi.fn(),
+    onOpenSnapshot: vi.fn(),
   };
 }
 
@@ -85,16 +86,19 @@ describe('useKeyboardShortcuts dual-view isolation and input guards', () => {
     const ctrlShiftZ = dispatchKeyDown(dom, { key: 'z', ctrlKey: true, shiftKey: true });
     const del = dispatchKeyDown(dom, { key: 'Delete' });
     const backspace = dispatchKeyDown(dom, { key: 'Backspace' });
+    const shiftS = dispatchKeyDown(dom, { key: 'S', shiftKey: true });
 
     expect(spies.onUndo).not.toHaveBeenCalled();
     expect(spies.onRedo).not.toHaveBeenCalled();
     expect(spies.onDeleteSelected).not.toHaveBeenCalled();
+    expect(spies.onOpenSnapshot).not.toHaveBeenCalled();
     expect(ctrlZ.defaultPrevented).toBe(false);
     expect(metaZ.defaultPrevented).toBe(false);
     expect(ctrlY.defaultPrevented).toBe(false);
     expect(ctrlShiftZ.defaultPrevented).toBe(false);
     expect(del.defaultPrevented).toBe(false);
     expect(backspace.defaultPrevented).toBe(false);
+    expect(shiftS.defaultPrevented).toBe(false);
 
     // Cross-view safe shortcuts remain active in electronic view: Escape (exit Zen), f, ?
     const escZen = dispatchKeyDown(dom, { key: 'Escape' });
@@ -151,6 +155,23 @@ describe('useKeyboardShortcuts dual-view isolation and input guards', () => {
     expect(dispatchKeyDown(dom, { key: 'Backspace' }).defaultPrevented).toBe(true);
     expect(spies.onDeleteSelected).toHaveBeenCalledTimes(2);
 
+    // 3D viewport snapshot shortcut: Shift+S only (rejects bare s or Ctrl/Meta/Alt combos)
+    expect(dispatchKeyDown(dom, { key: 'S', shiftKey: true }).defaultPrevented).toBe(true);
+    expect(dispatchKeyDown(dom, { key: 's', shiftKey: true }).defaultPrevented).toBe(true);
+    expect(spies.onOpenSnapshot).toHaveBeenCalledTimes(2);
+
+    expect(dispatchKeyDown(dom, { key: 's' }).defaultPrevented).toBe(false);
+    expect(dispatchKeyDown(dom, { key: 'S', shiftKey: true, ctrlKey: true }).defaultPrevented).toBe(
+      false,
+    );
+    expect(dispatchKeyDown(dom, { key: 'S', shiftKey: true, metaKey: true }).defaultPrevented).toBe(
+      false,
+    );
+    expect(dispatchKeyDown(dom, { key: 'S', shiftKey: true, altKey: true }).defaultPrevented).toBe(
+      false,
+    );
+    expect(spies.onOpenSnapshot).toHaveBeenCalledTimes(2);
+
     // Escape dismisses disambiguation before clearing selection
     dispatchKeyDown(dom, { key: 'Escape' });
     expect(spies.onDismissDisambiguation).toHaveBeenCalledTimes(1);
@@ -194,10 +215,12 @@ describe('useKeyboardShortcuts dual-view isolation and input guards', () => {
     dispatchKeyDown(dom, { key: 'f' });
     dispatchKeyDown(dom, { key: 'z', ctrlKey: true });
     dispatchKeyDown(dom, { key: 'Delete' });
+    dispatchKeyDown(dom, { key: 'S', shiftKey: true });
     expect(spies.onExitZenMode).not.toHaveBeenCalled();
     expect(spies.onToggleZenMode).not.toHaveBeenCalled();
     expect(spies.onUndo).not.toHaveBeenCalled();
     expect(spies.onDeleteSelected).not.toHaveBeenCalled();
+    expect(spies.onOpenSnapshot).not.toHaveBeenCalled();
 
     // 2. Editable targets (INPUT, TEXTAREA, SELECT, contentEditable) block everything
     await mounted.rerender({ ...baseProps, anyModalOpen: false });
@@ -216,22 +239,26 @@ describe('useKeyboardShortcuts dual-view isolation and input guards', () => {
       dispatchKeyDown(dom, { key: 'y', ctrlKey: true, target });
       dispatchKeyDown(dom, { key: 'Delete', target });
       dispatchKeyDown(dom, { key: 'Backspace', target });
+      dispatchKeyDown(dom, { key: 'S', shiftKey: true, target });
     }
     expect(spies.onExitZenMode).not.toHaveBeenCalled();
     expect(spies.onToggleZenMode).not.toHaveBeenCalled();
     expect(spies.onUndo).not.toHaveBeenCalled();
     expect(spies.onRedo).not.toHaveBeenCalled();
     expect(spies.onDeleteSelected).not.toHaveBeenCalled();
+    expect(spies.onOpenSnapshot).not.toHaveBeenCalled();
 
     // 3. IME isComposing === true blocks everything
     dispatchKeyDown(dom, { key: 'Escape', isComposing: true });
     dispatchKeyDown(dom, { key: 'f', isComposing: true });
     dispatchKeyDown(dom, { key: 'z', ctrlKey: true, isComposing: true });
     dispatchKeyDown(dom, { key: 'Delete', isComposing: true });
+    dispatchKeyDown(dom, { key: 'S', shiftKey: true, isComposing: true });
     expect(spies.onExitZenMode).not.toHaveBeenCalled();
     expect(spies.onToggleZenMode).not.toHaveBeenCalled();
     expect(spies.onUndo).not.toHaveBeenCalled();
     expect(spies.onDeleteSelected).not.toHaveBeenCalled();
+    expect(spies.onOpenSnapshot).not.toHaveBeenCalled();
 
     await mounted.unmount();
   });
