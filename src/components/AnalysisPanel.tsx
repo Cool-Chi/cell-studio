@@ -2,6 +2,8 @@ import { memo, useCallback, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Check,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Copy,
   Download,
   Layers,
@@ -239,9 +241,14 @@ export const AnalysisPanel = memo(function AnalysisPanel({
             type="button"
             data-testid="analysis-toggle-all-sections"
             onClick={handleToggleAllSections}
-            className="ml-auto shrink-0 whitespace-nowrap rounded px-1.5 py-1 text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)] transition-[color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:text-[var(--color-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+            className="ml-auto inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 py-1 text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)] transition-[color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:text-[var(--color-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
           >
-            {allExpanded ? t('analysis.collapseAll') : t('analysis.expandAll')}
+            {allExpanded ? (
+              <ChevronsDownUp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            ) : (
+              <ChevronsUpDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            )}
+            <span>{allExpanded ? t('analysis.collapseAll') : t('analysis.expandAll')}</span>
           </button>
         </div>
 

@@ -1,11 +1,18 @@
-import { useEffect, useState } from 'react';
-import { ChevronDown, RotateCcw } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Axis3d, ChevronDown, RotateCcw } from 'lucide-react';
 import type { BaseAxis } from '../hooks';
 import { useI18n } from '../i18n';
-import { useTactilePress } from '../motion';
+import {
+  buildScrollMaskImage,
+  computeScrollMaskState,
+  useTactilePress,
+} from '../motion';
 import type { AxisPreset, ProjectionMode } from '../viewer';
+import { normalizeWheelDeltaToPx } from './EditorToolbar';
 import type { MobileSheetSnap } from './InspectorPanel';
 import { Button, SegmentedControl, type SegmentedControlOption } from './ui';
+
+const CAMERA_BAR_MASK_FADE_PX = 24;
 
 export interface CameraControlBarProps {
   readonly projection: ProjectionMode;
@@ -81,6 +88,7 @@ export function CameraControlBar({
 }: CameraControlBarProps) {
   const { t } = useI18n();
   const [compactAxesOpen, setCompactAxesOpen] = useState(false);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Auto-collapse compact axis row when entering half-sheet mode or expanding to wide bar
   useEffect(() => {
@@ -88,6 +96,57 @@ export function CameraControlBar({
       setCompactAxesOpen(false);
     }
   }, [mobileSheetSnap, isCompactAxisBar]);
+
+  // Wheel-to-horizontal-scroll and dynamic edge fade mask for mid-width horizontal bar (900~1023px)
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+
+    const syncScrollMask = () => {
+      const state = computeScrollMaskState(el.scrollLeft, el.clientWidth, el.scrollWidth);
+      const mask = buildScrollMaskImage(state.fadeLeft, state.fadeRight, CAMERA_BAR_MASK_FADE_PX);
+      el.style.maskImage = mask;
+      el.style.webkitMaskImage = mask;
+    };
+
+    const handleWheel = (event: WheelEvent) => {
+      const overflowX = el.scrollWidth - el.clientWidth;
+      if (overflowX <= 2) return;
+
+      const absY = Math.abs(event.deltaY);
+      const absX = Math.abs(event.deltaX);
+
+      if (absY > absX && event.deltaY !== 0) {
+        const deltaPx = normalizeWheelDeltaToPx(event.deltaY, event.deltaMode, el.clientWidth);
+        if (deltaPx !== 0) {
+          event.preventDefault();
+          event.stopPropagation();
+          el.scrollLeft += deltaPx;
+        }
+        return;
+      }
+
+      if (absX > 0) {
+        event.stopPropagation();
+      }
+    };
+
+    syncScrollMask();
+    el.addEventListener('scroll', syncScrollMask, { passive: true });
+    el.addEventListener('wheel', handleWheel, { passive: false });
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(syncScrollMask);
+      resizeObserver.observe(el);
+    }
+
+    return () => {
+      el.removeEventListener('scroll', syncScrollMask);
+      el.removeEventListener('wheel', handleWheel);
+      resizeObserver?.disconnect();
+    };
+  }, [isCompactAxisBar, useTouchTargetSizing, activeAxisPreset]);
 
   const axesToggleTactile = useTactilePress<HTMLButtonElement>({
     onClick: () => setCompactAxesOpen((prev) => !prev),
@@ -127,13 +186,13 @@ export function CameraControlBar({
       className={`pointer-events-auto absolute z-10 flex max-w-[calc(100%-1.5rem)] rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)]/92 p-1 shadow-sm backdrop-blur-sm ${
         isCompactAxisBar
           ? 'left-3 top-3 flex-col'
-          : 'left-4 top-4 flex-row items-center gap-1 overflow-x-auto'
+          : 'left-4 top-4 flex-row items-center overflow-hidden'
       }`}
     >
       <div
-        className={`flex touch-pan-x items-center gap-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${
-          isCompactAxisBar ? 'overflow-x-auto' : 'overflow-visible'
-        }`}
+        ref={scrollContainerRef}
+        data-testid="camera-bar-scroll"
+        className="flex min-w-0 flex-1 touch-pan-x items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         <SegmentedControl
           options={projectionOptions}
@@ -158,6 +217,8 @@ export function CameraControlBar({
             onClick={axesToggleTactile.onClick}
             aria-expanded={compactAxesOpen}
             aria-label={t('camera.axesToggleAria')}
+            title={t('camera.axesToggleAria')}
+            data-testid="camera-axes-toggle-btn"
             className={`tactile-press-surface inline-flex ${
               useTouchTargetSizing ? 'min-h-9 min-w-9 px-2.5' : 'min-h-7 px-2'
             } shrink-0 items-center gap-1 rounded-md text-[length:var(--text-sm)] font-medium leading-[1.4] whitespace-nowrap transition-[background-color,color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] ${
@@ -166,6 +227,7 @@ export function CameraControlBar({
                 : 'text-[var(--color-text-muted)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)]'
             }`}
           >
+            <Axis3d className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>{t('camera.axesToggle')}</span>
             {activeAxisPreset && (
               <span className="tabular-nums text-[var(--color-accent)]">{activeAxisPreset}</span>
@@ -195,12 +257,13 @@ export function CameraControlBar({
           onClick={onResetView}
           aria-label={t('camera.resetAria')}
           title={t('camera.resetTitle')}
+          data-testid="camera-reset-btn"
           className={
             useTouchTargetSizing ? 'min-h-9! min-w-9! px-2.5!' : 'min-h-7! px-2!'
           }
         >
           <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span className="hidden lg:inline">{t('camera.reset')}</span>
+          <span className="hidden xl:inline">{t('camera.reset')}</span>
         </Button>
       </div>
 

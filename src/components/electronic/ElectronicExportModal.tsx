@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, Download, Loader2 } from 'lucide-react';
+import { AlertCircle, Download, FileCode2, FileImage, Loader2 } from 'lucide-react';
 import {
   buildStandaloneSvgString,
   computeElectronicPlotLayout,
@@ -389,8 +389,16 @@ export function ElectronicExportModal({
 
   const formatOptions = useMemo<readonly SegmentedControlOption<ImageExportFormat>[]>(
     () => [
-      { value: 'png', label: t('electronic.exportFormatPng') },
-      { value: 'svg', label: t('electronic.exportFormatSvg') },
+      {
+        value: 'png',
+        label: t('electronic.exportFormatPng'),
+        icon: <FileImage className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />,
+      },
+      {
+        value: 'svg',
+        label: t('electronic.exportFormatSvg'),
+        icon: <FileCode2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />,
+      },
     ],
     [t],
   );
@@ -521,7 +529,7 @@ export function ElectronicExportModal({
       bodyClassName="space-y-4"
     >
       {/* Format & Background */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <section className="space-y-2">
           <SectionHeader divider={false} title={t('electronic.exportFormatTitle')} />
           <SegmentedControl
@@ -573,6 +581,7 @@ export function ElectronicExportModal({
           ariaLabel={t('imageExport.aspectRatioAria')}
           size="sm"
           fullWidth
+          className="[&>button]:px-1.5! sm:[&>button]:px-2.5!"
         />
       </section>
 

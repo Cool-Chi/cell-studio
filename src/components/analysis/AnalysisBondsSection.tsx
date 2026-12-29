@@ -1,5 +1,5 @@
 import { memo, useMemo, useState } from 'react';
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, RotateCcw } from 'lucide-react';
 import type { CutoffMode, PairBondStats, StructureAnalysisReport } from '../../analysis';
 import type { PerTabAnalysisSettings } from '../../hooks/useStructureAnalysis';
 import { useI18n } from '../../i18n';
@@ -206,7 +206,8 @@ export const AnalysisBondsSection = memo(function AnalysisBondsSection({
                 onClick={onClearPairCutoffOverrides}
                 className="min-h-7! shrink-0 px-2!"
               >
-                {t('analysis.resetCutoffs')}
+                <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{t('analysis.resetCutoffs')}</span>
               </Button>
             )}
           </div>

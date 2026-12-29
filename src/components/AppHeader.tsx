@@ -113,7 +113,7 @@ export interface AppHeaderLayoutFlags {
   readonly showMoreMenu: boolean;
   readonly showInteractionModeInMore: boolean;
   readonly showInlineInspectorToggle: boolean;
-  readonly useShortElectronicLabel: boolean;
+  readonly showMainViewLabels: boolean;
   readonly showExportLabel: boolean;
 }
 
@@ -160,7 +160,7 @@ export function resolveAppHeaderLayout(
     showInteractionModeInMore,
     showInlineInspectorToggle:
       inspectorMode === 'docked' || inspectorMode === 'overlay-drawer',
-    useShortElectronicLabel: !isWide,
+    showMainViewLabels: isWide,
     showExportLabel: isWide,
   };
 }
@@ -329,31 +329,15 @@ export function AppHeader({
       value: '3d',
       ariaLabel: t('header.view3d'),
       title: t('header.view3d'),
-      label: (
-        <span className="inline-flex items-center gap-1">
-          {!layout.useShortElectronicLabel && (
-            <Box className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          )}
-          <span>{t('header.view3d')}</span>
-        </span>
-      ),
+      icon: <Box aria-hidden="true" />,
+      label: t('header.view3d'),
     },
     {
       value: 'electronic',
       ariaLabel: t('header.viewElectronic'),
       title: t('header.viewElectronic'),
-      label: (
-        <span className="inline-flex items-center gap-1">
-          {!layout.useShortElectronicLabel && (
-            <Activity className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          )}
-          <span>
-            {layout.useShortElectronicLabel
-              ? t('header.viewElectronicShort')
-              : t('header.viewElectronic')}
-          </span>
-        </span>
-      ),
+      icon: <Activity aria-hidden="true" />,
+      label: t('header.viewElectronic'),
     },
   ];
 
@@ -396,12 +380,12 @@ export function AppHeader({
   const zenButtonLabel = zenMode ? t('header.zenModeExit') : t('header.zenModeEnter');
 
   const viewSegmentedClass = useTouchTargetSizing
-    ? layout.useShortElectronicLabel
-      ? '[&>button]:min-h-9! [&>button]:min-w-9! [&>button]:px-2!'
-      : '[&>button]:min-h-9! [&>button]:min-w-9! [&>button]:px-2.5!'
-    : layout.useShortElectronicLabel
-      ? '[&>button]:min-h-7! [&>button]:min-w-0! [&>button]:px-2!'
-      : '[&>button]:min-h-7! [&>button]:min-w-0! [&>button]:px-2.5!';
+    ? layout.showMainViewLabels
+      ? '[&>button]:min-h-9! [&>button]:min-w-9! [&>button]:px-2.5!'
+      : '[&>button]:min-h-9! [&>button]:min-w-9! [&>button]:px-2!'
+    : layout.showMainViewLabels
+      ? '[&>button]:min-h-7! [&>button]:min-w-0! [&>button]:px-2.5!'
+      : '[&>button]:min-h-7! [&>button]:min-w-7! [&>button]:px-2!';
 
   const modeSegmentedClass = useTouchTargetSizing
     ? '[&>button]:min-h-9! [&>button]:min-w-9! [&>button]:px-2.5!'
@@ -570,6 +554,7 @@ export function AppHeader({
           onChange={onChangeMainView}
           ariaLabel={t('header.viewSwitchAria')}
           size="sm"
+          iconOnly={!layout.showMainViewLabels}
           className={viewSegmentedClass}
         />
 

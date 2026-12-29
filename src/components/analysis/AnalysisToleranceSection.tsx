@@ -1,5 +1,5 @@
 import { memo, useState } from 'react';
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, RotateCcw } from 'lucide-react';
 import type { PerovskiteSiteRole, StructureAnalysisReport } from '../../analysis';
 import type {
   PerTabAnalysisSettings,
@@ -122,7 +122,8 @@ export const AnalysisToleranceSection = memo(function AnalysisToleranceSection({
               }}
               className="min-h-7! shrink-0 px-2!"
             >
-              {t('analysis.resetRadii')}
+              <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{t('analysis.resetRadii')}</span>
             </Button>
           )}
         </div>

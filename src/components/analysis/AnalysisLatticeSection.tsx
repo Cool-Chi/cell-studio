@@ -1,4 +1,5 @@
 import { memo, useEffect, useState } from 'react';
+import { RotateCcw } from 'lucide-react';
 import type { StructureAnalysisReport } from '../../analysis';
 import { useI18n } from '../../i18n';
 import { Button, CollapsibleSection } from '../ui';
@@ -145,7 +146,8 @@ export const AnalysisLatticeSection = memo(function AnalysisLatticeSection({
               onClick={() => onSetFormulaUnitsZ(undefined)}
               className="min-h-7! px-2!"
             >
-              {t('analysis.zAuto')}
+              <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{t('analysis.zAuto')}</span>
             </Button>
           )}
           <input

@@ -187,22 +187,22 @@ export function PolyhedraSection({
       />
 
       {/* Action Buttons: Auto-detect & Add rule */}
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Button
           variant="secondary"
           size="sm"
           onClick={handleAutoDetect}
-          className="flex-1 px-2.5!"
+          className="min-w-0 flex-1 px-2.5!"
         >
           <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" aria-hidden="true" />
-          <span>{t('polyhedra.autoDetect')}</span>
+          <span className="truncate">{t('polyhedra.autoDetect')}</span>
         </Button>
         <Button
           variant="secondary"
           size="sm"
           disabled={uniqueElements.length === 0}
           onClick={() => (addOpen ? setAddOpen(false) : openAddForm())}
-          className="px-2.5!"
+          className="shrink-0 px-2.5!"
         >
           <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>{t('polyhedra.addRule')}</span>

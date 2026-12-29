@@ -1,5 +1,5 @@
 import { memo } from 'react';
-import { AlertCircle, Loader2, RefreshCw } from 'lucide-react';
+import { AlertCircle, Box, Cuboid, Loader2, RefreshCw } from 'lucide-react';
 import type { StructureState } from '../core';
 import { useI18n, type TranslationKey } from '../i18n';
 import {
@@ -281,24 +281,27 @@ export const SymmetryPanel = memo(function SymmetryPanel({
           </section>
 
           {/* Cell Standardization */}
-          <section className="space-y-3">
+          <section className="@container space-y-3">
             <SectionHeader
               title={t('symmetry.standardizeTitle')}
               description={t('symmetry.standardizeDesc')}
             />
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 gap-2 @[290px]:grid-cols-2">
               <Button
                 variant="secondary"
                 size="sm"
                 fullWidth
                 disabled={isStandardizing || isAnalyzing}
                 onClick={() => onStandardize('conventional')}
-                className="px-2!"
+                title={t('symmetry.toConventional')}
+                className="min-w-0 overflow-hidden px-2!"
               >
                 {isStandardizing ? (
                   <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
-                ) : null}
-                <span>
+                ) : (
+                  <Cuboid className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                )}
+                <span className="truncate">
                   {isStandardizing ? t('symmetry.converting') : t('symmetry.toConventional')}
                 </span>
               </Button>
@@ -308,12 +311,15 @@ export const SymmetryPanel = memo(function SymmetryPanel({
                 fullWidth
                 disabled={isStandardizing || isAnalyzing}
                 onClick={() => onStandardize('primitive')}
-                className="px-2!"
+                title={t('symmetry.toPrimitive')}
+                className="min-w-0 overflow-hidden px-2!"
               >
                 {isStandardizing ? (
                   <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
-                ) : null}
-                <span>
+                ) : (
+                  <Box className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                )}
+                <span className="truncate">
                   {isStandardizing ? t('symmetry.converting') : t('symmetry.toPrimitive')}
                 </span>
               </Button>

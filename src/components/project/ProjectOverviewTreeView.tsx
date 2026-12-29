@@ -15,6 +15,7 @@ import {
   ChevronDown,
   ChevronRight,
   Folder,
+  Layers,
   Search,
   Square,
   Star,
@@ -898,9 +899,12 @@ export const ProjectOverviewTreeView = memo(function ProjectOverviewTreeView({
             }}
             className="w-full justify-center"
           >
-            {t('projectTree.batchAnalysisButton', {
-              count: selectedNodeIds.size,
-            })}
+            <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>
+              {t('projectTree.batchAnalysisButton', {
+                count: selectedNodeIds.size,
+              })}
+            </span>
           </Button>
         </div>
       )}

@@ -1,5 +1,14 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import { AlertTriangle, Check, Copy, Trash2, Upload } from 'lucide-react';
+import {
+  AlertTriangle,
+  Check,
+  Copy,
+  GitCompareArrows,
+  Magnet,
+  Table2,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import { parsePoscar, type StructureState, type Vec3 } from '../core';
 import { useCopyFeedback } from '../hooks/useCopyFeedback';
 import { useI18n } from '../i18n';
@@ -63,9 +72,21 @@ export function VectorOverlaySection({
   const overlay: VectorOverlaySettings = settings.vectorOverlay ?? DEFAULT_VECTOR_OVERLAY_SETTINGS;
 
   const sourceTabOptions: readonly SegmentedControlOption<VectorInputTab>[] = [
-    { value: 'magmom', label: t('vectors.tabMagmom') },
-    { value: 'table', label: t('vectors.tabTable') },
-    { value: 'diff', label: t('vectors.tabDiff') },
+    {
+      value: 'magmom',
+      label: t('vectors.tabMagmom'),
+      icon: <Magnet className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />,
+    },
+    {
+      value: 'table',
+      label: t('vectors.tabTable'),
+      icon: <Table2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />,
+    },
+    {
+      value: 'diff',
+      label: t('vectors.tabDiff'),
+      icon: <GitCompareArrows className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />,
+    },
   ];
 
   const originModeOptions: readonly SegmentedControlOption<VectorOriginMode>[] = [
@@ -348,7 +369,8 @@ export function VectorOverlaySection({
             />
             <div className="flex items-center gap-2">
               <Button type="submit" variant="primary" size="sm" className="flex-1">
-                {t('vectors.applyMagmom')}
+                <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{t('vectors.applyMagmom')}</span>
               </Button>
               <Button
                 variant="secondary"
@@ -446,7 +468,8 @@ export function VectorOverlaySection({
             className="w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 py-2 font-mono text-[length:var(--text-sm)] leading-[1.45] text-[var(--color-text)] placeholder:text-[var(--color-text-muted)] transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
           />
           <Button type="submit" variant="primary" size="sm" fullWidth>
-            {t('vectors.applyTable')}
+            <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>{t('vectors.applyTable')}</span>
           </Button>
         </form>
       )}

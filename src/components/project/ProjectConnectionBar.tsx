@@ -13,6 +13,7 @@ import {
   ChevronDown,
   Eraser,
   FolderOpen,
+  KeyRound,
   RefreshCw,
   Trash2,
   X,
@@ -630,7 +631,8 @@ export const ProjectConnectionBar = memo(function ProjectConnectionBar({
                     aria-label={t('projectTree.reconnectHandleAria')}
                     className={reconnectActionBtnClass}
                   >
-                    {t('projectTree.reconnectHandle')}
+                    <KeyRound className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>{t('projectTree.reconnectHandle')}</span>
                   </Button>
                 )}
               </>
