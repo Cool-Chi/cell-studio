@@ -6,9 +6,9 @@
 | 欄 | 值 |
 | :--- | :--- |
 | **專案名稱** | CellStudio (Repo: `cell-studio`) |
-| **目前版本** | `v1.3.1` |
-| **當前階段** | `v1.3.1` 繪圖排版、圖例拖曳與出圖體驗強化 (Phase 1~3) 已完成並併入 `main` |
-| **現行實測基準** | 原始碼 286 TS/TSX + 1 CSS (`src/` 287 檔); 測試 92 測試檔 / 808 測試案例; `npm run guard` 0 違規 / 0 循環依賴; 主包 389.40 kB / gzip 89.14 kB (`< 500 kB`, 0 警告); ADR 82 筆 |
+| **目前版本** | `v1.3.2` |
+| **當前階段** | `v1.3.2` 全站窄窗防裁切與高頻操作圖示化 (Phase 1, 2A, 2B, 2C) 已完成並併入 `main` |
+| **現行實測基準** | 原始碼 286 TS/TSX + 1 CSS (`src/` 287 檔); 測試 95 測試檔 / 830 測試案例; `npm run guard` 0 違規 / 0 循環依賴; 主包 394.78 kB / gzip 90.06 kB (`< 500 kB`, 0 警告); ADR 82 筆 |
 | **最後更新** | 2026-12-29 |
 
 ---
@@ -39,6 +39,7 @@
 | **v1.2.0** | `v1.2.0` | 多專案工作區 (Phase 1~5): IDB v3 多專案與動態配額, 雙軌側欄, 唯讀文字檢視器, 能帶多分頁與熱池, 語意分頁群組與四級頂部列 | 已完成 | `docs/archive/V1_2_SPEC.md`, `PROJECT_STATE_ARCHIVE.md` (local-only) |
 | **v1.3.0** | `v1.3.0` | 超胞能帶反折疊 (Phase 0~5): 無頭反折疊核心, `WAVECAR` 隔離與三源切片, ES Web Worker, 向量 SVG 散點與雙 UI 入口 | 已完成 | `docs/archive/V1_3_SPEC.md`, `PROJECT_STATE_ARCHIVE.md` (local-only) |
 | **v1.3.1** | `v1.3.1` | 繪圖排版與出圖強化 (Phase 1~3): 能量軸零點連動/下標與動態邊距, 純能帶圖例修正與零重渲染拖曳, 3D/電子出圖解耦, 下載選單整合與 `Shift+S` 截圖快捷鍵, 全站「能隙」統一與每圖能隙索引記憶 | 已完成 | `docs/archive/V1_3_1_AUDIT_REPORT.md` (local-only) |
+| **v1.3.2** | `v1.3.2` | 全站窄窗防裁切與高頻操作圖示化 (Phase 1, 2A, 2B, 2C): `SegmentedControl` 圖示與 `iconOnly` 模式, `ElectronicCanvasTopBar` 容器寬度自適應與橫捲遮罩, `AppHeader` 主視圖切換器小視窗純圖示化, 面板窄窗溢出修復與電子/3D/分析/專案側欄 P1 圖示化 | 已完成 | `docs/archive/V1_3_2_UI_ICON_AUDIT_REPORT.md` (local-only) |
 
 ## 3. 檔案結構索引
 
@@ -64,5 +65,5 @@
 
 ## 4. 下一步
 
-1. **完成 `v1.3.1` 線上驗收與 Draft Release 發布**: 推送 `main` 與 `v1.3.1` Tag 後, 確認 GitHub Actions `deploy.yml` 完成 GitHub Pages 部署與繁中 Draft Release 建立, 經人工核對後正式發布.
+1. **完成 `v1.3.2` 線上驗收與 Draft Release 發布**: 推送 `main` 與 `v1.3.2` Tag 後, 確認 GitHub Actions `deploy.yml` 完成 GitHub Pages 部署與繁中 Draft Release 建立, 經人工核對後正式發布.
 2. **規劃下一里程碑**: 後續 Feature Phase 啟動前同步 AI Studio 副本並切出對應開發分支.
