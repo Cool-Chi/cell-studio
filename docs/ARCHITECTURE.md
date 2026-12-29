@@ -1,4 +1,4 @@
-<!-- tpl: ARCHITECTURE v1.0 | snapshot: tpl-2026.12.4 -->
+<!-- tpl: ARCHITECTURE v1.0 | snapshot: tpl-2026.12.5 -->
 # CellStudio 架構契約 (`ARCHITECTURE.md`)
 
 > 寫入者: AI Studio 於收尾 Phase 寫入 (AGENTS §5.3), 本機審. 規則皆附 ADR 或 Guard 指標; 常數只留實碼指標 (`路徑#符號`), 數值以程式碼為準; 沿革見 git 與 `CHANGELOG.md`; 現行版號與統計見 `PROJECT_STATE.md`. 鐵律總綱見 AGENTS §3.
@@ -28,7 +28,7 @@ CellStudio 為純前端 VASP 晶體結構編輯與電子結構分析 PWA. `src/A
 - 僅 `src/renderer/` 允許匯入 `three` (Guard arch/three-boundary)
 - `src/renderer/` 嚴禁匯入 React (Guard arch/renderer-zero-react)
 - `src/hooks/` 嚴禁匯入 `src/components/` (Guard arch/hooks-no-components)
-- `src/analysis/` 嚴禁建立 `new Worker` (Guard arch/analysis-no-worker)
+- `src/analysis/` 嚴禁建立 `new Worker` (Guard arch/headless-no-worker)
 - 禁止繞過 `src/platform/` 直接存取宿主 I/O (Guard arch/platform-bypass)
 - 僅 `src/symmetry/` 允許匯入 `@spglib/moyo-wasm` 且維持動態按需載入 (ADR-064, Guard arch/moyo-wasm-boundary)
 - `src/hooks/` 零 JSX, 四大控制器子目錄維持嚴格零 React (ADR-067, Guard arch/hooks-submodules-zero-react)

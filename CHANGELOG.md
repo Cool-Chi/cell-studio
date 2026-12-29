@@ -1,7 +1,7 @@
-<!-- tpl: CHANGELOG v1.0 | snapshot: tpl-2026.12.4 -->
+<!-- tpl: CHANGELOG v1.0 | snapshot: tpl-2026.12.5 -->
 # 更新日誌（CHANGELOG）
 
-本文件記錄 CellStudio 自 `v1.1.0` 起的重大功能與架構里程碑變更 (版號與更新同步規則見 `AGENTS.md` §6.2). 每次 `vX.Y.0` 發布時, GitHub Actions 會自動擷取對應版本區段建立繁體中文 GitHub Release.
+本文件記錄 CellStudio 自 `v1.1.0` 起的重大功能與架構里程碑變更 (版號與更新同步規則見 `AGENTS.md` §6.2). 每次 `vX.Y.Z` 發布時, GitHub Actions 會自動擷取對應版本區段建立繁體中文 GitHub Draft Release (經人工核對後發布).
 
 ## [Unreleased]
 

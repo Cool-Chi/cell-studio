@@ -1,4 +1,4 @@
-<!-- tpl: DESIGN_SYSTEM v1.0 | snapshot: tpl-2026.12.4 -->
+<!-- tpl: DESIGN_SYSTEM v1.0 | snapshot: tpl-2026.12.5 -->
 # CellStudio 設計系統 (`DESIGN_SYSTEM.md`)
 
 > 寫入者: AI Studio 於收尾 Phase 寫入 (AGENTS §5.3), 本機審. 色碼與物理常數以程式碼為準, 本檔僅存實碼指標 (`路徑#符號`); UI 原語紅線之家為 §3.
@@ -44,9 +44,9 @@
 - 零 `transition-all` 或 `transition: all` (Guard design/no-transition-all)
 - 零 `< 13px` 字級 (禁 `text-xs`/SVG `< 13`) (ADR-039, Guard design/min-font-size-13px, Guard design/svg-min-font-size-13)
 - 零硬編碼 Tailwind 中性灰與品牌近似色盤 (`slate`/`gray`/`zinc`/`neutral`/`stone`/`sky`/`emerald`) (Guard design/no-hardcoded-palette)
-- 使用者可見 UI 文案與 `src/i18n/` 零 `\u2014` 與 `\s\u2013\s` 破折號 (程式碼註解豁免; Guard design/no-em-or-spaced-en-dash)
+- 使用者可見 UI 文案與 `src/i18n/` 零 `\u2014` 與 `\s\u2013\s` 破折號, 程式碼註解豁免 (Guard design/no-em-or-spaced-en-dash)
 - 選檔禁 `accept=` 與 picker `types` (ADR-002, ADR-043, Guard design/no-file-accept, Guard design/no-picker-extension-filter)
-- 靜態檢核唯一自動化權威為 `npm run guard` (`scripts/verify-guards.mjs`), 嚴禁維護平行手動 PowerShell 掃描指令.
+- 靜態檢核唯一自動化權威為 `npm run guard` (`scripts/verify-guards.mjs`), 嚴禁維護平行手動 PowerShell 掃描指令 (ADR-026)
 
 ## 4. 多語系與術語對照
 

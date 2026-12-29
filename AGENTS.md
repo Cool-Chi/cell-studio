@@ -1,4 +1,4 @@
-<!-- tpl: AGENTS v1.5 | snapshot: tpl-2026.12.4 -->
+<!-- tpl: AGENTS v1.6 | snapshot: tpl-2026.12.5 -->
 # CellStudio 專案治理憲法 (`AGENTS.md`)
 
 > 本檔為常駐單一權威來源 (SSoT), 派工單僅載當輪 Delta 與 1 行錨點. 易變統計與現行版號見 `PROJECT_STATE.md`; 發版 / 分支 / 推送細節見 `docs/PLAYBOOKS.md` SOP 4 / SOP 5; `/goal` 熔斷與橋接細節見 `docs/PLAYBOOKS.md` SOP 7.
@@ -24,6 +24,8 @@
 | `SENSITIVE_SCAN_SCRIPT` | `scripts/test-sensitive-words.ps1` (local-only; 搭配 `scripts/sensitive-scan-whitelist.txt` local-only) |
 | `PHASE_CLOSEOUT_SCRIPT` | `scripts/phase-closeout.ps1` (local-only) |
 | `AUDIT_REF_SCRIPT` / `RELEASE_SCRIPT` | `scripts/check-audit-refs.mjs` (local-only) / `scripts/release.mjs` (local-only) |
+
+> 個人維護或發版腳本 (如 `PHASE_CLOSEOUT_SCRIPT`, `RELEASE_SCRIPT`) 可退出版控並標註為 `local-only, gitignored`; 外部貢獻者略過本機腳本並改走 CI workflow (詳見 §5.3).
 
 ---
 
@@ -103,6 +105,7 @@
 ### 5.1 驗證模式
 - **Mode A 雲端可驗證 (Web / PWA)**: AI Studio 完整執行 `VERIFY_CMD` 全綠後交付. 本機對「經中繼且已通過雲端驗證」之一般 Phase 預設**沿用快取** (明標「沿用快取」, 判定機制見 SOP 7.4 `PHASE_CLOSEOUT_SCRIPT`), 不重跑測試與建置; 僅「本機改動 `src/` / `tests/` / `scripts/` / 根組態 (`package.json`, `vite.config.ts`, `tsconfig.json`, `index.html`) / 版號」, 「純本地改碼」, 「使用者明確要求」或「正式發版前」才實跑 `LOCAL_VERIFY_CMD` (明標「實跑」).
 - **基準與腳本慣例**: 實測基準與易變統計數統一見 `PROJECT_STATE.md`; Windows PowerShell 腳本一律以 `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ...` 呼叫, 逾 60 秒之長腳本須內建逾時.
+- **自檢與測試防復發紀律**: (1) **Red-before-Green**: 修 bug 或新增守門前必先見失敗再修綠; (2) **禁止自比常數**: 測試不得拿實作匯出常數與自己比對; (3) **假物件必配真實邊界驗證**: mock / fake 須搭配對應整合或真實邊界測試; (4) **PowerShell 讀檔防純量陷阱**: 腳本讀檔一律以 `@(Get-Content ...)` 強制陣列化, 避免單行檔退化為純量字串 (專案延伸規則見 §4.3).
 - **發版與連續執行**: 發版, 建置與分發流程 (含升版前本機預設 `/` 完整實跑 1 次 `LOCAL_VERIFY_CMD` + 子路徑 `VITE_BASE_PATH='/cell-studio/'` 實跑 1 次 `npm.cmd run build` 並檢核 `dist/index.html`, 以及 `v*.*.*` Tag 觸發規則) 統一見 `docs/PLAYBOOKS.md` SOP 5 (優先呼叫 `RELEASE_SCRIPT`); `/goal` 連續執行, 雙軌熔斷, 卡住偵測與橋接細節見 `docs/PLAYBOOKS.md` SOP 7.
 
 ### 5.2 AI Studio 中繼與自動決策授權
@@ -114,6 +117,8 @@
 ### 5.3 雙端檔案寫入邊界與 Milestone 收尾
 - **本機專屬檔 (嚴禁 AI Studio 修改或回流覆蓋)**: 即 §0 `LOCAL_ONLY_FILES`, 必含 `AGENTS.md`, `PROJECT_STATE.md`, `CHANGELOG.md`, `docs/skills/`, `docs/archive/` (local-only, 已退出版控), `.local-plans/`, `.github/`, `.aistudio-relay.json`, 版號宣告檔 (`package.json`, `src/hooks/appVersionController.ts`), 根目錄組態 (`package-lock.json`, `vite.config.ts`, `tsconfig.json`, `CITATION.cff`) 與 `scripts/` (其中 `verify-guards.mjs` 與 `lib/versionRules.mjs` 維持公開版控; `goal-assert.ps1`, `goal-snapshot.ps1`, `phase-closeout.ps1`, `check-audit-refs.mjs`, `release.mjs`, `test-sensitive-words.ps1`, `sensitive-scan-whitelist.txt` 共 7 檔為 local-only 且已退出版控); 須同步寫入 `.aistudio-relay.json` `excludePaths` (腳本層雙重鎖).
 - **`.local-plans/`**: 僅放本機編排進度檔, 臨時草稿與稽核工具, 列入 `.gitignore` 與 `excludePaths`, 嚴禁 AI Studio 讀取; 版本更新大綱仍置於 `docs/*_SPEC.md`, 結案後移入本機歸檔 `docs/archive/` (local-only).
+- **本機腳本與外部貢獻者分流**: 個人維護與發版腳本退出版控並於 §0 標註為 `local-only, gitignored`; 外部貢獻者略過本機腳本, 改走 CI workflow 完成驗證與發版.
+- **倉庫純淨度 (歸檔與第三方 Skill 分流)**: `docs/archive/` 區分版控保留項 (如 `CHANGELOG_ARCHIVE.md`) 與僅留本機 (`gitignored`) 之舊規格歸檔; 第三方或來源未確認之 Skill 退出版控僅留本機 (列入 `.gitignore`), 不入專案 Git.
 - **AI Studio 負責範圍**: `CODE_DIRS` (`src/` 排除上述版號檔), `TEST_DIRS` (`tests/`), 收尾 Phase 受影響之 `docs/` 基準分冊 (含 `docs/ARCHITECTURE.md`, `docs/COMPONENTS.md`, `docs/DECISIONS.md`, `docs/decisions/*`, `docs/DESIGN_SYSTEM.md`, `docs/PLAYBOOKS.md`; 排除 `docs/archive/`, `docs/skills/*`; 禁改版號字樣; 一般 Phase 決策以草稿附於回覆末段, 由本機於收尾 Phase 寫入); `READONLY_DIRS` (`src/core/`) 禁改.
 - **回流**: 自 `aistudio` 僅依上列「AI Studio 負責範圍」白名單提取, 預設不帶 `-Force`, 並列出遠端 `D` 狀態檔案 (細節見 SOP 7.4).
 - **收尾 Phase 數據包**: `PROJECT_STATE.md` 屬本機專屬, AI Studio 於收尾 Phase 回覆末段附最新檔數, 測試總數與索引更新摘要 (數據包), 由本機回流時統一寫入 `PROJECT_STATE.md` (統計僅寫 `PROJECT_STATE.md`, 他處以指標引用).
@@ -131,4 +136,6 @@
 - **雙遠端邊界**: 主遠端 `origin` 可寫 (僅常駐 `main` 與 `v*.*.*` Tags); 同步遠端 `aistudio` **僅作唯讀 `git fetch` 來源, 嚴禁對其執行任何 `git push` 或 `git merge aistudio/main`**.
 - **分級分支預設**: `vX.Y.0` 凍結保留 / 大規模 Patch 合併後刪除 / 小 Patch 與文件直接線性提交.
 - **版號與文件標頭規則**: 版號同步統一由 `scripts/lib/versionRules.mjs` 守門 (6 處宣告檔 + `v*.*.*` Git Annotated Tag; 完整 6 處同步清單與簡化雙路徑驗證矩陣見 `docs/PLAYBOOKS.md` SOP 4 / SOP 5); 文件標頭 (H1 與前言) 禁含版號 (L11); 平時變更持續累積於 `CHANGELOG.md` `## [Unreleased]`, 小修版區段可採單行摘要. 顯式路徑原子提交與兩段式推送見 `docs/PLAYBOOKS.md` SOP 4 / SOP 5 (發版優先呼叫 `RELEASE_SCRIPT`, 預設 `--dry-run`).
+- **全版號正式發版與 Draft Release**: 所有 `vX.Y.Z` (含 patch 版) 一律走正式發版流程, 並透過 GitHub Draft Release (`--draft`) 經人工核對後發布.
+- **實作與發版提交分離**: 實作與發版 commit 嚴格分離; 單次發版僅允許 1 筆 `chore(release): prepare release vX.Y.Z` (僅動版號宣告檔, `PROJECT_STATE.md`, `CHANGELOG.md`), Git Tag 必指向該發版提交.
 - **敏感字掃描**: 樣式僅定義於 `SENSITIVE_SCAN_SCRIPT` (搭配 `scripts/sensitive-scan-whitelist.txt`), 全域 Skill 樣式不適用.
