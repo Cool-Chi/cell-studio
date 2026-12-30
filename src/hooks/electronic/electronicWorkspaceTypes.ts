@@ -104,6 +104,8 @@ export interface ResolvedElectronicProjectionChannel extends ElectronicProjectio
   readonly resolvedColor: string;
 }
 
+export type ProjectionPresetMode = 'by-element' | 'by-shell' | 'custom';
+
 /**
  * Two-tier custom color override registry persisted across projection preset switches.
  * Resolution priority:
@@ -128,6 +130,8 @@ export interface ElectronicPlotSettings {
   readonly energyWindow: readonly [number, number] | null;
   /** When true, switching project electronic groups preserves the active [eMin, eMax] window. */
   readonly lockEnergyWindow: boolean;
+  /** When true, switching tabs/groups applies the in-memory locked projection color table to matching species/channels. */
+  readonly lockProjectionColors: boolean;
   readonly dosMax: number | null;
   readonly dosSmearing: number;
   readonly dosFillOpacity: number;
@@ -157,6 +161,7 @@ export const DEFAULT_ELECTRONIC_PLOT_SETTINGS: ElectronicPlotSettings = {
   dosOrientation: 'horizontal',
   energyWindow: null,
   lockEnergyWindow: false,
+  lockProjectionColors: false,
   dosMax: 120,
   dosSmearing: 0.05,
   dosFillOpacity: 0.22,
@@ -191,6 +196,7 @@ export interface PersistedElectronicPlotPrefs {
   readonly spinDownDashed: boolean;
   readonly skipBandGap: boolean;
   readonly lockEnergyWindow: boolean;
+  readonly lockProjectionColors: boolean;
   readonly showUnfolded: boolean;
   readonly unfoldMinWeight: number;
   readonly unfoldPointScale: number;
@@ -470,6 +476,7 @@ export interface UseElectronicWorkspaceReturn {
   readonly availableSpecies: readonly string[];
   readonly availableOrbitals: readonly string[];
   readonly projectionChannels: readonly ResolvedElectronicProjectionChannel[];
+  readonly activeProjectionPresetMode: ProjectionPresetMode;
   /** Pinned electronic tabs for WorkspaceTabBar (max 16). */
   readonly electronicTabs: readonly ElectronicTabDisplayItem[];
   readonly electronicTabGroups: readonly TabGroup[];
@@ -540,6 +547,10 @@ export interface UseElectronicWorkspaceReturn {
   ) => void;
   readonly resetProjectionChannelColors: () => void;
   readonly applyProjectionPreset: (preset: 'by-element' | 'by-shell') => void;
+  readonly setLockProjectionColors: (
+    locked: boolean,
+    snapshotColors?: ElectronicColorOverrides,
+  ) => void;
   readonly plotSettings: ElectronicPlotSettings;
   readonly updatePlotSettings: (patch: Partial<ElectronicPlotSettings>) => void;
   readonly cycleGapMarkerPair: () => void;
@@ -666,6 +677,9 @@ export interface ElectronicWorkspaceRefs {
   readonly structureFormulaRef: MutableBox<string | null>;
   readonly channelsStateRef: MutableBox<readonly ElectronicProjectionChannel[]>;
   readonly colorOverridesRef: MutableBox<ElectronicColorOverrides>;
+  readonly resolveEffectiveElementColorRef: MutableBox<(symbol: string) => string>;
+  readonly lockedColorOverridesRef: MutableBox<ElectronicColorOverrides>;
+  readonly lockSnapshotPendingRef: MutableBox<boolean>;
   readonly bandGapRef: MutableBox<BandGapResult | null>;
   readonly loadedFilesRef: MutableBox<readonly ElectronicLoadedFileItem[]>;
   readonly uncachedFilesRef: MutableBox<readonly ElectronicLoadedFileItem[]>;
@@ -759,6 +773,7 @@ export interface ElectronicSessionActionsController {
   readonly setProjectionChannelColor: UseElectronicWorkspaceReturn['setProjectionChannelColor'];
   readonly resetProjectionChannelColors: UseElectronicWorkspaceReturn['resetProjectionChannelColors'];
   readonly applyProjectionPreset: UseElectronicWorkspaceReturn['applyProjectionPreset'];
+  readonly setLockProjectionColors: UseElectronicWorkspaceReturn['setLockProjectionColors'];
   readonly updatePlotSettings: UseElectronicWorkspaceReturn['updatePlotSettings'];
   readonly cycleGapMarkerPair: UseElectronicWorkspaceReturn['cycleGapMarkerPair'];
   readonly resetPlotSettings: UseElectronicWorkspaceReturn['resetPlotSettings'];

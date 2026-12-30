@@ -28,10 +28,24 @@ import {
   type ElectronicHotCacheEntry,
 } from '../../src/hooks/useElectronicWorkspace';
 
+import {
+  createOrbitalBasis,
+  ORBITAL_LABELS_LORBIT10,
+  type ProjectedBandData,
+} from '../../src/analysis/electronic';
 import type { UnfoldedBandData } from '../../src/analysis/electronic/unfolding';
+import { createElectronicGroupLoaderController } from '../../src/hooks/electronic/electronicGroupLoader';
+import { createEmptyStash } from '../../src/hooks/electronic/electronicLoadHelpers';
+import { buildFullCandidateChannels } from '../../src/hooks/electronic/electronicPlotPrefs';
+import { createElectronicSessionActionsController } from '../../src/hooks/electronic/electronicSessionActions';
 import {
   EMPTY_ELECTRONIC_COLOR_OVERRIDES,
   EMPTY_RAW_FERMI_INPUTS,
+  type ElectronicColorOverrides,
+  type ElectronicPlotSettings,
+  type ElectronicProjectionChannel,
+  type ElectronicTabsState,
+  type ElectronicWorkspaceRuntimeContext,
 } from '../../src/hooks/electronic/electronicWorkspaceTypes';
 
 function makeDummyHotEntry(
@@ -514,5 +528,396 @@ describe('hooks/electronic/electronicTabs 4-slot RAM LRU hot cache pool', () => 
     const fetched = pool.get('t-uf');
     expect(fetched?.unfoldedBand).toBe(dummyUnfolded);
     expect(fetched?.unfoldedBand?.nPrimKpoints).toBe(2);
+  });
+});
+
+function makeProjectedForSpecies(
+  speciesNames: readonly string[],
+  orbitalLabels: readonly string[] = ORBITAL_LABELS_LORBIT10,
+): ProjectedBandData {
+  return {
+    spinMode: 1,
+    nKpoints: 1,
+    nBands: 1,
+    speciesNames,
+    orbitalLabels,
+    orbitalBasis: createOrbitalBasis(orbitalLabels),
+    weightsUp: new Float32Array(Math.max(1, speciesNames.length * orbitalLabels.length)),
+    weightsDown: null,
+  };
+}
+
+function createLockTestHarness(options?: {
+  readonly initialPlotSettings?: ElectronicPlotSettings;
+  readonly paletteResolver?: (symbol: string) => string;
+}) {
+  const hotCache = createElectronicHotCachePool(MAX_ELECTRONIC_HOT_CACHE);
+  const defaultPalette: Readonly<Record<string, string>> = {
+    Cs: '#57178F',
+    Pb: '#575961',
+    Br: '#A62929',
+    I: '#940094',
+    Si: '#D97706',
+  };
+  let paletteResolver =
+    options?.paletteResolver ?? ((sym: string) => defaultPalette[sym] ?? '#2563EB');
+
+  let currentPlotSettings: ElectronicPlotSettings =
+    options?.initialPlotSettings ?? { ...DEFAULT_ELECTRONIC_PLOT_SETTINGS };
+  let currentColorOverrides: ElectronicColorOverrides = EMPTY_ELECTRONIC_COLOR_OVERRIDES;
+  let currentChannels: readonly ElectronicProjectionChannel[] = [];
+
+  const noop = () => {};
+  const makeSetter = <T,>(onSet?: (val: T) => void) => (next: T | ((prev: T) => T)) => {
+    if (typeof next !== 'function') {
+      onSet?.(next);
+    }
+  };
+
+  const runtimeCtx: ElectronicWorkspaceRuntimeContext = {
+    refs: {
+      tRef: { current: (k: string) => k },
+      onInfoNoticeRef: { current: undefined },
+      plotPrefsStorageRef: { current: null },
+      projectIndexRef: { current: null },
+      readNodeFileTextRef: {
+        current: async () => ({ ok: false, code: 'read-failed', message: 'noop' }),
+      },
+      readProjectFileTailTextRef: {
+        current: async () => ({ ok: false, code: 'read-failed', message: 'noop' }),
+      },
+      openProjectFileStreamRef: {
+        current: async () => ({ ok: false, code: 'read-failed', message: 'noop' }),
+      },
+      openProjectBinarySourceRef: { current: undefined },
+      unfoldingWorkerFactoryRef: { current: undefined },
+      forceUnfoldingFallbackRef: { current: false },
+      isHandleMountedRef: { current: false },
+      mountedHandleKindRef: { current: null },
+      handlePermissionRef: { current: 'none' },
+      electronicCacheOptionsRef: { current: undefined },
+      electronicCacheGuardRef: { current: undefined },
+      groupOverridesRef: { current: undefined },
+      effectiveGroupsRef: { current: [] },
+      plotSettingsRef: { current: currentPlotSettings },
+      tabsStateRef: { current: createEmptyElectronicTabsState() },
+      hotCacheRef: { current: hotCache },
+      activeLoadedTabIdRef: { current: null },
+      previousCommittedTabIdRef: { current: null },
+      stashRef: { current: createEmptyStash() },
+      loadedGroupIdRef: { current: null },
+      activeProjectTargetRef: { current: null },
+      committedSessionSnapshotRef: { current: null },
+      abortControllerRef: { current: null },
+      requestSeqRef: { current: 0 },
+      unfoldingAbortControllerRef: { current: null },
+      unfoldingSeqRef: { current: 0 },
+      unfoldingWorkerClientRef: { current: null },
+      committedUnfoldingSnapshotRef: { current: null },
+      statusRef: { current: 'idle' },
+      sourceModeRef: { current: 'none' },
+      groupIdRef: { current: null },
+      groupNameRef: { current: null },
+      activeGroupRef: { current: null },
+      activeBundleRef: { current: null },
+      bandDataRef: { current: null },
+      projectedBandRef: { current: null },
+      dosDataRef: { current: null },
+      unfoldedBandRef: { current: null },
+      unfoldingStatusRef: { current: 'idle' },
+      unfoldingErrorRef: { current: null },
+      unfoldingConfigRef: { current: null },
+      rawFermiInputsRef: { current: EMPTY_RAW_FERMI_INPUTS },
+      structureFormulaRef: { current: null },
+      channelsStateRef: { current: currentChannels },
+      colorOverridesRef: { current: currentColorOverrides },
+      resolveEffectiveElementColorRef: { current: (sym: string) => paletteResolver(sym) },
+      lockedColorOverridesRef: { current: EMPTY_ELECTRONIC_COLOR_OVERRIDES },
+      lockSnapshotPendingRef: { current: currentPlotSettings.lockProjectionColors },
+      bandGapRef: { current: null },
+      loadedFilesRef: { current: [] },
+      uncachedFilesRef: { current: [] },
+      availableSpeciesRef: { current: [] },
+      availableOrbitalsRef: { current: [] },
+    },
+    setters: {
+      setTabsState: makeSetter<ElectronicTabsState>(),
+      setStatus: noop,
+      setSourceMode: noop,
+      setGroupId: noop,
+      setGroupName: noop,
+      setStructureFormula: noop,
+      setActiveGroup: noop,
+      setActiveBundle: noop,
+      setLoadedFromBinaryCache: noop,
+      setNeedsHandleReconnect: noop,
+      setLoadedFiles: noop,
+      setUncachedFiles: noop,
+      setProgress: noop,
+      setErrorMessage: noop,
+      setWarningMessages: noop,
+      setBandData: noop,
+      setProjectedBand: noop,
+      setDosData: noop,
+      setUnfoldedBand: noop,
+      setUnfoldingStatus: noop,
+      setUnfoldingError: noop,
+      setUnfoldingConfig: noop,
+      setFermiMode: noop,
+      setManualEFermi: noop,
+      setRawFermiInputs: noop,
+      setChannelsState: makeSetter<readonly ElectronicProjectionChannel[]>((c) => {
+        currentChannels = c;
+      }),
+      setColorOverrides: makeSetter<ElectronicColorOverrides>((ov) => {
+        currentColorOverrides = ov;
+      }),
+      setPlotSettings: makeSetter<ElectronicPlotSettings>((s) => {
+        currentPlotSettings = s;
+      }),
+      setPreviewContainerSizeState: noop,
+    },
+  };
+
+  const groupLoader = createElectronicGroupLoaderController(runtimeCtx);
+  const sessionActions = createElectronicSessionActionsController(runtimeCtx, groupLoader);
+
+  const registerHotTab = (
+    tabId: string,
+    species: readonly string[],
+    baseColorOverrides: ElectronicColorOverrides = EMPTY_ELECTRONIC_COLOR_OVERRIDES,
+  ) => {
+    const opened = openElectronicGroupTab(runtimeCtx.refs.tabsStateRef.current, {
+      id: tabId,
+      projectId: 'proj-lock',
+      groupId: `grp-${tabId}`,
+      projectTarget: { kind: 'group', groupId: `grp-${tabId}` },
+      fullPath: `Series/${tabId}`,
+      cacheKey: `cache-${tabId}`,
+    });
+    if (!opened.ok) throw new Error(`Failed to open tab ${tabId}`);
+    const readyState = updateElectronicTab(opened.state, tabId, { status: 'ready' });
+    runtimeCtx.refs.tabsStateRef.current = readyState;
+
+    const entry: ElectronicHotCacheEntry = {
+      ...makeDummyHotEntry(tabId, 'proj-lock', [`${tabId}/PROCAR`]),
+      groupId: `grp-${tabId}`,
+      cacheKey: `cache-${tabId}`,
+      projectedBand: makeProjectedForSpecies(species),
+      channelsState: buildFullCandidateChannels(species, ORBITAL_LABELS_LORBIT10),
+      colorOverrides: baseColorOverrides,
+    };
+    hotCache.set(tabId, entry);
+    return { tab: readyState.tabs.find((t) => t.id === tabId)!, entry };
+  };
+
+  return {
+    runtimeCtx,
+    hotCache,
+    groupLoader,
+    sessionActions,
+    registerHotTab,
+    getPlotSettings: () => currentPlotSettings,
+    getColorOverrides: () => currentColorOverrides,
+    getChannels: () => currentChannels,
+    setPaletteResolver: (fn: (sym: string) => string) => {
+      paletteResolver = fn;
+    },
+  };
+}
+
+describe('Phase 1 Task 3: Cross-tab projection color locking (hot cache, cold reload, Q1/Q2/Q4)', () => {
+  it('syncs identical, partial-overlap (CsPbBr3 -> CsPbI3), and disjoint (Si) tabs while preserving hot-cache originals on unlock (Q2)', async () => {
+    const h = createLockTestHarness();
+    h.registerHotTab('tab-br-pbe', ['Cs', 'Pb', 'Br'], {
+      species: { Pb: '#DC2626' },
+      channels: { 'Pb:p': '#059669' },
+    });
+    h.registerHotTab('tab-br-hse', ['Cs', 'Pb', 'Br'], {
+      species: { Pb: '#112233', Br: '#445566' },
+      channels: { 'Pb:d': '#778899' },
+    });
+    h.registerHotTab('tab-i', ['Cs', 'Pb', 'I'], EMPTY_ELECTRONIC_COLOR_OVERRIDES);
+    h.registerHotTab('tab-si', ['Si'], EMPTY_ELECTRONIC_COLOR_OVERRIDES);
+
+    // 1. Activate tab-br-pbe and enable lock -> snapshots Cs (#57178F), Pb (#DC2626), Br (#A62929), Pb:p (#059669)
+    await h.sessionActions.switchElectronicTab('tab-br-pbe');
+    h.sessionActions.setLockProjectionColors(true);
+    expect(h.getPlotSettings().lockProjectionColors).toBe(true);
+    expect(h.runtimeCtx.refs.lockedColorOverridesRef.current).toEqual({
+      species: { Cs: '#57178F', Pb: '#DC2626', Br: '#A62929' },
+      channels: { 'Pb:p': '#059669' },
+    });
+
+    // 2. Same species tab-br-hse: 100% synced, stale Pb:d cleared in display, but hot cache entry retains original overrides (Q2)
+    await h.sessionActions.switchElectronicTab('tab-br-hse');
+    expect(h.getColorOverrides()).toEqual({
+      species: { Cs: '#57178F', Pb: '#DC2626', Br: '#A62929' },
+      channels: { 'Pb:p': '#059669' },
+    });
+    expect(h.hotCache.peek('tab-br-hse')?.colorOverrides).toEqual({
+      species: { Pb: '#112233', Br: '#445566' },
+      channels: { 'Pb:d': '#778899' },
+    });
+
+    // 3. Partial overlap CsPbBr3 -> CsPbI3: Cs & Pb locked, I untouched (fallback), Br stays in lock table
+    await h.sessionActions.switchElectronicTab('tab-i');
+    expect(h.getColorOverrides()).toEqual({
+      species: { Cs: '#57178F', Pb: '#DC2626' },
+      channels: { 'Pb:p': '#059669' },
+    });
+    expect(h.runtimeCtx.refs.lockedColorOverridesRef.current.species.Br).toBe('#A62929');
+
+    // 4. Disjoint Si: lock table preserved untouched; editing Si while locked merges Si incrementally
+    await h.sessionActions.switchElectronicTab('tab-si');
+    expect(h.getColorOverrides()).toEqual(EMPTY_ELECTRONIC_COLOR_OVERRIDES);
+    h.sessionActions.setProjectionChannelColor('Si:tot', '#0891B2');
+    expect(h.runtimeCtx.refs.lockedColorOverridesRef.current.species).toEqual({
+      Cs: '#57178F',
+      Pb: '#DC2626',
+      Br: '#A62929',
+      Si: '#0891B2',
+    });
+
+    // 5. Switch back to tab-br-pbe: Br lock is still intact!
+    await h.sessionActions.switchElectronicTab('tab-br-pbe');
+    expect(h.getColorOverrides().species.Br).toBe('#A62929');
+
+    // 6. Unlock while on tab-br-pbe (Q2): active tab stays unchanged (no flicker); tab-br-hse restores original overrides!
+    h.sessionActions.setLockProjectionColors(false);
+    expect(h.getPlotSettings().lockProjectionColors).toBe(false);
+    expect(h.runtimeCtx.refs.lockedColorOverridesRef.current).toEqual(
+      EMPTY_ELECTRONIC_COLOR_OVERRIDES,
+    );
+    expect(h.getColorOverrides()).toEqual({
+      species: { Cs: '#57178F', Pb: '#DC2626', Br: '#A62929' },
+      channels: { 'Pb:p': '#059669' },
+    });
+
+    await h.sessionActions.switchElectronicTab('tab-br-hse');
+    expect(h.getColorOverrides()).toEqual({
+      species: { Pb: '#112233', Br: '#445566' },
+      channels: { 'Pb:d': '#778899' },
+    });
+  });
+
+  it('auto-snapshots the first ready tab on cold boot when persisted lockProjectionColors is true (Q1)', async () => {
+    const h = createLockTestHarness({
+      initialPlotSettings: {
+        ...DEFAULT_ELECTRONIC_PLOT_SETTINGS,
+        lockProjectionColors: true,
+      },
+    });
+    expect(h.runtimeCtx.refs.lockSnapshotPendingRef.current).toBe(true);
+    expect(h.runtimeCtx.refs.lockedColorOverridesRef.current).toEqual(
+      EMPTY_ELECTRONIC_COLOR_OVERRIDES,
+    );
+
+    h.registerHotTab('tab-1', ['Cs', 'Pb'], EMPTY_ELECTRONIC_COLOR_OVERRIDES);
+    h.registerHotTab('tab-2', ['Cs', 'Pb'], EMPTY_ELECTRONIC_COLOR_OVERRIDES);
+
+    // First ready tab hydrates -> auto-snapshots Cs (#57178F) & Pb (#575961) into memory lock table
+    await h.sessionActions.switchElectronicTab('tab-1');
+    expect(h.runtimeCtx.refs.lockSnapshotPendingRef.current).toBe(false);
+    expect(h.runtimeCtx.refs.lockedColorOverridesRef.current).toEqual({
+      species: { Cs: '#57178F', Pb: '#575961' },
+      channels: {},
+    });
+
+    // Simulate 3D per-tab palette drifting before switching to tab-2 -> tab-2 still receives locked snapshot
+    h.setPaletteResolver(() => '#000000');
+    await h.sessionActions.switchElectronicTab('tab-2');
+    expect(h.getColorOverrides()).toEqual({
+      species: { Cs: '#57178F', Pb: '#575961' },
+      channels: {},
+    });
+  });
+
+  it('applies locked colors on cold-tab rebuildFromStash / commitReadyPayload without polluting hot entry base overrides', async () => {
+    const h = createLockTestHarness();
+    h.registerHotTab('tab-warm', ['Cs', 'Pb', 'Br'], {
+      species: { Pb: '#DB2777' },
+      channels: {},
+    });
+    await h.sessionActions.switchElectronicTab('tab-warm');
+    h.sessionActions.setLockProjectionColors(true);
+
+    // Open a cold tab (not in hotCache) and load via rebuildFromStash -> commitReadyPayload
+    const coldOpened = openElectronicGroupTab(h.runtimeCtx.refs.tabsStateRef.current, {
+      id: 'tab-cold',
+      projectId: 'proj-lock',
+      groupId: 'grp-cold',
+      projectTarget: { kind: 'group', groupId: 'grp-cold' },
+      fullPath: 'Series/cold',
+      cacheKey: 'cache-cold',
+    });
+    if (!coldOpened.ok) throw new Error('expected ok');
+    h.runtimeCtx.refs.tabsStateRef.current = coldOpened.state;
+    const coldProjected = makeProjectedForSpecies(['Pb', 'I'], ORBITAL_LABELS_LORBIT10);
+    h.runtimeCtx.refs.stashRef.current = {
+      ...createEmptyStash(),
+      procarProjected: coldProjected,
+      procarBandStructure: {
+        spinMode: 1,
+        nKpoints: 1,
+        nBands: 1,
+        nElectrons: 2,
+        kPointsFrac: new Float64Array([0, 0, 0]),
+        kDistances: new Float64Array([0]),
+        segmentBreaks: [],
+        ticks: [{ kDist: 0, label: 'Γ', isDiscontinuity: false }],
+        energiesUp: new Float64Array([0]),
+        energiesDown: null,
+        occupationsUp: new Float32Array([1]),
+        occupationsDown: null,
+        reciprocalCorrected: true,
+      },
+      procarContextKey: '::',
+    };
+
+    const controller = new AbortController();
+    const ok = await h.groupLoader.rebuildFromStash(
+      h.runtimeCtx.refs.requestSeqRef.current,
+      controller.signal,
+      [],
+      [],
+      null,
+      { isSameGroup: false, nextGroupId: 'grp-cold', targetTabId: 'tab-cold' },
+    );
+    expect(ok).toBe(true);
+    // Displayed overrides apply locked Pb (#DB2777), I falls back, hot entry stores clean base overrides
+    expect(h.getColorOverrides()).toEqual({
+      species: { Pb: '#DB2777' },
+      channels: {},
+    });
+    expect(h.hotCache.peek('tab-cold')?.colorOverrides).toEqual(EMPTY_ELECTRONIC_COLOR_OVERRIDES);
+    // Full candidate catalog (2 species x 4 orbitals = 8) built automatically
+    expect(h.getChannels()).toHaveLength(8);
+  });
+
+  it('clears lock table and active overrides on resetProjectionChannelColors while keeping lock enabled without re-seeding (Q4)', async () => {
+    const h = createLockTestHarness();
+    h.registerHotTab('tab-a', ['Pb'], { species: { Pb: '#EA580C' }, channels: {} });
+    h.registerHotTab('tab-b', ['Pb'], { species: { Pb: '#7C3AED' }, channels: {} });
+
+    await h.sessionActions.switchElectronicTab('tab-a');
+    h.sessionActions.setLockProjectionColors(true);
+    expect(h.runtimeCtx.refs.lockedColorOverridesRef.current.species.Pb).toBe('#EA580C');
+
+    // Reset under lock (Q4): clears both lock table and active overrides, keeps lockProjectionColors === true
+    h.sessionActions.resetProjectionChannelColors();
+    expect(h.getPlotSettings().lockProjectionColors).toBe(true);
+    expect(h.getColorOverrides()).toEqual(EMPTY_ELECTRONIC_COLOR_OVERRIDES);
+    expect(h.runtimeCtx.refs.lockedColorOverridesRef.current).toEqual(
+      EMPTY_ELECTRONIC_COLOR_OVERRIDES,
+    );
+    expect(h.runtimeCtx.refs.lockSnapshotPendingRef.current).toBe(false);
+
+    // Switching to tab-b must NOT auto-seed tab-b into lock table
+    await h.sessionActions.switchElectronicTab('tab-b');
+    expect(h.runtimeCtx.refs.lockedColorOverridesRef.current).toEqual(
+      EMPTY_ELECTRONIC_COLOR_OVERRIDES,
+    );
+    expect(h.getColorOverrides()).toEqual({ species: { Pb: '#7C3AED' }, channels: {} });
   });
 });

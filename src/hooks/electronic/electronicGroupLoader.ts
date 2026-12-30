@@ -16,6 +16,7 @@ import {
   collectUnfoldingSourcePaths,
   computeBundleCacheKey,
   createEmptyStash,
+  extractAvailableOrbitals,
   extractSpeciesForChannels,
   findMatchingGroupForNodeId,
   parseStructureTextSafe,
@@ -24,10 +25,13 @@ import {
   writeThroughGuardedElectronicCache,
 } from './electronicLoadHelpers';
 import {
+  applyLockedColorOverrides,
   clampActiveGapPairIndex,
+  isElectronicColorOverridesEmpty,
   loadGapPairMemoryMap,
   resolveElectronicPrefsStorage,
   resolvePlotSettingsForTabSwitch,
+  snapshotEffectiveProjectionColors,
   syncProjectionChannelsList,
 } from './electronicPlotPrefs';
 import { parseElectronicStash, readBundleFilesIntoStash } from './electronicStashParser';
@@ -47,9 +51,11 @@ import {
   STANDALONE_ELECTRONIC_CACHE_PROJECT_ID,
   type ActiveProjectTarget,
   type CommitElectronicPayloadParams,
+  type ElectronicColorOverrides,
   type ElectronicGroupLoaderController,
   type ElectronicGroupTransition,
   type ElectronicHotCacheEntry,
+  type ElectronicProjectionChannel,
   type ElectronicSessionMeta,
   type ElectronicTab,
   type ElectronicTabsState,
@@ -92,6 +98,36 @@ export function createElectronicGroupLoaderController(
     return clampActiveGapPairIndex(tab?.activeGapPairIndex);
   };
 
+  const resolveDisplayedColorOverrides = (
+    baseOverrides: ElectronicColorOverrides,
+    speciesNames: readonly string[],
+    channels: readonly ElectronicProjectionChannel[],
+  ): ElectronicColorOverrides => {
+    if (speciesNames.length === 0) {
+      return EMPTY_ELECTRONIC_COLOR_OVERRIDES;
+    }
+    if (!refs.plotSettingsRef.current.lockProjectionColors) {
+      return baseOverrides;
+    }
+    if (
+      refs.lockSnapshotPendingRef.current &&
+      isElectronicColorOverridesEmpty(refs.lockedColorOverridesRef.current)
+    ) {
+      refs.lockedColorOverridesRef.current = snapshotEffectiveProjectionColors(
+        channels,
+        baseOverrides,
+        refs.resolveEffectiveElementColorRef.current,
+      );
+      refs.lockSnapshotPendingRef.current = false;
+    }
+    return applyLockedColorOverrides(
+      baseOverrides,
+      refs.lockedColorOverridesRef.current,
+      speciesNames,
+      channels,
+    );
+  };
+
   const syncActiveHotEntryMetadata = (): void => {
     const activeLoadedId = refs.activeLoadedTabIdRef.current;
     if (!activeLoadedId) return;
@@ -102,7 +138,10 @@ export function createElectronicGroupLoaderController(
       unfoldedBand: refs.unfoldedBandRef.current,
       stash: refs.stashRef.current,
       channelsState: refs.channelsStateRef.current,
-      colorOverrides: refs.colorOverridesRef.current,
+      // While color lock is active, keep each hot-cached tab's original un-locked overrides intact.
+      colorOverrides: refs.plotSettingsRef.current.lockProjectionColors
+        ? existing.colorOverrides
+        : refs.colorOverridesRef.current,
     });
   };
 
@@ -144,12 +183,16 @@ export function createElectronicGroupLoaderController(
     unfoldingActions?.abortInFlightUnfolding({ restoreCommitted: false });
     const isSameTab = refs.activeLoadedTabIdRef.current === tab.id;
     const speciesNames = extractSpeciesForChannels(entry.projectedBand, entry.dosData);
+    const availableOrbitals = extractAvailableOrbitals(entry.projectedBand, entry.dosData);
     const nextChannels =
-      entry.channelsState.length > 0
-        ? entry.channelsState
-        : speciesNames.length > 0
-          ? syncProjectionChannelsList([], speciesNames)
-          : [];
+      speciesNames.length > 0
+        ? syncProjectionChannelsList(entry.channelsState, speciesNames, availableOrbitals)
+        : [];
+    const displayedColorOverrides = resolveDisplayedColorOverrides(
+      entry.colorOverrides,
+      speciesNames,
+      nextChannels,
+    );
     const nextUnfoldedBand = entry.unfoldedBand ?? null;
     const nextUnfoldingStatus = nextUnfoldedBand ? 'ready' : 'idle';
     const nextUnfoldingConfig = cloneUnfoldingConfig(tab.unfoldingConfig);
@@ -175,8 +218,10 @@ export function createElectronicGroupLoaderController(
     };
     refs.rawFermiInputsRef.current = entry.rawFermiInputs;
     refs.structureFormulaRef.current = entry.structureFormula ?? tab.structureFormula;
+    refs.availableSpeciesRef.current = speciesNames;
+    refs.availableOrbitalsRef.current = availableOrbitals;
     refs.channelsStateRef.current = nextChannels;
-    refs.colorOverridesRef.current = entry.colorOverrides;
+    refs.colorOverridesRef.current = displayedColorOverrides;
     refs.loadedFilesRef.current = tab.loadedFiles;
     refs.statusRef.current = tab.status === 'error' ? 'error' : 'ready';
 
@@ -224,7 +269,7 @@ export function createElectronicGroupLoaderController(
     setters.setFermiMode(tab.fermiOverride.mode);
     setters.setManualEFermi(tab.fermiOverride.manualEFermi);
     setters.setChannelsState(nextChannels);
-    setters.setColorOverrides(entry.colorOverrides);
+    setters.setColorOverrides(displayedColorOverrides);
 
     const restoredGapPairIndex = resolveRestoredGapPairIndex(
       tab,
@@ -253,15 +298,30 @@ export function createElectronicGroupLoaderController(
     const existingTab = targetTabId
       ? refs.tabsStateRef.current.tabs.find((t) => t.id === targetTabId) ?? null
       : null;
+    const existingHotEntry = targetTabId ? refs.hotCacheRef.current.peek(targetTabId) : null;
     const speciesNames = extractSpeciesForChannels(p.projected, p.dos);
+    const availableOrbitals = extractAvailableOrbitals(p.projected, p.dos);
+    const prevChannelsForSync = p.isSameGroup
+      ? refs.channelsStateRef.current
+      : (existingHotEntry?.channelsState ?? []);
     const nextChannels =
       speciesNames.length === 0
         ? []
-        : syncProjectionChannelsList(refs.channelsStateRef.current, speciesNames);
-    const nextColorOverrides =
+        : syncProjectionChannelsList(prevChannelsForSync, speciesNames, availableOrbitals);
+    const baseColorOverrides =
       speciesNames.length === 0
         ? EMPTY_ELECTRONIC_COLOR_OVERRIDES
-        : refs.colorOverridesRef.current;
+        : p.isSameGroup
+          ? (existingHotEntry?.colorOverrides ??
+            (refs.plotSettingsRef.current.lockProjectionColors
+              ? EMPTY_ELECTRONIC_COLOR_OVERRIDES
+              : refs.colorOverridesRef.current))
+          : (existingHotEntry?.colorOverrides ?? EMPTY_ELECTRONIC_COLOR_OVERRIDES);
+    const displayedColorOverrides = resolveDisplayedColorOverrides(
+      baseColorOverrides,
+      speciesNames,
+      nextChannels,
+    );
 
     const nextUnfoldedBand =
       p.unfoldedBand !== undefined
@@ -291,8 +351,10 @@ export function createElectronicGroupLoaderController(
     };
     refs.rawFermiInputsRef.current = p.rawFermiInputs;
     refs.structureFormulaRef.current = p.structureFormula;
+    refs.availableSpeciesRef.current = speciesNames;
+    refs.availableOrbitalsRef.current = availableOrbitals;
     refs.channelsStateRef.current = nextChannels;
-    refs.colorOverridesRef.current = nextColorOverrides;
+    refs.colorOverridesRef.current = displayedColorOverrides;
     refs.loadedFilesRef.current = p.loadedFiles;
     refs.statusRef.current = 'ready';
 
@@ -314,6 +376,7 @@ export function createElectronicGroupLoaderController(
     setters.setProgress(IDLE_PROGRESS);
     setters.setStatus('ready');
     setters.setChannelsState(nextChannels);
+    setters.setColorOverrides(displayedColorOverrides);
 
     refs.loadedGroupIdRef.current = p.nextGroupId;
 
@@ -415,7 +478,7 @@ export function createElectronicGroupLoaderController(
         structureFormula: p.structureFormula,
         stash: refs.stashRef.current,
         channelsState: nextChannels,
-        colorOverrides: nextColorOverrides,
+        colorOverrides: baseColorOverrides,
       });
       refs.activeLoadedTabIdRef.current = targetTabId;
       refs.previousCommittedTabIdRef.current = targetTabId;

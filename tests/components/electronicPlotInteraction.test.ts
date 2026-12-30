@@ -114,6 +114,7 @@ describe('Electronic plot single-source builder & unfolded export filename helpe
     dosOrientation: 'horizontal',
     energyWindow: [-4, 4],
     lockEnergyWindow: false,
+    lockProjectionColors: false,
     dosMax: null,
     dosSmearing: 0.05,
     dosFillOpacity: 0.22,

@@ -21,6 +21,7 @@ import {
 } from './electronic/electronicLoadHelpers';
 import {
   clampActiveGapPairIndex,
+  deriveProjectionPresetMode,
   loadPersistedElectronicPlotPrefs,
   resolveElectronicPrefsStorage,
   resolveProjectionChannelsWithColors,
@@ -66,14 +67,24 @@ import {
 } from './electronic/electronicWorkspaceTypes';
 import type { BandUnfoldingWorkerClient } from './electronic/unfoldingWorkerClient';
 
-export { computeBundleCacheKey } from './electronic/electronicLoadHelpers';
+export {
+  computeBundleCacheKey,
+  extractAvailableOrbitals,
+  extractSpeciesForChannels,
+} from './electronic/electronicLoadHelpers';
 export {
   applyElectronicChannelColorOverride,
+  applyLockedColorOverrides,
   applyLockEnergyWindowToggle,
+  applyProjectionPresetToChannels,
+  buildFullCandidateChannels,
   clampActiveGapPairIndex,
   clearGapPairMemory,
   clearPersistedElectronicPlotPrefs,
+  deriveProjectionPresetMode,
+  extractAvailableMainShells,
   extractPersistedElectronicPlotPrefs,
+  isElectronicColorOverridesEmpty,
   loadGapPairMemoryMap,
   loadPersistedElectronicPlotPrefs,
   MAX_ENERGY_AXIS_TITLE_OVERRIDE_LENGTH,
@@ -87,6 +98,9 @@ export {
   sanitizeLegendPosition,
   sanitizePersistedElectronicPlotPrefs,
   savePersistedElectronicPlotPrefs,
+  snapshotEffectiveProjectionColors,
+  syncProjectionChannelsList,
+  UNIVERSAL_ELECTRONIC_PALETTE,
   writeMemorizedGapPairIndex,
   type ResolvePlotSettingsForTabSwitchOptions,
 } from './electronic/electronicPlotPrefs';
@@ -157,6 +171,7 @@ export type {
   ElectronicWorkspaceStatus,
   LoadStandaloneElectronicOptions,
   PersistedElectronicPlotPrefs,
+  ProjectionPresetMode,
   ResolvedElectronicProjectionChannel,
   RestoreElectronicTabsOptions,
   RunBandUnfoldingInput,
@@ -274,6 +289,11 @@ export function useElectronicWorkspace(
     ...loadPersistedElectronicPlotPrefs(resolveElectronicPrefsStorage(plotPrefsStorage)),
   }));
   const plotSettingsRef = useLatestRef(plotSettings);
+  const resolveEffectiveElementColorRef = useLatestRef(resolveEffectiveElementColor);
+  const lockedColorOverridesRef = useRef<ElectronicColorOverrides>(
+    EMPTY_ELECTRONIC_COLOR_OVERRIDES,
+  );
+  const lockSnapshotPendingRef = useRef<boolean>(plotSettings.lockProjectionColors);
 
   const [previewContainerSize, setPreviewContainerSizeState] =
     useState<PreviewContainerSize | null>(null);
@@ -430,6 +450,10 @@ export function useElectronicWorkspace(
       ),
     [channelsState, colorOverrides, resolveEffectiveElementColor],
   );
+  const activeProjectionPresetMode = useMemo(
+    () => deriveProjectionPresetMode(channelsState, availableOrbitals),
+    [channelsState, availableOrbitals],
+  );
 
   const electronicTabs = useMemo(
     () => toElectronicTabDisplayItems(tabsState),
@@ -544,6 +568,9 @@ export function useElectronicWorkspace(
         structureFormulaRef,
         channelsStateRef,
         colorOverridesRef,
+        resolveEffectiveElementColorRef,
+        lockedColorOverridesRef,
+        lockSnapshotPendingRef,
         bandGapRef,
         loadedFilesRef,
         uncachedFilesRef,
@@ -625,6 +652,7 @@ export function useElectronicWorkspace(
       availableSpecies,
       availableOrbitals,
       projectionChannels,
+      activeProjectionPresetMode,
       electronicTabs,
       electronicTabGroups,
       activeElectronicTabId,
@@ -662,6 +690,7 @@ export function useElectronicWorkspace(
       setProjectionChannelColor: controllers.sessionActions.setProjectionChannelColor,
       resetProjectionChannelColors: controllers.sessionActions.resetProjectionChannelColors,
       applyProjectionPreset: controllers.sessionActions.applyProjectionPreset,
+      setLockProjectionColors: controllers.sessionActions.setLockProjectionColors,
       plotSettings,
       updatePlotSettings: controllers.sessionActions.updatePlotSettings,
       cycleGapMarkerPair: controllers.sessionActions.cycleGapMarkerPair,
@@ -678,7 +707,7 @@ export function useElectronicWorkspace(
       unfoldedBand, unfoldingStatus, unfoldingError, unfoldingConfig,
       bandGap,
       fermiMode, manualEFermi, resolvedFermi,
-      availableSpecies, availableOrbitals, projectionChannels,
+      availableSpecies, availableOrbitals, projectionChannels, activeProjectionPresetMode,
       electronicTabs, electronicTabGroups, activeElectronicTabId, canAddElectronicTab,
       controllers, plotSettings, previewContainerSize,
     ],

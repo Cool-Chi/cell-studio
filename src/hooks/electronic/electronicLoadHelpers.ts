@@ -364,18 +364,54 @@ export function extractSpeciesForChannels(
   projected: ProjectedBandData | null,
   dos: DosData | null,
 ): readonly string[] {
-  if (projected && projected.speciesNames.length > 0) return projected.speciesNames;
-  if (dos && dos.hasPartial && dos.speciesNames.length > 0) return dos.speciesNames;
-  return [];
+  const combined: string[] = [];
+  const seen = new Set<string>();
+  const appendList = (list: readonly string[] | undefined): void => {
+    if (!list) return;
+    for (const raw of list) {
+      const sp = raw.trim();
+      if (!sp || seen.has(sp)) continue;
+      seen.add(sp);
+      combined.push(sp);
+    }
+  };
+
+  if (projected && projected.speciesNames.length > 0) {
+    appendList(projected.speciesNames);
+  }
+  if (dos && dos.hasPartial && dos.speciesNames.length > 0) {
+    appendList(dos.speciesNames);
+  }
+
+  if (combined.length === 0) return [];
+  const concrete = combined.filter((sp) => sp !== 'All');
+  return concrete.length > 0 ? concrete : ['All'];
 }
 
 export function extractAvailableOrbitals(
   projected: ProjectedBandData | null,
   dos: DosData | null,
 ): readonly string[] {
-  if (projected && projected.orbitalLabels.length > 0) return projected.orbitalLabels;
-  if (dos && dos.hasPartial && dos.orbitalLabels.length > 0) return dos.orbitalLabels;
-  return [];
+  const combined: string[] = [];
+  const seen = new Set<string>();
+  const appendList = (list: readonly string[] | undefined): void => {
+    if (!list) return;
+    for (const raw of list) {
+      const orb = raw.trim();
+      if (!orb || orb === 'tot' || seen.has(orb)) continue;
+      seen.add(orb);
+      combined.push(orb);
+    }
+  };
+
+  if (projected && projected.orbitalLabels.length > 0) {
+    appendList(projected.orbitalLabels);
+  }
+  if (dos && dos.hasPartial && dos.orbitalLabels.length > 0) {
+    appendList(dos.orbitalLabels);
+  }
+
+  return combined;
 }
 
 export function filterRemainingUncachedFiles(

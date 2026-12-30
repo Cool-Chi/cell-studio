@@ -1,11 +1,12 @@
-import type {
-  BandGapResult,
-  BandProjectionStyle,
-  BandStructureData,
-  DosData,
-  PlotAspectRatioPreset,
-  PlotLegendPosition,
-  UnfoldingColorMode,
+import {
+  getOrbitalShell,
+  type BandGapResult,
+  type BandProjectionStyle,
+  type BandStructureData,
+  type DosData,
+  type PlotAspectRatioPreset,
+  type PlotLegendPosition,
+  type UnfoldingColorMode,
 } from '../../analysis/electronic';
 import { PLATFORM_STORAGE_ADAPTER } from '../../platform';
 import type { StorageLike } from '../useViewportSettings';
@@ -18,6 +19,7 @@ import {
   type ElectronicPlotSettings,
   type ElectronicProjectionChannel,
   type PersistedElectronicPlotPrefs,
+  type ProjectionPresetMode,
   type ResolvedElectronicProjectionChannel,
 } from './electronicWorkspaceTypes';
 
@@ -30,6 +32,25 @@ const VALID_UNFOLD_COLOR_MODES = new Set<UnfoldingColorMode>([
   'weight-colormap',
   'projected',
 ]);
+
+/**
+ * 12 mid-luminance swatches designed for >= 3.0:1 WCAG contrast on both
+ * pure white (#FFFFFF) publication backgrounds and dark (#0F131A) canvases.
+ */
+export const UNIVERSAL_ELECTRONIC_PALETTE = [
+  '#2563EB',
+  '#0891B2',
+  '#0D9488',
+  '#059669',
+  '#558B2F',
+  '#D97706',
+  '#EA580C',
+  '#DC2626',
+  '#DB2777',
+  '#C026D3',
+  '#7C3AED',
+  '#64748B',
+] as const;
 
 const FALLBACK_CHANNEL_PALETTE = [
   '#2563EB',
@@ -76,6 +97,7 @@ export function extractPersistedElectronicPlotPrefs(
     spinDownDashed: settings.spinDownDashed,
     skipBandGap: settings.skipBandGap,
     lockEnergyWindow: settings.lockEnergyWindow,
+    lockProjectionColors: settings.lockProjectionColors,
     showUnfolded: settings.showUnfolded,
     unfoldMinWeight: settings.unfoldMinWeight,
     unfoldPointScale: settings.unfoldPointScale,
@@ -115,6 +137,10 @@ export function sanitizePersistedElectronicPlotPrefs(
     spinDownDashed: validateBoolean(obj.spinDownDashed, defaults.spinDownDashed),
     skipBandGap: validateBoolean(obj.skipBandGap, defaults.skipBandGap),
     lockEnergyWindow: validateBoolean(obj.lockEnergyWindow, defaults.lockEnergyWindow),
+    lockProjectionColors: validateBoolean(
+      obj.lockProjectionColors,
+      defaults.lockProjectionColors,
+    ),
     showUnfolded: validateBoolean(obj.showUnfolded, defaults.showUnfolded),
     unfoldMinWeight: validateNumberInRange(
       obj.unfoldMinWeight,
@@ -563,40 +589,211 @@ export function applyElectronicChannelColorOverride(
   };
 }
 
+const CANONICAL_MAIN_SHELLS = ['s', 'p', 'd', 'f'] as const;
+const CANONICAL_MAIN_SHELL_SET = new Set<string>(CANONICAL_MAIN_SHELLS);
+
+/**
+ * Extract the ordered list of main angular-momentum shells ('s', 'p', 'd', 'f')
+ * represented by `availableOrbitals`.
+ */
+export function extractAvailableMainShells(
+  availableOrbitals: readonly string[],
+): readonly string[] {
+  const present = new Set<string>();
+  for (const raw of availableOrbitals) {
+    const clean = raw.trim();
+    if (!clean) continue;
+    const shell = getOrbitalShell(clean);
+    if (CANONICAL_MAIN_SHELL_SET.has(shell)) {
+      present.add(shell);
+    }
+  }
+  return CANONICAL_MAIN_SHELLS.filter((shell) => present.has(shell));
+}
+
+function buildCandidateOrbitalOrder(availableOrbitals: readonly string[]): readonly string[] {
+  const ordered: string[] = ['tot'];
+  const seen = new Set<string>(['tot']);
+
+  for (const shell of extractAvailableMainShells(availableOrbitals)) {
+    if (!seen.has(shell)) {
+      seen.add(shell);
+      ordered.push(shell);
+    }
+  }
+
+  for (const raw of availableOrbitals) {
+    const clean = raw.trim();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    ordered.push(clean);
+  }
+
+  return ordered;
+}
+
+/**
+ * Build the complete full-toggle candidate projection channel catalog for all species:
+ * `tot` (enabled: true by default), followed by detected main shells (`s`/`p`/`d`/`f`)
+ * and any LORBIT=11 lm sub-orbitals (all enabled: false by default).
+ */
+export function buildFullCandidateChannels(
+  speciesNames: readonly string[],
+  availableOrbitals: readonly string[] = [],
+): ElectronicProjectionChannel[] {
+  if (speciesNames.length === 0) return [];
+  const candidateOrbitals = buildCandidateOrbitalOrder(availableOrbitals);
+  const next: ElectronicProjectionChannel[] = [];
+  const seenSpecies = new Set<string>();
+
+  for (const rawSpecies of speciesNames) {
+    const species = rawSpecies.trim();
+    if (!species || seenSpecies.has(species)) continue;
+    seenSpecies.add(species);
+    for (const orbital of candidateOrbitals) {
+      next.push({
+        id: buildChannelId(species, orbital),
+        species,
+        orbital,
+        label: buildChannelLabel(species, orbital),
+        enabled: orbital === 'tot',
+        customColor: null,
+      });
+    }
+  }
+  return next;
+}
+
+/**
+ * Synchronize projection channels against the full `species x availableOrbitals`
+ * candidate catalog, preserving existing `enabled` and `customColor` flags for
+ * matching channel ids without dropping disabled orbitals.
+ */
 export function syncProjectionChannelsList(
   prev: readonly ElectronicProjectionChannel[],
   speciesNames: readonly string[],
+  availableOrbitals: readonly string[] = [],
 ): readonly ElectronicProjectionChannel[] {
   if (speciesNames.length === 0) return [];
-  const validSpecies = new Set(speciesNames);
-  const preserved = prev.filter((ch) => validSpecies.has(ch.species));
-  if (preserved.length > 0) {
-    // Append any newly discovered species not yet represented
-    const existingSpecies = new Set(preserved.map((ch) => ch.species));
-    const additions = speciesNames
-      .filter((sp) => !existingSpecies.has(sp))
-      .map((sp) => ({
-        id: buildChannelId(sp, 'tot'),
-        species: sp,
-        orbital: 'tot',
-        label: buildChannelLabel(sp, 'tot'),
-        enabled: true,
-        customColor: null,
-      }));
-    return [...preserved, ...additions];
+  const candidates = buildFullCandidateChannels(speciesNames, availableOrbitals);
+  if (prev.length === 0) {
+    return candidates;
   }
-  return buildDefaultChannels(speciesNames);
+
+  const prevById = new Map<string, ElectronicProjectionChannel>();
+  const prevSpecies = new Set<string>();
+  for (const ch of prev) {
+    prevById.set(ch.id, ch);
+    prevSpecies.add(ch.species);
+  }
+
+  return candidates.map((cand) => {
+    const existing = prevById.get(cand.id);
+    if (existing) {
+      return {
+        ...cand,
+        enabled: existing.enabled,
+        customColor: existing.customColor,
+      };
+    }
+    if (prevSpecies.has(cand.species)) {
+      return {
+        ...cand,
+        enabled: false,
+        customColor: null,
+      };
+    }
+    return cand;
+  });
+}
+
+/**
+ * Derive the active projection preset mode strictly from the current enabled set:
+ * - `'by-element'` when enabled ids exactly equal `{ species:tot }` for all species;
+ * - `'by-shell'` when enabled ids exactly equal `{ species:shell }` for all species and detected main shells;
+ * - `'custom'` for any other state (coexisting `tot` + sub-orbitals, lm sub-orbitals, partial, or empty).
+ */
+export function deriveProjectionPresetMode(
+  channels: readonly ElectronicProjectionChannel[],
+  availableOrbitals: readonly string[],
+): ProjectionPresetMode {
+  if (channels.length === 0) return 'custom';
+
+  const speciesSet = new Set<string>();
+  const enabledIds = new Set<string>();
+  for (const ch of channels) {
+    speciesSet.add(ch.species);
+    if (ch.enabled) {
+      enabledIds.add(ch.id);
+    }
+  }
+  if (speciesSet.size === 0 || enabledIds.size === 0) {
+    return 'custom';
+  }
+
+  if (enabledIds.size === speciesSet.size) {
+    let allTot = true;
+    for (const sp of speciesSet) {
+      if (!enabledIds.has(buildChannelId(sp, 'tot'))) {
+        allTot = false;
+        break;
+      }
+    }
+    if (allTot) return 'by-element';
+  }
+
+  const mainShells = extractAvailableMainShells(availableOrbitals);
+  if (mainShells.length > 0 && enabledIds.size === speciesSet.size * mainShells.length) {
+    let allShells = true;
+    for (const sp of speciesSet) {
+      for (const shell of mainShells) {
+        if (!enabledIds.has(buildChannelId(sp, shell))) {
+          allShells = false;
+          break;
+        }
+      }
+      if (!allShells) break;
+    }
+    if (allShells) return 'by-shell';
+  }
+
+  return 'custom';
+}
+
+/**
+ * Apply `'by-element'` or `'by-shell'` preset non-destructively over the full
+ * candidate channel catalog, toggling `enabled` flags without dropping candidates
+ * or custom colors.
+ */
+export function applyProjectionPresetToChannels(
+  prev: readonly ElectronicProjectionChannel[],
+  preset: 'by-element' | 'by-shell',
+  speciesNames: readonly string[],
+  availableOrbitals: readonly string[],
+): readonly ElectronicProjectionChannel[] {
+  if (speciesNames.length === 0) return [];
+  const fullCatalog = syncProjectionChannelsList(prev, speciesNames, availableOrbitals);
+  const mainShells = extractAvailableMainShells(availableOrbitals);
+  const shellSet = new Set<string>(mainShells);
+
+  if (preset === 'by-element' || shellSet.size === 0) {
+    return fullCatalog.map((ch) => ({
+      ...ch,
+      enabled: ch.orbital === 'tot',
+    }));
+  }
+
+  return fullCatalog.map((ch) => ({
+    ...ch,
+    enabled: shellSet.has(ch.orbital),
+  }));
 }
 
 export function buildShellPresetChannels(
   speciesList: readonly string[],
   orbitalList: readonly string[],
 ): ElectronicProjectionChannel[] {
-  const shells: string[] = [];
-  if (orbitalList.some((o) => o.startsWith('s'))) shells.push('s');
-  if (orbitalList.some((o) => o.startsWith('p'))) shells.push('p');
-  if (orbitalList.some((o) => o.startsWith('d'))) shells.push('d');
-  if (orbitalList.some((o) => o.startsWith('f'))) shells.push('f');
+  const shells = extractAvailableMainShells(orbitalList);
 
   if (shells.length === 0) {
     return buildDefaultChannels(speciesList);
@@ -616,6 +813,135 @@ export function buildShellPresetChannels(
     }
   }
   return next;
+}
+
+export function isElectronicColorOverridesEmpty(
+  overrides: ElectronicColorOverrides,
+): boolean {
+  return (
+    Object.keys(overrides.species).length === 0 &&
+    Object.keys(overrides.channels).length === 0
+  );
+}
+
+/**
+ * Capture a complete in-memory color snapshot of all currently presented species
+ * and customized channels so cross-tab color locking prevents untouched species
+ * from drifting across 3D per-tab palettes.
+ */
+export function snapshotEffectiveProjectionColors(
+  channels: readonly ElectronicProjectionChannel[],
+  colorOverrides: ElectronicColorOverrides,
+  resolveEffectiveElementColor: (symbol: string) => string,
+  extraSnapshot?: ElectronicColorOverrides,
+): ElectronicColorOverrides {
+  const species: Record<string, string> = { ...colorOverrides.species };
+  const channelsMap: Record<string, string> = { ...colorOverrides.channels };
+
+  const seenSpecies = new Set<string>();
+  let speciesIndex = 0;
+
+  for (const ch of channels) {
+    const cleanSpecies = ch.species.trim();
+    if (!cleanSpecies) continue;
+    if (!seenSpecies.has(cleanSpecies)) {
+      seenSpecies.add(cleanSpecies);
+      if (!species[cleanSpecies]) {
+        species[cleanSpecies] = resolveElectronicChannelColor(
+          cleanSpecies,
+          'tot',
+          colorOverrides,
+          resolveEffectiveElementColor,
+          speciesIndex,
+        );
+      }
+      speciesIndex += 1;
+    }
+    if (ch.orbital !== 'tot' && ch.customColor && !channelsMap[ch.id]) {
+      channelsMap[ch.id] = ch.customColor;
+    }
+  }
+
+  if (extraSnapshot) {
+    for (const [sp, color] of Object.entries(extraSnapshot.species)) {
+      const clean = sp.trim();
+      if (clean && color) {
+        species[clean] = color;
+      }
+    }
+    for (const [chId, color] of Object.entries(extraSnapshot.channels)) {
+      const clean = chId.trim();
+      if (clean && color) {
+        channelsMap[clean] = color;
+      }
+    }
+  }
+
+  return {
+    species,
+    channels: channelsMap,
+  };
+}
+
+/**
+ * Overlay locked color entries onto a target tab's base color overrides for
+ * matching species and channels only. Never mutates `lockedOverrides` and leaves
+ * unmatched species falling back to their default/3D palette.
+ */
+export function applyLockedColorOverrides(
+  targetBaseOverrides: ElectronicColorOverrides,
+  lockedOverrides: ElectronicColorOverrides,
+  targetSpecies: readonly string[],
+  targetChannels: readonly ElectronicProjectionChannel[],
+): ElectronicColorOverrides {
+  if (isElectronicColorOverridesEmpty(lockedOverrides)) {
+    return targetBaseOverrides;
+  }
+
+  const nextSpecies: Record<string, string> = { ...targetBaseOverrides.species };
+  const nextChannels: Record<string, string> = { ...targetBaseOverrides.channels };
+
+  const speciesSet = new Set<string>();
+  for (const sp of targetSpecies) {
+    const clean = sp.trim();
+    if (clean) speciesSet.add(clean);
+  }
+  for (const ch of targetChannels) {
+    const clean = ch.species.trim();
+    if (clean) speciesSet.add(clean);
+  }
+
+  for (const sp of speciesSet) {
+    const lockedSpColor = lockedOverrides.species[sp];
+    if (lockedSpColor) {
+      nextSpecies[sp] = lockedSpColor;
+    }
+  }
+
+  for (const ch of targetChannels) {
+    if (ch.orbital === 'tot') continue;
+    const lockedChColor = lockedOverrides.channels[ch.id];
+    if (lockedChColor) {
+      nextChannels[ch.id] = lockedChColor;
+    } else if (lockedOverrides.species[ch.species]) {
+      // Locked species color takes precedence over stale orbital overrides on the target tab.
+      delete nextChannels[ch.id];
+    }
+  }
+
+  for (const [key, color] of Object.entries(lockedOverrides.channels)) {
+    const sepIdx = key.indexOf(':');
+    if (sepIdx <= 0) continue;
+    const sp = key.slice(0, sepIdx).trim();
+    if (speciesSet.has(sp)) {
+      nextChannels[key] = color;
+    }
+  }
+
+  return {
+    species: nextSpecies,
+    channels: nextChannels,
+  };
 }
 
 export function computeNextGapMarkerPlotSettings(

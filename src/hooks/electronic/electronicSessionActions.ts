@@ -10,16 +10,17 @@ import {
 } from './electronicLoadHelpers';
 import {
   applyElectronicChannelColorOverride,
+  applyLockedColorOverrides,
+  applyProjectionPresetToChannels,
   buildChannelId,
   buildChannelLabel,
-  buildDefaultChannels,
-  buildShellPresetChannels,
   clampActiveGapPairIndex,
   clearPersistedElectronicPlotPrefs,
   computeNextGapMarkerPlotSettings,
   resolveElectronicPrefsStorage,
   sanitizeElectronicPlotSettingsPatch,
   savePersistedElectronicPlotPrefs,
+  snapshotEffectiveProjectionColors,
   writeMemorizedGapPairIndex,
 } from './electronicPlotPrefs';
 import {
@@ -916,6 +917,8 @@ export function createElectronicSessionActionsController(
         dosMax: DEFAULT_ELECTRONIC_PLOT_SETTINGS.dosMax,
         activeGapPairIndex: 0,
       };
+      refs.lockedColorOverridesRef.current = EMPTY_ELECTRONIC_COLOR_OVERRIDES;
+      refs.lockSnapshotPendingRef.current = nextPlotSettings.lockProjectionColors;
       refs.plotSettingsRef.current = nextPlotSettings;
       setters.setPlotSettings(nextPlotSettings);
     };
@@ -946,6 +949,14 @@ export function createElectronicSessionActionsController(
       );
       refs.colorOverridesRef.current = nextOverrides;
       setters.setColorOverrides(nextOverrides);
+      if (refs.plotSettingsRef.current.lockProjectionColors) {
+        refs.lockedColorOverridesRef.current = applyElectronicChannelColorOverride(
+          refs.lockedColorOverridesRef.current,
+          id,
+          customColor,
+        );
+        refs.lockSnapshotPendingRef.current = false;
+      }
     }
     const prev = refs.channelsStateRef.current;
     const next = prev.some((ch) => ch.id === id)
@@ -989,6 +1000,14 @@ export function createElectronicSessionActionsController(
       );
       refs.colorOverridesRef.current = nextOverrides;
       setters.setColorOverrides(nextOverrides);
+      if (refs.plotSettingsRef.current.lockProjectionColors) {
+        refs.lockedColorOverridesRef.current = applyElectronicChannelColorOverride(
+          refs.lockedColorOverridesRef.current,
+          channelId,
+          color,
+        );
+        refs.lockSnapshotPendingRef.current = false;
+      }
       const nextChannels = refs.channelsStateRef.current.map((ch) =>
         ch.id === channelId ? { ...ch, customColor: color } : ch,
       );
@@ -1000,6 +1019,10 @@ export function createElectronicSessionActionsController(
     () => {
       refs.colorOverridesRef.current = EMPTY_ELECTRONIC_COLOR_OVERRIDES;
       setters.setColorOverrides(EMPTY_ELECTRONIC_COLOR_OVERRIDES);
+      if (refs.plotSettingsRef.current.lockProjectionColors) {
+        refs.lockedColorOverridesRef.current = EMPTY_ELECTRONIC_COLOR_OVERRIDES;
+        refs.lockSnapshotPendingRef.current = false;
+      }
       const nextChannels = refs.channelsStateRef.current.map((ch) =>
         ch.customColor === null ? ch : { ...ch, customColor: null },
       );
@@ -1013,12 +1036,73 @@ export function createElectronicSessionActionsController(
     const speciesList = refs.availableSpeciesRef.current;
     const orbitalList = refs.availableOrbitalsRef.current;
     if (speciesList.length === 0) return;
-    const next =
-      preset === 'by-element'
-        ? buildDefaultChannels(speciesList)
-        : buildShellPresetChannels(speciesList, orbitalList);
+    const next = applyProjectionPresetToChannels(
+      refs.channelsStateRef.current,
+      preset,
+      speciesList,
+      orbitalList,
+    );
     refs.channelsStateRef.current = next;
     setters.setChannelsState(next);
+  };
+
+  // StrictMode-safe (ADR-068): all ref/storage updates execute outside React setState updaters.
+  const setLockProjectionColors: ElectronicSessionActionsController['setLockProjectionColors'] = (
+    locked,
+    snapshotColors,
+  ) => {
+    const prevPlotSettings = refs.plotSettingsRef.current;
+    if (locked) {
+      if (!prevPlotSettings.lockProjectionColors) {
+        // Save the active tab's un-locked overrides to its hot entry before enabling lock.
+        groupLoader.syncActiveHotEntryMetadata();
+      }
+      const snapshot = snapshotEffectiveProjectionColors(
+        refs.channelsStateRef.current,
+        refs.colorOverridesRef.current,
+        refs.resolveEffectiveElementColorRef.current,
+        snapshotColors,
+      );
+      refs.lockedColorOverridesRef.current = snapshot;
+      refs.lockSnapshotPendingRef.current = false;
+
+      const nextPlotSettings: ElectronicPlotSettings = prevPlotSettings.lockProjectionColors
+        ? prevPlotSettings
+        : { ...prevPlotSettings, lockProjectionColors: true };
+      refs.plotSettingsRef.current = nextPlotSettings;
+      setters.setPlotSettings(nextPlotSettings);
+      savePersistedElectronicPlotPrefs(
+        nextPlotSettings,
+        resolveElectronicPrefsStorage(refs.plotPrefsStorageRef.current),
+      );
+
+      if (snapshotColors) {
+        const nextDisplayed = applyLockedColorOverrides(
+          refs.colorOverridesRef.current,
+          snapshot,
+          refs.availableSpeciesRef.current,
+          refs.channelsStateRef.current,
+        );
+        refs.colorOverridesRef.current = nextDisplayed;
+        setters.setColorOverrides(nextDisplayed);
+      }
+      return;
+    }
+
+    const nextPlotSettings: ElectronicPlotSettings = prevPlotSettings.lockProjectionColors
+      ? { ...prevPlotSettings, lockProjectionColors: false }
+      : prevPlotSettings;
+    refs.plotSettingsRef.current = nextPlotSettings;
+    setters.setPlotSettings(nextPlotSettings);
+    savePersistedElectronicPlotPrefs(
+      nextPlotSettings,
+      resolveElectronicPrefsStorage(refs.plotPrefsStorageRef.current),
+    );
+    refs.lockSnapshotPendingRef.current = false;
+    refs.lockedColorOverridesRef.current = EMPTY_ELECTRONIC_COLOR_OVERRIDES;
+    // Commit active tab's displayed overrides into active hot entry (no flicker) while other
+    // hot entries retain their untouched original colorOverrides.
+    groupLoader.syncActiveHotEntryMetadata();
   };
 
   const resolveActiveGapPairCount = (
@@ -1063,9 +1147,23 @@ export function createElectronicSessionActionsController(
   const updatePlotSettings: ElectronicSessionActionsController['updatePlotSettings'] = (
     patch,
   ) => {
+    const prevPlotSettings = refs.plotSettingsRef.current;
+    const lockChanged =
+      typeof patch.lockProjectionColors === 'boolean' &&
+      patch.lockProjectionColors !== prevPlotSettings.lockProjectionColors;
+    if (lockChanged && patch.lockProjectionColors === true) {
+      groupLoader.syncActiveHotEntryMetadata();
+      refs.lockedColorOverridesRef.current = snapshotEffectiveProjectionColors(
+        refs.channelsStateRef.current,
+        refs.colorOverridesRef.current,
+        refs.resolveEffectiveElementColorRef.current,
+      );
+      refs.lockSnapshotPendingRef.current = false;
+    }
+
     const sanitizedPatch = sanitizeElectronicPlotSettingsPatch(patch);
     const merged: ElectronicPlotSettings = {
-      ...refs.plotSettingsRef.current,
+      ...prevPlotSettings,
       ...sanitizedPatch,
     };
     const next: ElectronicPlotSettings =
@@ -1085,6 +1183,11 @@ export function createElectronicSessionActionsController(
       next,
       resolveElectronicPrefsStorage(refs.plotPrefsStorageRef.current),
     );
+    if (lockChanged && patch.lockProjectionColors === false) {
+      refs.lockSnapshotPendingRef.current = false;
+      refs.lockedColorOverridesRef.current = EMPTY_ELECTRONIC_COLOR_OVERRIDES;
+      groupLoader.syncActiveHotEntryMetadata();
+    }
     if ('activeGapPairIndex' in patch) {
       syncActiveGapPairMemory(next.activeGapPairIndex);
     }
@@ -1107,7 +1210,10 @@ export function createElectronicSessionActionsController(
       resolveElectronicPrefsStorage(refs.plotPrefsStorageRef.current),
     );
     refs.plotSettingsRef.current = DEFAULT_ELECTRONIC_PLOT_SETTINGS;
+    refs.lockedColorOverridesRef.current = EMPTY_ELECTRONIC_COLOR_OVERRIDES;
+    refs.lockSnapshotPendingRef.current = false;
     setters.setPlotSettings(DEFAULT_ELECTRONIC_PLOT_SETTINGS);
+    groupLoader.syncActiveHotEntryMetadata();
     syncActiveGapPairMemory(0);
   };
 
@@ -1151,6 +1257,7 @@ export function createElectronicSessionActionsController(
     setProjectionChannelColor,
     resetProjectionChannelColors,
     applyProjectionPreset,
+    setLockProjectionColors,
     updatePlotSettings,
     cycleGapMarkerPair,
     resetPlotSettings,

@@ -61,8 +61,9 @@ function createMemoryStorage(initial: Record<string, string> = {}): StorageLike 
 }
 
 describe('useElectronicWorkspace plot preferences persistence', () => {
-  it('saves and restores all 15 persisted fields under cellstudio-electronic-plot-prefs-v1', () => {
+  it('saves and restores all 16 persisted fields under cellstudio-electronic-plot-prefs-v1', () => {
     const storage = createMemoryStorage();
+    expect(DEFAULT_ELECTRONIC_PLOT_SETTINGS.lockProjectionColors).toBe(false);
     expect(DEFAULT_ELECTRONIC_PLOT_SETTINGS.showUnfolded).toBe(false);
     expect(DEFAULT_ELECTRONIC_PLOT_SETTINGS.unfoldMinWeight).toBe(0.03);
     expect(DEFAULT_ELECTRONIC_PLOT_SETTINGS.unfoldPointScale).toBe(1.0);
@@ -86,6 +87,7 @@ describe('useElectronicWorkspace plot preferences persistence', () => {
       spinDownDashed: false,
       skipBandGap: true,
       lockEnergyWindow: true,
+      lockProjectionColors: true,
       showUnfolded: true,
       unfoldMinWeight: 0.08,
       unfoldPointScale: 1.75,
@@ -105,6 +107,7 @@ describe('useElectronicWorkspace plot preferences persistence', () => {
       'fontScale',
       'lineWidth',
       'lockEnergyWindow',
+      'lockProjectionColors',
       'projectionStyle',
       'showLegend',
       'showUnfolded',
@@ -114,13 +117,15 @@ describe('useElectronicWorkspace plot preferences persistence', () => {
       'unfoldMinWeight',
       'unfoldPointScale',
     ]);
-    // Per-dataset and session-only fields must never leak into persisted plot preferences
+    // Per-dataset and session-only fields (including locked color table) must never leak into persisted plot preferences
     expect(parsedRaw).not.toHaveProperty('energyWindow');
     expect(parsedRaw).not.toHaveProperty('dosMax');
     expect(parsedRaw).not.toHaveProperty('activeGapPairIndex');
     expect(parsedRaw).not.toHaveProperty('layoutMode');
     expect(parsedRaw).not.toHaveProperty('energyAxisTitleOverride');
     expect(parsedRaw).not.toHaveProperty('legendPosition');
+    expect(parsedRaw).not.toHaveProperty('lockedColorOverrides');
+    expect(parsedRaw).not.toHaveProperty('colorOverrides');
 
     const loaded = loadPersistedElectronicPlotPrefs(storage);
     expect(loaded).toEqual(extractPersistedElectronicPlotPrefs(customSettings));
@@ -164,6 +169,7 @@ describe('useElectronicWorkspace plot preferences persistence', () => {
       spinDownDashed: false, // valid
       skipBandGap: 1, // wrong type
       lockEnergyWindow: true, // valid
+      lockProjectionColors: 'yes', // wrong type
       showUnfolded: 'true', // wrong type
       unfoldMinWeight: 1.5, // out of [0, 1]
       unfoldPointScale: 0.1, // out of [0.3, 3.0]
@@ -182,6 +188,7 @@ describe('useElectronicWorkspace plot preferences persistence', () => {
       spinDownDashed: false,
       skipBandGap: defaults.skipBandGap,
       lockEnergyWindow: true,
+      lockProjectionColors: defaults.lockProjectionColors,
       showUnfolded: defaults.showUnfolded,
       unfoldMinWeight: defaults.unfoldMinWeight,
       unfoldPointScale: defaults.unfoldPointScale,
@@ -189,11 +196,13 @@ describe('useElectronicWorkspace plot preferences persistence', () => {
     });
 
     const sanitizedValidUnfold = sanitizePersistedElectronicPlotPrefs({
+      lockProjectionColors: true,
       showUnfolded: true,
       unfoldMinWeight: 0.0,
       unfoldPointScale: 3.0,
       unfoldColorMode: 'monochrome',
     });
+    expect(sanitizedValidUnfold.lockProjectionColors).toBe(true);
     expect(sanitizedValidUnfold.showUnfolded).toBe(true);
     expect(sanitizedValidUnfold.unfoldMinWeight).toBe(0.0);
     expect(sanitizedValidUnfold.unfoldPointScale).toBe(3.0);
@@ -660,6 +669,9 @@ describe('Phase 1 Task 4: Session field sanitizers and 64-entry LRU gap pair mem
         structureFormulaRef: { current: null },
         channelsStateRef: { current: [] },
         colorOverridesRef: { current: EMPTY_ELECTRONIC_COLOR_OVERRIDES },
+        resolveEffectiveElementColorRef: { current: () => '#2563EB' },
+        lockedColorOverridesRef: { current: EMPTY_ELECTRONIC_COLOR_OVERRIDES },
+        lockSnapshotPendingRef: { current: false },
         bandGapRef: { current: makeGapWithPairs(4) },
         loadedFilesRef: { current: [] },
         uncachedFilesRef: { current: [] },
@@ -753,5 +765,28 @@ describe('Phase 1 Task 4: Session field sanitizers and 64-entry LRU gap pair mem
       totalGapPairs: 2,
     });
     expect(clampedSwitch.activeGapPairIndex).toBe(0);
+
+    // 7. setLockProjectionColors persists only the boolean toggle (never the color map), and resetPlotSettings clears both
+    sessionActions.setLockProjectionColors(true, {
+      species: { Pb: '#DC2626' },
+      channels: { 'Pb:p': '#059669' },
+    });
+    expect(currentPlotSettings.lockProjectionColors).toBe(true);
+    expect(runtimeCtx.refs.lockedColorOverridesRef.current).toEqual({
+      species: { Pb: '#DC2626' },
+      channels: { 'Pb:p': '#059669' },
+    });
+    expect(loadPersistedElectronicPlotPrefs(storage).lockProjectionColors).toBe(true);
+    const persistedRaw = JSON.parse(
+      storage.getItem(ELECTRONIC_PLOT_PREFS_STORAGE_KEY) ?? '{}',
+    ) as Record<string, unknown>;
+    expect(persistedRaw).not.toHaveProperty('lockedColorOverrides');
+
+    sessionActions.resetPlotSettings();
+    expect(currentPlotSettings.lockProjectionColors).toBe(false);
+    expect(runtimeCtx.refs.lockedColorOverridesRef.current).toEqual(
+      EMPTY_ELECTRONIC_COLOR_OVERRIDES,
+    );
+    expect(loadPersistedElectronicPlotPrefs(storage).lockProjectionColors).toBe(false);
   });
 });
