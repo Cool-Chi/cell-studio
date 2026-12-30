@@ -3,6 +3,7 @@ import {
   DEFAULT_VECTOR_OVERLAY_SETTINGS,
   DEFAULT_VIEWER_SETTINGS,
   autoDetectPolyhedronRules,
+  buildMeasurementCanonicalKey,
   createDefaultBondSpecForPair,
   detectBondSpecs,
   type BondRulesMode,
@@ -10,12 +11,15 @@ import {
   type ColorPaletteId,
   type DisplayStyle,
   type LatticePlaneRule,
+  type MeasurementMode,
+  type MeasurementRecord,
   type VectorFieldData,
   type ViewerSettings,
 } from '../../viewer';
 import {
   EMPTY_ELEMENT_COLORS,
   EMPTY_LATTICE_PLANES,
+  EMPTY_MEASUREMENT_KEYS,
   type BondSpecPatch,
   type DisplayStyleTransitionResult,
   type HydrateViewportSessionInput,
@@ -350,4 +354,110 @@ export function resolveMeasurementAtoms<T>(
     if (atom) resolved.push(atom);
   }
   return resolved;
+}
+
+export interface MeasurementPickTransitionInput {
+  readonly mode: MeasurementMode;
+  readonly measurements: readonly MeasurementRecord[];
+  readonly pendingKeys: readonly string[];
+  readonly pickedKey: string;
+  readonly createId: () => string;
+}
+
+export interface MeasurementPickTransitionResult {
+  readonly measurements: readonly MeasurementRecord[];
+  readonly pendingKeys: readonly string[];
+  readonly completedRecord: MeasurementRecord | null;
+}
+
+/**
+ * Pure multi-measurement state machine (zero React/DOM dependencies):
+ * - Duplicate/self-pick inside `pendingKeys` is ignored so degenerate 0 Å legs never form.
+ * - `'distance'` mode: 1st pick -> pending `[k1]`, 2nd pick -> commit undirected-deduped
+ *   distance record & clear pending; 3rd pick opens a fresh distance (never enters angle).
+ * - `'angle'` mode: 1st/2nd picks -> pending `[k1]`, `[k1, k2]`, 3rd pick -> commit
+ *   undirected-deduped angle record & clear pending; 4th pick opens a fresh angle.
+ */
+export function commitMeasurementPickState(
+  input: MeasurementPickTransitionInput,
+): MeasurementPickTransitionResult {
+  const { mode, measurements, pendingKeys, pickedKey, createId } = input;
+
+  if (pendingKeys.includes(pickedKey)) {
+    return {
+      measurements,
+      pendingKeys,
+      completedRecord: null,
+    };
+  }
+
+  const targetCount = mode === 'distance' ? 2 : 3;
+  const nextPending = [...pendingKeys, pickedKey];
+  if (nextPending.length < targetCount) {
+    return {
+      measurements,
+      pendingKeys: nextPending,
+      completedRecord: null,
+    };
+  }
+
+  const candidateKeys = nextPending.slice(0, targetCount);
+  const canonical = buildMeasurementCanonicalKey(mode, candidateKeys);
+  const isDuplicate = measurements.some(
+    (record) =>
+      record.kind === mode &&
+      buildMeasurementCanonicalKey(record.kind, record.instanceKeys) === canonical,
+  );
+  if (isDuplicate) {
+    return {
+      measurements,
+      pendingKeys: EMPTY_MEASUREMENT_KEYS,
+      completedRecord: null,
+    };
+  }
+
+  const record: MeasurementRecord = {
+    id: createId(),
+    kind: mode,
+    instanceKeys: candidateKeys,
+  };
+  return {
+    measurements: [...measurements, record],
+    pendingKeys: EMPTY_MEASUREMENT_KEYS,
+    completedRecord: record,
+  };
+}
+
+export function removeMeasurementById(
+  measurements: readonly MeasurementRecord[],
+  id: string,
+): readonly MeasurementRecord[] {
+  const next = measurements.filter((record) => record.id !== id);
+  return next.length === measurements.length ? measurements : next;
+}
+
+export function cloneMeasurementRecords(
+  records: readonly MeasurementRecord[],
+): readonly MeasurementRecord[] {
+  if (records.length === 0) return [];
+  return records.map((record) => ({
+    id: record.id,
+    kind: record.kind,
+    instanceKeys: [...record.instanceKeys],
+  }));
+}
+
+/**
+ * Compatibility bridge for Phase 1 consumers still reading single-record `measurementKeys`:
+ * prefers active `pendingKeys`, otherwise exposes the most recently completed record's keys.
+ */
+export function deriveLegacyMeasurementKeys(
+  measurements: readonly MeasurementRecord[],
+  pendingKeys: readonly string[],
+): readonly string[] {
+  if (pendingKeys.length > 0) return pendingKeys;
+  if (measurements.length > 0) {
+    return measurements[measurements.length - 1]!.instanceKeys;
+  }
+  return EMPTY_MEASUREMENT_KEYS;
 }

@@ -17,6 +17,8 @@ import {
   loadSampleStructure,
   type AxisPreset,
   type ColorPaletteId,
+  type MeasurementMode,
+  type MeasurementRecord,
   type ThemeMode,
   type VectorFieldData,
   type ViewerSettings,
@@ -69,6 +71,9 @@ export interface WorkspaceTab {
   readonly ioWarnings: readonly IoWarning[];
   readonly interactionMode: InteractionMode;
   readonly measurementKeys: readonly string[];
+  readonly measurementMode: MeasurementMode;
+  readonly measurements: readonly MeasurementRecord[];
+  readonly pendingMeasurementKeys: readonly string[];
   readonly activeAxisPreset: AxisPreset | null;
   /** Associated M9.7 project calculation node id, if opened from a project tree. */
   readonly projectNodeId?: string;
@@ -94,6 +99,9 @@ export interface WorkspaceTabSnapshotPatch {
   readonly ioWarnings?: readonly IoWarning[];
   readonly interactionMode?: InteractionMode;
   readonly measurementKeys?: readonly string[];
+  readonly measurementMode?: MeasurementMode;
+  readonly measurements?: readonly MeasurementRecord[];
+  readonly pendingMeasurementKeys?: readonly string[];
   readonly activeAxisPreset?: AxisPreset | null;
   readonly projectNodeId?: string;
   readonly projectFilePath?: string;
@@ -123,6 +131,9 @@ export interface CreateWorkspaceTabInput {
   readonly ioWarnings?: readonly IoWarning[];
   readonly interactionMode?: InteractionMode;
   readonly measurementKeys?: readonly string[];
+  readonly measurementMode?: MeasurementMode;
+  readonly measurements?: readonly MeasurementRecord[];
+  readonly pendingMeasurementKeys?: readonly string[];
   readonly activeAxisPreset?: AxisPreset | null;
   readonly projectNodeId?: string;
   readonly projectFilePath?: string;
@@ -294,6 +305,17 @@ export function cloneCameraState(
   };
 }
 
+function cloneTabMeasurements(
+  records: readonly MeasurementRecord[] | undefined,
+): readonly MeasurementRecord[] {
+  if (!records || records.length === 0) return [];
+  return records.map((record) => ({
+    id: record.id,
+    kind: record.kind,
+    instanceKeys: [...record.instanceKeys],
+  }));
+}
+
 export function formatDuplicateSourceLabel(
   baseLabel: string,
   existingLabels: readonly string[],
@@ -338,6 +360,9 @@ export function createWorkspaceTab(input: CreateWorkspaceTabInput): WorkspaceTab
     ioWarnings: input.ioWarnings ? [...input.ioWarnings] : [],
     interactionMode: input.interactionMode ?? 'inspect',
     measurementKeys: input.measurementKeys ? [...input.measurementKeys] : [],
+    measurementMode: input.measurementMode ?? 'distance',
+    measurements: cloneTabMeasurements(input.measurements),
+    pendingMeasurementKeys: input.pendingMeasurementKeys ? [...input.pendingMeasurementKeys] : [],
     activeAxisPreset: input.activeAxisPreset ?? null,
     ...(input.projectNodeId !== undefined ? { projectNodeId: input.projectNodeId } : {}),
     ...(input.projectFilePath !== undefined
@@ -416,6 +441,13 @@ export function updateTabSnapshot(
       ...(patch.measurementKeys !== undefined
         ? { measurementKeys: [...patch.measurementKeys] }
         : {}),
+      ...(patch.measurementMode !== undefined ? { measurementMode: patch.measurementMode } : {}),
+      ...(patch.measurements !== undefined
+        ? { measurements: cloneTabMeasurements(patch.measurements) }
+        : {}),
+      ...(patch.pendingMeasurementKeys !== undefined
+        ? { pendingMeasurementKeys: [...patch.pendingMeasurementKeys] }
+        : {}),
       ...(patch.activeAxisPreset !== undefined
         ? { activeAxisPreset: patch.activeAxisPreset }
         : {}),
@@ -454,6 +486,9 @@ function isWorkspaceTab(
     input.ioWarnings !== undefined &&
     input.interactionMode !== undefined &&
     input.measurementKeys !== undefined &&
+    input.measurementMode !== undefined &&
+    input.measurements !== undefined &&
+    input.pendingMeasurementKeys !== undefined &&
     input.activeAxisPreset !== undefined
   );
 }
@@ -583,6 +618,9 @@ export function duplicateWorkspaceTab(
     ioWarnings: sourceTab.ioWarnings.map((w) => ({ code: w.code, message: w.message })),
     interactionMode: sourceTab.interactionMode,
     measurementKeys: [],
+    measurementMode: sourceTab.measurementMode ?? 'distance',
+    measurements: [],
+    pendingMeasurementKeys: [],
     activeAxisPreset: sourceTab.activeAxisPreset,
     polyhedraAutoEnabled: sourceTab.polyhedraAutoEnabled ?? false,
     hasCustomColorPalette: sourceTab.hasCustomColorPalette ?? false,
@@ -911,6 +949,9 @@ export function openPinnedTab(
       ioWarnings: input.ioWarnings ? [...input.ioWarnings] : [],
       interactionMode: 'inspect',
       measurementKeys: [],
+      measurementMode: 'distance',
+      measurements: [],
+      pendingMeasurementKeys: [],
       activeAxisPreset: null,
       projectNodeId: input.projectNodeId,
       projectFilePath: input.projectFilePath,
@@ -958,6 +999,9 @@ export function openPinnedTab(
     ioWarnings: input.ioWarnings,
     interactionMode: 'inspect',
     measurementKeys: [],
+    measurementMode: 'distance',
+    measurements: [],
+    pendingMeasurementKeys: [],
     activeAxisPreset: null,
     projectNodeId: input.projectNodeId,
     projectFilePath: input.projectFilePath,

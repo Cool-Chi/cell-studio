@@ -1,30 +1,51 @@
 /**
- * 3D dashed measurement line (renderOrder = 10) and 2D screen-projected
- * distance/angle/point overlay label emitter for `CrystalViewport`.
+ * 3D multi-measurement overlay (batched dashed lines at renderOrder = 10 and
+ * 3D angle arcs at renderOrder = 9) and 2D screen-projected label emitter for
+ * `CrystalViewport`.
  *
  * Ownership contract:
- * - Owns the replaceable `measurementLine` geometry and material, plus a
- *   pre-allocated scratch vector for zero-GC per-frame projection.
+ * - Owns a dedicated `THREE.Group` (`measurementGroup`) containing replaceable
+ *   batched `THREE.LineSegments` geometries and materials, plus a pre-allocated
+ *   scratch vector for zero-GC per-frame projection.
+ * - Strictly disposes every replaced/removed BufferGeometry and Material.
  * - Zero React imports.
  */
 import * as THREE from 'three';
-import { measureAngle, measureDistance, type RenderAtomInstance } from '../viewer';
+import {
+  buildMeasurementLabelDescriptors,
+  collectHighlightedMeasurementAtoms,
+  computeAngleArcPoints,
+  computeAngleLabelAnchor,
+  measureAngle,
+  measureDistance,
+  type RenderAtomInstance,
+  type ResolvedMeasurement,
+} from '../viewer';
 
 export interface MeasurementOverlayItem {
   readonly id: string;
+  readonly measurementId?: string;
   readonly kind: 'distance' | 'angle' | 'point';
   readonly text: string;
   readonly x: number;
   readonly y: number;
 }
 
+const MEASUREMENT_LINE_COLOR = 0xf59e0b;
+const MEASUREMENT_ARC_COLOR = 0x38bdf8;
+
 export class ViewportMeasurementOverlay {
   private readonly scene: THREE.Scene;
   private readonly container: HTMLElement;
   private readonly onOverlaysChange?: (overlays: readonly MeasurementOverlayItem[]) => void;
 
-  private measurementAtoms: readonly RenderAtomInstance[] = [];
-  private measurementLine: THREE.Line | null = null;
+  private readonly measurementGroup: THREE.Group;
+  private resolvedMeasurements: readonly ResolvedMeasurement[] = [];
+  private pendingAtoms: readonly RenderAtomInstance[] = [];
+  private highlightedAtoms: readonly RenderAtomInstance[] = [];
+
+  private dashedLineSegments: THREE.LineSegments | null = null;
+  private angleArcSegments: THREE.LineSegments | null = null;
   private lastOverlaySignature = '';
   private readonly scratchVec = new THREE.Vector3();
 
@@ -36,127 +57,198 @@ export class ViewportMeasurementOverlay {
     this.scene = scene;
     this.container = container;
     this.onOverlaysChange = onOverlaysChange;
+    this.measurementGroup = new THREE.Group();
+    this.measurementGroup.name = 'measurement-overlay-group';
+    this.scene.add(this.measurementGroup);
   }
 
-  public getMeasurementAtoms(): readonly RenderAtomInstance[] {
-    return this.measurementAtoms;
+  public getMeasurementGroup(): THREE.Group {
+    return this.measurementGroup;
   }
 
   public getMeasurementLine(): THREE.Line | null {
-    return this.measurementLine;
+    return this.dashedLineSegments;
   }
 
-  public setMeasurementAtoms(
-    measurementAtoms: readonly RenderAtomInstance[],
+  public getAngleArcLine(): THREE.LineSegments | null {
+    return this.angleArcSegments;
+  }
+
+  public getResolvedMeasurements(): readonly ResolvedMeasurement[] {
+    return this.resolvedMeasurements;
+  }
+
+  public getPendingAtoms(): readonly RenderAtomInstance[] {
+    return this.pendingAtoms;
+  }
+
+  public getHighlightedAtoms(): readonly RenderAtomInstance[] {
+    return this.highlightedAtoms;
+  }
+
+  public getMeasurementAtoms(): readonly RenderAtomInstance[] {
+    return this.highlightedAtoms;
+  }
+
+  public setMeasurements(
+    resolvedMeasurements: readonly ResolvedMeasurement[],
+    pendingAtoms: readonly RenderAtomInstance[],
     activeCamera: THREE.Camera,
   ): void {
-    this.measurementAtoms = measurementAtoms;
+    this.resolvedMeasurements = resolvedMeasurements;
+    this.pendingAtoms = pendingAtoms;
+    this.highlightedAtoms = collectHighlightedMeasurementAtoms(resolvedMeasurements, pendingAtoms);
     this.rebuildMeasurementLines();
     this.emitOverlays(activeCamera, true);
   }
 
+  /**
+   * Backward-compatible single-sequence setter used by legacy callers and unit tests.
+   */
+  public setMeasurementAtoms(
+    measurementAtoms: readonly RenderAtomInstance[],
+    activeCamera: THREE.Camera,
+  ): void {
+    if (measurementAtoms.length === 2) {
+      const a = measurementAtoms[0]!;
+      const b = measurementAtoms[1]!;
+      const rec: ResolvedMeasurement = {
+        id: 'legacy-dist',
+        kind: 'distance',
+        atoms: [a, b],
+        distance: measureDistance(a, b),
+      };
+      this.setMeasurements([rec], [], activeCamera);
+      return;
+    }
+    if (measurementAtoms.length >= 3) {
+      const a = measurementAtoms[0]!;
+      const v = measurementAtoms[1]!;
+      const c = measurementAtoms[2]!;
+      const angle = measureAngle(a, v, c);
+      const arcPoints = angle.degenerate ? [] : computeAngleArcPoints(a.cart, v.cart, c.cart);
+      const rec: ResolvedMeasurement = {
+        id: 'legacy-angle',
+        kind: 'angle',
+        atoms: [a, v, c],
+        angle,
+        arcPoints,
+        labelAnchor: computeAngleLabelAnchor(v.cart, arcPoints),
+      };
+      this.setMeasurements([rec], [], activeCamera);
+      return;
+    }
+    this.setMeasurements([], measurementAtoms, activeCamera);
+  }
+
   public rebuildMeasurementLines(): void {
-    if (this.measurementLine) {
-      this.scene.remove(this.measurementLine);
-      this.measurementLine.geometry.dispose();
-      (this.measurementLine.material as THREE.Material).dispose();
-      this.measurementLine = null;
+    this.clearMeshes();
+
+    const dashedPositions: number[] = [];
+    const arcPositions: number[] = [];
+
+    const pushSegment = (
+      target: number[],
+      p0: readonly [number, number, number],
+      p1: readonly [number, number, number],
+    ): void => {
+      target.push(p0[0], p0[1], p0[2], p1[0], p1[1], p1[2]);
+    };
+
+    for (let i = 0; i < this.resolvedMeasurements.length; i += 1) {
+      const rec = this.resolvedMeasurements[i]!;
+      if (rec.kind === 'distance') {
+        pushSegment(dashedPositions, rec.atoms[0].cart, rec.atoms[1].cart);
+      } else {
+        pushSegment(dashedPositions, rec.atoms[0].cart, rec.atoms[1].cart);
+        pushSegment(dashedPositions, rec.atoms[1].cart, rec.atoms[2].cart);
+        for (let j = 0; j + 1 < rec.arcPoints.length; j += 1) {
+          pushSegment(arcPositions, rec.arcPoints[j]!, rec.arcPoints[j + 1]!);
+        }
+      }
     }
 
-    if (this.measurementAtoms.length < 2) return;
+    // Provisional dashed leg while picking a 3-point angle (2 points selected so far)
+    if (this.pendingAtoms.length >= 2) {
+      for (let i = 0; i + 1 < this.pendingAtoms.length; i += 1) {
+        pushSegment(dashedPositions, this.pendingAtoms[i]!.cart, this.pendingAtoms[i + 1]!.cart);
+      }
+    }
 
-    const points = this.measurementAtoms.map(
-      (a) => new THREE.Vector3(a.cart[0], a.cart[1], a.cart[2]),
-    );
-    const geo = new THREE.BufferGeometry().setFromPoints(points);
-    const mat = new THREE.LineDashedMaterial({
-      color: 0xf59e0b,
-      dashSize: 0.24,
-      gapSize: 0.14,
-      depthTest: false,
-      transparent: true,
-      opacity: 0.95,
-    });
-    const line = new THREE.Line(geo, mat);
-    line.computeLineDistances();
-    line.renderOrder = 10;
-    this.measurementLine = line;
-    this.scene.add(line);
+    if (arcPositions.length > 0) {
+      const arcGeo = new THREE.BufferGeometry();
+      arcGeo.setAttribute(
+        'position',
+        new THREE.BufferAttribute(new Float32Array(arcPositions), 3),
+      );
+      const arcMat = new THREE.LineBasicMaterial({
+        color: MEASUREMENT_ARC_COLOR,
+        depthTest: false,
+        transparent: true,
+        opacity: 0.95,
+      });
+      const arcLines = new THREE.LineSegments(arcGeo, arcMat);
+      arcLines.renderOrder = 9;
+      arcLines.frustumCulled = false;
+      this.angleArcSegments = arcLines;
+      this.measurementGroup.add(arcLines);
+    }
+
+    if (dashedPositions.length > 0) {
+      const lineGeo = new THREE.BufferGeometry();
+      lineGeo.setAttribute(
+        'position',
+        new THREE.BufferAttribute(new Float32Array(dashedPositions), 3),
+      );
+      const lineMat = new THREE.LineDashedMaterial({
+        color: MEASUREMENT_LINE_COLOR,
+        dashSize: 0.24,
+        gapSize: 0.14,
+        depthTest: false,
+        transparent: true,
+        opacity: 0.95,
+      });
+      const lines = new THREE.LineSegments(lineGeo, lineMat);
+      lines.computeLineDistances();
+      lines.renderOrder = 10;
+      lines.frustumCulled = false;
+      this.dashedLineSegments = lines;
+      this.measurementGroup.add(lines);
+    }
   }
 
   public emitOverlays(activeCamera: THREE.Camera, force = false): void {
     const onOverlaysChange = this.onOverlaysChange;
     if (!onOverlaysChange) return;
 
+    const descriptors = buildMeasurementLabelDescriptors(
+      this.resolvedMeasurements,
+      this.pendingAtoms,
+    );
     const items: MeasurementOverlayItem[] = [];
-    const pts = this.measurementAtoms;
 
-    for (let i = 0; i < pts.length; i++) {
-      const a = pts[i]!;
-      const p = this.projectToLocal(a.cart[0], a.cart[1], a.cart[2], activeCamera);
-      if (p.visible) {
-        items.push({
-          id: `pt-${i}`,
-          kind: 'point',
-          text: `${i + 1}`,
-          x: Math.round(p.x),
-          y: Math.round(p.y - 16),
-        });
-      }
-    }
-
-    if (pts.length >= 2) {
-      const d12 = measureDistance(pts[0]!, pts[1]!);
+    for (let i = 0; i < descriptors.length; i += 1) {
+      const desc = descriptors[i]!;
       const p = this.projectToLocal(
-        d12.midpoint[0],
-        d12.midpoint[1],
-        d12.midpoint[2],
+        desc.worldPosition[0],
+        desc.worldPosition[1],
+        desc.worldPosition[2],
         activeCamera,
       );
-      if (p.visible) {
-        items.push({
-          id: 'dist-12',
-          kind: 'distance',
-          text: `${d12.distance.toFixed(3)} Å`,
-          x: Math.round(p.x),
-          y: Math.round(p.y),
-        });
-      }
+      if (!p.visible) continue;
+      items.push({
+        id: desc.id,
+        ...(desc.measurementId !== undefined ? { measurementId: desc.measurementId } : {}),
+        kind: desc.kind,
+        text: desc.text,
+        x: Math.round(p.x),
+        y: Math.round(p.y + desc.screenOffsetY),
+      });
     }
 
-    if (pts.length === 3) {
-      const d23 = measureDistance(pts[1]!, pts[2]!);
-      const p23 = this.projectToLocal(
-        d23.midpoint[0],
-        d23.midpoint[1],
-        d23.midpoint[2],
-        activeCamera,
-      );
-      if (p23.visible) {
-        items.push({
-          id: 'dist-23',
-          kind: 'distance',
-          text: `${d23.distance.toFixed(3)} Å`,
-          x: Math.round(p23.x),
-          y: Math.round(p23.y),
-        });
-      }
-
-      const ang = measureAngle(pts[0]!, pts[1]!, pts[2]!);
-      const v = pts[1]!;
-      const pAngle = this.projectToLocal(v.cart[0], v.cart[1], v.cart[2], activeCamera);
-      if (pAngle.visible) {
-        items.push({
-          id: 'angle-123',
-          kind: 'angle',
-          text: ang.degenerate ? 'Degenerate' : `${ang.angleDeg.toFixed(2)}°`,
-          x: Math.round(pAngle.x),
-          y: Math.round(pAngle.y + 22),
-        });
-      }
-    }
-
-    const signature = items.map((it) => `${it.id}:${it.text}:${it.x},${it.y}`).join('|');
+    const signature = items
+      .map((it) => `${it.id}:${it.measurementId ?? ''}:${it.text}:${it.x},${it.y}`)
+      .join('|');
     if (force || signature !== this.lastOverlaySignature) {
       this.lastOverlaySignature = signature;
       onOverlaysChange(items);
@@ -164,14 +256,27 @@ export class ViewportMeasurementOverlay {
   }
 
   public dispose(): void {
-    if (this.measurementLine) {
-      this.scene.remove(this.measurementLine);
-      this.measurementLine.geometry.dispose();
-      (this.measurementLine.material as THREE.Material).dispose();
-      this.measurementLine = null;
-    }
-    this.measurementAtoms = [];
+    this.clearMeshes();
+    this.scene.remove(this.measurementGroup);
+    this.resolvedMeasurements = [];
+    this.pendingAtoms = [];
+    this.highlightedAtoms = [];
     this.lastOverlaySignature = '';
+  }
+
+  private clearMeshes(): void {
+    if (this.dashedLineSegments) {
+      this.measurementGroup.remove(this.dashedLineSegments);
+      this.dashedLineSegments.geometry.dispose();
+      (this.dashedLineSegments.material as THREE.Material).dispose();
+      this.dashedLineSegments = null;
+    }
+    if (this.angleArcSegments) {
+      this.measurementGroup.remove(this.angleArcSegments);
+      this.angleArcSegments.geometry.dispose();
+      (this.angleArcSegments.material as THREE.Material).dispose();
+      this.angleArcSegments = null;
+    }
   }
 
   private projectToLocal(

@@ -403,6 +403,41 @@ export interface AngleMeasurement {
   readonly degenerate: boolean;
 }
 
+export type MeasurementMode = 'distance' | 'angle';
+
+export interface MeasurementRecord {
+  readonly id: string;
+  readonly kind: MeasurementMode;
+  readonly instanceKeys: readonly string[];
+}
+
+export interface ResolvedDistanceMeasurement {
+  readonly id: string;
+  readonly kind: 'distance';
+  readonly atoms: readonly [RenderAtomInstance, RenderAtomInstance];
+  readonly distance: DistanceMeasurement;
+}
+
+export interface ResolvedAngleMeasurement {
+  readonly id: string;
+  readonly kind: 'angle';
+  readonly atoms: readonly [RenderAtomInstance, RenderAtomInstance, RenderAtomInstance];
+  readonly angle: AngleMeasurement;
+  readonly arcPoints: readonly Vec3[];
+  readonly labelAnchor: Vec3;
+}
+
+export type ResolvedMeasurement = ResolvedDistanceMeasurement | ResolvedAngleMeasurement;
+
+export interface MeasurementLabelDescriptor {
+  readonly id: string;
+  readonly measurementId?: string;
+  readonly kind: 'distance' | 'angle' | 'point';
+  readonly text: string;
+  readonly worldPosition: Vec3;
+  readonly screenOffsetY: number;
+}
+
 export interface CameraPose {
   readonly position: Vec3;
   readonly target: Vec3;

@@ -21,6 +21,8 @@ import {
   loadSampleStructure,
   type AxisPreset,
   type ColorPaletteId,
+  type MeasurementMode,
+  type MeasurementRecord,
   type ThemeMode,
   type VectorFieldData,
   type ViewerSettings,
@@ -104,6 +106,9 @@ export interface UseWorkspaceTabsParams {
   readonly vectorField: VectorFieldData | null;
   readonly interactionMode: InteractionMode;
   readonly measurementKeys: readonly string[];
+  readonly measurementMode?: MeasurementMode;
+  readonly measurements?: readonly MeasurementRecord[];
+  readonly pendingMeasurementKeys?: readonly string[];
   readonly activeAxisPreset: AxisPreset | null;
   readonly symprec: number;
   readonly symmetryAnalysis: SymmetryAnalysisResult | null;
@@ -196,6 +201,9 @@ interface LiveSessionSnapshot {
   readonly vectorField: VectorFieldData | null;
   readonly interactionMode: InteractionMode;
   readonly measurementKeys: readonly string[];
+  readonly measurementMode: MeasurementMode;
+  readonly measurements: readonly MeasurementRecord[];
+  readonly pendingMeasurementKeys: readonly string[];
   readonly activeAxisPreset: AxisPreset | null;
   readonly symprec: number;
   readonly symmetryAnalysis: SymmetryAnalysisResult | null;
@@ -216,6 +224,9 @@ export function useWorkspaceTabs({
   vectorField,
   interactionMode,
   measurementKeys,
+  measurementMode = 'distance',
+  measurements = [],
+  pendingMeasurementKeys = [],
   activeAxisPreset,
   symprec,
   symmetryAnalysis,
@@ -256,6 +267,9 @@ export function useWorkspaceTabs({
     vectorField,
     interactionMode,
     measurementKeys,
+    measurementMode,
+    measurements,
+    pendingMeasurementKeys,
     activeAxisPreset,
     symprec,
     symmetryAnalysis,
@@ -273,6 +287,9 @@ export function useWorkspaceTabs({
     vectorField,
     interactionMode,
     measurementKeys,
+    measurementMode,
+    measurements,
+    pendingMeasurementKeys,
     activeAxisPreset,
     symprec,
     symmetryAnalysis,
@@ -342,6 +359,9 @@ export function useWorkspaceTabs({
       ioWarnings: live.ioWarnings,
       interactionMode: live.interactionMode,
       measurementKeys: live.measurementKeys,
+      measurementMode: live.measurementMode,
+      measurements: live.measurements,
+      pendingMeasurementKeys: live.pendingMeasurementKeys,
       activeAxisPreset: live.activeAxisPreset,
       polyhedraAutoEnabled: live.polyhedraAutoEnabled,
       hasCustomColorPalette: live.hasCustomColorPalette,
@@ -382,6 +402,9 @@ export function useWorkspaceTabs({
         vectorField: tab.vectorField,
         interactionMode: tab.interactionMode,
         measurementKeys: tab.measurementKeys,
+        measurementMode: tab.measurementMode ?? 'distance',
+        measurements: tab.measurements ?? [],
+        pendingMeasurementKeys: tab.pendingMeasurementKeys ?? [],
         activeAxisPreset: tab.activeAxisPreset,
         polyhedraAutoEnabled: tab.polyhedraAutoEnabled ?? false,
         hasCustomColorPalette: tabHasCustomPalette,

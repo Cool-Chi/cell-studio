@@ -4,16 +4,22 @@
  *
  * Lifecycle & memory contract:
  * - Unconditionally restores live WebGL renderer, camera, fog, material colors,
- *   and highlight visibility inside `finally`.
+ *   and highlight/overlay visibility inside `finally`.
+ * - Suppresses 1px WebGL measurement lines during capture and draws resolution-scaled
+ *   2D dashed lines, 3D-projected angle arcs, and >= 13px labels on the 2D canvas.
  * - Immediately zeros offscreen `<canvas>` dimensions (`width = height = 0`)
- *   after `toBlob()` settles to release mobile WebKit/IOSurface bitmap memory.
+ *   after `toBlob()` settles to release mobile WebKit/IOSurface bitmap memory (ADR-065).
  * - Zero React or UI imports.
  */
 import * as THREE from 'three';
 import {
+  buildMeasurementLabelDescriptors,
+  formatAngleLabel,
+  formatDistanceLabel,
   measureAngle,
   measureDistance,
   type RenderAtomInstance,
+  type ResolvedMeasurement,
   type ThemeMode,
 } from '../viewer';
 import type { AxisGizmo } from './AxisGizmo';
@@ -37,6 +43,11 @@ export interface SnapshotOptions {
   readonly includeMeasurements: boolean;
 }
 
+export interface MeasurementSnapshotOverlayInput {
+  readonly resolvedMeasurements: readonly ResolvedMeasurement[];
+  readonly pendingAtoms: readonly RenderAtomInstance[];
+}
+
 export interface ViewportSnapshotContext {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene: THREE.Scene;
@@ -53,8 +64,11 @@ export interface ViewportSnapshotContext {
   readonly unitCellEdgeMaterial: THREE.LineBasicMaterial;
   readonly selectedHighlightMesh: THREE.InstancedMesh | null;
   readonly highlightGroup: THREE.Group;
+  readonly measurementGroup?: THREE.Group | null;
   readonly measurementLine: THREE.Line | null;
   readonly measurementAtoms: readonly RenderAtomInstance[];
+  readonly resolvedMeasurements?: readonly ResolvedMeasurement[];
+  readonly pendingMeasurementAtoms?: readonly RenderAtomInstance[];
   readonly scratchVecA: THREE.Vector3;
   readonly isContextUnavailable: () => boolean;
   readonly getMaxRenderSize: () => number;
@@ -70,19 +84,38 @@ export interface ViewportSnapshotContext {
   readonly requestRender: () => void;
 }
 
+function isMultiMeasurementInput(
+  input: readonly RenderAtomInstance[] | MeasurementSnapshotOverlayInput,
+): input is MeasurementSnapshotOverlayInput {
+  return !Array.isArray(input);
+}
+
 export function drawMeasurementOverlaysToContext(
   ctx: CanvasRenderingContext2D,
   targetW: number,
   targetH: number,
   transparentBg: boolean,
-  measurementAtoms: readonly RenderAtomInstance[],
+  measurementInput: readonly RenderAtomInstance[] | MeasurementSnapshotOverlayInput,
   activeCamera: THREE.Camera,
   scratchVec: THREE.Vector3,
 ): void {
-  const pts = measurementAtoms;
-  if (pts.length === 0) return;
+  const isMulti = isMultiMeasurementInput(measurementInput);
+  if (isMulti) {
+    if (
+      measurementInput.resolvedMeasurements.length === 0 &&
+      measurementInput.pendingAtoms.length === 0
+    ) {
+      return;
+    }
+  } else if (measurementInput.length === 0) {
+    return;
+  }
 
   const scale = Math.max(0.85, Math.min(3.2, Math.min(targetW, targetH) / 720));
+  const badgeFontPx = Math.max(13, Math.round(13 * scale));
+  const markerFontPx = Math.max(13, Math.round(13 * scale));
+  const markerRadius = Math.max(11, Math.round(11 * scale));
+
   const project = (x: number, y: number, z: number) => {
     scratchVec.set(x, y, z).project(activeCamera);
     return {
@@ -92,15 +125,110 @@ export function drawMeasurementOverlaysToContext(
     };
   };
 
+  const canStroke2dPaths =
+    typeof ctx.moveTo === 'function' && typeof ctx.lineTo === 'function';
+
+  const drawProjectedDashedSegment = (
+    a: readonly [number, number, number],
+    b: readonly [number, number, number],
+  ): void => {
+    if (!canStroke2dPaths) return;
+    const p0 = project(a[0], a[1], a[2]);
+    const p1 = project(b[0], b[1], b[2]);
+    if (!p0.visible && !p1.visible) return;
+
+    const dash = [7 * scale, 4.5 * scale];
+    const strokeWidth = Math.max(1.8, 2.2 * scale);
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    if (typeof ctx.setLineDash === 'function') {
+      ctx.setLineDash(dash);
+    }
+    // Subtle dark halo under amber dashed line for legibility on white & transparent backgrounds
+    ctx.beginPath();
+    ctx.moveTo(p0.x, p0.y);
+    ctx.lineTo(p1.x, p1.y);
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.72)';
+    ctx.lineWidth = strokeWidth + Math.max(1.4, 1.6 * scale);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(p0.x, p0.y);
+    ctx.lineTo(p1.x, p1.y);
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = strokeWidth;
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  const drawProjectedArc = (arcPoints: readonly (readonly [number, number, number])[]): void => {
+    if (!canStroke2dPaths || arcPoints.length < 2) return;
+    const projected: Array<{ readonly x: number; readonly y: number; readonly visible: boolean }> =
+      [];
+    let anyVisible = false;
+    for (let i = 0; i < arcPoints.length; i += 1) {
+      const pt = arcPoints[i]!;
+      const p = project(pt[0], pt[1], pt[2]);
+      if (p.visible) anyVisible = true;
+      projected.push(p);
+    }
+    if (!anyVisible) return;
+
+    const strokeWidth = Math.max(1.6, 2.0 * scale);
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    if (typeof ctx.setLineDash === 'function') {
+      ctx.setLineDash([]);
+    }
+
+    const traceArc = (): void => {
+      ctx.beginPath();
+      ctx.moveTo(projected[0]!.x, projected[0]!.y);
+      for (let i = 1; i < projected.length; i += 1) {
+        ctx.lineTo(projected[i]!.x, projected[i]!.y);
+      }
+    };
+
+    traceArc();
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.72)';
+    ctx.lineWidth = strokeWidth + Math.max(1.4, 1.5 * scale);
+    ctx.stroke();
+
+    traceArc();
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = strokeWidth;
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  const drawPointMarker = (text: string, x: number, y: number): void => {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(x, y, markerRadius, 0, Math.PI * 2);
+    ctx.fillStyle = '#f59e0b';
+    ctx.fill();
+    ctx.lineWidth = Math.max(1.2, 1.5 * scale);
+    ctx.strokeStyle = transparentBg ? 'rgba(15, 23, 42, 0.85)' : '#fcd34d';
+    ctx.stroke();
+    ctx.font = `700 ${markerFontPx}px "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#020617';
+    ctx.fillText(text, x, y);
+    ctx.restore();
+  };
+
   const drawBadgeText = (
     text: string,
     x: number,
     y: number,
     accentColor: string,
   ): void => {
-    const fontPx = Math.round(13 * scale);
     ctx.save();
-    ctx.font = `600 ${fontPx}px "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.font = `600 ${badgeFontPx}px "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
@@ -117,7 +245,7 @@ export function drawMeasurementOverlaysToContext(
       const padX = 7 * scale;
       const padY = 4 * scale;
       const boxW = metrics.width + padX * 2;
-      const boxH = fontPx + padY * 2;
+      const boxH = badgeFontPx + padY * 2;
       const r = 4 * scale;
       const left = x - boxW / 2;
       const top = y - boxH / 2;
@@ -136,29 +264,55 @@ export function drawMeasurementOverlaysToContext(
     ctx.restore();
   };
 
-  // Numbered point markers
-  const markerRadius = 10 * scale;
-  const markerFontPx = Math.round(11 * scale);
+  if (isMulti) {
+    const { resolvedMeasurements, pendingAtoms } = measurementInput;
+
+    // 1. Resolution-scaled 2D dashed lines and 3D-projected angle arcs
+    for (let i = 0; i < resolvedMeasurements.length; i += 1) {
+      const rec = resolvedMeasurements[i]!;
+      if (rec.kind === 'distance') {
+        drawProjectedDashedSegment(rec.atoms[0].cart, rec.atoms[1].cart);
+      } else {
+        drawProjectedDashedSegment(rec.atoms[0].cart, rec.atoms[1].cart);
+        drawProjectedDashedSegment(rec.atoms[1].cart, rec.atoms[2].cart);
+        if (rec.arcPoints.length >= 2) {
+          drawProjectedArc(rec.arcPoints);
+        }
+      }
+    }
+
+    if (pendingAtoms.length >= 2) {
+      for (let i = 0; i + 1 < pendingAtoms.length; i += 1) {
+        drawProjectedDashedSegment(pendingAtoms[i]!.cart, pendingAtoms[i + 1]!.cart);
+      }
+    }
+
+    // 2. Shared headless label descriptors (point markers only for pending; angle-only for angle records)
+    const descriptors = buildMeasurementLabelDescriptors(resolvedMeasurements, pendingAtoms);
+    for (let i = 0; i < descriptors.length; i += 1) {
+      const desc = descriptors[i]!;
+      const p = project(desc.worldPosition[0], desc.worldPosition[1], desc.worldPosition[2]);
+      if (!p.visible) continue;
+      const py = p.y + desc.screenOffsetY * scale;
+      if (desc.kind === 'point') {
+        drawPointMarker(desc.text, p.x, py);
+      } else if (desc.kind === 'distance') {
+        drawBadgeText(desc.text, p.x, py, '#fcd34d');
+      } else {
+        drawBadgeText(desc.text, p.x, py, '#7dd3fc');
+      }
+    }
+    return;
+  }
+
+  // Legacy single-sequence array compatibility path
+  const pts = measurementInput;
   for (let i = 0; i < pts.length; i++) {
     const a = pts[i];
     if (!a) continue;
     const p = project(a.cart[0], a.cart[1], a.cart[2]);
     if (!p.visible) continue;
-    const my = p.y - 16 * scale;
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(p.x, my, markerRadius, 0, Math.PI * 2);
-    ctx.fillStyle = '#f59e0b';
-    ctx.fill();
-    ctx.lineWidth = Math.max(1.2, 1.5 * scale);
-    ctx.strokeStyle = transparentBg ? 'rgba(15, 23, 42, 0.85)' : '#fcd34d';
-    ctx.stroke();
-    ctx.font = `700 ${markerFontPx}px "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#020617';
-    ctx.fillText(`${i + 1}`, p.x, my);
-    ctx.restore();
+    drawPointMarker(`${i + 1}`, p.x, p.y - 16 * scale);
   }
 
   const pt0 = pts[0];
@@ -169,7 +323,7 @@ export function drawMeasurementOverlaysToContext(
     const d12 = measureDistance(pt0, pt1);
     const p = project(d12.midpoint[0], d12.midpoint[1], d12.midpoint[2]);
     if (p.visible) {
-      drawBadgeText(`${d12.distance.toFixed(3)} Å`, p.x, p.y, '#fcd34d');
+      drawBadgeText(formatDistanceLabel(d12.distance), p.x, p.y, '#fcd34d');
     }
   }
 
@@ -177,18 +331,13 @@ export function drawMeasurementOverlaysToContext(
     const d23 = measureDistance(pt1, pt2);
     const p23 = project(d23.midpoint[0], d23.midpoint[1], d23.midpoint[2]);
     if (p23.visible) {
-      drawBadgeText(`${d23.distance.toFixed(3)} Å`, p23.x, p23.y, '#fcd34d');
+      drawBadgeText(formatDistanceLabel(d23.distance), p23.x, p23.y, '#fcd34d');
     }
 
     const ang = measureAngle(pt0, pt1, pt2);
     const pAngle = project(pt1.cart[0], pt1.cart[1], pt1.cart[2]);
     if (pAngle.visible) {
-      drawBadgeText(
-        ang.degenerate ? 'Degenerate' : `${ang.angleDeg.toFixed(2)}°`,
-        pAngle.x,
-        pAngle.y + 22 * scale,
-        '#7dd3fc',
-      );
+      drawBadgeText(formatAngleLabel(ang), pAngle.x, pAngle.y + 22 * scale, '#7dd3fc');
     }
   }
 }
@@ -196,7 +345,7 @@ export function drawMeasurementOverlaysToContext(
 /**
  * Captures a high-resolution PNG snapshot without permanently enabling preserveDrawingBuffer.
  * Synchronizes both camera aspect ratios to targetW / targetH, composites AxisGizmo and
- * measurement labels proportionally, and unconditionally restores live renderer state.
+ * measurement overlays proportionally, and unconditionally restores live renderer state.
  */
 export async function exportViewportSnapshot(
   snapshotCtx: ViewportSnapshotContext,
@@ -227,10 +376,21 @@ export async function exportViewportSnapshot(
     unitCellEdgeMaterial,
     selectedHighlightMesh,
     highlightGroup,
+    measurementGroup,
     measurementLine,
     measurementAtoms,
+    resolvedMeasurements,
+    pendingMeasurementAtoms,
     scratchVecA,
   } = snapshotCtx;
+
+  const useMultiPayload =
+    resolvedMeasurements !== undefined || pendingMeasurementAtoms !== undefined;
+  const resolvedList = resolvedMeasurements ?? [];
+  const pendingList = pendingMeasurementAtoms ?? [];
+  const hasMeasurementsToDraw = useMultiPayload
+    ? resolvedList.length > 0 || pendingList.length > 0
+    : measurementAtoms.length > 0;
 
   // Save live renderer & camera state
   const origSize = new THREE.Vector2();
@@ -258,6 +418,7 @@ export async function exportViewportSnapshot(
 
   const origSelectedVis = selectedHighlightMesh?.visible ?? true;
   const origMeasureHighlightVis = highlightGroup.visible;
+  const origMeasureGroupVis = measurementGroup?.visible ?? true;
   const origMeasureLineVis = measurementLine?.visible ?? true;
   const liveEffectiveHeight = snapshotCtx.getEffectiveVisibleHeight(Math.max(1, origSize.y));
   const snapshotResolutionScale = computeSnapshotResolutionScale(targetH, liveEffectiveHeight);
@@ -321,8 +482,13 @@ export async function exportViewportSnapshot(
         selectedHighlightMesh.visible = options.includeSelection;
       }
       highlightGroup.visible = options.includeMeasurements;
+
+      // Suppress WebGL 1px measurement lines when 2D Canvas draws scaled lines/arcs (Q4 Option 1)
+      if (measurementGroup) {
+        measurementGroup.visible = false;
+      }
       if (measurementLine) {
-        measurementLine.visible = options.includeMeasurements;
+        measurementLine.visible = useMultiPayload ? false : options.includeMeasurements;
       }
 
       snapshotCtx.syncKeyLightWithCamera();
@@ -346,13 +512,15 @@ export async function exportViewportSnapshot(
         );
       }
 
-      if (options.includeMeasurements && measurementAtoms.length > 0) {
+      if (options.includeMeasurements && hasMeasurementsToDraw) {
         drawMeasurementOverlaysToContext(
           ctx,
           targetW,
           targetH,
           transparentBg,
-          measurementAtoms,
+          useMultiPayload
+            ? { resolvedMeasurements: resolvedList, pendingAtoms: pendingList }
+            : measurementAtoms,
           activeCamera,
           scratchVecA,
         );
@@ -384,6 +552,9 @@ export async function exportViewportSnapshot(
         selectedHighlightMesh.visible = origSelectedVis;
       }
       highlightGroup.visible = origMeasureHighlightVis;
+      if (measurementGroup) {
+        measurementGroup.visible = origMeasureGroupVis;
+      }
       if (measurementLine) {
         measurementLine.visible = origMeasureLineVis;
       }

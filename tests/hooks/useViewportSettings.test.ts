@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { makeSupercell, substituteAtoms } from '../../src/core';
+import { deleteAtoms, makeSupercell, substituteAtoms } from '../../src/core';
 import { createEditorState } from '../../src/editor';
 import {
   DEFAULT_VIEWER_SETTINGS,
@@ -17,16 +17,26 @@ import {
   applyResetAllElementColors,
   applyResetElementColor,
   applyUpdateBondSpec,
+  commitMeasurementPickState,
   loadApplyElementColorGlobally,
   loadGlobalColorPalette,
   loadGlobalElementColors,
   reconcileBondSpecsForStructure,
+  removeMeasurementById,
   saveApplyElementColorGlobally,
   saveGlobalColorPalette,
   saveGlobalElementColors,
   useViewportSettings,
   type StorageLike,
 } from '../../src/hooks/useViewportSettings';
+import {
+  addWorkspaceTab,
+  createDefaultWorkspaceTab,
+  createInitialWorkspaceTabsState,
+  duplicateWorkspaceTab,
+  switchWorkspaceTab,
+  updateTabSnapshot,
+} from '../../src/hooks/workspaceTabs';
 import {
   act,
   installTestDomGlobals,
@@ -424,5 +434,310 @@ describe('useViewportSettings StrictMode vectorField prune notice', () => {
     await mounted.unmount();
   });
 });
+
+describe('multi-measurement state machine, pruning, and cross-tab snapshot persistence', () => {
+  beforeEach(() => {
+    installTestDomGlobals();
+  });
+
+  afterEach(() => {
+    uninstallTestDomGlobals();
+  });
+
+  it('commits 2 independent distances on 4 picks, ignores self-picks, and deduplicates reversed endpoints', () => {
+    let seq = 0;
+    const nextId = () => `m-${++seq}`;
+    let measurements = [] as ReturnType<typeof commitMeasurementPickState>['measurements'];
+    let pendingKeys = [] as ReturnType<typeof commitMeasurementPickState>['pendingKeys'];
+
+    const pick = (key: string) => {
+      const next = commitMeasurementPickState({
+        mode: 'distance',
+        measurements,
+        pendingKeys,
+        pickedKey: key,
+        createId: nextId,
+      });
+      measurements = next.measurements;
+      pendingKeys = next.pendingKeys;
+      return next;
+    };
+
+    // Pick 1 -> pending [k0]
+    pick('0:0,0,0');
+    expect(pendingKeys).toEqual(['0:0,0,0']);
+    expect(measurements).toHaveLength(0);
+
+    // Self-pick ignored
+    const selfPick = pick('0:0,0,0');
+    expect(selfPick.completedRecord).toBeNull();
+    expect(pendingKeys).toEqual(['0:0,0,0']);
+
+    // Pick 2 -> distance #1 committed, pending cleared
+    const firstDone = pick('1:0,0,0');
+    expect(firstDone.completedRecord?.id).toBe('m-1');
+    expect(pendingKeys).toEqual([]);
+    expect(measurements).toEqual([
+      { id: 'm-1', kind: 'distance', instanceKeys: ['0:0,0,0', '1:0,0,0'] },
+    ]);
+
+    // Pick 3 & Pick 4 -> distance #2 committed (never enters angle mode)
+    pick('2:0,0,0');
+    expect(pendingKeys).toEqual(['2:0,0,0']);
+    const secondDone = pick('3:0,0,0');
+    expect(secondDone.completedRecord?.id).toBe('m-2');
+    expect(pendingKeys).toEqual([]);
+    expect(measurements).toHaveLength(2);
+    expect(measurements[1]).toEqual({
+      id: 'm-2',
+      kind: 'distance',
+      instanceKeys: ['2:0,0,0', '3:0,0,0'],
+    });
+    expect(measurements.every((m) => m.kind === 'distance')).toBe(true);
+
+    // Reversed duplicate B-A is not pushed again and clears pending
+    pick('1:0,0,0');
+    const dup = pick('0:0,0,0');
+    expect(dup.completedRecord).toBeNull();
+    expect(pendingKeys).toEqual([]);
+    expect(measurements).toHaveLength(2);
+
+    // Single removal removes only targeted record
+    const afterRemove = removeMeasurementById(measurements, 'm-1');
+    expect(afterRemove.map((m) => m.id)).toEqual(['m-2']);
+    expect(removeMeasurementById(afterRemove, 'non-existent')).toBe(afterRemove);
+  });
+
+  it('commits 2 independent angles on 6 picks, ignores self-picks, and deduplicates reversed triples', () => {
+    let seq = 0;
+    const nextId = () => `a-${++seq}`;
+    let measurements = [] as ReturnType<typeof commitMeasurementPickState>['measurements'];
+    let pendingKeys = [] as ReturnType<typeof commitMeasurementPickState>['pendingKeys'];
+
+    const pick = (key: string) => {
+      const next = commitMeasurementPickState({
+        mode: 'angle',
+        measurements,
+        pendingKeys,
+        pickedKey: key,
+        createId: nextId,
+      });
+      measurements = next.measurements;
+      pendingKeys = next.pendingKeys;
+      return next;
+    };
+
+    pick('0:0,0,0');
+    pick('1:0,0,0');
+    // Self-pick during pending is ignored
+    expect(pick('1:0,0,0').completedRecord).toBeNull();
+    expect(pendingKeys).toEqual(['0:0,0,0', '1:0,0,0']);
+
+    // 3rd pick commits angle #1
+    const firstAngle = pick('2:0,0,0');
+    expect(firstAngle.completedRecord?.id).toBe('a-1');
+    expect(pendingKeys).toEqual([]);
+    expect(measurements).toEqual([
+      { id: 'a-1', kind: 'angle', instanceKeys: ['0:0,0,0', '1:0,0,0', '2:0,0,0'] },
+    ]);
+
+    // Picks 4, 5, 6 commit angle #2 while preserving angle #1
+    pick('1:0,0,0');
+    pick('2:0,0,0');
+    const secondAngle = pick('3:0,0,0');
+    expect(secondAngle.completedRecord?.id).toBe('a-2');
+    expect(pendingKeys).toEqual([]);
+    expect(measurements).toHaveLength(2);
+    expect(measurements[1]).toEqual({
+      id: 'a-2',
+      kind: 'angle',
+      instanceKeys: ['1:0,0,0', '2:0,0,0', '3:0,0,0'],
+    });
+
+    // Undirected reversed triple C-B-A is deduplicated
+    pick('2:0,0,0');
+    pick('1:0,0,0');
+    const reversedDup = pick('0:0,0,0');
+    expect(reversedDup.completedRecord).toBeNull();
+    expect(pendingKeys).toEqual([]);
+    expect(measurements).toHaveLength(2);
+  });
+
+  it('supports hook-level mode branching, single/full removal, edit pruning, and session hydration', async () => {
+    const baseStructure = loadSampleStructure('cspbbr3'); // 5 atoms: indices 0..4
+    const setEditor = vi.fn();
+    const onInfoNotice = vi.fn();
+    const viewportRef = { current: null };
+
+    const mounted = await renderHook(
+      ({ structure }) =>
+        useViewportSettings({
+          editor: createEditorState(structure),
+          setEditor,
+          viewportRef,
+          onInfoNotice,
+        }),
+      {
+        initialProps: { structure: baseStructure },
+      },
+    );
+
+    const atoms = mounted.result.current.sceneData.atoms;
+    const atom0 = atoms.find((a) => a.instanceKey === '0:0,0,0')!;
+    const atom1 = atoms.find((a) => a.instanceKey === '1:0,0,0')!;
+    const atom2 = atoms.find((a) => a.instanceKey === '2:0,0,0')!;
+    const atom4 = atoms.find((a) => a.instanceKey === '4:0,0,0')!;
+
+    const pickAtom = (atom: typeof atom0) => {
+      mounted.result.current.handleViewportPick(
+        [
+          {
+            instanceKey: atom.instanceKey,
+            atomIndex: atom.atomIndex,
+            atomId: atom.atomId,
+            element: atom.element,
+            rawLabel: atom.rawLabel,
+            frac: atom.frac,
+            imageShift: atom.imageShift,
+            cameraDistance: 1,
+          },
+        ],
+        { clientX: 100, clientY: 100, localX: 100, localY: 100, shiftKey: false, ctrlKey: false, metaKey: false },
+      );
+    };
+
+    await act(async () => {
+      mounted.result.current.setInteractionMode('measure');
+    });
+    expect(mounted.result.current.measurementMode).toBe('distance');
+
+    // Distance mode: 4 picks -> 2 independent distances (0-1 and 2-4)
+    await act(async () => {
+      pickAtom(atom0);
+      pickAtom(atom1);
+      pickAtom(atom2);
+      pickAtom(atom4);
+    });
+    expect(mounted.result.current.measurements).toHaveLength(2);
+    expect(mounted.result.current.resolvedMeasurements).toHaveLength(2);
+    expect(mounted.result.current.pendingMeasurementKeys).toEqual([]);
+
+    // Start a pending pick, then switch mode -> pending cleared, completed preserved
+    await act(async () => {
+      pickAtom(atom0);
+    });
+    expect(mounted.result.current.pendingMeasurementKeys).toEqual(['0:0,0,0']);
+
+    await act(async () => {
+      mounted.result.current.setMeasurementMode('angle');
+    });
+    expect(mounted.result.current.measurementMode).toBe('angle');
+    expect(mounted.result.current.pendingMeasurementKeys).toEqual([]);
+    expect(mounted.result.current.measurements).toHaveLength(2);
+
+    // Start an angle pending pick [atom0, atom1]
+    await act(async () => {
+      pickAtom(atom0);
+      pickAtom(atom1);
+    });
+    expect(mounted.result.current.pendingMeasurementKeys).toEqual(['0:0,0,0', '1:0,0,0']);
+
+    // Substitute atom 0: all instance keys remain valid -> completed measurements survive, pending cleared
+    const substituted = substituteAtoms(baseStructure, [0], 'Sn');
+    await mounted.rerender({ structure: substituted });
+    expect(mounted.result.current.measurements).toHaveLength(2);
+    expect(mounted.result.current.pendingMeasurementKeys).toEqual([]);
+
+    // Delete atom 4: measurement referencing 4:0,0,0 is pruned, measurement 0-1 survives!
+    const deleted = deleteAtoms(substituted, [4]);
+    await mounted.rerender({ structure: deleted });
+    expect(mounted.result.current.measurements).toHaveLength(1);
+    expect(mounted.result.current.measurements[0]!.instanceKeys).toEqual(['0:0,0,0', '1:0,0,0']);
+
+    // Remove remaining measurement by id
+    const survivingId = mounted.result.current.measurements[0]!.id;
+    await act(async () => {
+      mounted.result.current.removeMeasurement(survivingId);
+    });
+    expect(mounted.result.current.measurements).toHaveLength(0);
+
+    // Hydrate cross-tab snapshot with multi-measurements and pending keys
+    const restoredRecords = [
+      { id: 'tab-m1', kind: 'distance' as const, instanceKeys: ['0:0,0,0', '1:0,0,0'] },
+      { id: 'tab-m2', kind: 'angle' as const, instanceKeys: ['0:0,0,0', '1:0,0,0', '2:0,0,0'] },
+    ];
+    await act(async () => {
+      mounted.result.current.hydrateViewportSession({
+        structure: baseStructure,
+        settings: DEFAULT_VIEWER_SETTINGS,
+        polyhedraAutoEnabled: false,
+        hasCustomColorPalette: false,
+        vectorField: null,
+        interactionMode: 'measure',
+        measurementKeys: ['2:0,0,0'],
+        measurementMode: 'angle',
+        measurements: restoredRecords,
+        pendingMeasurementKeys: ['2:0,0,0'],
+        activeAxisPreset: null,
+      });
+    });
+    await mounted.rerender({ structure: baseStructure });
+
+    expect(mounted.result.current.measurementMode).toBe('angle');
+    expect(mounted.result.current.measurements).toEqual(restoredRecords);
+    expect(mounted.result.current.pendingMeasurementKeys).toEqual(['2:0,0,0']);
+
+    // Clear all wipes both completed and pending
+    await act(async () => {
+      mounted.result.current.clearAllMeasurements();
+    });
+    expect(mounted.result.current.measurements).toEqual([]);
+    expect(mounted.result.current.pendingMeasurementKeys).toEqual([]);
+
+    await mounted.unmount();
+  });
+
+  it('persists measurementMode, measurements, and pendingMeasurementKeys across WorkspaceTab snapshots and switches', () => {
+    const tab1 = createDefaultWorkspaceTab();
+    expect(tab1.measurementMode).toBe('distance');
+    expect(tab1.measurements).toEqual([]);
+    expect(tab1.pendingMeasurementKeys).toEqual([]);
+
+    let state = createInitialWorkspaceTabsState(tab1);
+    const savedRecords = [
+      { id: 'm1', kind: 'distance' as const, instanceKeys: ['0:0,0,0', '1:0,0,0'] },
+      { id: 'm2', kind: 'angle' as const, instanceKeys: ['0:0,0,0', '1:0,0,0', '2:0,0,0'] },
+    ];
+
+    state = updateTabSnapshot(state, tab1.id, {
+      measurementMode: 'angle',
+      measurements: savedRecords,
+      pendingMeasurementKeys: ['3:0,0,0'],
+    });
+    const updatedTab1 = state.tabs[0]!;
+    expect(updatedTab1.measurementMode).toBe('angle');
+    expect(updatedTab1.measurements).toEqual(savedRecords);
+    expect(updatedTab1.pendingMeasurementKeys).toEqual(['3:0,0,0']);
+
+    // Add a second tab, switch to it, then switch back -> tab1 snapshot remains intact
+    const added = addWorkspaceTab(state, createDefaultWorkspaceTab());
+    expect(added.ok).toBe(true);
+    if (!added.ok) return;
+    state = switchWorkspaceTab(added.state, tab1.id);
+    const restoredTab1 = state.tabs.find((t) => t.id === tab1.id)!;
+    expect(restoredTab1.measurementMode).toBe('angle');
+    expect(restoredTab1.measurements).toEqual(savedRecords);
+    expect(restoredTab1.pendingMeasurementKeys).toEqual(['3:0,0,0']);
+
+    // Duplicating a tab preserves measurementMode while starting with clean empty measurements
+    const dup = duplicateWorkspaceTab(state, tab1.id);
+    expect(dup.ok).toBe(true);
+    if (!dup.ok) return;
+    expect(dup.tab.measurementMode).toBe('angle');
+    expect(dup.tab.measurements).toEqual([]);
+    expect(dup.tab.pendingMeasurementKeys).toEqual([]);
+  });
+});
+
 
 

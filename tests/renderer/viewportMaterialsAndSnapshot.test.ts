@@ -28,7 +28,11 @@ import {
   type SnapshotOptions,
   type ViewportSnapshotContext,
 } from '../../src/renderer/ViewportSnapshotExporter';
-import type { RenderAtomInstance } from '../../src/viewer';
+import {
+  resolveMeasurements,
+  type MeasurementRecord,
+  type RenderAtomInstance,
+} from '../../src/viewer';
 import { createDeferred, flushMicrotasks } from '../helpers/deferred';
 import {
   act,
@@ -773,6 +777,112 @@ describe('ViewportSnapshotExporter', () => {
     expect(h.createdCanvas.height).toBe(0);
     expect(h.getRendererState().rendererW).toBe(800);
     expect(h.getRendererState().rendererH).toBe(600);
+
+    h.selectedHighlightMesh.geometry.dispose();
+    h.measurementLine.geometry.dispose();
+  });
+
+  it('exports multi-measurement PNG with 2D dashed lines, 3D-projected arcs, >=13px font at 720p, WebGL line isolation, and ADR-065 canvas zeroing', async () => {
+    const h = createSnapshotHarness({ depthCueing: false });
+    const drawnTexts: Array<{ readonly text: string; readonly fontPx: number }> = [];
+    const setLineDashSpy = vi.fn();
+    const moveToSpy = vi.fn();
+    const lineToSpy = vi.fn();
+
+    const richCtx = {
+      ...h.canvasCtx2d,
+      setLineDash: setLineDashSpy,
+      moveTo: moveToSpy,
+      lineTo: lineToSpy,
+      fillText: vi.fn((text: string) => {
+        const match = /(\d+(?:\.\d+)?)px/.exec(richCtx.font);
+        drawnTexts.push({ text, fontPx: match ? Number(match[1]) : 0 });
+      }),
+    };
+    h.createdCanvas.getContext = vi.fn(
+      () => richCtx,
+    ) as unknown as typeof h.createdCanvas.getContext;
+
+    const atoms: readonly RenderAtomInstance[] = [
+      makeAtom({ instanceKey: '0:0,0,0', cart: [0, 0, 0] }),
+      makeAtom({ instanceKey: '1:0,0,0', cart: [2.5, 0, 0] }),
+      makeAtom({ instanceKey: '2:0,0,0', cart: [2.5, 2.5, 0] }),
+      makeAtom({ instanceKey: '3:0,0,0', cart: [-2.0, 0, 0] }),
+    ];
+    const atomMap = new Map(atoms.map((a) => [a.instanceKey, a]));
+    const records: readonly MeasurementRecord[] = [
+      { id: 'd1', kind: 'distance', instanceKeys: ['0:0,0,0', '1:0,0,0'] },
+      { id: 'd2', kind: 'distance', instanceKeys: ['0:0,0,0', '3:0,0,0'] },
+      { id: 'a1', kind: 'angle', instanceKeys: ['0:0,0,0', '1:0,0,0', '2:0,0,0'] },
+    ];
+    const resolvedMeasurements = resolveMeasurements(records, atomMap);
+    const pendingMeasurementAtoms = [atoms[3]!];
+
+    const measurementGroup = new THREE.Group();
+    measurementGroup.visible = true;
+    const measurementGroupVisibleAtRender: boolean[] = [];
+    const highlightGroupVisibleAtRender: boolean[] = [];
+    const origRender = h.snapshotCtx.renderer.render as ReturnType<typeof vi.fn>;
+    h.snapshotCtx.renderer.render = vi.fn((...args: unknown[]) => {
+      measurementGroupVisibleAtRender.push(measurementGroup.visible);
+      highlightGroupVisibleAtRender.push(h.highlightGroup.visible);
+      return origRender(...args);
+    }) as unknown as THREE.WebGLRenderer['render'];
+
+    const multiCtx: ViewportSnapshotContext = {
+      ...h.snapshotCtx,
+      measurementGroup,
+      resolvedMeasurements,
+      pendingMeasurementAtoms,
+    };
+
+    for (const bg of ['white', 'transparent'] as const) {
+      drawnTexts.length = 0;
+      setLineDashSpy.mockClear();
+      moveToSpy.mockClear();
+      lineToSpy.mockClear();
+      measurementGroupVisibleAtRender.length = 0;
+      highlightGroupVisibleAtRender.length = 0;
+
+      const blob = await exportViewportSnapshot(multiCtx, {
+        width: 1280,
+        height: 720,
+        background: bg,
+        includeGizmo: false,
+        includeSelection: false,
+        includeMeasurements: true,
+      });
+
+      expect(blob).toBeInstanceOf(Blob);
+      // WebGL measurementGroup is hidden during capture (Q4) and restored afterwards, while highlightGroup stays visible
+      expect(measurementGroupVisibleAtRender[0]).toBe(false);
+      expect(highlightGroupVisibleAtRender[0]).toBe(true);
+      expect(measurementGroup.visible).toBe(true);
+
+      // 2D dashed lines + angle arc polylines drawn on 2D canvas
+      expect(setLineDashSpy).toHaveBeenCalled();
+      expect(moveToSpy).toHaveBeenCalled();
+      expect(lineToSpy).toHaveBeenCalled();
+
+      // Labels: 2 distances + 1 angle-only badge (no leg distance duplicate for angle) + 1 pending point marker
+      const labels = drawnTexts.map((d) => d.text);
+      expect(labels.filter((t) => t === '2.500 Å')).toHaveLength(1);
+      expect(labels.filter((t) => t === '2.000 Å')).toHaveLength(1);
+      expect(labels.filter((t) => t === '90.00°')).toHaveLength(1);
+      expect(labels.filter((t) => t === '1')).toHaveLength(1);
+      expect(labels).not.toContain('2');
+      expect(labels).not.toContain('3');
+
+      // Every badge and point marker maintains >= 13px legibility even at 720p
+      expect(drawnTexts.length).toBeGreaterThanOrEqual(4);
+      for (const entry of drawnTexts) {
+        expect(entry.fontPx).toBeGreaterThanOrEqual(13);
+      }
+
+      // Offscreen canvas zeroed immediately (ADR-065)
+      expect(h.createdCanvas.width).toBe(0);
+      expect(h.createdCanvas.height).toBe(0);
+    }
 
     h.selectedHighlightMesh.geometry.dispose();
     h.measurementLine.geometry.dispose();

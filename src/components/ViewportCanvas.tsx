@@ -19,6 +19,7 @@ import type {
   RenderLatticePlanesData,
   RenderSceneData,
   RenderVectorFieldData,
+  ResolvedMeasurement,
   ShadingStyle,
   ThemeMode,
   VectorOverlaySettings,
@@ -55,6 +56,8 @@ export interface ViewportCanvasProps {
   readonly vectorFieldData: RenderVectorFieldData;
   readonly vectorOverlaySettings: VectorOverlaySettings;
   readonly measurementAtoms: readonly RenderAtomInstance[];
+  readonly resolvedMeasurements?: readonly ResolvedMeasurement[];
+  readonly pendingMeasurementAtoms?: readonly RenderAtomInstance[];
   readonly interactionMode: InteractionMode;
   readonly mobileSheetSnap?: MobileSheetSnap;
   readonly isBottomSheetMode?: boolean;
@@ -87,6 +90,8 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
       vectorFieldData,
       vectorOverlaySettings,
       measurementAtoms,
+      resolvedMeasurements,
+      pendingMeasurementAtoms,
       interactionMode,
       mobileSheetSnap = 'collapsed',
       isBottomSheetMode = false,
@@ -303,10 +308,19 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
       vectorOverlaySettings.headLengthRatio,
     ]);
 
-    // Sync measurement highlights & dashed lines (selection highlights are driven by sceneData)
+    // Sync measurement highlights, multi-line/arc geometry & 2D overlays (selection highlights are driven by sceneData)
     useEffect(() => {
-      viewportRef.current?.setMeasurementAtoms(measurementAtoms);
-    }, [measurementAtoms]);
+      const viewport = viewportRef.current;
+      if (!viewport) return;
+      if (
+        resolvedMeasurements !== undefined &&
+        typeof viewport.setMeasurements === 'function'
+      ) {
+        viewport.setMeasurements(resolvedMeasurements, pendingMeasurementAtoms ?? []);
+        return;
+      }
+      viewport.setMeasurementAtoms(measurementAtoms);
+    }, [measurementAtoms, resolvedMeasurements, pendingMeasurementAtoms]);
 
     return (
       <div

@@ -3,7 +3,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { PolyhedraLayer } from '../../src/renderer/PolyhedraLayer';
 import { ViewportMeasurementOverlay } from '../../src/renderer/ViewportMeasurementOverlay';
 import { ViewportSceneMeshes } from '../../src/renderer/ViewportSceneMeshes';
-import type { RenderAtomInstance, RenderSceneData } from '../../src/viewer';
+import {
+  collectHighlightedMeasurementAtoms,
+  resolveMeasurements,
+  type MeasurementRecord,
+  type RenderAtomInstance,
+  type RenderSceneData,
+} from '../../src/viewer';
 
 function makeAtom(overrides: Partial<RenderAtomInstance> & { instanceKey: string }): RenderAtomInstance {
   return {
@@ -362,4 +368,88 @@ describe('ViewportSceneMeshes, PolyhedraLayer, and ViewportMeasurementOverlay', 
     expect(sceneMeshes.getAtomMesh()).toBeNull();
     expect(scene.fog).toBeNull();
   });
+
+  it('renders multi-measurement dashed LineSegments (order 10), 3D angle arcs (order 9), deduplicated highlights, and disposes cleanly', () => {
+    const scene = new THREE.Scene();
+    const container = { clientWidth: 800, clientHeight: 600 } as unknown as HTMLElement;
+    const onOverlaysChange = vi.fn();
+
+    const sceneMeshes = new ViewportSceneMeshes(scene);
+    const overlay = new ViewportMeasurementOverlay(scene, container, onOverlaysChange);
+    const sceneData = makeRichSceneData();
+
+    const records: readonly MeasurementRecord[] = [
+      { id: 'dist-1', kind: 'distance', instanceKeys: ['0:0,0,0', '1:0,0,0'] },
+      { id: 'angle-1', kind: 'angle', instanceKeys: ['1:0,0,0', '0:0,0,0', '2:0,0,0'] },
+    ];
+    const atomMap = new Map(sceneData.atoms.map((a) => [a.instanceKey, a]));
+    const resolved = resolveMeasurements(records, atomMap);
+    const pendingAtoms = [sceneData.atoms[2]!];
+    const highlighted = collectHighlightedMeasurementAtoms(resolved, pendingAtoms);
+
+    // Atoms 0, 1, 2 are referenced multiple times across dist-1, angle-1, and pending -> deduplicated to 3
+    expect(highlighted).toHaveLength(3);
+    sceneMeshes.setSceneData(sceneData, highlighted);
+    const snap = sceneMeshes.getSnapshotResources();
+    const measureMesh = snap.highlightGroup.children[0] as THREE.InstancedMesh;
+    expect(measureMesh.count).toBe(3);
+    // All selected atoms (0 and 1) were promoted to measurement highlight
+    expect(snap.selectedHighlightMesh).toBeNull();
+
+    const camera = new THREE.PerspectiveCamera(40, 800 / 600, 0.05, 500);
+    camera.position.set(0, 0, 18);
+    camera.lookAt(1.45, 1.45, 0);
+    camera.updateMatrixWorld();
+
+    overlay.setMeasurements(resolved, pendingAtoms, camera);
+
+    const group = overlay.getMeasurementGroup();
+    const dashedLines = group.children.find(
+      (c): c is THREE.LineSegments => c instanceof THREE.LineSegments && c.renderOrder === 10,
+    );
+    const angleArcs = group.children.find(
+      (c): c is THREE.LineSegments => c instanceof THREE.LineSegments && c.renderOrder === 9,
+    );
+    expect(dashedLines).toBeDefined();
+    expect((dashedLines!.material as THREE.LineDashedMaterial).depthTest).toBe(false);
+    // 1 segment for dist-1 + 2 leg segments for angle-1 = 3 segments = 6 vertices
+    expect(dashedLines!.geometry.getAttribute('position').count).toBe(6);
+
+    expect(angleArcs).toBeDefined();
+    expect((angleArcs!.material as THREE.LineBasicMaterial).depthTest).toBe(false);
+    expect(angleArcs!.geometry.getAttribute('position').count).toBeGreaterThan(2);
+
+    // Emitted overlays carry measurementId on completed badges and point marker only for pending
+    expect(onOverlaysChange).toHaveBeenCalledTimes(1);
+    const emitted = onOverlaysChange.mock.calls[0]![0] as readonly {
+      readonly kind: string;
+      readonly text: string;
+      readonly measurementId?: string;
+    }[];
+    const distItem = emitted.find((i) => i.kind === 'distance');
+    const angleItem = emitted.find((i) => i.kind === 'angle');
+    const pointItems = emitted.filter((i) => i.kind === 'point');
+    expect(distItem?.measurementId).toBe('dist-1');
+    expect(angleItem?.measurementId).toBe('angle-1');
+    expect(angleItem?.text).toBe('90.00°');
+    expect(pointItems).toHaveLength(1);
+    expect(pointItems[0]?.text).toBe('1');
+    expect(pointItems[0]?.measurementId).toBeUndefined();
+
+    // Dispose cleans up both line and arc geometries & materials
+    const lineGeoSpy = vi.spyOn(dashedLines!.geometry, 'dispose');
+    const lineMatSpy = vi.spyOn(dashedLines!.material as THREE.Material, 'dispose');
+    const arcGeoSpy = vi.spyOn(angleArcs!.geometry, 'dispose');
+    const arcMatSpy = vi.spyOn(angleArcs!.material as THREE.Material, 'dispose');
+
+    overlay.dispose();
+    sceneMeshes.dispose();
+
+    expect(lineGeoSpy).toHaveBeenCalledTimes(1);
+    expect(lineMatSpy).toHaveBeenCalledTimes(1);
+    expect(arcGeoSpy).toHaveBeenCalledTimes(1);
+    expect(arcMatSpy).toHaveBeenCalledTimes(1);
+    expect(group.children).toHaveLength(0);
+  });
 });
+

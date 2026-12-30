@@ -89,7 +89,8 @@ interface SessionBridgeHandlers {
   getGlobalColorPalette: () => ViewerSettings['colorPalette'];
   setVectorField: Dispatch<SetStateAction<VectorFieldData | null>>;
   setLastPickedAtom: Dispatch<SetStateAction<RenderAtomInstance | null>>;
-  setMeasurementKeys: Dispatch<SetStateAction<readonly string[]>>;
+  clearPendingMeasurement: () => void;
+  clearAllMeasurements: () => void;
   setDisambiguation: Dispatch<SetStateAction<DisambiguationState | null>>;
   setActiveAxisPreset: Dispatch<SetStateAction<AxisPreset | null>>;
   resetSymmetryState: (nextSymprec?: number) => void;
@@ -151,7 +152,8 @@ export function App() {
     getGlobalColorPalette: () => loadGlobalColorPalette(),
     setVectorField: NOOP,
     setLastPickedAtom: NOOP,
-    setMeasurementKeys: NOOP,
+    clearPendingMeasurement: NOOP,
+    clearAllMeasurements: NOOP,
     setDisambiguation: NOOP,
     setActiveAxisPreset: NOOP,
     resetSymmetryState: NOOP,
@@ -163,7 +165,7 @@ export function App() {
       readonly resetAxisPreset?: boolean;
       readonly clearLastPicked?: boolean;
     }) => {
-      sessionBridgeRef.current.setMeasurementKeys([]);
+      sessionBridgeRef.current.clearPendingMeasurement();
       sessionBridgeRef.current.setDisambiguation(null);
       if (options?.clearLastPicked) {
         sessionBridgeRef.current.setLastPickedAtom(null);
@@ -177,6 +179,7 @@ export function App() {
 
   const handleNewStructureViewportReset = useCallback(
     (isLarge: boolean, nextStructure?: StructureState) => {
+      sessionBridgeRef.current.clearAllMeasurements();
       sessionBridgeRef.current.setVectorField(null);
       sessionBridgeRef.current.setPolyhedraAutoEnabled(false);
       if (nextStructure) {
@@ -207,6 +210,7 @@ export function App() {
       archive.cameraState?.projection ?? archive.viewerSettings.projection;
     const globalPalette = sessionBridgeRef.current.getGlobalColorPalette();
     const archivePalette = archive.viewerSettings.colorPalette;
+    sessionBridgeRef.current.clearAllMeasurements();
     sessionBridgeRef.current.setPolyhedraAutoEnabled(false);
     sessionBridgeRef.current.setHasCustomColorPalette(
       archivePalette !== undefined && archivePalette !== globalPalette,
@@ -296,7 +300,8 @@ export function App() {
     setPolyhedraAutoEnabled,
     setLastPickedAtom,
     setActiveAxisPreset,
-    setMeasurementKeys,
+    clearPendingMeasurement,
+    clearAllMeasurements,
     setDisambiguation,
     handleUpdateSettings,
     handleSetColorPalette,
@@ -359,6 +364,9 @@ export function App() {
     vectorField: viewportState.vectorField,
     interactionMode: viewportState.interactionMode,
     measurementKeys: viewportState.measurementKeys,
+    measurementMode: viewportState.measurementMode,
+    measurements: viewportState.measurements,
+    pendingMeasurementKeys: viewportState.pendingMeasurementKeys,
     activeAxisPreset: viewportState.activeAxisPreset,
     symprec: symmetryState.symprec,
     symmetryAnalysis: symmetryState.symmetryAnalysis,
@@ -558,7 +566,8 @@ export function App() {
     getGlobalColorPalette: () => viewportState.globalColorPalette,
     setVectorField: viewportState.setVectorField,
     setLastPickedAtom,
-    setMeasurementKeys,
+    clearPendingMeasurement,
+    clearAllMeasurements,
     setDisambiguation,
     setActiveAxisPreset,
     resetSymmetryState: symmetryState.resetSymmetryState,
@@ -688,8 +697,8 @@ export function App() {
     setLastPickedAtom(null);
   }, [setEditor, setLastPickedAtom]);
   const handleClearMeasurement = useCallback(
-    () => setMeasurementKeys([]),
-    [setMeasurementKeys],
+    () => clearAllMeasurements(),
+    [clearAllMeasurements],
   );
 
   const anyModalOpen =
@@ -1011,6 +1020,8 @@ export function App() {
                   vectorFieldData={viewportState.vectorFieldRenderData}
                   vectorOverlaySettings={viewportState.vectorOverlaySettings}
                   measurementAtoms={viewportState.measurementAtoms}
+                  resolvedMeasurements={viewportState.resolvedMeasurements}
+                  pendingMeasurementAtoms={viewportState.pendingMeasurementAtoms}
                   interactionMode={viewportState.interactionMode}
                   mobileSheetSnap={chrome.mobileSheetSnap}
                   isBottomSheetMode={chrome.isBottomSheetMode}

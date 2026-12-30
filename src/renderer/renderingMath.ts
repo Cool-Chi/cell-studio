@@ -404,6 +404,7 @@ export function partitionHighlightAtoms(
   const measured: RenderAtomInstance[] = [];
   for (let i = 0; i < measurementAtoms.length; i += 1) {
     const m = measurementAtoms[i]!;
+    if (measureKeySet.has(m.instanceKey)) continue;
     measureKeySet.add(m.instanceKey);
     measured.push(atomByKey.get(m.instanceKey) ?? m);
   }

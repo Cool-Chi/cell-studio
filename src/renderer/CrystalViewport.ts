@@ -20,6 +20,7 @@ import type {
   RenderLatticePlanesData,
   RenderSceneData,
   RenderVectorFieldData,
+  ResolvedMeasurement,
   ShadingStyle,
   ThemeMode,
 } from '../viewer';
@@ -307,7 +308,7 @@ export class CrystalViewport {
   }
 
   public setSceneData(sceneData: RenderSceneData, resetCamera = false): void {
-    this.sceneMeshes.setSceneData(sceneData, this.measurementOverlay.getMeasurementAtoms());
+    this.sceneMeshes.setSceneData(sceneData, this.measurementOverlay.getHighlightedAtoms());
     this.polyhedraLayer.update(sceneData.polyhedra);
     if (resetCamera) {
       this.resetView();
@@ -316,12 +317,25 @@ export class CrystalViewport {
     }
   }
 
+  public setMeasurements(
+    resolvedMeasurements: readonly ResolvedMeasurement[],
+    pendingAtoms: readonly RenderAtomInstance[],
+  ): void {
+    this.measurementOverlay.setMeasurements(
+      resolvedMeasurements,
+      pendingAtoms,
+      this.cameraController.getActiveCamera(),
+    );
+    this.sceneMeshes.rebuildHighlights(this.measurementOverlay.getHighlightedAtoms());
+    this.requestRender();
+  }
+
   public setMeasurementAtoms(measurementAtoms: readonly RenderAtomInstance[]): void {
-    this.sceneMeshes.rebuildHighlights(measurementAtoms);
     this.measurementOverlay.setMeasurementAtoms(
       measurementAtoms,
       this.cameraController.getActiveCamera(),
     );
+    this.sceneMeshes.rebuildHighlights(this.measurementOverlay.getHighlightedAtoms());
     this.requestRender();
   }
 
@@ -363,8 +377,11 @@ export class CrystalViewport {
         unitCellEdgeMaterial: snap.unitCellEdgeMaterial,
         selectedHighlightMesh: snap.selectedHighlightMesh,
         highlightGroup: snap.highlightGroup,
+        measurementGroup: this.measurementOverlay.getMeasurementGroup(),
         measurementLine: this.measurementOverlay.getMeasurementLine(),
-        measurementAtoms: this.measurementOverlay.getMeasurementAtoms(),
+        measurementAtoms: this.measurementOverlay.getHighlightedAtoms(),
+        resolvedMeasurements: this.measurementOverlay.getResolvedMeasurements(),
+        pendingMeasurementAtoms: this.measurementOverlay.getPendingAtoms(),
         scratchVecA: this.scratchSnapshotVec,
         isContextUnavailable: () => this.renderLoop.isContextUnavailable(),
         getMaxRenderSize: () => this.getMaxRenderSize(),
@@ -437,7 +454,7 @@ export class CrystalViewport {
     this.polyhedraLayer.setToonGradientMap(nextToonMap);
 
     const sceneData = this.sceneMeshes.getSceneData();
-    const measurementAtoms = this.measurementOverlay.getMeasurementAtoms();
+    const measurementAtoms = this.measurementOverlay.getHighlightedAtoms();
     this.sceneMeshes.rebuildForContextRestore(measurementAtoms);
     if (sceneData) {
       this.polyhedraLayer.update(sceneData.polyhedra);

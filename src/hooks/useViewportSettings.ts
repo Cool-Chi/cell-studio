@@ -7,9 +7,14 @@ import {
   buildLatticePlanes,
   buildRenderScene,
   buildVectorField,
+  collectHighlightedMeasurementAtoms,
+  pruneMeasurementsForInstances,
   resolveElementColor,
+  resolveMeasurements,
   type AxisPreset,
   type ColorPaletteId,
+  type MeasurementMode,
+  type MeasurementRecord,
   type RenderAtomInstance,
   type VectorFieldData,
   type ViewerSettings,
@@ -24,12 +29,15 @@ import {
   buildTier1SceneSettings,
   computeLatticePlaneGeoKey,
   createInitialViewerSettings,
+  deriveLegacyMeasurementKeys,
   pruneVectorFieldForStructure,
   reconcileBondSpecsForStructure,
   resolveMeasurementAtoms,
 } from './viewport/viewportSettingsRules';
 import {
   EMPTY_LATTICE_PLANES,
+  EMPTY_MEASUREMENTS,
+  EMPTY_MEASUREMENT_KEYS,
   type DisambiguationState,
   type UseViewportSettingsParams,
   type UseViewportSettingsReturn,
@@ -68,7 +76,10 @@ export {
   applyDisplayStyleTransition,
   applyRemoveBondSpec,
   applyUpdateBondSpec,
+  commitMeasurementPickState,
+  deriveLegacyMeasurementKeys,
   reconcileBondSpecsForStructure,
+  removeMeasurementById,
 } from './viewport/viewportSettingsRules';
 
 function useLatestRef<T>(value: T) {
@@ -111,20 +122,31 @@ export function useViewportSettings({
   const [vectorField, setVectorField] = useState<VectorFieldData | null>(null);
   const [interactionMode, setInteractionMode] = useState<InteractionMode>('inspect');
   const [lastPickedAtom, setLastPickedAtom] = useState<RenderAtomInstance | null>(null);
-  const [measurementKeys, setMeasurementKeys] = useState<readonly string[]>([]);
+  const [measurementMode, setMeasurementModeState] = useState<MeasurementMode>('distance');
+  const [measurements, setMeasurementsState] = useState<readonly MeasurementRecord[]>(
+    EMPTY_MEASUREMENTS,
+  );
+  const [pendingMeasurementKeys, setPendingMeasurementKeysState] = useState<readonly string[]>(
+    EMPTY_MEASUREMENT_KEYS,
+  );
   const [disambiguation, setDisambiguation] = useState<DisambiguationState | null>(null);
   const [activeAxisPreset, setActiveAxisPreset] = useState<AxisPreset | null>(null);
 
   const vectorFieldRef = useLatestRef(vectorField);
   const interactionModeRef = useLatestRef(interactionMode);
+  const measurementModeRef = useLatestRef(measurementMode);
+  const measurementsRef = useLatestRef(measurements);
+  const pendingMeasurementKeysRef = useLatestRef(pendingMeasurementKeys);
   const disambiguationRef = useLatestRef(disambiguation);
   const activeAxisPresetRef = useLatestRef(activeAxisPreset);
   const multiSelectModeRef = useLatestRef(editor.multiSelectMode);
   const skipPruneForStructureRef = useRef<StructureState | null>(null);
+  const skipPruneMeasurementsForStructureRef = useRef<StructureState | null>(null);
   const skipBondReconcileForStructureRef = useRef<StructureState | null>(null);
 
   const structure = editor.current;
   const prevStructureRef = useRef<StructureState>(structure);
+  const prevMeasurementStructureRef = useRef<StructureState>(structure);
   const structureRef = useLatestRef(structure);
 
   // Sync Tailwind v4 `.dark` class and PWA theme-color meta tag with ViewerSettings.theme
@@ -228,6 +250,49 @@ export function useViewportSettings({
   );
   const atomByKeyRef = useLatestRef<ReadonlyMap<string, RenderAtomInstance>>(atomByKey);
 
+  // Prune invalid measurement records and clear in-progress picks when structure changes (edits/undo/redo)
+  useEffect(() => {
+    if (prevMeasurementStructureRef.current === structure) return;
+    prevMeasurementStructureRef.current = structure;
+    if (skipPruneMeasurementsForStructureRef.current === structure) {
+      skipPruneMeasurementsForStructureRef.current = null;
+      return;
+    }
+    skipPruneMeasurementsForStructureRef.current = null;
+
+    if (pendingMeasurementKeysRef.current.length > 0) {
+      pendingMeasurementKeysRef.current = EMPTY_MEASUREMENT_KEYS;
+      setPendingMeasurementKeysState(EMPTY_MEASUREMENT_KEYS);
+    }
+
+    const prevRecords = measurementsRef.current;
+    const prunedRecords = pruneMeasurementsForInstances(prevRecords, atomByKey);
+    if (prunedRecords !== prevRecords) {
+      measurementsRef.current = prunedRecords;
+      setMeasurementsState(prunedRecords);
+    }
+  }, [structure, atomByKey]);
+
+  const resolvedMeasurements = useMemo(
+    () => resolveMeasurements(measurements, atomByKey),
+    [measurements, atomByKey],
+  );
+
+  const pendingMeasurementAtoms = useMemo(
+    () => resolveMeasurementAtoms(pendingMeasurementKeys, atomByKey),
+    [pendingMeasurementKeys, atomByKey],
+  );
+
+  const highlightedMeasurementAtoms = useMemo(
+    () => collectHighlightedMeasurementAtoms(resolvedMeasurements, pendingMeasurementAtoms),
+    [resolvedMeasurements, pendingMeasurementAtoms],
+  );
+
+  const measurementKeys = useMemo(
+    () => deriveLegacyMeasurementKeys(measurements, pendingMeasurementKeys),
+    [measurements, pendingMeasurementKeys],
+  );
+
   const measurementAtoms = useMemo(
     () => resolveMeasurementAtoms(measurementKeys, atomByKey),
     [measurementKeys, atomByKey],
@@ -261,10 +326,14 @@ export function useViewportSettings({
         applyElementColorGloballyRef,
         vectorFieldRef,
         interactionModeRef,
+        measurementModeRef,
+        measurementsRef,
+        pendingMeasurementKeysRef,
         disambiguationRef,
         activeAxisPresetRef,
         atomByKeyRef,
         skipPruneForStructureRef,
+        skipPruneMeasurementsForStructureRef,
         skipBondReconcileForStructureRef,
       },
       setters: {
@@ -277,7 +346,9 @@ export function useViewportSettings({
         setVectorField,
         setInteractionMode,
         setLastPickedAtom,
-        setMeasurementKeys,
+        setMeasurementModeState,
+        setMeasurementsState,
+        setPendingMeasurementKeysState,
         setDisambiguation,
         setActiveAxisPreset,
       },
@@ -301,8 +372,13 @@ export function useViewportSettings({
       setInteractionMode,
       lastPickedAtom,
       setLastPickedAtom,
+      measurementMode,
+      measurements,
+      pendingMeasurementKeys,
+      resolvedMeasurements,
+      pendingMeasurementAtoms,
+      highlightedMeasurementAtoms,
       measurementKeys,
-      setMeasurementKeys,
       measurementAtoms,
       disambiguation,
       setDisambiguation,
@@ -326,6 +402,12 @@ export function useViewportSettings({
       vectorField,
       interactionMode,
       lastPickedAtom,
+      measurementMode,
+      measurements,
+      pendingMeasurementKeys,
+      resolvedMeasurements,
+      pendingMeasurementAtoms,
+      highlightedMeasurementAtoms,
       measurementKeys,
       measurementAtoms,
       disambiguation,

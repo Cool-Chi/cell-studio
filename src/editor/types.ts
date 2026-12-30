@@ -5,6 +5,9 @@
  * depends exclusively on `../core`.
  */
 import type { StructureState } from '../core';
+import type { MeasurementMode, MeasurementRecord } from '../viewer/types';
+
+export type { MeasurementMode, MeasurementRecord };
 
 export type InteractionMode = 'inspect' | 'measure';
 

@@ -12,6 +12,7 @@ import {
   type BondSpec,
   type ColorPaletteId,
   type HitCandidate,
+  type MeasurementMode,
   type ViewerSettings,
 } from '../../viewer';
 import {
@@ -28,16 +29,29 @@ import {
   applyRemoveBondSpec,
   applyUpdateBondSpec,
   buildHydratedViewportSettings,
+  cloneMeasurementRecords,
+  commitMeasurementPickState,
+  deriveLegacyMeasurementKeys,
   mergeSettingsPatchWithBondMode,
+  removeMeasurementById,
 } from './viewportSettingsRules';
 import {
   EMPTY_ELEMENT_COLORS,
+  EMPTY_MEASUREMENTS,
+  EMPTY_MEASUREMENT_KEYS,
   type BaseAxis,
   type BondSpecPatch,
   type HydrateViewportSessionInput,
   type ViewportActionsController,
   type ViewportRuntimeContext,
+  type ViewportStateSetter,
 } from './viewportSettingsTypes';
+
+let nextMeasurementIdCounter = 1;
+
+function createMeasurementId(): string {
+  return `meas-${nextMeasurementIdCounter++}`;
+}
 
 /**
  * Pure TypeScript controller factory for viewport picking, display/bond settings,
@@ -65,6 +79,56 @@ export function createViewportActionsController(
     return refs.structureRef.current.atoms[candidate.atomIndex]?.id ?? null;
   };
 
+  const setMeasurementMode = (mode: MeasurementMode): void => {
+    refs.measurementModeRef.current = mode;
+    setters.setMeasurementModeState(mode);
+    if (refs.pendingMeasurementKeysRef.current.length > 0) {
+      refs.pendingMeasurementKeysRef.current = EMPTY_MEASUREMENT_KEYS;
+      setters.setPendingMeasurementKeysState(EMPTY_MEASUREMENT_KEYS);
+    }
+  };
+
+  const removeMeasurement = (id: string): void => {
+    const prev = refs.measurementsRef.current;
+    const next = removeMeasurementById(prev, id);
+    if (next === prev) return;
+    refs.measurementsRef.current = next;
+    setters.setMeasurementsState(next);
+  };
+
+  const clearPendingMeasurement = (): void => {
+    if (refs.pendingMeasurementKeysRef.current.length === 0) return;
+    refs.pendingMeasurementKeysRef.current = EMPTY_MEASUREMENT_KEYS;
+    setters.setPendingMeasurementKeysState(EMPTY_MEASUREMENT_KEYS);
+  };
+
+  const clearAllMeasurements = (): void => {
+    if (refs.measurementsRef.current.length > 0) {
+      refs.measurementsRef.current = EMPTY_MEASUREMENTS;
+      setters.setMeasurementsState(EMPTY_MEASUREMENTS);
+    }
+    if (refs.pendingMeasurementKeysRef.current.length > 0) {
+      refs.pendingMeasurementKeysRef.current = EMPTY_MEASUREMENT_KEYS;
+      setters.setPendingMeasurementKeysState(EMPTY_MEASUREMENT_KEYS);
+    }
+  };
+
+  const setMeasurementKeys: ViewportStateSetter<readonly string[]> = (valueOrUpdater) => {
+    const prevLegacy = deriveLegacyMeasurementKeys(
+      refs.measurementsRef.current,
+      refs.pendingMeasurementKeysRef.current,
+    );
+    const nextKeys =
+      typeof valueOrUpdater === 'function' ? valueOrUpdater(prevLegacy) : valueOrUpdater;
+    if (nextKeys.length === 0) {
+      clearAllMeasurements();
+      return;
+    }
+    const copy = [...nextKeys];
+    refs.pendingMeasurementKeysRef.current = copy;
+    setters.setPendingMeasurementKeysState(copy);
+  };
+
   const commitAtomPick = (candidate: HitCandidate, isToggleMode: boolean): void => {
     if (refs.interactionModeRef.current === 'inspect') {
       const atomId = resolveCandidateAtomId(candidate);
@@ -74,10 +138,21 @@ export function createViewportActionsController(
         isToggleMode ? toggleAtomSelection(prev, atomId) : setSelectedAtomIds(prev, [atomId]),
       );
     } else {
-      // Measure mode: 4th atom automatically resets and starts a new measurement at point 1
-      setters.setMeasurementKeys((prev) =>
-        prev.length >= 3 ? [candidate.instanceKey] : [...prev, candidate.instanceKey],
-      );
+      const result = commitMeasurementPickState({
+        mode: refs.measurementModeRef.current,
+        measurements: refs.measurementsRef.current,
+        pendingKeys: refs.pendingMeasurementKeysRef.current,
+        pickedKey: candidate.instanceKey,
+        createId: createMeasurementId,
+      });
+      if (result.measurements !== refs.measurementsRef.current) {
+        refs.measurementsRef.current = result.measurements;
+        setters.setMeasurementsState(result.measurements);
+      }
+      if (result.pendingKeys !== refs.pendingMeasurementKeysRef.current) {
+        refs.pendingMeasurementKeysRef.current = result.pendingKeys;
+        setters.setPendingMeasurementKeysState(result.pendingKeys);
+      }
     }
   };
 
@@ -217,6 +292,7 @@ export function createViewportActionsController(
 
   const hydrateViewportSession = (snapshot: HydrateViewportSessionInput): void => {
     refs.skipPruneForStructureRef.current = snapshot.structure;
+    refs.skipPruneMeasurementsForStructureRef.current = snapshot.structure;
     refs.skipBondReconcileForStructureRef.current = snapshot.structure;
     setPolyhedraAutoEnabled(snapshot.polyhedraAutoEnabled ?? false);
     setHasCustomColorPalette(snapshot.hasCustomColorPalette ?? false);
@@ -229,10 +305,31 @@ export function createViewportActionsController(
     setters.setSettings(hydratedSettings);
     refs.vectorFieldRef.current = snapshot.vectorField;
     setters.setVectorField(snapshot.vectorField);
+    refs.interactionModeRef.current = snapshot.interactionMode;
     setters.setInteractionMode(snapshot.interactionMode);
-    setters.setMeasurementKeys(snapshot.measurementKeys);
+
+    const nextMode: MeasurementMode = snapshot.measurementMode ?? 'distance';
+    const nextMeasurements = snapshot.measurements
+      ? cloneMeasurementRecords(snapshot.measurements)
+      : EMPTY_MEASUREMENTS;
+    const nextPending =
+      snapshot.pendingMeasurementKeys !== undefined
+        ? [...snapshot.pendingMeasurementKeys]
+        : snapshot.measurements === undefined && snapshot.measurementKeys.length > 0
+          ? [...snapshot.measurementKeys]
+          : EMPTY_MEASUREMENT_KEYS;
+
+    refs.measurementModeRef.current = nextMode;
+    setters.setMeasurementModeState(nextMode);
+    refs.measurementsRef.current = nextMeasurements;
+    setters.setMeasurementsState(nextMeasurements);
+    refs.pendingMeasurementKeysRef.current = nextPending;
+    setters.setPendingMeasurementKeysState(nextPending);
+
+    refs.activeAxisPresetRef.current = snapshot.activeAxisPreset;
     setters.setActiveAxisPreset(snapshot.activeAxisPreset);
     setters.setLastPickedAtom(null);
+    refs.disambiguationRef.current = null;
     setters.setDisambiguation(null);
   };
 
@@ -371,13 +468,20 @@ export function createViewportActionsController(
   };
 
   const handleToggleMode = (mode: InteractionMode): void => {
+    refs.interactionModeRef.current = mode;
     setters.setInteractionMode(mode);
+    refs.disambiguationRef.current = null;
     setters.setDisambiguation(null);
   };
 
   return {
     setPolyhedraAutoEnabled,
     setHasCustomColorPalette,
+    setMeasurementMode,
+    setMeasurementKeys,
+    removeMeasurement,
+    clearAllMeasurements,
+    clearPendingMeasurement,
     handleSetColorPalette,
     handleSetApplyElementColorGlobally,
     handleSetElementColor,

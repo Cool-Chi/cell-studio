@@ -7,10 +7,13 @@ import type {
   ColorPaletteId,
   HitCandidate,
   LatticePlaneRule,
+  MeasurementMode,
+  MeasurementRecord,
   RenderAtomInstance,
   RenderLatticePlanesData,
   RenderSceneData,
   RenderVectorFieldData,
+  ResolvedMeasurement,
   VectorFieldData,
   VectorOverlaySettings,
   ViewerSettings,
@@ -23,6 +26,8 @@ export const GLOBAL_COLOR_PALETTE_STORAGE_KEY = 'cellstudio.globalColorPalette.v
 
 export const EMPTY_LATTICE_PLANES: readonly LatticePlaneRule[] = [];
 export const EMPTY_ELEMENT_COLORS: Readonly<Record<string, string>> = Object.freeze({});
+export const EMPTY_MEASUREMENT_KEYS: readonly string[] = Object.freeze([]);
+export const EMPTY_MEASUREMENTS: readonly MeasurementRecord[] = Object.freeze([]);
 
 export interface ViewportMutableBox<T> {
   current: T;
@@ -75,6 +80,9 @@ export interface HydrateViewportSessionInput {
   readonly vectorField: VectorFieldData | null;
   readonly interactionMode: InteractionMode;
   readonly measurementKeys: readonly string[];
+  readonly measurementMode?: MeasurementMode;
+  readonly measurements?: readonly MeasurementRecord[];
+  readonly pendingMeasurementKeys?: readonly string[];
   readonly activeAxisPreset: AxisPreset | null;
   readonly polyhedraAutoEnabled?: boolean;
   readonly hasCustomColorPalette?: boolean;
@@ -104,6 +112,16 @@ export interface UseViewportSettingsReturn {
   readonly setInteractionMode: ViewportStateSetter<InteractionMode>;
   readonly lastPickedAtom: RenderAtomInstance | null;
   readonly setLastPickedAtom: ViewportStateSetter<RenderAtomInstance | null>;
+  readonly measurementMode: MeasurementMode;
+  readonly setMeasurementMode: (mode: MeasurementMode) => void;
+  readonly measurements: readonly MeasurementRecord[];
+  readonly pendingMeasurementKeys: readonly string[];
+  readonly resolvedMeasurements: readonly ResolvedMeasurement[];
+  readonly pendingMeasurementAtoms: readonly RenderAtomInstance[];
+  readonly highlightedMeasurementAtoms: readonly RenderAtomInstance[];
+  readonly removeMeasurement: (id: string) => void;
+  readonly clearAllMeasurements: () => void;
+  readonly clearPendingMeasurement: () => void;
   readonly measurementKeys: readonly string[];
   readonly setMeasurementKeys: ViewportStateSetter<readonly string[]>;
   readonly measurementAtoms: readonly RenderAtomInstance[];
@@ -152,10 +170,14 @@ export interface ViewportRuntimeContext {
     readonly applyElementColorGloballyRef: ViewportMutableBox<boolean>;
     readonly vectorFieldRef: ViewportMutableBox<VectorFieldData | null>;
     readonly interactionModeRef: ViewportMutableBox<InteractionMode>;
+    readonly measurementModeRef: ViewportMutableBox<MeasurementMode>;
+    readonly measurementsRef: ViewportMutableBox<readonly MeasurementRecord[]>;
+    readonly pendingMeasurementKeysRef: ViewportMutableBox<readonly string[]>;
     readonly disambiguationRef: ViewportMutableBox<DisambiguationState | null>;
     readonly activeAxisPresetRef: ViewportMutableBox<AxisPreset | null>;
     readonly atomByKeyRef: ViewportMutableBox<ReadonlyMap<string, RenderAtomInstance>>;
     readonly skipPruneForStructureRef: ViewportMutableBox<StructureState | null>;
+    readonly skipPruneMeasurementsForStructureRef: ViewportMutableBox<StructureState | null>;
     readonly skipBondReconcileForStructureRef: ViewportMutableBox<StructureState | null>;
   };
   readonly setters: {
@@ -168,7 +190,9 @@ export interface ViewportRuntimeContext {
     readonly setVectorField: ViewportStateSetter<VectorFieldData | null>;
     readonly setInteractionMode: ViewportStateSetter<InteractionMode>;
     readonly setLastPickedAtom: ViewportStateSetter<RenderAtomInstance | null>;
-    readonly setMeasurementKeys: ViewportStateSetter<readonly string[]>;
+    readonly setMeasurementModeState: ViewportStateSetter<MeasurementMode>;
+    readonly setMeasurementsState: ViewportStateSetter<readonly MeasurementRecord[]>;
+    readonly setPendingMeasurementKeysState: ViewportStateSetter<readonly string[]>;
     readonly setDisambiguation: ViewportStateSetter<DisambiguationState | null>;
     readonly setActiveAxisPreset: ViewportStateSetter<AxisPreset | null>;
   };
@@ -177,6 +201,11 @@ export interface ViewportRuntimeContext {
 export interface ViewportActionsController {
   readonly setPolyhedraAutoEnabled: UseViewportSettingsReturn['setPolyhedraAutoEnabled'];
   readonly setHasCustomColorPalette: UseViewportSettingsReturn['setHasCustomColorPalette'];
+  readonly setMeasurementMode: UseViewportSettingsReturn['setMeasurementMode'];
+  readonly setMeasurementKeys: UseViewportSettingsReturn['setMeasurementKeys'];
+  readonly removeMeasurement: UseViewportSettingsReturn['removeMeasurement'];
+  readonly clearAllMeasurements: UseViewportSettingsReturn['clearAllMeasurements'];
+  readonly clearPendingMeasurement: UseViewportSettingsReturn['clearPendingMeasurement'];
   readonly handleSetColorPalette: UseViewportSettingsReturn['handleSetColorPalette'];
   readonly handleSetApplyElementColorGlobally: UseViewportSettingsReturn['handleSetApplyElementColorGlobally'];
   readonly handleSetElementColor: UseViewportSettingsReturn['handleSetElementColor'];

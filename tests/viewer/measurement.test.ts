@@ -1,11 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import { latticeFromParameters, type Vec3 } from '../../src/core';
 import {
+  ANGLE_ARC_SEGMENTS,
   DEFAULT_VIEWER_SETTINGS,
+  buildMeasurementCanonicalKey,
+  buildMeasurementLabelDescriptors,
   buildRenderScene,
+  collectHighlightedMeasurementAtoms,
+  computeAngleArcPoints,
+  formatAngleLabel,
+  formatDistanceLabel,
   loadSampleStructure,
   measureAngle,
   measureDistance,
+  pruneMeasurementsForInstances,
+  resolveMeasurements,
+  type MeasurementRecord,
   type RenderAtomInstance,
 } from '../../src/viewer';
 import { expectClose, expectVecClose, makeState } from '../core/helpers';
@@ -170,3 +180,161 @@ describe('measureAngle', () => {
     expect(Number.isNaN(deg4.angleDeg)).toBe(false);
   });
 });
+
+describe('multi-measurement geometry, deduplication, pruning, and label descriptors', () => {
+  it('samples analytic constant-radius coplanar 3D angle arcs including asymmetric triclinic cells', () => {
+    const v: Vec3 = [1, -2, 0.5];
+    const p1: Vec3 = [3.5, -2, 0.5]; // d12 = 2.5 along +x
+    const p3: Vec3 = [1, 2.0, 0.5]; // d23 = 4.0 along +y (exact 90 deg)
+
+    const arc = computeAngleArcPoints(p1, v, p3, ANGLE_ARC_SEGMENTS);
+    expect(arc.length).toBe(ANGLE_ARC_SEGMENTS + 1);
+    const radius = Math.hypot(arc[0]![0] - v[0], arc[0]![1] - v[1], arc[0]![2] - v[2]);
+    expect(radius).toBeGreaterThanOrEqual(0.25);
+    expect(radius).toBeLessThanOrEqual(2.5 * 0.45 + 1e-12);
+
+    // Endpoints align strictly with unit rays u12 = (+1,0,0) and u23 = (0,+1,0)
+    expectVecClose(arc[0]!, [v[0] + radius, v[1], v[2]], 1e-10);
+    expectVecClose(arc[arc.length - 1]!, [v[0], v[1] + radius, v[2]], 1e-10);
+
+    for (let i = 0; i < arc.length; i += 1) {
+      const pt = arc[i]!;
+      const dx = pt[0] - v[0];
+      const dy = pt[1] - v[1];
+      const dz = pt[2] - v[2];
+      // Constant radius from vertex and coplanar in z = v[2]
+      expectClose(Math.hypot(dx, dy, dz), radius, 1e-10);
+      expectClose(dz, 0, 1e-12);
+      // Equal angular steps from 0 to pi/2
+      const expectedAngle = (i / ANGLE_ARC_SEGMENTS) * (Math.PI / 2);
+      expectClose(Math.atan2(dy, dx), expectedAngle, 1e-10);
+    }
+
+    // Asymmetric non-orthogonal triclinic cell (M != M^T) across periodic images
+    const triclinic = latticeFromParameters(3.2, 3.7, 4.5, 78, 84, 112);
+    const triScene = buildRenderScene(makeState(triclinic, [['Si', [0, 0, 0]]]), {
+      ...DEFAULT_VIEWER_SETTINGS,
+      showBoundaryAtoms: true,
+    });
+    const o = triScene.atoms.find((a) => a.instanceKey === '0:0,0,0')!;
+    const aImg = triScene.atoms.find((a) => a.instanceKey === '0:1,0,0')!;
+    const cImg = triScene.atoms.find((a) => a.instanceKey === '0:0,0,1')!;
+    const triSegments = 12;
+    const triArc = computeAngleArcPoints(aImg.cart, o.cart, cImg.cart, triSegments);
+    expect(triArc.length).toBe(triSegments + 1);
+
+    // Analytic normal = (aImg - o) x (cImg - o), exact beta = 84 deg
+    const u1 = [aImg.cart[0] - o.cart[0], aImg.cart[1] - o.cart[1], aImg.cart[2] - o.cart[2]];
+    const u2 = [cImg.cart[0] - o.cart[0], cImg.cart[1] - o.cart[1], cImg.cart[2] - o.cart[2]];
+    const nx = u1[1]! * u2[2]! - u1[2]! * u2[1]!;
+    const ny = u1[2]! * u2[0]! - u1[0]! * u2[2]!;
+    const nz = u1[0]! * u2[1]! - u1[1]! * u2[0]!;
+    const nLen = Math.hypot(nx, ny, nz);
+    const triRadius = Math.hypot(
+      triArc[0]![0] - o.cart[0],
+      triArc[0]![1] - o.cart[1],
+      triArc[0]![2] - o.cart[2],
+    );
+    expect(triRadius).toBeGreaterThanOrEqual(0.25);
+    expect(triRadius).toBeLessThanOrEqual(3.2 * 0.45 + 1e-12);
+
+    const expectedStepCos = Math.cos(((84 * Math.PI) / 180) / triSegments);
+    for (let i = 0; i < triArc.length; i += 1) {
+      const pt = triArc[i]!;
+      const rx = pt[0] - o.cart[0];
+      const ry = pt[1] - o.cart[1];
+      const rz = pt[2] - o.cart[2];
+      expectClose(Math.hypot(rx, ry, rz), triRadius, 1e-10);
+      expectClose((rx * nx + ry * ny + rz * nz) / nLen, 0, 1e-10);
+      if (i > 0) {
+        const prev = triArc[i - 1]!;
+        const px = prev[0] - o.cart[0];
+        const py = prev[1] - o.cart[1];
+        const pz = prev[2] - o.cart[2];
+        const stepCos = (rx * px + ry * py + rz * pz) / (triRadius * triRadius);
+        expectClose(stepCos, expectedStepCos, 1e-10);
+      }
+    }
+
+    // Collinear (0 deg, 180 deg) and coincident degenerate points return empty arc without NaN
+    expect(computeAngleArcPoints([2, 0, 0], [0, 0, 0], [-3, 0, 0])).toEqual([]);
+    expect(computeAngleArcPoints([2, 0, 0], [0, 0, 0], [4, 0, 0])).toEqual([]);
+    expect(computeAngleArcPoints([0, 0, 0], [0, 0, 0], [2, 0, 0])).toEqual([]);
+  });
+
+  it('canonicalizes undirected distance and angle keys while distinguishing angle vertices', () => {
+    expect(buildMeasurementCanonicalKey('distance', ['0:0,0,0', '1:0,0,0'])).toBe(
+      buildMeasurementCanonicalKey('distance', ['1:0,0,0', '0:0,0,0']),
+    );
+    expect(buildMeasurementCanonicalKey('angle', ['0:0,0,0', '1:0,0,0', '2:0,0,0'])).toBe(
+      buildMeasurementCanonicalKey('angle', ['2:0,0,0', '1:0,0,0', '0:0,0,0']),
+    );
+    expect(buildMeasurementCanonicalKey('angle', ['0:0,0,0', '1:0,0,0', '2:0,0,0'])).not.toBe(
+      buildMeasurementCanonicalKey('angle', ['1:0,0,0', '0:0,0,0', '2:0,0,0']),
+    );
+  });
+
+  it('prunes only invalid records, resolves multi-measurements, deduplicates highlights, and emits Q2-compliant descriptors', () => {
+    const atoms: readonly RenderAtomInstance[] = [
+      makeInstance([0, 0, 0], '0:0,0,0'),
+      makeInstance([2.5, 0, 0], '1:0,0,0'),
+      makeInstance([2.5, 2.5, 0], '2:0,0,0'),
+      makeInstance([0, 0, 3.0], '3:0,0,0'),
+    ];
+    const records: readonly MeasurementRecord[] = [
+      { id: 'm-dist-1', kind: 'distance', instanceKeys: ['0:0,0,0', '1:0,0,0'] },
+      { id: 'm-angle-1', kind: 'angle', instanceKeys: ['0:0,0,0', '1:0,0,0', '2:0,0,0'] },
+      { id: 'm-stale', kind: 'distance', instanceKeys: ['0:0,0,0', '99:0,0,0'] },
+    ];
+
+    const validKeys = new Set(atoms.map((a) => a.instanceKey));
+    const pruned = pruneMeasurementsForInstances(records, validKeys);
+    expect(pruned.map((r) => r.id)).toEqual(['m-dist-1', 'm-angle-1']);
+    // No-op prune preserves reference identity
+    expect(pruneMeasurementsForInstances(pruned, validKeys)).toBe(pruned);
+
+    const atomMap = new Map(atoms.map((a) => [a.instanceKey, a]));
+    const resolved = resolveMeasurements(pruned, atomMap);
+    expect(resolved).toHaveLength(2);
+    expect(resolved[0]!.kind).toBe('distance');
+    expect(resolved[1]!.kind).toBe('angle');
+    if (resolved[0]!.kind === 'distance') {
+      expectClose(resolved[0]!.distance.distance, 2.5, 1e-12);
+      expect(formatDistanceLabel(resolved[0]!.distance.distance)).toBe('2.500 Å');
+    }
+    if (resolved[1]!.kind === 'angle') {
+      expectClose(resolved[1]!.angle.angleDeg, 90, 1e-6);
+      expect(formatAngleLabel(resolved[1]!.angle)).toBe('90.00°');
+      expect(resolved[1]!.arcPoints.length).toBe(ANGLE_ARC_SEGMENTS + 1);
+    }
+
+    // Highlight deduplication: 0:0,0,0 and 1:0,0,0 are shared across m-dist-1 and m-angle-1, plus pending 3:0,0,0
+    const pendingAtoms = [atoms[3]!];
+    const highlighted = collectHighlightedMeasurementAtoms(resolved, pendingAtoms);
+    expect(highlighted.map((a) => a.instanceKey)).toEqual([
+      '0:0,0,0',
+      '1:0,0,0',
+      '2:0,0,0',
+      '3:0,0,0',
+    ]);
+
+    // Label descriptors (Q2): point markers ONLY for pending, angle record emits ONLY angle badge (no leg distances)
+    const descriptors = buildMeasurementLabelDescriptors(resolved, pendingAtoms);
+    const pointBadges = descriptors.filter((d) => d.kind === 'point');
+    const distBadges = descriptors.filter((d) => d.kind === 'distance');
+    const angleBadges = descriptors.filter((d) => d.kind === 'angle');
+
+    expect(pointBadges).toHaveLength(1);
+    expect(pointBadges[0]!.text).toBe('1');
+    expect(pointBadges[0]!.measurementId).toBeUndefined();
+
+    expect(distBadges).toHaveLength(1);
+    expect(distBadges[0]!.measurementId).toBe('m-dist-1');
+    expect(distBadges[0]!.text).toBe('2.500 Å');
+
+    expect(angleBadges).toHaveLength(1);
+    expect(angleBadges[0]!.measurementId).toBe('m-angle-1');
+    expect(angleBadges[0]!.text).toBe('90.00°');
+  });
+});
+
