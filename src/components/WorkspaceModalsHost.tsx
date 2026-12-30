@@ -358,7 +358,10 @@ export const WorkspaceModalsHost = memo(function WorkspaceModalsHost({
             }
             maxRenderSize={viewportRef.current?.getMaxSnapshotSize() ?? 4096}
             hasSelection={editorSession.editor.selectedAtomIds.size > 0}
-            hasMeasurements={viewportState.measurementAtoms.length > 0}
+            hasMeasurements={
+              viewportState.resolvedMeasurements.length > 0 ||
+              viewportState.pendingMeasurementAtoms.length > 0
+            }
             onCapture={onCaptureSnapshot}
             onClose={onCloseSnapshot}
           />

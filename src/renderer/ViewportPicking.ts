@@ -19,6 +19,7 @@ export interface PickScreenPoint {
   readonly shiftKey: boolean;
   readonly ctrlKey: boolean;
   readonly metaKey: boolean;
+  readonly altKey?: boolean;
 }
 
 export const MOUSE_TAP_THRESHOLD_PX = 6;
@@ -274,6 +275,7 @@ export class ViewportPointerController {
       shiftKey: event.shiftKey,
       ctrlKey: event.ctrlKey,
       metaKey: event.metaKey,
+      altKey: event.altKey,
     };
 
     const atomMesh = this.host.getAtomMesh();

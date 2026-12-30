@@ -14,6 +14,14 @@ export const enViewer = {
   'camera.reset': 'Reset',
   'camera.resetAria': 'Reset camera view',
   'camera.resetTitle': 'Reset view',
+  'camera.measureBarAria': 'Measurement mode and actions',
+  'camera.measureModeAria': 'Measurement type',
+  'camera.measureDistance': 'Length (2)',
+  'camera.measureAngle': 'Angle (3)',
+  'camera.measureProgress': '{count}/{target} pts',
+  'camera.clearMeasurements': 'Clear',
+  'camera.clearMeasurementsCount': 'Clear ({count})',
+  'camera.clearMeasurementsAria': 'Clear all measurements',
 
   // Floating Editor Toolbar
   'toolbar.toolsAria': 'Structure editing tools',
@@ -68,11 +76,13 @@ export const enViewer = {
   'viewport.gizmoAria': 'Crystallographic axes orientation gizmo',
   'viewport.contextLostTitle': 'WebGL context lost',
   'viewport.contextLostDesc': 'Graphics hardware was temporarily interrupted. Waiting for automatic WebGL recovery.',
+  'viewport.removeMeasurementAria': 'Remove measurement {value}',
 
   // Hit Disambiguation Menu
   'disambiguation.menuAria': 'Overlapping atom candidates',
   'disambiguation.title': 'Select overlapping atom',
   'disambiguation.hits': '{count} hits',
+  'disambiguation.quickPickHint': 'Press 1-9 to select, Esc to close',
 
   // Inspector Panel
   'inspector.desktopAsideAria': 'Structure inspector and display settings',
@@ -97,6 +107,10 @@ export const enViewer = {
   'inspector.measurementTitle': 'Measurement',
   'inspector.measurementClear': 'Clear',
   'inspector.measurementHint': 'Pick 2 atoms for bond length, or 3 atoms for bond angle. Picking a 4th atom starts a new measurement.',
+  'inspector.measurementHintDistance': 'Pick 2 atoms in the 3D viewport to pin a bond length. Repeat to add multiple measurements.',
+  'inspector.measurementHintAngle': 'Pick 3 atoms in the 3D viewport to pin a bond angle. Repeat to add multiple measurements.',
+  'inspector.measurementPendingTitle': 'In progress ({count}/{target})',
+  'inspector.measurementRemoveAria': 'Remove measurement {value}',
   'inspector.angleDegenerate': 'Degenerate',
   'inspector.polyhedronTitle': 'Coordination polyhedron',
   'inspector.polyhedronCn': 'CN',
@@ -105,7 +119,8 @@ export const enViewer = {
   'inspector.polyhedronVolume': 'Volume (Å³)',
   'inspector.polyhedronMinMax': 'Min / max bond',
   'inspector.mobileSelected': 'Selected {count}',
-  'inspector.mobileMeasureProgress': '{count}/3 pts',
+  'inspector.mobileMeasureProgress': '{count}/{target} pts',
+  'inspector.mobileMeasureSummary': '{value} ({count})',
 
   // Control Panel (Display Tab)
   'display.sectionRendering': 'Rendering & effects',

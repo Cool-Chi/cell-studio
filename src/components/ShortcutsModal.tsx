@@ -46,6 +46,12 @@ export function ShortcutsModal({
     {
       title: t('shortcutsModal.groupEditing'),
       rows: [
+        { label: t('shortcutsModal.cycleMeasureMode'), keyCap: 'M' },
+        {
+          label: t('shortcutsModal.altPickOverlap'),
+          keyCap: t('shortcutsModal.keyAltClick'),
+        },
+        { label: t('shortcutsModal.disambiguationQuickPick'), keyCap: '1-9' },
         { label: t('shortcutsModal.undo'), keyCap: 'Ctrl/⌘+Z' },
         { label: t('shortcutsModal.redo'), keyCap: 'Ctrl/⌘+⇧+Z' },
         { label: t('shortcutsModal.deleteSelected'), keyCap: 'Delete' },

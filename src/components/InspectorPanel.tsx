@@ -7,7 +7,7 @@ import {
   type KeyboardEvent,
   type MutableRefObject,
 } from 'react';
-import { BarChart3, Diamond, Eye, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { BarChart3, Diamond, Eye, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import type { CutoffMode, PerovskiteSiteRole, StructureAnalysisReport } from '../analysis';
 import type { SelectiveDynamicsFlags, StructureState, Vec3 } from '../core';
 import { idsToIndices, type InteractionMode } from '../editor';
@@ -25,11 +25,11 @@ import { useLiquidIndicator, type SheetAnchorMetrics } from '../motion';
 import type { SymmetryAnalysisResult, WyckoffOrbit } from '../symmetry';
 import {
   getElementColor,
-  measureAngle,
-  measureDistance,
+  type MeasurementMode,
   type RenderAtomInstance,
   type RenderPolyhedron,
   type RenderSceneData,
+  type ResolvedMeasurement,
   type VectorFieldData,
   type ViewerSettings,
 } from '../viewer';
@@ -61,11 +61,15 @@ export interface InspectorInspectSlice {
   readonly sourceLabel: string;
   readonly sceneData: RenderSceneData;
   readonly interactionMode: InteractionMode;
+  readonly measurementMode?: MeasurementMode;
   readonly selectedAtomIds: ReadonlySet<string>;
   readonly lastPickedAtom: RenderAtomInstance | null;
   readonly measurementAtoms: readonly RenderAtomInstance[];
+  readonly resolvedMeasurements?: readonly ResolvedMeasurement[];
+  readonly pendingMeasurementAtoms?: readonly RenderAtomInstance[];
   readonly resolveElementColor?: (symbol: string) => string;
   readonly onClearMeasurement: () => void;
+  readonly onRemoveMeasurement?: (id: string) => void;
   readonly onSubstitute: (indices: readonly number[], newElement: string) => void;
   readonly onSetPosition: (index: number, coord: Vec3, mode: 'Direct' | 'Cartesian') => void;
   readonly onBatchShift: (indices: readonly number[], delta: Vec3, mode: 'Direct' | 'Cartesian') => void;
@@ -350,33 +354,40 @@ export const InspectorPanel = memo(function InspectorPanel({
     inspect.lastPickedAtom,
   ]);
 
-  const firstMeasureAtom = inspect.measurementAtoms[0];
-  const secondMeasureAtom = inspect.measurementAtoms[1];
-  const thirdMeasureAtom = inspect.measurementAtoms[2];
+  const measurementMode: MeasurementMode = inspect.measurementMode ?? 'distance';
+  const targetMeasurementPoints = measurementMode === 'angle' ? 3 : 2;
+  const resolvedMeasurements = inspect.resolvedMeasurements ?? [];
+  const pendingMeasurementAtoms = inspect.pendingMeasurementAtoms ?? [];
+  const hasAnyMeasurements =
+    resolvedMeasurements.length > 0 || pendingMeasurementAtoms.length > 0;
 
-  const dist12 =
-    firstMeasureAtom && secondMeasureAtom
-      ? measureDistance(firstMeasureAtom, secondMeasureAtom)
-      : null;
-  const angle123 =
-    firstMeasureAtom && secondMeasureAtom && thirdMeasureAtom
-      ? measureAngle(firstMeasureAtom, secondMeasureAtom, thirdMeasureAtom)
-      : null;
-
-  // Minimal single-line mobile bottom bar status: live measurement or selection count; idle stays blank
-  const isMeasureStatus =
-    inspect.interactionMode === 'measure' && inspect.measurementAtoms.length > 0;
-  const mobileBottomStatus = isMeasureStatus
-    ? angle123
-      ? angle123.degenerate
+  const latestMeasurement = resolvedMeasurements[resolvedMeasurements.length - 1] ?? null;
+  const latestMeasurementShortValue = latestMeasurement
+    ? latestMeasurement.kind === 'distance'
+      ? `${latestMeasurement.distance.distance.toFixed(3)} Å`
+      : latestMeasurement.angle.degenerate
         ? t('inspector.angleDegenerate')
-        : `${angle123.angleDeg.toFixed(1)}°`
-      : dist12
-        ? `${dist12.distance.toFixed(3)} Å`
-        : t('inspector.mobileMeasureProgress', { count: inspect.measurementAtoms.length })
-    : inspect.selectedAtomIds.size > 0
-      ? t('inspector.mobileSelected', { count: inspect.selectedAtomIds.size })
-      : null;
+        : `${latestMeasurement.angle.angleDeg.toFixed(1)}°`
+    : null;
+
+  // Minimal single-line mobile bottom bar status: latest measurement + total count, live pick progress, or selection count (ADR-026)
+  const isMeasureStatus =
+    resolvedMeasurements.length > 0 ||
+    (inspect.interactionMode === 'measure' && pendingMeasurementAtoms.length > 0);
+  const mobileBottomStatus =
+    latestMeasurementShortValue !== null
+      ? t('inspector.mobileMeasureSummary', {
+          value: latestMeasurementShortValue,
+          count: resolvedMeasurements.length,
+        })
+      : inspect.interactionMode === 'measure' && pendingMeasurementAtoms.length > 0
+        ? t('inspector.mobileMeasureProgress', {
+            count: pendingMeasurementAtoms.length,
+            target: targetMeasurementPoints,
+          })
+        : inspect.selectedAtomIds.size > 0
+          ? t('inspector.mobileSelected', { count: inspect.selectedAtomIds.size })
+          : null;
 
   const { latticeParams } = inspect.sceneData;
 
@@ -559,16 +570,21 @@ export const InspectorPanel = memo(function InspectorPanel({
             </section>
 
             {/* Measurement Section */}
-            {(inspect.interactionMode === 'measure' || inspect.measurementAtoms.length > 0) && (
-              <section className="space-y-3">
+            {(inspect.interactionMode === 'measure' || hasAnyMeasurements) && (
+              <section data-testid="inspector-measurement-section" className="space-y-3">
                 <SectionHeader
-                  title={t('inspector.measurementTitle')}
+                  title={
+                    resolvedMeasurements.length > 0
+                      ? `${t('inspector.measurementTitle')} (${resolvedMeasurements.length})`
+                      : t('inspector.measurementTitle')
+                  }
                   action={
-                    inspect.measurementAtoms.length > 0 ? (
+                    hasAnyMeasurements ? (
                       <Button
                         variant="ghost"
                         size="sm"
                         onClick={inspect.onClearMeasurement}
+                        data-testid="inspector-clear-measurements-btn"
                         className="min-h-7! px-2! text-[var(--color-danger)] hover:bg-[var(--color-danger-subtle)] hover:text-[var(--color-danger)]"
                       >
                         <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -578,71 +594,134 @@ export const InspectorPanel = memo(function InspectorPanel({
                   }
                 />
 
-                {inspect.measurementAtoms.length === 0 ? (
+                {!hasAnyMeasurements ? (
                   <p className="text-[length:var(--text-sm)] leading-[1.5] text-[var(--color-text-muted)]">
-                    {t('inspector.measurementHint')}
+                    {t(
+                      measurementMode === 'angle'
+                        ? 'inspector.measurementHintAngle'
+                        : 'inspector.measurementHintDistance',
+                    )}
                   </p>
                 ) : (
                   <div className="space-y-3">
-                    <ol className="space-y-1.5">
-                      {inspect.measurementAtoms.map((atom, idx) => (
-                        <li
-                          key={`${atom.instanceKey}-${idx}`}
-                          className="flex items-center justify-between text-[length:var(--text-sm)] leading-[1.4] tabular-nums"
-                        >
-                          <span className="flex items-center gap-2">
-                            <span className="font-semibold text-[var(--color-warning)]">
-                              P{idx + 1}
-                            </span>
-                            <span
-                              className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/20"
-                              style={{ backgroundColor: resolveElementColor(atom.element) }}
-                              aria-hidden="true"
-                            />
-                            <span className="font-medium text-[var(--color-text)]">
-                              {atom.element} #{atom.atomIndex + 1}
-                            </span>
-                          </span>
-                          <span className="text-[var(--color-text-muted)]">
-                            [{atom.imageShift.join(', ')}]
-                          </span>
-                        </li>
-                      ))}
-                    </ol>
-
-                    {dist12 && (
-                      <div className="space-y-2 rounded-lg bg-[var(--color-surface-subtle)] p-3 tabular-nums">
-                        <div className="flex items-baseline justify-between gap-2">
-                          <span className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
-                            d(P1-P2)
-                          </span>
-                          <span className="text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-warning)]">
-                            {dist12.distance.toFixed(4)} Å
-                          </span>
+                    {pendingMeasurementAtoms.length > 0 && (
+                      <div data-testid="inspector-pending-measurements" className="space-y-1.5">
+                        <div className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
+                          {t('inspector.measurementPendingTitle', {
+                            count: pendingMeasurementAtoms.length,
+                            target: targetMeasurementPoints,
+                          })}
                         </div>
-                        {angle123 && (
-                          <>
-                            <div className="flex items-baseline justify-between gap-2">
-                              <span className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
-                                d(P2-P3)
+                        <ol className="space-y-1.5">
+                          {pendingMeasurementAtoms.map((atom, idx) => (
+                            <li
+                              key={`${atom.instanceKey}-${idx}`}
+                              className="flex items-center justify-between text-[length:var(--text-sm)] leading-[1.4] tabular-nums"
+                            >
+                              <span className="flex items-center gap-2">
+                                <span className="font-semibold text-[var(--color-warning)]">
+                                  P{idx + 1}
+                                </span>
+                                <span
+                                  className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/20"
+                                  style={{ backgroundColor: resolveElementColor(atom.element) }}
+                                  aria-hidden="true"
+                                />
+                                <span className="font-medium text-[var(--color-text)]">
+                                  {atom.element} #{atom.atomIndex + 1}
+                                </span>
                               </span>
-                              <span className="text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-warning)]">
-                                {angle123.d23.toFixed(4)} Å
+                              <span className="text-[var(--color-text-muted)]">
+                                [{atom.imageShift.join(', ')}]
                               </span>
-                            </div>
-                            <div className="flex items-baseline justify-between gap-2 border-t border-[var(--color-border)] pt-2">
-                              <span className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
-                                ∠P1-P2-P3
-                              </span>
-                              <span className="text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-accent)]">
-                                {angle123.degenerate
-                                  ? t('inspector.angleDegenerate')
-                                  : `${angle123.angleDeg.toFixed(2)}°`}
-                              </span>
-                            </div>
-                          </>
-                        )}
+                            </li>
+                          ))}
+                        </ol>
                       </div>
+                    )}
+
+                    {resolvedMeasurements.length > 0 && (
+                      <ul
+                        data-testid="inspector-measurement-list"
+                        className="divide-y divide-[var(--color-border)] rounded-lg bg-[var(--color-surface-subtle)] tabular-nums"
+                      >
+                        {resolvedMeasurements.map((rec) => {
+                          if (rec.kind === 'distance') {
+                            const [atomA, atomB] = rec.atoms;
+                            const valueText = `${rec.distance.distance.toFixed(4)} Å`;
+                            return (
+                              <li
+                                key={rec.id}
+                                data-testid={`inspector-measurement-item-${rec.id}`}
+                                className="flex items-center justify-between gap-2 px-3 py-2"
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div className="truncate text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
+                                    {atomA.element} #{atomA.atomIndex + 1} - {atomB.element} #
+                                    {atomB.atomIndex + 1}
+                                  </div>
+                                  <div className="text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-warning)]">
+                                    {valueText}
+                                  </div>
+                                </div>
+                                {inspect.onRemoveMeasurement && (
+                                  <button
+                                    type="button"
+                                    onClick={() => inspect.onRemoveMeasurement?.(rec.id)}
+                                    aria-label={t('inspector.measurementRemoveAria', {
+                                      value: valueText,
+                                    })}
+                                    data-testid={`inspector-remove-measurement-${rec.id}`}
+                                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[length:var(--text-sm)] text-[var(--color-text-muted)] transition-[background-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-danger-subtle)] hover:text-[var(--color-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+                                  >
+                                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                                  </button>
+                                )}
+                              </li>
+                            );
+                          }
+
+                          const [atomA, atomV, atomC] = rec.atoms;
+                          const valueText = rec.angle.degenerate
+                            ? t('inspector.angleDegenerate')
+                            : `${rec.angle.angleDeg.toFixed(2)}°`;
+                          return (
+                            <li
+                              key={rec.id}
+                              data-testid={`inspector-measurement-item-${rec.id}`}
+                              className="flex items-center justify-between gap-2 px-3 py-2"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="truncate text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
+                                  ∠{atomA.element} #{atomA.atomIndex + 1} - {atomV.element} #
+                                  {atomV.atomIndex + 1} - {atomC.element} #{atomC.atomIndex + 1}
+                                </div>
+                                <div className="flex flex-wrap items-baseline gap-x-2">
+                                  <span className="text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-accent)]">
+                                    {valueText}
+                                  </span>
+                                  <span className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
+                                    {rec.angle.d12.toFixed(3)} / {rec.angle.d23.toFixed(3)} Å
+                                  </span>
+                                </div>
+                              </div>
+                              {inspect.onRemoveMeasurement && (
+                                <button
+                                  type="button"
+                                  onClick={() => inspect.onRemoveMeasurement?.(rec.id)}
+                                  aria-label={t('inspector.measurementRemoveAria', {
+                                    value: valueText,
+                                  })}
+                                  data-testid={`inspector-remove-measurement-${rec.id}`}
+                                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[length:var(--text-sm)] text-[var(--color-text-muted)] transition-[background-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-danger-subtle)] hover:text-[var(--color-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+                                >
+                                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                                </button>
+                              )}
+                            </li>
+                          );
+                        })}
+                      </ul>
                     )}
                   </div>
                 )}

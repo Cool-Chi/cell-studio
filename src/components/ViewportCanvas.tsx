@@ -27,12 +27,15 @@ import type {
 import {
   AxisGizmo,
   CrystalViewport,
-  type MeasurementOverlayItem,
   type PickScreenPoint,
   type SnapshotOptions,
   type ViewportCanvasHandle,
 } from '../renderer';
 import type { MobileSheetSnap } from './InspectorPanel';
+import {
+  MeasurementOverlayLayer,
+  type MeasurementOverlayLayerHandle,
+} from './MeasurementOverlayLayer';
 
 export type { ViewportCanvasHandle };
 
@@ -59,11 +62,13 @@ export interface ViewportCanvasProps {
   readonly resolvedMeasurements?: readonly ResolvedMeasurement[];
   readonly pendingMeasurementAtoms?: readonly RenderAtomInstance[];
   readonly interactionMode: InteractionMode;
+  readonly zenMode?: boolean;
   readonly mobileSheetSnap?: MobileSheetSnap;
   readonly isBottomSheetMode?: boolean;
   readonly isCompactLandscape?: boolean;
   readonly hasMobileBottomBar?: boolean;
   readonly onPick: (candidates: readonly HitCandidate[], point: PickScreenPoint) => void;
+  readonly onRemoveMeasurement?: (id: string) => void;
   readonly consumePendingCameraState?: () => CameraSnapshotState | null;
   readonly getInitialBottomInset?: () => number;
 }
@@ -93,11 +98,13 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
       resolvedMeasurements,
       pendingMeasurementAtoms,
       interactionMode,
+      zenMode = false,
       mobileSheetSnap = 'collapsed',
       isBottomSheetMode = false,
       isCompactLandscape = false,
       hasMobileBottomBar = false,
       onPick,
+      onRemoveMeasurement,
       consumePendingCameraState,
       getInitialBottomInset,
     },
@@ -105,6 +112,7 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
   ) {
     const mountRef = useRef<HTMLDivElement | null>(null);
     const gizmoCanvasRef = useRef<HTMLCanvasElement | null>(null);
+    const overlayLayerRef = useRef<MeasurementOverlayLayerHandle | null>(null);
     const viewportRef = useRef<CrystalViewport | null>(null);
     const gizmoRef = useRef<AxisGizmo | null>(null);
     const lastCameraResetTokenRef = useRef<string>('');
@@ -119,7 +127,6 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
     const getInitialBottomInsetRef = useRef(getInitialBottomInset);
 
     const { t } = useI18n();
-    const [overlays, setOverlays] = useState<readonly MeasurementOverlayItem[]>([]);
     const [contextLost, setContextLost] = useState(false);
 
     latticeRef.current = lattice;
@@ -184,7 +191,7 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
           gizmo.render(quaternion);
         },
         onOverlaysChange: (items) => {
-          setOverlays(items);
+          overlayLayerRef.current?.syncOverlays(items);
         },
         onContextLostChange: (lost) => {
           setContextLost(lost);
@@ -342,42 +349,11 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
         />
 
         {/* 2D HTML measurement distance/angle/point overlays projected from 3D world space */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 overflow-hidden"
-        >
-          {overlays.map((item) => {
-            if (item.kind === 'point') {
-              return (
-                <div
-                  key={item.id}
-                  style={{
-                    transform: `translate3d(${item.x}px, ${item.y}px, 0) translate(-50%, -50%)`,
-                  }}
-                  className="absolute left-0 top-0 flex h-6 min-w-6 items-center justify-center rounded-full border border-[var(--color-warning)] bg-[var(--color-warning-subtle)] px-1.5 text-[length:var(--text-sm)] font-semibold leading-none tabular-nums text-[var(--color-warning)] shadow-sm"
-                >
-                  {item.text}
-                </div>
-              );
-            }
-
-            return (
-              <div
-                key={item.id}
-                style={{
-                  transform: `translate3d(${item.x}px, ${item.y}px, 0) translate(-50%, -50%)`,
-                }}
-                className={`absolute left-0 top-0 rounded-md border bg-[var(--color-surface)]/95 px-2 py-0.5 text-[length:var(--text-sm)] font-medium leading-[1.4] tabular-nums shadow-sm whitespace-nowrap backdrop-blur-xs ${
-                  item.kind === 'angle'
-                    ? 'border-[var(--color-accent)]/60 text-[var(--color-accent)]'
-                    : 'border-[var(--color-warning)]/60 text-[var(--color-warning)]'
-                }`}
-              >
-                {item.text}
-              </div>
-            );
-          })}
-        </div>
+        <MeasurementOverlayLayer
+          ref={overlayLayerRef}
+          zenMode={zenMode}
+          onRemoveMeasurement={onRemoveMeasurement}
+        />
 
         {/* Bottom-left AxisGizmo (tracks mobile sheet top edge & toolbar fade smoothly on GPU) */}
         <canvas

@@ -19,11 +19,14 @@ export interface UseKeyboardShortcutsParams {
   readonly interactionMode: InteractionMode;
   readonly selectedCount: number;
   readonly hasDisambiguation: boolean;
+  readonly hasPendingMeasurement?: boolean;
   readonly onUndo: () => void;
   readonly onRedo: () => void;
   readonly onDeleteSelected: () => void;
   readonly onDismissDisambiguation: () => void;
   readonly onClearSelection: () => void;
+  readonly onClearPendingMeasurement?: () => void;
+  readonly onCycleMeasurementMode?: () => void;
   readonly onExitZenMode: () => void;
   readonly onToggleZenMode: () => void;
   readonly onOpenShortcuts?: () => void;
@@ -37,11 +40,14 @@ export function useKeyboardShortcuts({
   interactionMode,
   selectedCount,
   hasDisambiguation,
+  hasPendingMeasurement = false,
   onUndo,
   onRedo,
   onDeleteSelected,
   onDismissDisambiguation,
   onClearSelection,
+  onClearPendingMeasurement,
+  onCycleMeasurementMode,
   onExitZenMode,
   onToggleZenMode,
   onOpenShortcuts,
@@ -64,6 +70,11 @@ export function useKeyboardShortcuts({
         if (mainView === '3d') {
           if (hasDisambiguation) {
             onDismissDisambiguation();
+          } else if (interactionMode === 'measure') {
+            if (hasPendingMeasurement && onClearPendingMeasurement) {
+              event.preventDefault();
+              onClearPendingMeasurement();
+            }
           } else if (selectedCount > 0) {
             onClearSelection();
           }
@@ -85,6 +96,12 @@ export function useKeyboardShortcuts({
 
       // 3D-only structure editing & viewport shortcuts (strictly isolated from Band & DOS view)
       if (mainView !== '3d') return;
+
+      if (!mod && !event.altKey && !event.shiftKey && key === 'm' && onCycleMeasurementMode) {
+        event.preventDefault();
+        onCycleMeasurementMode();
+        return;
+      }
 
       if (!mod && !event.altKey && event.shiftKey && key === 's' && onOpenSnapshot) {
         event.preventDefault();
@@ -123,11 +140,14 @@ export function useKeyboardShortcuts({
     interactionMode,
     selectedCount,
     hasDisambiguation,
+    hasPendingMeasurement,
     onUndo,
     onRedo,
     onDeleteSelected,
     onDismissDisambiguation,
     onClearSelection,
+    onClearPendingMeasurement,
+    onCycleMeasurementMode,
     onExitZenMode,
     onToggleZenMode,
     onOpenShortcuts,

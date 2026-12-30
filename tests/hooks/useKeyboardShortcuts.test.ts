@@ -43,6 +43,8 @@ function createShortcutSpies() {
     onRedo: vi.fn(),
     onDeleteSelected: vi.fn(),
     onDismissDisambiguation: vi.fn(),
+    onClearPendingMeasurement: vi.fn(),
+    onCycleMeasurementMode: vi.fn(),
     onClearSelection: vi.fn(),
     onExitZenMode: vi.fn(),
     onToggleZenMode: vi.fn(),
@@ -87,11 +89,13 @@ describe('useKeyboardShortcuts dual-view isolation and input guards', () => {
     const del = dispatchKeyDown(dom, { key: 'Delete' });
     const backspace = dispatchKeyDown(dom, { key: 'Backspace' });
     const shiftS = dispatchKeyDown(dom, { key: 'S', shiftKey: true });
+    const mKey = dispatchKeyDown(dom, { key: 'm' });
 
     expect(spies.onUndo).not.toHaveBeenCalled();
     expect(spies.onRedo).not.toHaveBeenCalled();
     expect(spies.onDeleteSelected).not.toHaveBeenCalled();
     expect(spies.onOpenSnapshot).not.toHaveBeenCalled();
+    expect(spies.onCycleMeasurementMode).not.toHaveBeenCalled();
     expect(ctrlZ.defaultPrevented).toBe(false);
     expect(metaZ.defaultPrevented).toBe(false);
     expect(ctrlY.defaultPrevented).toBe(false);
@@ -99,6 +103,7 @@ describe('useKeyboardShortcuts dual-view isolation and input guards', () => {
     expect(del.defaultPrevented).toBe(false);
     expect(backspace.defaultPrevented).toBe(false);
     expect(shiftS.defaultPrevented).toBe(false);
+    expect(mKey.defaultPrevented).toBe(false);
 
     // Cross-view safe shortcuts remain active in electronic view: Escape (exit Zen), f, ?
     const escZen = dispatchKeyDown(dom, { key: 'Escape' });
@@ -113,11 +118,17 @@ describe('useKeyboardShortcuts dual-view isolation and input guards', () => {
     expect(spies.onOpenShortcuts).toHaveBeenCalledTimes(1);
     expect(helpKey.defaultPrevented).toBe(true);
 
-    // Escape in electronic view with zenMode=false must NOT clear 3D disambiguation/selection
-    await mounted.rerender({ ...initialProps, zenMode: false });
+    // Escape in electronic view with zenMode=false must NOT clear 3D disambiguation, pending picks, or selection
+    await mounted.rerender({
+      ...initialProps,
+      zenMode: false,
+      interactionMode: 'measure',
+      hasPendingMeasurement: true,
+    });
     const escNoZen = dispatchKeyDown(dom, { key: 'Escape' });
     expect(spies.onExitZenMode).toHaveBeenCalledTimes(1);
     expect(spies.onDismissDisambiguation).not.toHaveBeenCalled();
+    expect(spies.onClearPendingMeasurement).not.toHaveBeenCalled();
     expect(spies.onClearSelection).not.toHaveBeenCalled();
     expect(escNoZen.defaultPrevented).toBe(false);
 
@@ -190,6 +201,52 @@ describe('useKeyboardShortcuts dual-view isolation and input guards', () => {
     dispatchKeyDown(dom, { key: 'Backspace' });
     expect(spies.onDeleteSelected).toHaveBeenCalledTimes(2);
 
+    // M cycles measurement mode only without modifiers in 3D view
+    expect(dispatchKeyDown(dom, { key: 'm' }).defaultPrevented).toBe(true);
+    expect(dispatchKeyDown(dom, { key: 'M' }).defaultPrevented).toBe(true);
+    expect(spies.onCycleMeasurementMode).toHaveBeenCalledTimes(2);
+
+    expect(dispatchKeyDown(dom, { key: 'm', ctrlKey: true }).defaultPrevented).toBe(false);
+    expect(dispatchKeyDown(dom, { key: 'm', metaKey: true }).defaultPrevented).toBe(false);
+    expect(dispatchKeyDown(dom, { key: 'm', altKey: true }).defaultPrevented).toBe(false);
+    expect(dispatchKeyDown(dom, { key: 'M', shiftKey: true }).defaultPrevented).toBe(false);
+    expect(spies.onCycleMeasurementMode).toHaveBeenCalledTimes(2);
+
+    // Escape in measure mode: disambiguation takes priority, then clears pending picks without clearing selection
+    await mounted.rerender({
+      ...baseProps,
+      interactionMode: 'measure',
+      hasDisambiguation: true,
+      hasPendingMeasurement: true,
+      selectedCount: 2,
+    });
+    dispatchKeyDown(dom, { key: 'Escape' });
+    expect(spies.onDismissDisambiguation).toHaveBeenCalledTimes(2);
+    expect(spies.onClearPendingMeasurement).not.toHaveBeenCalled();
+
+    await mounted.rerender({
+      ...baseProps,
+      interactionMode: 'measure',
+      hasDisambiguation: false,
+      hasPendingMeasurement: true,
+      selectedCount: 2,
+    });
+    expect(dispatchKeyDown(dom, { key: 'Escape' }).defaultPrevented).toBe(true);
+    expect(spies.onClearPendingMeasurement).toHaveBeenCalledTimes(1);
+    expect(spies.onClearSelection).toHaveBeenCalledTimes(1);
+
+    // Escape in measure mode with no pending picks does nothing (does not clear selection)
+    await mounted.rerender({
+      ...baseProps,
+      interactionMode: 'measure',
+      hasDisambiguation: false,
+      hasPendingMeasurement: false,
+      selectedCount: 2,
+    });
+    expect(dispatchKeyDown(dom, { key: 'Escape' }).defaultPrevented).toBe(false);
+    expect(spies.onClearPendingMeasurement).toHaveBeenCalledTimes(1);
+    expect(spies.onClearSelection).toHaveBeenCalledTimes(1);
+
     await mounted.unmount();
   });
 
@@ -213,11 +270,13 @@ describe('useKeyboardShortcuts dual-view isolation and input guards', () => {
     // 1. anyModalOpen === true blocks everything
     dispatchKeyDown(dom, { key: 'Escape' });
     dispatchKeyDown(dom, { key: 'f' });
+    dispatchKeyDown(dom, { key: 'm' });
     dispatchKeyDown(dom, { key: 'z', ctrlKey: true });
     dispatchKeyDown(dom, { key: 'Delete' });
     dispatchKeyDown(dom, { key: 'S', shiftKey: true });
     expect(spies.onExitZenMode).not.toHaveBeenCalled();
     expect(spies.onToggleZenMode).not.toHaveBeenCalled();
+    expect(spies.onCycleMeasurementMode).not.toHaveBeenCalled();
     expect(spies.onUndo).not.toHaveBeenCalled();
     expect(spies.onDeleteSelected).not.toHaveBeenCalled();
     expect(spies.onOpenSnapshot).not.toHaveBeenCalled();
@@ -235,6 +294,7 @@ describe('useKeyboardShortcuts dual-view isolation and input guards', () => {
     for (const target of [inputEl, textareaEl, selectEl, editableDiv]) {
       dispatchKeyDown(dom, { key: 'Escape', target });
       dispatchKeyDown(dom, { key: 'f', target });
+      dispatchKeyDown(dom, { key: 'm', target });
       dispatchKeyDown(dom, { key: 'z', ctrlKey: true, target });
       dispatchKeyDown(dom, { key: 'y', ctrlKey: true, target });
       dispatchKeyDown(dom, { key: 'Delete', target });
@@ -243,6 +303,7 @@ describe('useKeyboardShortcuts dual-view isolation and input guards', () => {
     }
     expect(spies.onExitZenMode).not.toHaveBeenCalled();
     expect(spies.onToggleZenMode).not.toHaveBeenCalled();
+    expect(spies.onCycleMeasurementMode).not.toHaveBeenCalled();
     expect(spies.onUndo).not.toHaveBeenCalled();
     expect(spies.onRedo).not.toHaveBeenCalled();
     expect(spies.onDeleteSelected).not.toHaveBeenCalled();
@@ -251,11 +312,13 @@ describe('useKeyboardShortcuts dual-view isolation and input guards', () => {
     // 3. IME isComposing === true blocks everything
     dispatchKeyDown(dom, { key: 'Escape', isComposing: true });
     dispatchKeyDown(dom, { key: 'f', isComposing: true });
+    dispatchKeyDown(dom, { key: 'm', isComposing: true });
     dispatchKeyDown(dom, { key: 'z', ctrlKey: true, isComposing: true });
     dispatchKeyDown(dom, { key: 'Delete', isComposing: true });
     dispatchKeyDown(dom, { key: 'S', shiftKey: true, isComposing: true });
     expect(spies.onExitZenMode).not.toHaveBeenCalled();
     expect(spies.onToggleZenMode).not.toHaveBeenCalled();
+    expect(spies.onCycleMeasurementMode).not.toHaveBeenCalled();
     expect(spies.onUndo).not.toHaveBeenCalled();
     expect(spies.onDeleteSelected).not.toHaveBeenCalled();
     expect(spies.onOpenSnapshot).not.toHaveBeenCalled();

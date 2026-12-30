@@ -82,7 +82,22 @@ export function HitDisambiguationMenu({
   useEffect(() => {
     if (!isVisible) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.isComposing) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+        return;
+      }
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && /^[1-9]$/.test(e.key)) {
+        const idx = Number(e.key) - 1;
+        const picked = displayCandidates[idx];
+        if (picked) {
+          e.preventDefault();
+          e.stopPropagation();
+          onSelect(picked);
+        }
+      }
     };
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target;
@@ -100,7 +115,7 @@ export function HitDisambiguationMenu({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('pointerdown', onPointerDown);
     };
-  }, [isVisible, onClose, popoverRef]);
+  }, [isVisible, displayCandidates, onSelect, onClose, popoverRef]);
 
   if (!isRendered || displayCandidates.length <= 1) return null;
 
@@ -110,8 +125,9 @@ export function HitDisambiguationMenu({
       role="menu"
       aria-label={t('disambiguation.menuAria')}
       aria-hidden={!isVisible || undefined}
+      data-testid="hit-disambiguation-menu"
       style={{ left: `${pos.left}px`, top: `${pos.top}px` }}
-      className={`fixed z-40 w-68 origin-top-left overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text)] shadow-xl ${
+      className={`fixed z-40 w-72 origin-top-left overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text)] shadow-xl ${
         isVisible ? '' : 'pointer-events-none'
       }`.trim()}
     >
@@ -122,28 +138,39 @@ export function HitDisambiguationMenu({
         </span>
       </div>
       <ul className="max-h-60 divide-y divide-[var(--color-border)] overflow-y-auto">
-        {displayCandidates.map((cand) => (
+        {displayCandidates.map((cand, index) => (
           <li key={cand.instanceKey}>
             <button
               type="button"
               role="menuitem"
+              data-testid={`disambiguation-item-${index + 1}`}
               onClick={() => onSelect(cand)}
               className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-[length:var(--text-sm)] leading-[1.4] transition-[background-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:bg-[var(--color-surface-hover)] focus-visible:outline-none"
             >
-              <div className="min-w-0 space-y-0.5">
-                <div className="flex items-center gap-1.5">
-                  <span
-                    className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/20"
-                    style={{ backgroundColor: resolveElementColor(cand.element) }}
-                    aria-hidden="true"
-                  />
-                  <span className="font-semibold text-[var(--color-text)]">{cand.element}</span>
-                  <span className="tabular-nums text-[var(--color-text-muted)]">
-                    #{cand.atomIndex + 1}
-                  </span>
-                </div>
-                <div className="truncate tabular-nums text-[var(--color-text-muted)]">
-                  ({cand.frac[0].toFixed(2)}, {cand.frac[1].toFixed(2)}, {cand.frac[2].toFixed(2)})
+              <div className="flex min-w-0 items-start gap-2">
+                {index < 9 && (
+                  <kbd
+                    data-testid={`disambiguation-key-${index + 1}`}
+                    className="mt-0.5 inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-1 font-mono text-[length:var(--text-sm)] font-medium leading-none tabular-nums text-[var(--color-text-muted)]"
+                  >
+                    {index + 1}
+                  </kbd>
+                )}
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/20"
+                      style={{ backgroundColor: resolveElementColor(cand.element) }}
+                      aria-hidden="true"
+                    />
+                    <span className="font-semibold text-[var(--color-text)]">{cand.element}</span>
+                    <span className="tabular-nums text-[var(--color-text-muted)]">
+                      #{cand.atomIndex + 1}
+                    </span>
+                  </div>
+                  <div className="truncate tabular-nums text-[var(--color-text-muted)]">
+                    ({cand.frac[0].toFixed(2)}, {cand.frac[1].toFixed(2)}, {cand.frac[2].toFixed(2)})
+                  </div>
                 </div>
               </div>
               <span className="shrink-0 tabular-nums text-[var(--color-text-muted)]">
@@ -153,6 +180,12 @@ export function HitDisambiguationMenu({
           </li>
         ))}
       </ul>
+      <div
+        data-testid="disambiguation-hint"
+        className="border-t border-[var(--color-border)] bg-[var(--color-surface-subtle)]/70 px-3 py-1.5 text-[length:var(--text-sm)] leading-[1.35] text-[var(--color-text-muted)]"
+      >
+        {t('disambiguation.quickPickHint')}
+      </div>
     </div>
   );
 }

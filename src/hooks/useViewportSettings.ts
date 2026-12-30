@@ -80,6 +80,7 @@ export {
   deriveLegacyMeasurementKeys,
   reconcileBondSpecsForStructure,
   removeMeasurementById,
+  resolveNextMeasurementCycleState,
 } from './viewport/viewportSettingsRules';
 
 function useLatestRef<T>(value: T) {

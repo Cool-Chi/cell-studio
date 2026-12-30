@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Axis3d, ChevronDown, RotateCcw } from 'lucide-react';
+import { Axis3d, ChevronDown, RotateCcw, Trash2 } from 'lucide-react';
+import type { InteractionMode } from '../editor';
 import type { BaseAxis } from '../hooks';
 import { useI18n } from '../i18n';
 import {
@@ -7,7 +8,7 @@ import {
   computeScrollMaskState,
   useTactilePress,
 } from '../motion';
-import type { AxisPreset, ProjectionMode } from '../viewer';
+import type { AxisPreset, MeasurementMode, ProjectionMode } from '../viewer';
 import { normalizeWheelDeltaToPx } from './EditorToolbar';
 import type { MobileSheetSnap } from './InspectorPanel';
 import { Button, SegmentedControl, type SegmentedControlOption } from './ui';
@@ -20,9 +21,15 @@ export interface CameraControlBarProps {
   readonly mobileSheetSnap?: MobileSheetSnap;
   readonly isCompactAxisBar?: boolean;
   readonly useTouchTargetSizing?: boolean;
+  readonly interactionMode?: InteractionMode;
+  readonly measurementMode?: MeasurementMode;
+  readonly measurementCount?: number;
+  readonly pendingMeasurementCount?: number;
   readonly onChangeProjection: (projection: ProjectionMode) => void;
   readonly onAxisClick: (axis: BaseAxis) => void;
   readonly onResetView: () => void;
+  readonly onChangeMeasurementMode?: (mode: MeasurementMode) => void;
+  readonly onClearAllMeasurements?: () => void;
 }
 
 const AXIS_BUTTONS: readonly BaseAxis[] = ['a', 'b', 'c', 'a*', 'b*', 'c*'];
@@ -82,9 +89,15 @@ export function CameraControlBar({
   mobileSheetSnap,
   isCompactAxisBar = false,
   useTouchTargetSizing = false,
+  interactionMode = 'inspect',
+  measurementMode = 'distance',
+  measurementCount = 0,
+  pendingMeasurementCount = 0,
   onChangeProjection,
   onAxisClick,
   onResetView,
+  onChangeMeasurementMode,
+  onClearAllMeasurements,
 }: CameraControlBarProps) {
   const { t } = useI18n();
   const [compactAxesOpen, setCompactAxesOpen] = useState(false);
@@ -157,6 +170,26 @@ export function CameraControlBar({
     { value: 'perspective', label: t('camera.persp'), ariaLabel: t('camera.perspAria') },
   ];
 
+  const measurementModeOptions: readonly SegmentedControlOption<MeasurementMode>[] = [
+    {
+      value: 'distance',
+      label: t('camera.measureDistance'),
+      ariaLabel: t('camera.measureDistance'),
+    },
+    {
+      value: 'angle',
+      label: t('camera.measureAngle'),
+      ariaLabel: t('camera.measureAngle'),
+    },
+  ];
+
+  const hasAnyMeasurement = measurementCount > 0 || pendingMeasurementCount > 0;
+  const targetPointCount = measurementMode === 'angle' ? 3 : 2;
+  const clearButtonLabel =
+    measurementCount > 0
+      ? t('camera.clearMeasurementsCount', { count: measurementCount })
+      : t('camera.clearMeasurements');
+
   const renderAxisButtons = (tabIndex?: number) =>
     AXIS_BUTTONS.map((axis) => {
       const isPos = activeAxisPreset === `+${axis}`;
@@ -181,113 +214,191 @@ export function CameraControlBar({
 
   return (
     <div
-      aria-label={t('camera.barAria')}
       data-compact-axis-bar={isCompactAxisBar ? 'true' : 'false'}
-      className={`pointer-events-auto absolute z-10 flex max-w-[calc(100%-1.5rem)] rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)]/92 p-1 shadow-sm backdrop-blur-sm ${
-        isCompactAxisBar
-          ? 'left-3 top-3 flex-col'
-          : 'left-4 top-4 flex-row items-center overflow-hidden'
+      className={`pointer-events-none absolute z-10 flex max-w-[calc(100%-1.5rem)] flex-col items-start gap-1.5 ${
+        isCompactAxisBar ? 'left-3 top-3' : 'left-4 top-4'
       }`}
     >
       <div
-        ref={scrollContainerRef}
-        data-testid="camera-bar-scroll"
-        className="flex min-w-0 flex-1 touch-pan-x items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        aria-label={t('camera.barAria')}
+        className={`pointer-events-auto flex max-w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)]/92 p-1 shadow-sm backdrop-blur-sm ${
+          isCompactAxisBar ? 'flex-col' : 'flex-row items-center overflow-hidden'
+        }`}
       >
-        <SegmentedControl
-          options={projectionOptions}
-          value={projection}
-          onChange={onChangeProjection}
-          ariaLabel={t('camera.projectionAria')}
-          size={useTouchTargetSizing ? 'md' : 'sm'}
-          className="shrink-0"
-        />
-
-        <span aria-hidden="true" className="mx-0.5 h-5 w-px shrink-0 bg-[var(--color-border)]" />
-
-        {isCompactAxisBar ? (
-          <button
-            ref={axesToggleTactile.ref}
-            type="button"
-            onPointerDown={axesToggleTactile.onPointerDown}
-            onPointerMove={axesToggleTactile.onPointerMove}
-            onPointerUp={axesToggleTactile.onPointerUp}
-            onPointerCancel={axesToggleTactile.onPointerCancel}
-            onLostPointerCapture={axesToggleTactile.onLostPointerCapture}
-            onClick={axesToggleTactile.onClick}
-            aria-expanded={compactAxesOpen}
-            aria-label={t('camera.axesToggleAria')}
-            title={t('camera.axesToggleAria')}
-            data-testid="camera-axes-toggle-btn"
-            className={`tactile-press-surface inline-flex ${
-              useTouchTargetSizing ? 'min-h-9 min-w-9 px-2.5' : 'min-h-7 px-2'
-            } shrink-0 items-center gap-1 rounded-md text-[length:var(--text-sm)] font-medium leading-[1.4] whitespace-nowrap transition-[background-color,color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] ${
-              compactAxesOpen || activeAxisPreset !== null
-                ? 'bg-[var(--color-accent-subtle)] text-[var(--color-text)] ring-1 ring-[var(--color-accent)]/45'
-                : 'text-[var(--color-text-muted)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)]'
-            }`}
-          >
-            <Axis3d className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>{t('camera.axesToggle')}</span>
-            {activeAxisPreset && (
-              <span className="tabular-nums text-[var(--color-accent)]">{activeAxisPreset}</span>
-            )}
-            <ChevronDown
-              className={`h-3.5 w-3.5 shrink-0 transition-transform [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] ${
-                compactAxesOpen ? 'rotate-180' : 'rotate-0'
-              }`}
-              aria-hidden="true"
-            />
-          </button>
-        ) : (
-          <div
-            role="group"
-            aria-label={t('camera.axisViewsAria')}
-            className="flex shrink-0 items-center gap-0.5"
-          >
-            {renderAxisButtons()}
-          </div>
-        )}
-
-        <span aria-hidden="true" className="mx-0.5 h-5 w-px shrink-0 bg-[var(--color-border)]" />
-
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={onResetView}
-          aria-label={t('camera.resetAria')}
-          title={t('camera.resetTitle')}
-          data-testid="camera-reset-btn"
-          className={
-            useTouchTargetSizing ? 'min-h-9! min-w-9! px-2.5!' : 'min-h-7! px-2!'
-          }
-        >
-          <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span className="hidden xl:inline">{t('camera.reset')}</span>
-        </Button>
-      </div>
-
-      {isCompactAxisBar && (
         <div
-          aria-hidden={!compactAxesOpen || undefined}
-          className={`grid transition-[grid-template-rows,opacity] [transition-duration:200ms] [transition-timing-function:var(--ease-instrument)] ${
-            compactAxesOpen
-              ? 'grid-rows-[1fr] opacity-100'
-              : 'pointer-events-none grid-rows-[0fr] opacity-0'
-          }`}
+          ref={scrollContainerRef}
+          data-testid="camera-bar-scroll"
+          className="flex min-w-0 flex-1 touch-pan-x items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
-          <div className="min-h-0 overflow-hidden">
+          <SegmentedControl
+            options={projectionOptions}
+            value={projection}
+            onChange={onChangeProjection}
+            ariaLabel={t('camera.projectionAria')}
+            size={useTouchTargetSizing ? 'md' : 'sm'}
+            className="shrink-0"
+          />
+
+          <span aria-hidden="true" className="mx-0.5 h-5 w-px shrink-0 bg-[var(--color-border)]" />
+
+          {isCompactAxisBar ? (
+            <button
+              ref={axesToggleTactile.ref}
+              type="button"
+              onPointerDown={axesToggleTactile.onPointerDown}
+              onPointerMove={axesToggleTactile.onPointerMove}
+              onPointerUp={axesToggleTactile.onPointerUp}
+              onPointerCancel={axesToggleTactile.onPointerCancel}
+              onLostPointerCapture={axesToggleTactile.onLostPointerCapture}
+              onClick={axesToggleTactile.onClick}
+              aria-expanded={compactAxesOpen}
+              aria-label={t('camera.axesToggleAria')}
+              title={t('camera.axesToggleAria')}
+              data-testid="camera-axes-toggle-btn"
+              className={`tactile-press-surface inline-flex ${
+                useTouchTargetSizing ? 'min-h-9 min-w-9 px-2.5' : 'min-h-7 px-2'
+              } shrink-0 items-center gap-1 rounded-md text-[length:var(--text-sm)] font-medium leading-[1.4] whitespace-nowrap transition-[background-color,color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] ${
+                compactAxesOpen || activeAxisPreset !== null
+                  ? 'bg-[var(--color-accent-subtle)] text-[var(--color-text)] ring-1 ring-[var(--color-accent)]/45'
+                  : 'text-[var(--color-text-muted)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)]'
+              }`}
+            >
+              <Axis3d className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{t('camera.axesToggle')}</span>
+              {activeAxisPreset && (
+                <span className="tabular-nums text-[var(--color-accent)]">{activeAxisPreset}</span>
+              )}
+              <ChevronDown
+                className={`h-3.5 w-3.5 shrink-0 transition-transform [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] ${
+                  compactAxesOpen ? 'rotate-180' : 'rotate-0'
+                }`}
+                aria-hidden="true"
+              />
+            </button>
+          ) : (
             <div
               role="group"
               aria-label={t('camera.axisViewsAria')}
-              className={`mt-1 flex touch-pan-x items-center gap-0.5 overflow-x-auto border-t border-[var(--color-border)] pt-1 transition-transform [transition-duration:200ms] [transition-timing-function:var(--ease-instrument)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${
-                compactAxesOpen ? 'translate-y-0' : '-translate-y-1.5'
-              }`}
+              className="flex shrink-0 items-center gap-0.5"
             >
-              {renderAxisButtons(compactAxesOpen ? undefined : -1)}
+              {renderAxisButtons()}
+            </div>
+          )}
+
+          <span aria-hidden="true" className="mx-0.5 h-5 w-px shrink-0 bg-[var(--color-border)]" />
+
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onResetView}
+            aria-label={t('camera.resetAria')}
+            title={t('camera.resetTitle')}
+            data-testid="camera-reset-btn"
+            className={
+              useTouchTargetSizing ? 'min-h-9! min-w-9! px-2.5!' : 'min-h-7! px-2!'
+            }
+          >
+            <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="hidden xl:inline">{t('camera.reset')}</span>
+          </Button>
+        </div>
+
+        {isCompactAxisBar && (
+          <div
+            aria-hidden={!compactAxesOpen || undefined}
+            className={`grid transition-[grid-template-rows,opacity] [transition-duration:200ms] [transition-timing-function:var(--ease-instrument)] ${
+              compactAxesOpen
+                ? 'grid-rows-[1fr] opacity-100'
+                : 'pointer-events-none grid-rows-[0fr] opacity-0'
+            }`}
+          >
+            <div className="min-h-0 overflow-hidden">
+              <div
+                role="group"
+                aria-label={t('camera.axisViewsAria')}
+                className={`mt-1 flex touch-pan-x items-center gap-0.5 overflow-x-auto border-t border-[var(--color-border)] pt-1 transition-transform [transition-duration:200ms] [transition-timing-function:var(--ease-instrument)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${
+                  compactAxesOpen ? 'translate-y-0' : '-translate-y-1.5'
+                }`}
+              >
+                {renderAxisButtons(compactAxesOpen ? undefined : -1)}
+              </div>
             </div>
           </div>
+        )}
+      </div>
+
+      {interactionMode === 'measure' ? (
+        <div
+          role="region"
+          aria-label={t('camera.measureBarAria')}
+          data-testid="measure-subbar"
+          className="pointer-events-auto flex max-w-full flex-wrap items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)]/92 p-1 shadow-sm backdrop-blur-sm"
+        >
+          <div data-testid="measure-submode-control" className="shrink-0">
+            <SegmentedControl
+              options={measurementModeOptions}
+              value={measurementMode}
+              onChange={(next) => onChangeMeasurementMode?.(next)}
+              ariaLabel={t('camera.measureModeAria')}
+              size={useTouchTargetSizing ? 'md' : 'sm'}
+            />
+          </div>
+
+          <span
+            data-testid="measure-pending-progress"
+            className="px-1.5 text-[length:var(--text-sm)] font-medium leading-[1.4] whitespace-nowrap text-[var(--color-text-muted)] tabular-nums"
+          >
+            {t('camera.measureProgress', {
+              count: pendingMeasurementCount,
+              target: targetPointCount,
+            })}
+          </span>
+
+          {hasAnyMeasurement && onClearAllMeasurements && (
+            <>
+              <span aria-hidden="true" className="h-5 w-px shrink-0 bg-[var(--color-border)]" />
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={onClearAllMeasurements}
+                aria-label={t('camera.clearMeasurementsAria')}
+                title={t('camera.clearMeasurementsAria')}
+                data-testid="clear-measurements-btn"
+                className={`${
+                  useTouchTargetSizing ? 'min-h-9! px-2.5!' : 'min-h-7! px-2!'
+                } text-[var(--color-danger)] hover:bg-[var(--color-danger-subtle)] hover:text-[var(--color-danger)]`}
+              >
+                <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{clearButtonLabel}</span>
+              </Button>
+            </>
+          )}
         </div>
+      ) : (
+        hasAnyMeasurement &&
+        onClearAllMeasurements && (
+          <div
+            role="region"
+            aria-label={t('camera.measureBarAria')}
+            data-testid="measure-clear-bar"
+            className="pointer-events-auto flex max-w-full items-center rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)]/92 p-1 shadow-sm backdrop-blur-sm"
+          >
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={onClearAllMeasurements}
+              aria-label={t('camera.clearMeasurementsAria')}
+              title={t('camera.clearMeasurementsAria')}
+              data-testid="clear-measurements-btn"
+              className={`${
+                useTouchTargetSizing ? 'min-h-9! px-2.5!' : 'min-h-7! px-2!'
+              } text-[var(--color-danger)] hover:bg-[var(--color-danger-subtle)] hover:text-[var(--color-danger)]`}
+            >
+              <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{clearButtonLabel}</span>
+            </Button>
+          </div>
+        )
       )}
     </div>
   );

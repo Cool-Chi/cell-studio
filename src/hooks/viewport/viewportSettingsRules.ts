@@ -1,4 +1,5 @@
 import type { StructureState, Vec3 } from '../../core';
+import type { InteractionMode } from '../../editor';
 import {
   DEFAULT_VECTOR_OVERLAY_SETTINGS,
   DEFAULT_VIEWER_SETTINGS,
@@ -461,3 +462,35 @@ export function deriveLegacyMeasurementKeys(
   }
   return EMPTY_MEASUREMENT_KEYS;
 }
+
+export interface MeasurementCycleTransition {
+  readonly interactionMode: InteractionMode;
+  readonly measurementMode: MeasurementMode;
+}
+
+/**
+ * Pure 3D `M`-key cycling state machine:
+ * Inspect -> Measure(distance) -> Measure(angle) -> Inspect.
+ */
+export function resolveNextMeasurementCycleState(
+  interactionMode: InteractionMode,
+  measurementMode: MeasurementMode,
+): MeasurementCycleTransition {
+  if (interactionMode !== 'measure') {
+    return {
+      interactionMode: 'measure',
+      measurementMode: 'distance',
+    };
+  }
+  if (measurementMode === 'distance') {
+    return {
+      interactionMode: 'measure',
+      measurementMode: 'angle',
+    };
+  }
+  return {
+    interactionMode: 'inspect',
+    measurementMode: 'distance',
+  };
+}
+

@@ -717,10 +717,13 @@ export function App() {
     interactionMode: viewportState.interactionMode,
     selectedCount: editorSession.editor.selectedAtomIds.size,
     hasDisambiguation: viewportState.disambiguation !== null,
+    hasPendingMeasurement: viewportState.pendingMeasurementKeys.length > 0,
     onUndo: editorSession.handleUndo,
     onRedo: editorSession.handleRedo,
     onDeleteSelected: editorSession.handleDeleteSelected,
     onDismissDisambiguation: handleDismissDisambiguation,
+    onClearPendingMeasurement: clearPendingMeasurement,
+    onCycleMeasurementMode: viewportState.handleCycleMeasurementMode,
     onClearSelection: handleClearSelection,
     onExitZenMode: chrome.handleExitZenMode,
     onToggleZenMode: chrome.handleToggleZenMode,
@@ -1023,11 +1026,13 @@ export function App() {
                   resolvedMeasurements={viewportState.resolvedMeasurements}
                   pendingMeasurementAtoms={viewportState.pendingMeasurementAtoms}
                   interactionMode={viewportState.interactionMode}
+                  zenMode={chrome.zenMode}
                   mobileSheetSnap={chrome.mobileSheetSnap}
                   isBottomSheetMode={chrome.isBottomSheetMode}
                   isCompactLandscape={chrome.isCompactLandscapeMode}
                   hasMobileBottomBar={hasMobileSelectionBar}
                   onPick={viewportState.handleViewportPick}
+                  onRemoveMeasurement={viewportState.removeMeasurement}
                   consumePendingCameraState={editorSession.consumePendingCameraState}
                   getInitialBottomInset={chrome.getInitialViewportBottomInset}
                 />
@@ -1042,9 +1047,15 @@ export function App() {
                 mobileSheetSnap={chrome.mobileSheetSnap}
                 isCompactAxisBar={deviceProfile.isCompactAxisBar}
                 useTouchTargetSizing={deviceProfile.useTouchTargetSizing}
+                interactionMode={viewportState.interactionMode}
+                measurementMode={viewportState.measurementMode}
+                measurementCount={viewportState.resolvedMeasurements.length}
+                pendingMeasurementCount={viewportState.pendingMeasurementKeys.length}
                 onChangeProjection={handleChangeProjection}
                 onAxisClick={viewportState.handleAxisClick}
                 onResetView={viewportState.handleResetView}
+                onChangeMeasurementMode={viewportState.setMeasurementMode}
+                onClearAllMeasurements={handleClearMeasurement}
               />
             )}
 

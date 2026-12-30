@@ -16,6 +16,14 @@ export const zhTWViewer = {
   'camera.reset': '重設',
   'camera.resetAria': '重設相機視角',
   'camera.resetTitle': '重設視角',
+  'camera.measureBarAria': '量測模式與操作',
+  'camera.measureModeAria': '量測類型',
+  'camera.measureDistance': '鍵長 (2 點)',
+  'camera.measureAngle': '鍵角 (3 點)',
+  'camera.measureProgress': '{count}/{target} 點',
+  'camera.clearMeasurements': '清空量測',
+  'camera.clearMeasurementsCount': '清空量測 ({count})',
+  'camera.clearMeasurementsAria': '一鍵清空所有量測',
 
   // Floating Editor Toolbar
   'toolbar.toolsAria': '結構編輯工具',
@@ -70,11 +78,13 @@ export const zhTWViewer = {
   'viewport.gizmoAria': '晶軸方向指示器',
   'viewport.contextLostTitle': 'WebGL 繪圖內容已中斷',
   'viewport.contextLostDesc': '圖形硬體資源暫時中斷，正等待瀏覽器自動恢復 WebGL 渲染。',
+  'viewport.removeMeasurementAria': '移除量測 {value}',
 
   // Hit Disambiguation Menu
   'disambiguation.menuAria': '重疊原子候選清單',
   'disambiguation.title': '選擇重疊原子',
   'disambiguation.hits': '{count} 筆命中',
+  'disambiguation.quickPickHint': '按數字鍵 1-9 快選, Esc 關閉',
 
   // Inspector Panel
   'inspector.desktopAsideAria': '結構檢視與顯示設定',
@@ -99,6 +109,10 @@ export const zhTWViewer = {
   'inspector.measurementTitle': '幾何量測',
   'inspector.measurementClear': '清除',
   'inspector.measurementHint': '點選 2 顆原子量測鍵長，或依序點選 3 顆原子量測鍵角；點選第 4 顆將開始新一輪量測。',
+  'inspector.measurementHintDistance': '於 3D 畫布點選 2 顆原子以固定一筆鍵長, 可連續點選累加多筆量測.',
+  'inspector.measurementHintAngle': '依序點選 3 顆原子以固定一筆鍵角, 可連續點選累加多筆量測.',
+  'inspector.measurementPendingTitle': '進行中 ({count}/{target})',
+  'inspector.measurementRemoveAria': '移除此筆量測 {value}',
   'inspector.angleDegenerate': '共線退化',
   'inspector.polyhedronTitle': '配位多面體',
   'inspector.polyhedronCn': 'CN',
@@ -107,7 +121,8 @@ export const zhTWViewer = {
   'inspector.polyhedronVolume': '體積 (Å³)',
   'inspector.polyhedronMinMax': '最短 / 最長鍵長',
   'inspector.mobileSelected': '已選 {count} 顆',
-  'inspector.mobileMeasureProgress': '{count}/3 點',
+  'inspector.mobileMeasureProgress': '{count}/{target} 點',
+  'inspector.mobileMeasureSummary': '{value} (共 {count} 筆)',
 
   // Control Panel (Display Tab)
   'display.sectionRendering': '著色與視覺特效',

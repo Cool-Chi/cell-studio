@@ -154,6 +154,7 @@ export interface UseViewportSettingsReturn {
   readonly handleAxisClick: (axis: BaseAxis) => void;
   readonly handleResetView: () => void;
   readonly handleToggleMode: (mode: InteractionMode) => void;
+  readonly handleCycleMeasurementMode: () => void;
 }
 
 export interface ViewportRuntimeContext {
@@ -224,4 +225,5 @@ export interface ViewportActionsController {
   readonly handleAxisClick: UseViewportSettingsReturn['handleAxisClick'];
   readonly handleResetView: UseViewportSettingsReturn['handleResetView'];
   readonly handleToggleMode: UseViewportSettingsReturn['handleToggleMode'];
+  readonly handleCycleMeasurementMode: UseViewportSettingsReturn['handleCycleMeasurementMode'];
 }

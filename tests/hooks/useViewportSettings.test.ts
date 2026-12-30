@@ -23,6 +23,7 @@ import {
   loadGlobalElementColors,
   reconcileBondSpecsForStructure,
   removeMeasurementById,
+  resolveNextMeasurementCycleState,
   saveApplyElementColorGlobally,
   saveGlobalColorPalette,
   saveGlobalElementColors,
@@ -736,6 +737,201 @@ describe('multi-measurement state machine, pruning, and cross-tab snapshot persi
     expect(dup.tab.measurementMode).toBe('angle');
     expect(dup.tab.measurements).toEqual([]);
     expect(dup.tab.pendingMeasurementKeys).toEqual([]);
+  });
+
+  it('directly selects the topmost overlapping atom by default and opens disambiguation only on Alt+Click (ADR-084)', async () => {
+    const baseStructure = loadSampleStructure('cspbbr3');
+    const setEditor = vi.fn();
+    const onInfoNotice = vi.fn();
+    const viewportRef = { current: null };
+
+    const mounted = await renderHook(
+      () =>
+        useViewportSettings({
+          editor: createEditorState(baseStructure),
+          setEditor,
+          viewportRef,
+          onInfoNotice,
+        }),
+      { initialProps: undefined },
+    );
+
+    const atoms = mounted.result.current.sceneData.atoms;
+    const atom0 = atoms.find((a) => a.instanceKey === '0:0,0,0')!;
+    const atom1 = atoms.find((a) => a.instanceKey === '1:0,0,0')!;
+    const overlapCandidates = [
+      {
+        instanceKey: atom0.instanceKey,
+        atomIndex: atom0.atomIndex,
+        atomId: atom0.atomId,
+        element: atom0.element,
+        rawLabel: atom0.rawLabel,
+        frac: atom0.frac,
+        imageShift: atom0.imageShift,
+        cameraDistance: 2.0,
+      },
+      {
+        instanceKey: atom1.instanceKey,
+        atomIndex: atom1.atomIndex,
+        atomId: atom1.atomId,
+        element: atom1.element,
+        rawLabel: atom1.rawLabel,
+        frac: atom1.frac,
+        imageShift: atom1.imageShift,
+        cameraDistance: 4.5,
+      },
+    ];
+
+    // Default click (altKey omitted / false): picks candidates[0] directly without opening disambiguation
+    await act(async () => {
+      mounted.result.current.handleViewportPick(overlapCandidates, {
+        clientX: 120,
+        clientY: 140,
+        localX: 120,
+        localY: 140,
+        shiftKey: false,
+        ctrlKey: false,
+        metaKey: false,
+        altKey: false,
+      });
+    });
+    expect(mounted.result.current.disambiguation).toBeNull();
+    expect(mounted.result.current.lastPickedAtom?.instanceKey).toBe(atom0.instanceKey);
+    expect(setEditor).toHaveBeenCalledTimes(1);
+
+    // Alt+Click with multiple overlapping candidates: opens disambiguation menu preserving shift/toggle mode
+    await act(async () => {
+      mounted.result.current.handleViewportPick(overlapCandidates, {
+        clientX: 150,
+        clientY: 160,
+        localX: 150,
+        localY: 160,
+        shiftKey: true,
+        ctrlKey: false,
+        metaKey: false,
+        altKey: true,
+      });
+    });
+    expect(mounted.result.current.disambiguation).not.toBeNull();
+    expect(mounted.result.current.disambiguation?.candidates).toHaveLength(2);
+    expect(mounted.result.current.disambiguation?.isToggleMode).toBe(true);
+    expect(setEditor).toHaveBeenCalledTimes(1);
+
+    // Subsequent normal click dismisses disambiguation and picks candidates[0]
+    await act(async () => {
+      mounted.result.current.handleViewportPick(overlapCandidates, {
+        clientX: 150,
+        clientY: 160,
+        localX: 150,
+        localY: 160,
+        shiftKey: false,
+        ctrlKey: false,
+        metaKey: false,
+      });
+    });
+    expect(mounted.result.current.disambiguation).toBeNull();
+    expect(setEditor).toHaveBeenCalledTimes(2);
+
+    await mounted.unmount();
+  });
+
+  it('cycles Inspect -> Measure(distance) -> Measure(angle) -> Inspect while preserving completed measurements (ADR-084)', async () => {
+    expect(resolveNextMeasurementCycleState('inspect', 'distance')).toEqual({
+      interactionMode: 'measure',
+      measurementMode: 'distance',
+    });
+    expect(resolveNextMeasurementCycleState('inspect', 'angle')).toEqual({
+      interactionMode: 'measure',
+      measurementMode: 'distance',
+    });
+    expect(resolveNextMeasurementCycleState('measure', 'distance')).toEqual({
+      interactionMode: 'measure',
+      measurementMode: 'angle',
+    });
+    expect(resolveNextMeasurementCycleState('measure', 'angle')).toEqual({
+      interactionMode: 'inspect',
+      measurementMode: 'distance',
+    });
+
+    const baseStructure = loadSampleStructure('cspbbr3');
+    const setEditor = vi.fn();
+    const onInfoNotice = vi.fn();
+    const viewportRef = { current: null };
+
+    const mounted = await renderHook(
+      () =>
+        useViewportSettings({
+          editor: createEditorState(baseStructure),
+          setEditor,
+          viewportRef,
+          onInfoNotice,
+        }),
+      { initialProps: undefined },
+    );
+
+    const atoms = mounted.result.current.sceneData.atoms;
+    const atom0 = atoms.find((a) => a.instanceKey === '0:0,0,0')!;
+    const atom1 = atoms.find((a) => a.instanceKey === '1:0,0,0')!;
+    const atom2 = atoms.find((a) => a.instanceKey === '2:0,0,0')!;
+    const pick = (atom: typeof atom0) => {
+      mounted.result.current.handleViewportPick(
+        [
+          {
+            instanceKey: atom.instanceKey,
+            atomIndex: atom.atomIndex,
+            atomId: atom.atomId,
+            element: atom.element,
+            rawLabel: atom.rawLabel,
+            frac: atom.frac,
+            imageShift: atom.imageShift,
+            cameraDistance: 1,
+          },
+        ],
+        {
+          clientX: 100,
+          clientY: 100,
+          localX: 100,
+          localY: 100,
+          shiftKey: false,
+          ctrlKey: false,
+          metaKey: false,
+        },
+      );
+    };
+
+    // Cycle 1: inspect -> measure(distance)
+    await act(async () => {
+      mounted.result.current.handleCycleMeasurementMode();
+    });
+    expect(mounted.result.current.interactionMode).toBe('measure');
+    expect(mounted.result.current.measurementMode).toBe('distance');
+
+    // Pin one completed distance and start one pending pick
+    await act(async () => {
+      pick(atom0);
+      pick(atom1);
+      pick(atom2);
+    });
+    expect(mounted.result.current.measurements).toHaveLength(1);
+    expect(mounted.result.current.pendingMeasurementKeys).toEqual(['2:0,0,0']);
+
+    // Cycle 2: measure(distance) -> measure(angle), clears pending picks, preserves completed measurement
+    await act(async () => {
+      mounted.result.current.handleCycleMeasurementMode();
+    });
+    expect(mounted.result.current.interactionMode).toBe('measure');
+    expect(mounted.result.current.measurementMode).toBe('angle');
+    expect(mounted.result.current.pendingMeasurementKeys).toEqual([]);
+    expect(mounted.result.current.measurements).toHaveLength(1);
+
+    // Cycle 3: measure(angle) -> inspect, preserves completed measurement
+    await act(async () => {
+      mounted.result.current.handleCycleMeasurementMode();
+    });
+    expect(mounted.result.current.interactionMode).toBe('inspect');
+    expect(mounted.result.current.measurements).toHaveLength(1);
+
+    await mounted.unmount();
   });
 });
 

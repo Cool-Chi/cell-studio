@@ -34,6 +34,7 @@ import {
   deriveLegacyMeasurementKeys,
   mergeSettingsPatchWithBondMode,
   removeMeasurementById,
+  resolveNextMeasurementCycleState,
 } from './viewportSettingsRules';
 import {
   EMPTY_ELEMENT_COLORS,
@@ -172,12 +173,13 @@ export function createViewportActionsController(
       return;
     }
 
-    if (candidates.length === 1) {
+    if (candidates.length === 1 || !point.altKey) {
       setters.setDisambiguation(null);
       commitAtomPick(candidates[0]!, isToggleMode);
       return;
     }
 
+    // Alt+Click with multiple raycast hits opens the disambiguation menu (ADR-084).
     // Store isToggleMode captured at click time so releasing Shift before menu click keeps intent.
     setters.setDisambiguation({
       candidates,
@@ -474,6 +476,23 @@ export function createViewportActionsController(
     setters.setDisambiguation(null);
   };
 
+  const handleCycleMeasurementMode = (): void => {
+    const next = resolveNextMeasurementCycleState(
+      refs.interactionModeRef.current,
+      refs.measurementModeRef.current,
+    );
+    refs.interactionModeRef.current = next.interactionMode;
+    setters.setInteractionMode(next.interactionMode);
+    refs.measurementModeRef.current = next.measurementMode;
+    setters.setMeasurementModeState(next.measurementMode);
+    if (refs.pendingMeasurementKeysRef.current.length > 0) {
+      refs.pendingMeasurementKeysRef.current = EMPTY_MEASUREMENT_KEYS;
+      setters.setPendingMeasurementKeysState(EMPTY_MEASUREMENT_KEYS);
+    }
+    refs.disambiguationRef.current = null;
+    setters.setDisambiguation(null);
+  };
+
   return {
     setPolyhedraAutoEnabled,
     setHasCustomColorPalette,
@@ -500,5 +519,6 @@ export function createViewportActionsController(
     handleAxisClick,
     handleResetView,
     handleToggleMode,
+    handleCycleMeasurementMode,
   };
 }
