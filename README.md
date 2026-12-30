@@ -1,4 +1,4 @@
-<!-- tpl: README v1.0 | snapshot: tpl-2026.12.7 -->
+<!-- tpl: README v1.0 | snapshot: software-dev-aistudio/v1.6.0 -->
 <a id="top"></a>
 
 <div align="center">

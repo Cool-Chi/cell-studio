@@ -1,4 +1,4 @@
-<!-- tpl: CHANGELOG v1.1 | snapshot: tpl-2026.12.7 -->
+<!-- tpl: CHANGELOG v1.1 | snapshot: software-dev-aistudio/v1.6.0 -->
 # CellStudio 更新日誌 (`CHANGELOG.md`)
 
 > 本檔記錄各版重要變更; 所有 `vX.Y.Z` (`v*.*.*`, 含 Patch) 發版均自當前 tag 區段擷取 GitHub Draft Release (`--draft`) 發版說明 (歷史 tag 缺口不回補). 同步規則見 `AGENTS.md` §6.2; 測試/守門統計單一家為 `PROJECT_STATE.md`, 本檔不附規模數字; `v1.1.0` 至 `v1.2.0` 舊版已歸檔至 `docs/archive/CHANGELOG_ARCHIVE.md`.

@@ -1,4 +1,4 @@
-<!-- tpl: AGENTS v1.8 | snapshot: tpl-2026.12.7 -->
+<!-- tpl: AGENTS v1.8 | snapshot: software-dev-aistudio/v1.6.0 -->
 # CellStudio 專案治理憲法 (`AGENTS.md`)
 
 > 本檔為常駐單一權威來源 (SSoT), 派工單僅載當輪 Delta 與 1 行錨點. 易變統計與現行版號見 `PROJECT_STATE.md`; 發版 / 分支 / 推送細節見 `docs/PLAYBOOKS.md` SOP 4 / SOP 5; `/goal` 熔斷與橋接細節見 `docs/PLAYBOOKS.md` SOP 7.
@@ -76,7 +76,7 @@
 
 ### 4.1 跨專案固定紅線
 - **零未核准依賴**: 未經使用者明確核准, 嚴禁新增任何第三方套件或外部依賴至 `package.json`.
-- **文案與標點通則**: 新增內容全文一律採半形標點 (L13); 使用者可見 UI 文案, 文件與 `src/i18n/` 嚴禁出現 em-dash (`\u2014`) 或前後帶空白之 en-dash (`\s\u2013\s`) (程式碼註解豁免). ADR 引用一律以 `ADR-NNN` 三位補零 (含程式碼註解與測試名稱; 回流檢查見 L21(4)).
+- **文案與標點通則**: 新增內容全文一律採半形標點 (H02); 使用者可見 UI 文案, 文件與 `src/i18n/` 嚴禁出現 em-dash (`\u2014`) 或前後帶空白之 en-dash (`\s\u2013\s`) (程式碼註解豁免). ADR 引用一律以 `ADR-NNN` 三位補零 (含程式碼註解與測試名稱; 回流檢查見 R01(4)).
 - **台灣繁體慣用語**: 所有繁體中文介面, 文件與發版說明一律採台灣慣用語 (使用「文件」, 嚴禁 `\u6587\u6A94`).
 - **桌面防干擾與視窗擷取**: 嚴禁模擬鍵鼠輸入, 搶奪焦點, 強制置頂或全螢幕截圖; 自動化驗證預設採無頭模式 (使用者要求或中繼必要除外), 原生截圖僅限目標視窗範圍, 失敗則直接回報使用者.
 - **工作區邊界與行程控制**: 寫入, 修改與刪除僅限當前工作區, 外部路徑按需唯讀; 未經使用者明確核准, 嚴禁修改系統設定, 環境變數或工作區外檔案 (工具鏈隱性讀寫系統暫存目錄除外). 嚴禁依行程名稱批次終止行程 (避免誤殺同名背景服務); 釋放埠號前必先查明佔用者 PID 與身分, 僅定點終止本工作區所屬程序.
@@ -141,7 +141,7 @@
 ### 6.2 雙遠端, 分支, 提交與版號同步
 - **雙遠端邊界**: 主遠端 `origin` 可寫 (僅常駐 `main` 與 `v*.*.*` Tags); 同步遠端 `aistudio` **僅作唯讀 `git fetch` 來源, 嚴禁對其執行任何 `git push` 或 `git merge aistudio/main`**.
 - **分級分支預設**: `vX.Y.0` 凍結保留 / Patch 與文件預設直交 `main` (不使用 `patch/*` 前綴; 若另開 `fix/vX.Y-*` 或 `refactor/vX.Y-*` 分支則 `--no-ff` 併回後凍結保留不刪; 直交 `main` 者於發版前評估未推送本機提交是否有適合整併項, 經 `/grill-me` 確認後再執行, 禁改寫已推送歷史; 詳見 `docs/PLAYBOOKS.md` SOP 4 / SOP 5).
-- **版號與文件標頭規則**: 版號同步統一由 `scripts/lib/versionRules.mjs` 守門 (6 處宣告檔 + `v*.*.*` Git Annotated Tag; 完整 6 處同步清單與簡化雙路徑驗證矩陣見 `docs/PLAYBOOKS.md` SOP 4 / SOP 5); 文件標頭 (H1 與前言) 禁含版號 (L11). 顯式路徑原子提交與兩段式推送見 `docs/PLAYBOOKS.md` SOP 4 / SOP 5 (發版優先呼叫 `RELEASE_SCRIPT`, 預設 `--dry-run`).
+- **版號與文件標頭規則**: 版號同步統一由 `scripts/lib/versionRules.mjs` 守門 (6 處宣告檔 + `v*.*.*` Git Annotated Tag; 完整 6 處同步清單與簡化雙路徑驗證矩陣見 `docs/PLAYBOOKS.md` SOP 4 / SOP 5); 文件標頭 (H1 與前言) 禁含版號 (V06). 顯式路徑原子提交與兩段式推送見 `docs/PLAYBOOKS.md` SOP 4 / SOP 5 (發版優先呼叫 `RELEASE_SCRIPT`, 預設 `--dry-run`).
 - **全版次序列化 Draft Release**: 所有 `vX.Y.Z` (`v*.*.*`, 含 Patch) 一律走正式發版流程; CI workflow 須設定 `concurrency` (`cancel-in-progress: false`) 序列化防競態; `gh release create` 一律加 `--draft` 建立 GitHub Draft Release, 經人工核對後再發布.
 - **實作與發版提交分離**: 實作變更與發版準備提交嚴格分離; 單次發版僅允許 1 筆 `chore(release): prepare release vX.Y.Z` (僅異動版號宣告檔, `PROJECT_STATE.md`, `CHANGELOG.md`, 禁夾帶程式碼或無關文件), Git Annotated Tag `vX.Y.Z` 必須指向該筆發版提交.
 - **`CHANGELOG.md` 撰寫契約**: 平時累積 `[Unreleased]` (小修可單行), 版段採 `## [vX.Y.Z] - YYYY-MM-DD` 加 1 段 `> ...` 版本前言, 粗體主題父項配階層子條列 (不摻程式碼/內部符號/資源檔名/色碼/像素), 不附測試/守門規模數字 (統計單一家為 `PROJECT_STATE.md`), 台灣繁體半形純文字 (禁 LaTeX), 檔尾維護真實 Tag 之相鄰區段 GitHub Compare 連結 (詳見 `CHANGELOG.md` 標頭與 `docs/PLAYBOOKS.md` SOP 5).

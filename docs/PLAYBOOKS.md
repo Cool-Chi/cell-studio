@@ -1,4 +1,4 @@
-<!-- tpl: PLAYBOOKS v1.3 | snapshot: tpl-2026.12.7 -->
+<!-- tpl: PLAYBOOKS v1.3 | snapshot: software-dev-aistudio/v1.6.0 -->
 # CellStudio 標準作業劇本 (`docs/PLAYBOOKS.md`)
 
 > 執行前請先依 `AGENTS.md` §1 路由表讀取對應權威文件. 寫入權限見 `AGENTS.md` §5.3; 版號字樣不入本檔.
@@ -57,7 +57,7 @@
 - [ ] **紅線與快捷鍵**: 遵守 `AGENTS.md` §4.2 與 `docs/DESIGN_SYSTEM.md` 6 項紅線 (含全站選檔禁 `accept=`, 零 `\u2014` 與 `\s\u2013\s`); 新快捷鍵於 `useKeyboardShortcuts.ts` 保 `3D` 與 `Band & DOS` 隔離並補 `ShortcutsModal.tsx`.
 - [ ] **雙語, 掛載與驗證**: 同步 `src/i18n/types.ts` 與 `src/i18n/locales/{en,zh-TW}/*.ts` 並過 `tests/i18n/i18n.test.ts`; 元件直接匯入 (不建桶檔), 新 Modal 以 `React.lazy` 掛 `WorkspaceModalsHost.tsx` 由 `useWorkspaceModalControls.ts` 管理, 大面板納入 `useWorkspacePanelSlices.ts` 維 `React.memo` 隔離; 更新 `docs/COMPONENTS.md` 並通過 `npm run guard` 與 `npm run check`.
 
-<!-- tpl: SOP7 v1.2 | snapshot: tpl-2026.12.7 -->
+<!-- tpl: SOP7 v1.2 | snapshot: software-dev-aistudio/v1.6.0 -->
 ## SOP 7: `/goal` 連續執行, 手動推進與雙軌熔斷規範
 
 > 適用透過 `.local-plans/` 進度檔推進之多 Phase 任務; `/goal` 與手動推進共用同一進度檔與本機腳本 (`goal-snapshot`, `phase-closeout`, `goal-assert`). 通則見 `AGENTS.md` §5.1, §5.2, §5.3.
@@ -108,6 +108,6 @@
 ### 7.6 模板版號管理
 - **兩層版號**: 模板庫各模板獨立採 `vMAJOR.MINOR`; 專案實例保留首行與 SOP 7 前一行 `<!-- tpl: <名稱> v<版號> | snapshot: <快照 tag> -->` 記錄實例化當下依據之版本.
 - **升版規則**: MAJOR 為章節重排, `AGENTS.md` §0 鍵或佔位符變動等須重新實例化之契約變更; MINOR 為向下相容增修; 勘誤不升版號.
-- **配套快照**: 模板內不得寫入他模板版號; 同步發布組合以 `tpl-YYYY.MM` (同月多次加 `.N`) 標記於 `snapshot:` 欄位.
+- **配套快照**: 模板內不得寫入他模板版號; 同步發布組合以模板庫領域 Git tag `<domain>/vX.Y.Z` 標記於 `snapshot:` 欄位 (過渡期相容 `tpl-YYYY.MM.x`).
 - **漂移檢查**: 以 `rg "tpl:" --glob "!docs/archive/**"` 取得標記比對模板庫; ADAPTIVE 區可自由偏離, FIXED 區偏離須於 `docs/DECISIONS.md` 記 ADR 並於標記末尾追加 `| adr: ADR-NNN`.
 - **升版流程**: 僅由使用者明確指示啟動, Agent 不得自行依模板覆寫; 依變更紀錄判定 MAJOR / MINOR 套用後更新標記並以單一 `docs:` 提交.
