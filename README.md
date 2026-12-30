@@ -1,3 +1,4 @@
+<!-- tpl: README v1.0 | snapshot: tpl-2026.12.7 -->
 <a id="top"></a>
 
 <div align="center">
@@ -19,7 +20,7 @@
 
 <p>
   <a href="https://github.com/Cool-Chi/cell-studio/actions/workflows/deploy.yml"><img src="https://img.shields.io/github/actions/workflow/status/Cool-Chi/cell-studio/deploy.yml?style=flat-square&label=Deploy%20PWA&logo=githubactions&logoColor=white" alt="Deploy PWA Status" /></a>
-  <img src="https://img.shields.io/badge/Version-v1.3.0-1D4ED8?style=flat-square" alt="Version v1.3.0" />
+  <img src="https://img.shields.io/badge/Version-v1.3.3-1D4ED8?style=flat-square" alt="Version v1.3.3" />
   <img src="https://img.shields.io/badge/TypeScript-5.7-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript 5.7" />
   <img src="https://img.shields.io/badge/React-19-149ECA?style=flat-square&logo=react&logoColor=white" alt="React 19" />
   <img src="https://img.shields.io/badge/Three.js-0.172-000000?style=flat-square&logo=threedotjs&logoColor=white" alt="Three.js 0.172" />
@@ -178,12 +179,15 @@ npm run dev
 
 | 文件 | 說明 |
 |---|---|
-| [`PROJECT_STATE.md`](PROJECT_STATE.md) | 目前版本（`v1.3.0`）、架構決策摘要、里程碑紀錄與 `src/` / `tests/` 檔案結構 |
+| [`AGENTS.md`](AGENTS.md) | 專案治理憲法、路由表、開發鐵律與發版邊界 |
+| [`PROJECT_STATE.md`](PROJECT_STATE.md) | 目前版本（`v1.3.3`）、實測基準（檔數、測試數與各項統計單一來源）、里程碑紀錄與 `src/` / `tests/` 檔案結構 |
+| [`CHANGELOG.md`](CHANGELOG.md) | 繁體中文版本更新歷史與 Keep a Changelog 發版紀錄 |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | 單向資料流、無頭與渲染分層隔離矩陣、座標／`renderOrder` 慣例與 `manualChunks` 分包策略 |
 | [`docs/COMPONENTS.md`](docs/COMPONENTS.md) | UI 元件索引與切片邊界（`RightPanelShell`、`InspectorPanel`、`ProjectTreeSidebar`、繪圖圖層與彈窗） |
 | [`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md) | Porcelain／Obsidian 色彩 Token、字級規範、6 項靜態紅線與零 Re-render 動效契約 |
 | [`docs/DECISIONS.md`](docs/DECISIONS.md) | 架構決策記錄索引（收錄筆數見 [`PROJECT_STATE.md`](PROJECT_STATE.md)），涵蓋物理邊界、VASP I/O 防呆、反折疊、快取與競態防線 |
 | [`docs/PLAYBOOKS.md`](docs/PLAYBOOKS.md) | 新增 3D 圖層、可 Undo 操作、電子結構功能、UI 元件與 Tag 發版檢核清單 |
+| [`LICENSE`](LICENSE) | 本專案授權條款（MIT） |
 
 ---
 
@@ -337,12 +341,15 @@ Available scripts in `package.json`:
 
 | Document | Description |
 |---|---|
-| [`PROJECT_STATE.md`](PROJECT_STATE.md) | Current release status (`v1.3.0`), core engineering decisions, milestone roadmap, and full `src/` / `tests/` tree |
+| [`AGENTS.md`](AGENTS.md) | Governance constitution, context routing table, architectural invariants, and release boundaries |
+| [`PROJECT_STATE.md`](PROJECT_STATE.md) | Current release status (`v1.3.3`), live metrics (single source of truth for counts), milestone roadmap, and full `src/` / `tests/` tree |
+| [`CHANGELOG.md`](CHANGELOG.md) | Release history (Traditional Chinese, Keep a Changelog format) |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Unidirectional data flow, headless/renderer isolation matrix, coordinate/`renderOrder` math, and `manualChunks` splitting |
 | [`docs/COMPONENTS.md`](docs/COMPONENTS.md) | UI component inventory and slice boundaries (`RightPanelShell`, `InspectorPanel`, `ProjectTreeSidebar`, plot layers, lazy modals) |
 | [`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md) | Porcelain/Obsidian semantic tokens, typography rules, 6 static scan redlines, and zero-re-render motion contracts |
 | [`docs/DECISIONS.md`](docs/DECISIONS.md) | Architecture Decision Records index (current count tracked in [`PROJECT_STATE.md`](PROJECT_STATE.md)) covering physics bounds, VASP I/O guards, band unfolding, caching, and async races |
 | [`docs/PLAYBOOKS.md`](docs/PLAYBOOKS.md) | Step-by-step checklists for adding 3D layers, undoable edits, electronic features, UI components, and tag releases |
+| [`LICENSE`](LICENSE) | Project license (MIT) |
 
 ---
 

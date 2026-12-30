@@ -1,4 +1,4 @@
-<!-- tpl: DECISIONS v1.1 | snapshot: tpl-2026.12.6 -->
+<!-- tpl: DECISIONS v1.1 | snapshot: tpl-2026.12.7 -->
 # CellStudio 決策索引 (`DECISIONS.md`)
 
 > 冷啟動只讀本檔. 任務觸及某 ADR 所涵蓋之區域時, 才讀 `docs/decisions/ADR-NNN.md` 全文 (檔名見索引「全文位置」). 新增 ADR 須同次提交寫入索引列與葉節點; 葉節點含檔頭表 (ID, 標題, 狀態, 日期, 取代關係) 與四節 (決策內容, 為何如此設計 (Why), 嚴禁改回事項, 對應程式碼位置). 索引結論為摘要, 與全文衝突時以全文為準.
@@ -23,7 +23,7 @@
 | **ADR-004** | 渲染: WebGL透明緩衝 | WebGL 須設 `alpha: true` 截圖當幀擷取; 禁止刪 `alpha` 或常駐 `preserveDrawingBuffer`. | ADR-004.md |
 | **ADR-005** | 匯出: POSCAR與警示 | POSCAR 強制 LF 無 BOM, 縮放 `1.0` 與 octet-stream; 禁止 CRLF/BOM, `text/plain` 或藏 POTCAR 警告. | ADR-005.md |
 | **ADR-006** | 切層: Slab對齊+z軸 | Slab 以 SO(3) 對齊 +z 支援 `orthogonalizeC`; 禁止移旋轉或破 `makeSupercell`/`setSelectiveDynamics`. | ADR-006.md |
-| **ADR-007** | 截圖: 自動預覽與釋放 | SnapshotModal 1280px/140ms 自動預覽配 `previewSeqRef`; 禁止無上限預覽, 恢復手動鈕或漏 `revokeObjectURL` (預設清單由 ADR-081 解耦修訂). | ADR-007.md |
+| **ADR-007** | 截圖: 自動預覽與釋放 | SnapshotModal 1280px/140ms 自動預覽配 previewSeqRef; 禁止無上限預覽, 恢復手動鈕或漏 revokeObjectURL (預設由 ADR-081 修訂). | ADR-007.md |
 | **ADR-008** | 效能: 大結構2000降載 | 逾 2000 原子自動關鍵結與多面體 (`LARGE_STRUCTURE_ATOM_THRESHOLD`); 禁止移除載入/擴胞/切層/標準化降載. | ADR-008.md |
 | **ADR-009** | PWA: 子路徑與wasm快取 | `VITE_BASE_PATH` 同步 base 與 start_url; 禁止寫死根目錄 `/`, 禁恢復舊圖示檔名或移除 `.wasm` 預快取. | ADR-009.md |
 | **ADR-010** | 依賴: UI動效零新增 | UI/i18n/動效維持零新增第三方依賴; 禁止安裝外部 UI 庫, `framer-motion` 或 `i18next`. | ADR-010.md |
@@ -67,13 +67,13 @@
 | **ADR-048** | 互動: 滑關抽屜與四邊界 | 左滑抽屜走 ref, 四區 ErrorBoundary, hooks 全 i18n; 禁止拖曳 setState, 移邊界或硬編碼英文. | ADR-048.md |
 | **ADR-049** | 版面: 雙軸裝置輸入引擎 | deviceProfile 代 767px 斷點; 禁止私呼 matchMedia(767px) 或桌機窄窗/平板入 bottom-sheet. | ADR-049.md |
 | **ADR-050** | 側欄: 平板抽屜與互斥 | <1180/900px 側欄退 overlay-drawer 且互斥; 禁止寫回衝突之 md:flex/md:hidden 或雙抽屜同開. | ADR-050.md |
-| **ADR-051** | 頂部列: 四級外顯與觸控區 | 四級外顯與 supportsHoverReveal, 主視圖切換器 < wide 採純圖示附雙語 title/aria-label; 禁止斷點代懸停, 重複 Import/Snapshot, 空 More 或熱區 <36px (相機鈕由 ADR-081 收斂進下載選單). | ADR-051.md |
+| **ADR-051** | 頂部列: 四級外顯與觸控區 | 四級外顯配 supportsHoverReveal, 主切換 < wide 純圖示; 禁止斷點代懸停, 重複鈕, 空 More 或熱區 <36px (相機鈕由 ADR-081 併下載選單). | ADR-051.md |
 | **ADR-052** | 手勢: 雙向抽屜與指標分離 | 雙向滑關, 可逆觸控按壓, 分 pen/touch; 禁止觸控 setPointerCapture, 滑出作廢, pen -104px 或 pointerleave 清準星. | ADR-052.md |
 | **ADR-053** | 視口: 觸控自癒與DPR | 主指標與 visibilitychange 清殘留多指並動態設 DPR<=2; 禁止移 isSoftwareGl 鎖 DPR=1 或留指標鎖死拾取. | ADR-053.md |
 | **ADR-054** | 介面: HUD淨空與側欄 | 收合留 48px 淨空, 能量 ±8 eV, docked 側欄滑動; 禁止去淨空/展開, 用 transition-all 或套 compact-landscape. | ADR-054.md |
 | **ADR-055** | 進度: 串流真實值與讓步 | 串流取真實 totalBytes 與 PROCAR 讓步; 禁止寫死假進度, 引 DOM/React, 改物理值或用 transition-all. | ADR-055.md |
 | **ADR-056** | 快取: 全模式二進位快取 | 全模式共用 Cache-First 並依路徑失效; 禁止句柄跳過快取, 禁存原始 PROCAR/OUTCAR 及有快取時阻塞全掃. | ADR-056.md |
-| **ADR-057** | 頂部列: 雙向切換0位移 | 雙向切換 (< wide 純圖示, wide 圖示+完整字) 鎖 Export 左維持右側 0px 位移與末兩層路徑; 禁止重複跳轉/Import 鈕, xl:inline 藏路徑或去 title (相機鈕由 ADR-081 收斂進下載選單). | ADR-057.md |
+| **ADR-057** | 頂部列: 雙向切換0位移 | 雙向切換 (< wide 純圖示) 鎖 Export 左保右側 0px 位移與末兩層路徑; 禁止重複鈕, xl:inline 藏路徑或去 title (相機鈕由 ADR-081 併選單). | ADR-057.md |
 | **ADR-058** | 電子圖: 頂列進度與DOS軸 | 頂列原地換進度, dosMax 預設 120 跨群組保留; 禁止推擠畫布進度區, 重設 dosMax, 改動態上限或恢復能量窗雙鈕. | ADR-058.md |
 | **ADR-059** | 多面體: 樣式自動啟收 | 切入 polyhedral 自動啟收配位多面體; 禁止停用自動開啟, 強關手動接管態或將暫態旗標寫入 .cellstudio.json. | ADR-059.md |
 | **ADR-060** | 更新: Prompt與版本 | 注入 __APP_VERSION__ 採 prompt 更新; 禁止動 VITE_BASE_PATH/manifest/.wasm, 背景強重整或漏離線降級. | ADR-060.md |
@@ -97,6 +97,6 @@
 | **ADR-078** | 效能: 三層useMemo隔離 | 視口分三層 useMemo 隔離幾何/晶面/向量投影; 嚴禁改著色, 描邊, 霧效或透明度重跑 buildRenderScene 或重切晶面. | ADR-078.md |
 | **ADR-079** | 編輯: 同步Ref與視角防護 | useEditorSession 採 editorRef 與 pendingCameraStateRef; 禁止連續編輯閉包過期或重設覆寫載入視角. | ADR-079.md |
 | **ADR-080** | 對稱: 雙鍵快取與競態防護 | useSymmetryState 維雙鍵快取且僅低於上限防抖自動分析; 禁止移除上限或略過世代與結構/symprec 比對. | ADR-080.md |
-| **ADR-081** | 出圖: 解耦預設與下載整合 | 3D/電子出圖共用解耦比例與解析度矩陣, AppHeader 移獨立相機鈕收斂進 3D 下載選單並加 3D 專屬 Shift+S; 禁破 1280px 預覽上限與右側 0px 位移. | ADR-081.md |
-| **ADR-082** | 電子圖: 動態邊距圖例拖曳與記憶 | 能量軸 E_VBM 連動/覆寫/下標與動態邊距, 純能帶/投影圖例補齊, Plot Area (rx,ry) 零重渲染拖曳與 64 筆能隙配對 LRU 記憶; 禁脫離單源幾何或拖曳 setState. | ADR-082.md |
-| **ADR-083** | 投影: 全開關分組色盤與配色鎖定 | 依元素預設摺疊全開關分組 (`LORBIT=11` 次級展開), 單一預設切換器, 12 色雙底 body Portal 色盤彈窗與跨分頁記憶體配色鎖定; 禁恢復增刪列, 移出 Portal, 縮減 36px 熱區或污染 3D 色盤. | ADR-083.md |
+| **ADR-081** | 出圖: 解耦預設與下載整合 | 3D/電子出圖共用解耦比例解析度矩陣, 頂列 3D 相機併入下載選單並加 Shift+S; 禁止破壞 1280px 預覽上限與右側 0px 位移. | ADR-081.md |
+| **ADR-082** | 電子圖: 動態邊距圖例拖曳與記憶 | 能量軸 E_VBM 下標與動態邊距, 純能帶/投影圖例補齊, 圖例 (rx,ry) 零重渲染拖曳與 64 筆能隙 LRU 記憶; 禁止脫離單源或拖曳 setState. | ADR-082.md |
+| **ADR-083** | 投影: 全開關分組色盤與配色鎖定 | 依元素摺疊全開關分組 (LORBIT=11 次展開), 單一切換器, 12 色 body Portal 色盤與跨頁鎖色; 禁止恢復增刪列, 移出 Portal 或污染 3D. | ADR-083.md |

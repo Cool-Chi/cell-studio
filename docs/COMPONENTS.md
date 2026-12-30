@@ -1,4 +1,4 @@
-<!-- tpl: COMPONENTS v1.0 | snapshot: tpl-2026.12.6 -->
+<!-- tpl: COMPONENTS v1.0 | snapshot: tpl-2026.12.7 -->
 # CellStudio 元件清冊 (`COMPONENTS.md`)
 
 > 寫入者: AI Studio 於收尾 Phase 寫入 (AGENTS §5.3), 本機審. 所有需求與規格提及 UI 元件一律使用本表「正式名稱」.
@@ -12,7 +12,7 @@
 | 右側四態面板骨架 | `src/components/RightPanelShell.tsx` | 統一承載右側面板四態容器 (docked/drawer/compact-landscape/bottom-sheet) | ADR-013, ADR-049, ADR-050, ADR-054 |
 | 頂部浮動橫幅與拖放層 | `src/components/WorkspaceBannerStack.tsx` | 垂直堆疊更新提示, 磁碟異動條, 警示橫幅與全窗拖放提示, 脫離文件流 | ADR-042, ADR-046 |
 | 延遲載入對話框宿主 | `src/components/WorkspaceModalsHost.tsx` | 以 React.lazy 按需載入專業對話框, 並內建未存檔與髒更新等輕量確認框 | ADR-064, ADR-066, ADR-070 |
-| 頂部導覽列 | `src/components/AppHeader.tsx` | 四級寬度漸進外顯且 Zen 下保留, 主視圖切換器 < wide 採純圖示附雙語提示, 雙視圖右側零位移, 3D 主 Export 鈕展開結構與截圖選單 | ADR-045, ADR-051, ADR-057, ADR-081 |
+| 頂部導覽列 | `src/components/AppHeader.tsx` | 四級漸進外顯且 Zen 下保留, 主視圖切換 < wide 純圖示附雙語提示, 雙視圖右側零位移, 3D Export 展開結構與截圖選單 | ADR-045, ADR-051, ADR-057, ADR-081 |
 | 雙視圖工作區分頁列 | `src/components/WorkspaceTabBar.tsx` | 雙視圖共用分頁列, 支援群組收合保留畫布, 鍵盤導覽與零重渲染拖曳排序 | ADR-015, ADR-030, ADR-073, ADR-074 |
 | 分頁情境與群組氣泡 | `src/components/WorkspaceTabGroupMenus.tsx` | 以 body Portal 渲染於頂層, 提供分頁複製, 分組改名選色與觸控熱區保護 | ADR-051, ADR-074 |
 | 專案檔案樹面板 | `src/components/ProjectTreeSidebar.tsx` | 依裝置切換 docked 或左滑抽屜, 承載雙軌樹視圖, 單擊結構一律開固定分頁 | ADR-030, ADR-050, ADR-064, ADR-071 |
@@ -30,7 +30,7 @@
 | 態密度 SVG 圖層 | `src/components/electronic/layers/PlotDosSvgLayer.tsx` | 記憶化渲染總態密度與投影態密度填充曲線 (含雙自旋鏡像) 與費米基準線 | ADR-035, ADR-082, Guard design/svg-min-font-size-13 |
 | 圖例與十字游標圖層 | `src/components/electronic/layers/PlotLegendAndCursorLayer.tsx` | 分離靜態圖例框 (支援主舞台相對座標零重渲染拖曳) 與動態十字游標線/吸附點 | ADR-015, ADR-035, ADR-082 |
 | 觸控微距放大鏡浮層 | `src/components/electronic/layers/PlotLoupeOverlay.tsx` | 承載 2.5x 向量圓形放大鏡定位與裁切, 共用 SVG 場景達成無損即時放大 | ADR-052 |
-| 電子畫布固定頂列 | `src/components/electronic/ElectronicCanvasTopBar.tsx` | 依 ResizeObserver 容器寬度自適應 (< 920px 切純圖示與精簡能隙鈕, 支援滾輪橫捲與邊緣漸層), 載入或反折疊時原地替換進度條 | ADR-055, ADR-058 |
+| 電子畫布固定頂列 | `src/components/electronic/ElectronicCanvasTopBar.tsx` | 依 ResizeObserver 寬度自適應 (< 920px 純圖示與精簡能隙鈕, 支援滾輪橫捲與邊緣漸層), 載入/反折疊原地換進度條 | ADR-055, ADR-058 |
 | 電子視圖空態引導 | `src/components/electronic/ElectronicEmptyState.tsx` | 無活躍群組時呈現零截斷可搜尋群組清單與雙軌散檔拖放區, 選檔禁設 accept | ADR-002, ADR-040, Guard design/no-file-accept |
 | 十字游標軌域讀數列 | `src/components/electronic/PlotCrosshairHud.tsx` | 單行 tabular-nums 呈現能量, 能帶, 反折疊權重與前 3 大元素/軌域投影 | ADR-077 |
 | 狀態與警示橫幅 | `src/components/WarningBanner.tsx` | 語意色票呈現錯誤與警示, 電子視圖隱藏 3D 警示, 資訊提示首載自動淡出 | ADR-046, ADR-062 |
@@ -62,8 +62,8 @@
 | 電子結構控制面板 | `src/components/electronic/ElectronicControlPanel.tsx` | 顯示配對化學式並組合 5 個折疊子區段, 持久化手動開合且不含重複下拉 | ADR-047, ADR-062, ADR-064 |
 | 電子版面與座標軸區段 | `src/components/electronic/sections/ElectronicAxesSection.tsx` | 控制並排/單圖, 精細能量雙滑桿, 固定整數 DOS 滑桿, 能量軸標題覆寫, 圖例四角定位與字級 | ADR-054, ADR-058, ADR-082 |
 | 能帶反折疊控制區段 | `src/components/electronic/sections/ElectronicUnfoldingSection.tsx` | 控制反折疊開關, 矩陣, 路徑註解, 門檻縮放與零 accept 掛載 | ADR-075, ADR-076, ADR-077, Guard design/no-file-accept |
-| 電子軌域與自旋區段 | `src/components/electronic/sections/ElectronicProjectionSection.tsx` | 提供單一元素/軌域預設切換, 跨分頁配色鎖定, 依元素預設摺疊分組 (`LORBIT=11` 次級展開), 精簡 Switch 顯示開關與色盤彈窗連動 | ADR-023, ADR-051, ADR-074, ADR-083 |
-| 電子色盤彈窗 | `src/components/electronic/sections/ElectronicColorPopover.tsx` | 以 body Portal 掛載 `z-[60]` 並具四邊視口夾限, 提供 12 色雙底高對比通用色盤 (點選保持開啟) 與生命週期受保護之原生自訂選色入口 | ADR-051, ADR-074, ADR-083 |
+| 電子軌域與自旋區段 | `src/components/electronic/sections/ElectronicProjectionSection.tsx` | 單一預設切換, 跨頁鎖色, 依元素預設摺疊全開關分組 (LORBIT=11 次展開) 與色盤彈窗連動 | ADR-023, ADR-051, ADR-074, ADR-083 |
+| 電子色盤彈窗 | `src/components/electronic/sections/ElectronicColorPopover.tsx` | 以 body Portal 掛載 z-[60] 並視口夾限, 供 12 色雙底通用色盤 (點選不關) 與防誤關原生自訂選色入口 | ADR-051, ADR-074, ADR-083 |
 | 能隙摘要區段 | `src/components/electronic/sections/ElectronicBandGapSection.tsx` | 展示整體與雙自旋能隙及 VBM/CBM, 反折疊時過濾鬼態並記憶每圖簡併配對 | ADR-063, ADR-077, ADR-082 |
 | 電子來源與費米區段 | `src/components/electronic/sections/ElectronicSourceFermiSection.tsx` | 呈現群組名稱, 已載入電子檔案狀態, 手動配對覆寫與費米能階來源微調 | ADR-037, ADR-040 |
 
@@ -87,4 +87,4 @@
 
 ## 4. UI 原語
 
-基礎 UI 原語清單與硬性紅線統一維護於 `docs/DESIGN_SYSTEM.md` §3, 本檔不重複列舉. 其中 `SegmentedControl` (`src/components/ui/SegmentedControl.tsx`) 支援選項 `icon` 14px 圖示與 `iconOnly` 純圖示模式 (含自動 `title`/`aria-label` 回退並與液態對比層同步).
+基礎 UI 原語清單與硬性紅線統一維護於 `docs/DESIGN_SYSTEM.md` §3, 本檔不重複列舉.

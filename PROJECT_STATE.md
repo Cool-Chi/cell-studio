@@ -1,4 +1,4 @@
-<!-- tpl: PROJECT_STATE v1.0 | snapshot: tpl-2026.12.6 -->
+<!-- tpl: PROJECT_STATE v1.0 | snapshot: tpl-2026.12.7 -->
 # CellStudio 專案狀態 (`PROJECT_STATE.md`)
 
 > 本檔為本機專屬, AI Studio 嚴禁修改 (見 `AGENTS.md` §5.3); 收尾 Phase 之數據包由本機回流時統一寫入. 易變統計僅存於下表「現行實測基準」列, 他處以指標引用.
@@ -22,7 +22,7 @@
 | 紅線與靜態守門 | `AGENTS.md` §4; `GUARD_CMD` |
 | 分支, 提交, 發版 | `docs/PLAYBOOKS.md` SOP 4 / SOP 5 |
 | `/goal` 連續執行與熔斷 | `docs/PLAYBOOKS.md` SOP 7 |
-| 各版變更與歷史測試規模 | `CHANGELOG.md` |
+| 各版變更 | `CHANGELOG.md` |
 | 寫入邊界與本機專屬檔 | `AGENTS.md` §5.3 |
 | 版號宣告與 6 處同步 | `VERSION_FILE_1`; `scripts/lib/versionRules.mjs`; `AGENTS.md` §6.2 |
 

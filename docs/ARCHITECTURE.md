@@ -1,4 +1,4 @@
-<!-- tpl: ARCHITECTURE v1.0 | snapshot: tpl-2026.12.6 -->
+<!-- tpl: ARCHITECTURE v1.0 | snapshot: tpl-2026.12.7 -->
 # CellStudio 架構契約 (`ARCHITECTURE.md`)
 
 > 寫入者: AI Studio 於收尾 Phase 寫入 (AGENTS §5.3), 本機審. 規則皆附 ADR 或 Guard 指標; 常數只留實碼指標 (`路徑#符號`), 數值以程式碼為準; 沿革見 git 與 `CHANGELOG.md`; 現行版號與統計見 `PROJECT_STATE.md`. 鐵律總綱見 AGENTS §3.
@@ -30,35 +30,35 @@ CellStudio 為純前端 VASP 晶體結構編輯與電子結構分析 PWA. `src/A
 - `src/hooks/` 嚴禁匯入 `src/components/` (Guard arch/hooks-no-components)
 - `src/analysis/` 嚴禁建立 `new Worker` (Guard arch/headless-no-worker)
 - 禁止繞過 `src/platform/` 直接存取宿主 I/O (Guard arch/platform-bypass)
-- 僅 `src/symmetry/` 允許匯入 `@spglib/moyo-wasm` 且維持動態按需載入 (ADR-064, Guard arch/moyo-wasm-boundary)
-- `src/hooks/` 零 JSX, 四大控制器子目錄維持嚴格零 React (ADR-067, Guard arch/hooks-submodules-zero-react)
-- `src/platform/` 僅 `webPlatform.ts` 接觸瀏覽器 API, 零 project/hooks/components 依賴 (ADR-063, ADR-067, Guard arch/platform-isolation)
+- 僅 `src/symmetry/` 允許動態匯入 `@spglib/moyo-wasm` (ADR-064, Guard arch/moyo-wasm-boundary)
+- `src/hooks/` 零 JSX, 四大控制器子目錄零 React (ADR-067, Guard arch/hooks-submodules-zero-react)
+- `src/platform/` 僅 `webPlatform.ts` 接觸宿主 API, 零上層依賴 (ADR-063, ADR-067, Guard arch/platform-isolation)
 - `src/workers/` 僅匯入 `core/types` 與 `unfolding/*`, 禁改 `tsconfig.json` `lib` (ADR-076, Guard arch/workers-isolation)
-- `src/project/` 僅指定宿主檔接觸 IDB/FS API, 嚴禁寫入原始 PROCAR/OUTCAR/WAVECAR (ADR-029, ADR-038, ADR-075, ADR-077)
-- UI 遵 `docs/DESIGN_SYSTEM.md`; UI/動效/i18n 零外部套件, 7 領域字典鍵值與 `{param}` 須 100% 同步 (ADR-010, ADR-067)
-- 選檔框與挑選器禁設 `accept` 或 `types` 過濾 (ADR-002, ADR-043, Guard design/no-file-accept, Guard design/no-picker-extension-filter)
+- `src/project/` 僅宿主檔接觸 IDB/FS, 禁寫原始 PROCAR/OUTCAR/WAVECAR (ADR-029, ADR-038, ADR-075, ADR-077)
+- UI 遵 `docs/DESIGN_SYSTEM.md`; UI/動效/i18n 零外套件, 7 字典鍵值同步 (ADR-010, ADR-067)
+- 選檔禁設 `accept` 或 `types` 過濾 (ADR-002, ADR-043, Guard design/no-file-accept, Guard design/no-picker-extension-filter)
 
 | 常數 (路徑#符號) | 影響面 |
 | :--- | :--- |
-| `src/hooks/workspaceTabs.ts#MAX_WORKSPACE_TABS` | 3D 工作區分頁上限與單 WebGL 保護 |
+| `src/hooks/workspaceTabs.ts#MAX_WORKSPACE_TABS` | 3D 分頁上限與單 WebGL 保護 |
 | `src/hooks/electronic/electronicWorkspaceTypes.ts#MAX_ELECTRONIC_TABS` | 能帶與 DOS 分頁上限 |
 | `src/hooks/electronic/electronicWorkspaceTypes.ts#MAX_ELECTRONIC_HOT_CACHE` | 電子 RAM LRU 熱池槽數 |
-| `src/hooks/useEditorSession.ts#LARGE_STRUCTURE_ATOM_THRESHOLD` | 大結構自動停用鍵結與多面體門檻 |
-| `src/symmetry/types.ts#SYMMETRY_AUTO_ATOM_LIMIT` | 對稱自動防抖分析原子數上限 |
-| `src/analysis/structure/neighborSearch.ts#MAX_ANALYSIS_SHELL_HALF_WIDTH` | 病態扁平胞週期殼層搜尋上限 |
-| `src/project/storage/storageTypes.ts#PROJECT_CACHE_DB_VERSION` | 多專案 IDB 結構版本與無損遷移 |
-| `src/project/storage/storageTypes.ts#MAX_GLOBAL_PROJECT_CACHE_BYTES` | 跨專案結構與輕量檔 IDB 總配額 |
-| `src/project/storage/storageTypes.ts#MAX_GLOBAL_ELECTRONIC_CACHE_BYTES` | 跨專案電子二進位快取總配額 |
-| `src/project/storage/storageTypes.ts#MAX_ELECTRONIC_CACHE_ENTRY_BYTES` | 單筆電子二進位快取上限 |
-| `src/project/zipReader.ts#MAX_ZIP_INFLATE_BYTES` | ZIP 單檔串流解壓防炸彈上限 |
-| `src/hooks/project/projectFileReader.ts#FILE_VIEWER_FULL_LIMIT_BYTES` | 唯讀檢視器全文與區間切片門檻 |
-| `src/analysis/electronic/procarParser.ts#MAX_PROCAR_WEIGHT_ELEMENTS` | PROCAR 投影權重防 OOM 上限 |
-| `src/analysis/electronic/plot/unfoldGeometry.ts#MAX_UNFOLD_PATH_BUCKETS` | 反折疊複合向量路徑分桶上限 |
-| `src/hooks/electronic/electronicWorkspaceTypes.ts#MAX_ELECTRONIC_GAP_PAIR_MEMORY_ENTRIES` | 每張電子圖簡併能隙配對 64 筆 LRU 記憶上限 |
-| `src/io/imageExportPresets.ts#IMAGE_EXPORT_RESOLUTION_MATRIX` | 3D 與電子出圖共用之比例與解析度解耦預設矩陣 |
-| `src/hooks/deviceProfile.ts#HeaderTier` | 頂部列外顯層級枚舉與跨裝置自適應 |
-| `src/hooks/appVersionController.ts#AppUpdateStatus` | PWA 更新狀態枚舉與手動檢測回饋 |
-| `src/components/WorkspaceModalsHost.tsx#WorkspaceModalsHost` | 延遲對話框集中掛載與錯誤隔離宿主 |
+| `src/hooks/useEditorSession.ts#LARGE_STRUCTURE_ATOM_THRESHOLD` | 大結構自動降載門檻 |
+| `src/symmetry/types.ts#SYMMETRY_AUTO_ATOM_LIMIT` | 對稱自動分析原子數上限 |
+| `src/analysis/structure/neighborSearch.ts#MAX_ANALYSIS_SHELL_HALF_WIDTH` | 扁平胞週期殼層搜尋上限 |
+| `src/project/storage/storageTypes.ts#PROJECT_CACHE_DB_VERSION` | 多專案 IDB 版本與遷移 |
+| `src/project/storage/storageTypes.ts#MAX_GLOBAL_PROJECT_CACHE_BYTES` | 跨專案輕量檔 IDB 配額 |
+| `src/project/storage/storageTypes.ts#MAX_GLOBAL_ELECTRONIC_CACHE_BYTES` | 跨專案電子快取總配額 |
+| `src/project/storage/storageTypes.ts#MAX_ELECTRONIC_CACHE_ENTRY_BYTES` | 單筆電子快取上限 |
+| `src/project/zipReader.ts#MAX_ZIP_INFLATE_BYTES` | ZIP 串流解壓防炸彈上限 |
+| `src/hooks/project/projectFileReader.ts#FILE_VIEWER_FULL_LIMIT_BYTES` | 檢視器全文與切片門檻 |
+| `src/analysis/electronic/procarParser.ts#MAX_PROCAR_WEIGHT_ELEMENTS` | PROCAR 權重防 OOM 上限 |
+| `src/analysis/electronic/plot/unfoldGeometry.ts#MAX_UNFOLD_PATH_BUCKETS` | 反折疊向量路徑分桶上限 |
+| `src/hooks/electronic/electronicWorkspaceTypes.ts#MAX_ELECTRONIC_GAP_PAIR_MEMORY_ENTRIES` | 電子圖能隙配對 LRU 上限 |
+| `src/io/imageExportPresets.ts#IMAGE_EXPORT_RESOLUTION_MATRIX` | 3D/電子出圖比例解析度矩陣 |
+| `src/hooks/deviceProfile.ts#HeaderTier` | 頂部列外顯層級與自適應 |
+| `src/hooks/appVersionController.ts#AppUpdateStatus` | PWA 更新狀態與檢測回饋 |
+| `src/components/WorkspaceModalsHost.tsx#WorkspaceModalsHost` | 延遲對話框集中掛載宿主 |
 
 ## 3. 核心領域
 
@@ -86,11 +86,13 @@ CellStudio 為純前端 VASP 晶體結構編輯與電子結構分析 PWA. `src/A
 - 原生句柄採 `handle-lazy` 限流與雙引擎同步, 權限失效保留樹; WAVECAR 掃描零 `getFile()`, 僅 O(1) 切片與 diff 失效 (ADR-027, ADR-042, ADR-044, ADR-075)
 - 全模式共用 Cache-First 電子快取與 RAM 熱池 (見 ARCH §2), 切專案須停監看逐熱池; 檢視器大檔切片零 IDB 寫入 (ADR-056, ADR-070, ADR-072, ADR-073)
 - 嚴禁 `setState` updater 含 I/O 或通知副作用; 保留世代/Abort 回滾, 寫穿守衛, IDB 自癒與 `openNodeSeqRef` 防護 (ADR-065, ADR-068)
-- 反折疊採 ES Worker 零複製回傳與降級執行; 繪圖與出版匯出採單源無頭 SVG (動態邊距, `E_VBM` 零點/下標與圖例相對座標 `(rx, ry)` 零重渲染拖曳) 與共用出圖比例/解析度解耦矩陣 (ADR-035, ADR-039, ADR-076, ADR-077, ADR-081, ADR-082, Guard design/svg-min-font-size-13)
+- 反折疊採 ES Worker 零複製回傳與降級執行; 共用出圖比例與解析度解耦矩陣 (ADR-076, ADR-077, ADR-081)
+- 繪圖與出版匯出採單源無頭 SVG (動態邊距, `E_VBM` 下標與圖例零重渲染拖曳) (ADR-035, ADR-039, ADR-082, Guard design/svg-min-font-size-13)
 - 雙軸 `deviceProfile` 代固定斷點, 桌機窄窗與平板不入 bottom-sheet, 覆蓋抽屜互斥並區分 mouse/pen/touch 互動 (ADR-049, ADR-050, ADR-051, ADR-052, ADR-053)
-- PWA 採 prompt 更新並攔截全域未存檔頁, 保留單次 unload 放行; 快捷鍵分視圖隔離 (3D 專屬 `Shift+S` 截圖), 錯誤常駐, 資訊提示首載淡出 (ADR-045, ADR-046, ADR-060, ADR-062, ADR-066, ADR-081)
-- 四區獨立 `ErrorBoundary` 隔離容錯; 電子群組分主輔留 `groupOverrides`, 色盤, 繪圖偏好與每圖 64 筆能隙配對記憶經 `src/platform/` 持久化 (ADR-023, ADR-040, ADR-047, ADR-048, ADR-061, ADR-082)
-- 側欄分 Overview/Files 留批次分析, 單擊開固定頁且頂部列右側 0px 位移 (3D 截圖收斂至下載下拉選單); 進度原地換並留 DOS 軸與多面體意圖 (ADR-030, ADR-031, ADR-054, ADR-057, ADR-058, ADR-059, ADR-071, ADR-074, ADR-081)
+- PWA 採 prompt 更新並攔截未存檔頁與單次 unload 放行; 快捷鍵分視圖隔離 (`Shift+S` 限 3D), 錯誤常駐, 資訊提示首載淡出 (ADR-045, ADR-046, ADR-060, ADR-062, ADR-066, ADR-081)
+- 四區 `ErrorBoundary` 容錯; 電子群組留 `groupOverrides`, 色盤, 偏好與能隙記憶經 `src/platform/` 持久化 (ADR-023, ADR-040, ADR-047, ADR-048, ADR-061, ADR-082)
+- 側欄分 Overview/Files 留批次分析, 單擊開固定頁且頂列右側 0px 位移 (3D 截圖併入下載選單) (ADR-030, ADR-031, ADR-057, ADR-071, ADR-074, ADR-081)
+- 進度於電子頂列原地替換, 保留收合淨空, DOS 軸設定與多面體樣式自動啟收意圖 (ADR-054, ADR-058, ADR-059)
 
 為何如此: 大檔串流與句柄懶載防行動端 OOM, 寫穿與世代守衛阻慢速非同步污染切換後工作區; 單視口與四區容錯確保異常不波及未存檔編輯.
 
