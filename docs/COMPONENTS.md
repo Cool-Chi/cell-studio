@@ -62,7 +62,8 @@
 | 電子結構控制面板 | `src/components/electronic/ElectronicControlPanel.tsx` | 顯示配對化學式並組合 5 個折疊子區段, 持久化手動開合且不含重複下拉 | ADR-047, ADR-062, ADR-064 |
 | 電子版面與座標軸區段 | `src/components/electronic/sections/ElectronicAxesSection.tsx` | 控制並排/單圖, 精細能量雙滑桿, 固定整數 DOS 滑桿, 能量軸標題覆寫, 圖例四角定位與字級 | ADR-054, ADR-058, ADR-082 |
 | 能帶反折疊控制區段 | `src/components/electronic/sections/ElectronicUnfoldingSection.tsx` | 控制反折疊開關, 矩陣, 路徑註解, 門檻縮放與零 accept 掛載 | ADR-075, ADR-076, ADR-077, Guard design/no-file-accept |
-| 電子軌域與自旋區段 | `src/components/electronic/sections/ElectronicProjectionSection.tsx` | 控制投影模式, 雙自旋顯示與虛線樣式, 並連動元素色盤呈現軌域核取列 | ADR-023, ADR-051 |
+| 電子軌域與自旋區段 | `src/components/electronic/sections/ElectronicProjectionSection.tsx` | 提供單一元素/軌域預設切換, 跨分頁配色鎖定, 依元素預設摺疊分組 (`LORBIT=11` 次級展開), 精簡 Switch 顯示開關與色盤彈窗連動 | ADR-023, ADR-051, ADR-074, ADR-083 |
+| 電子色盤彈窗 | `src/components/electronic/sections/ElectronicColorPopover.tsx` | 以 body Portal 掛載 `z-[60]` 並具四邊視口夾限, 提供 12 色雙底高對比通用色盤 (點選保持開啟) 與生命週期受保護之原生自訂選色入口 | ADR-051, ADR-074, ADR-083 |
 | 能隙摘要區段 | `src/components/electronic/sections/ElectronicBandGapSection.tsx` | 展示整體與雙自旋能隙及 VBM/CBM, 反折疊時過濾鬼態並記憶每圖簡併配對 | ADR-063, ADR-077, ADR-082 |
 | 電子來源與費米區段 | `src/components/electronic/sections/ElectronicSourceFermiSection.tsx` | 呈現群組名稱, 已載入電子檔案狀態, 手動配對覆寫與費米能階來源微調 | ADR-037, ADR-040 |
 

@@ -7,11 +7,7 @@ import {
 } from '../../src/analysis/electronic';
 import { ElectronicExportModal } from '../../src/components/electronic/ElectronicExportModal';
 import { ElectronicAxesSection } from '../../src/components/electronic/sections/ElectronicAxesSection';
-import {
-  ElectronicProjectionSection,
-  PROJECTION_ADD_ICON_ONLY_WIDTH_PX,
-  shouldCollapseProjectionAddLabel,
-} from '../../src/components/electronic/sections/ElectronicProjectionSection';
+import { ElectronicProjectionSection } from '../../src/components/electronic/sections/ElectronicProjectionSection';
 import { ElectronicSourceFermiSection } from '../../src/components/electronic/sections/ElectronicSourceFermiSection';
 import { ElectronicUnfoldingSection } from '../../src/components/electronic/sections/ElectronicUnfoldingSection';
 import {
@@ -111,86 +107,6 @@ function countHiddenSvgIcons(root: FakeNodeLike): number {
         props?.['aria-hidden'] === true ||
         node.getAttribute?.('aria-hidden') === 'true'),
   ).length;
-}
-
-interface ResizeObserverController {
-  readonly triggerAll: (width: number) => void;
-  readonly getDisconnectCount: () => number;
-  readonly restore: () => void;
-}
-
-function installControlledResizeObserver(): ResizeObserverController {
-  const globalRecord = globalThis as Record<string, unknown>;
-  const prevDescriptor = Object.getOwnPropertyDescriptor(globalRecord, 'ResizeObserver');
-  const instances: Array<{
-    readonly callback: ResizeObserverCallback;
-    readonly targets: Set<Element>;
-  }> = [];
-  let disconnectCount = 0;
-
-  class ControlledResizeObserver {
-    private readonly record: {
-      readonly callback: ResizeObserverCallback;
-      readonly targets: Set<Element>;
-    };
-
-    constructor(callback: ResizeObserverCallback) {
-      this.record = { callback, targets: new Set() };
-      instances.push(this.record);
-    }
-
-    observe(target: Element): void {
-      this.record.targets.add(target);
-    }
-
-    unobserve(target: Element): void {
-      this.record.targets.delete(target);
-    }
-
-    disconnect(): void {
-      disconnectCount += 1;
-      this.record.targets.clear();
-    }
-  }
-
-  Object.defineProperty(globalRecord, 'ResizeObserver', {
-    value: ControlledResizeObserver,
-    configurable: true,
-    writable: true,
-    enumerable: true,
-  });
-
-  return {
-    triggerAll(width: number): void {
-      for (const inst of instances) {
-        for (const target of inst.targets) {
-          const entry = {
-            target,
-            contentRect: {
-              width,
-              height: 32,
-              x: 0,
-              y: 0,
-              top: 0,
-              left: 0,
-              right: width,
-              bottom: 32,
-              toJSON: () => ({}),
-            },
-          } as unknown as ResizeObserverEntry;
-          inst.callback([entry], inst as unknown as ResizeObserver);
-        }
-      }
-    },
-    getDisconnectCount: () => disconnectCount,
-    restore(): void {
-      if (prevDescriptor) {
-        Object.defineProperty(globalRecord, 'ResizeObserver', prevDescriptor);
-      } else {
-        delete globalRecord.ResizeObserver;
-      }
-    },
-  };
 }
 
 function createSampleDosData(): DosData {
@@ -352,101 +268,86 @@ describe('Phase 2A: Electronic control sections and export modal P1 iconificatio
     await mounted.unmount();
   });
 
-  it('adds Atom/Orbit preset icons and collapses Add channel button to icon-only with tooltip in narrow sidebars', async () => {
-    expect(shouldCollapseProjectionAddLabel(null)).toBe(false);
-    expect(shouldCollapseProjectionAddLabel(0)).toBe(false);
-    expect(shouldCollapseProjectionAddLabel(PROJECTION_ADD_ICON_ONLY_WIDTH_PX - 1)).toBe(true);
-    expect(shouldCollapseProjectionAddLabel(PROJECTION_ADD_ICON_ONLY_WIDTH_PX)).toBe(false);
-
-    const ro = installControlledResizeObserver();
+  it('renders merged Atom/Orbit projection preset toggle with neutral custom state and icon-free spin filter', async () => {
     const onApplyProjectionPreset = vi.fn();
-    const onAddProjectionChannel = vi.fn();
+    const onResetProjectionChannelColors = vi.fn();
 
-    try {
-      const mounted = await renderReactTree(
-        createElement(ElectronicProjectionSection, {
-          expanded: true,
-          onToggle: vi.fn(),
-          hasProjectedBand: true,
-          hasPdos: true,
-          isSpinPolarized: true,
-          useTouchTargetSizing: false,
-          plotSettings: DEFAULT_ELECTRONIC_PLOT_SETTINGS,
-          activeFatbandScale: 1,
-          activeDosFillOpacity: 0.2,
-          availableSpecies: ['Cs', 'Pb', 'Br'],
-          availableOrbitals: ['s', 'p', 'd'],
-          projectionChannels: [],
-          colorDrafts: {},
-          onSchedulePlotSettingsPatch: vi.fn(),
-          onUpdatePlotSettings: vi.fn(),
-          onApplyProjectionPreset,
-          onResetProjectionChannelColors: vi.fn(),
-          onAddProjectionChannel,
-          onToggleProjectionChannel: vi.fn(),
-          onRemoveProjectionChannel: vi.fn(),
-          onScheduleChannelColorChange: vi.fn(),
-        }),
-      );
+    const baseProps = {
+      expanded: true,
+      onToggle: vi.fn(),
+      activeTabKey: 'tab-1',
+      hasProjectedBand: true,
+      hasPdos: true,
+      isSpinPolarized: true,
+      useTouchTargetSizing: false,
+      plotSettings: DEFAULT_ELECTRONIC_PLOT_SETTINGS,
+      activeFatbandScale: 1,
+      activeDosFillOpacity: 0.2,
+      availableSpecies: ['Cs', 'Pb', 'Br'],
+      availableOrbitals: ['s', 'p', 'd'],
+      projectionChannels: [],
+      activeProjectionPresetMode: 'by-element' as const,
+      colorDrafts: {},
+      onSchedulePlotSettingsPatch: vi.fn(),
+      onUpdatePlotSettings: vi.fn(),
+      onApplyProjectionPreset,
+      onResetProjectionChannelColors,
+      onSetLockProjectionColors: vi.fn(),
+      onToggleProjectionChannel: vi.fn(),
+      onScheduleChannelColorChange: vi.fn(),
+    };
 
-      // By-element and By-shell presets have icons + preserved text
-      const byElementBtn = collectElements(
-        mounted.container,
-        (node) => node.tagName === 'BUTTON' && readAllText(node) === 'By element',
-      )[0]!;
-      expect(byElementBtn).toBeDefined();
-      expect(countHiddenSvgIcons(byElementBtn.node)).toBe(1);
+    const mounted = await renderReactTree(createElement(ElectronicProjectionSection, baseProps));
 
-      const byShellBtn = collectElements(
-        mounted.container,
-        (node) => node.tagName === 'BUTTON' && readAllText(node) === 'By s/p/d shell',
-      )[0]!;
-      expect(byShellBtn).toBeDefined();
-      expect(countHiddenSvgIcons(byShellBtn.node)).toBe(1);
+    // Merged projection preset SegmentedControl has icons + preserved labels for By element / By orbital
+    const presetGroup = collectElements(
+      mounted.container,
+      (_n, p) => p?.role === 'radiogroup' && p?.['aria-label'] === 'Projection grouping preset',
+    )[0]!;
+    expect(presetGroup).toBeDefined();
+    const presetRadios = collectElements(presetGroup.node, (_n, p) => p?.role === 'radio');
+    expect(presetRadios).toHaveLength(2);
+    expect(readAllText(presetRadios[0]!.node)).toBe('By element');
+    expect(countHiddenSvgIcons(presetRadios[0]!.node)).toBe(1);
+    expect(getAttr(presetRadios[0]!, 'aria-checked')).toBe(true);
+    expect(readAllText(presetRadios[1]!.node)).toBe('By orbital');
+    expect(countHiddenSvgIcons(presetRadios[1]!.node)).toBe(1);
+    expect(getAttr(presetRadios[1]!, 'aria-checked')).toBe(false);
 
-      // P2 spin display segmented control remains icon-free
-      const spinGroup = collectElements(
-        mounted.container,
-        (_n, p) => p?.role === 'radiogroup' && p?.['aria-label'] === 'Spin channel filter',
-      )[0]!;
-      expect(countHiddenSvgIcons(spinGroup.node)).toBe(0);
+    // Clicking By orbital triggers preset callback
+    await act(async () => {
+      (presetRadios[1]!.props?.onClick as () => void)();
+    });
+    expect(onApplyProjectionPreset).toHaveBeenCalledWith('by-shell');
 
-      // Default wide add button renders icon + label
-      const addBtnWide = findByTestId(mounted.container, 'electronic-add-channel-btn')!;
-      expect(getAttr(addBtnWide, 'data-icon-only')).toBe('false');
-      expect(countHiddenSvgIcons(addBtnWide.node)).toBe(1);
-      expect(readAllText(addBtnWide.node)).toBe('Add');
+    // Neutral custom state leaves neither side highlighted
+    await mounted.rerender(
+      createElement(ElectronicProjectionSection, {
+        ...baseProps,
+        activeProjectionPresetMode: 'custom',
+      }),
+    );
+    const customRadios = collectElements(presetGroup.node, (_n, p) => p?.role === 'radio');
+    expect(getAttr(customRadios[0]!, 'aria-checked')).toBe(false);
+    expect(getAttr(customRadios[1]!, 'aria-checked')).toBe(false);
 
-      // Narrow sidebar (< 280px) collapses Add button to icon-only + tooltip
-      await act(async () => {
-        ro.triggerAll(PROJECTION_ADD_ICON_ONLY_WIDTH_PX - 40);
-      });
+    // Reset to palette button retains icon + text
+    const resetBtn = findByTestId(mounted.container, 'electronic-reset-colors-btn')!;
+    expect(resetBtn).not.toBeNull();
+    expect(countHiddenSvgIcons(resetBtn.node)).toBe(1);
+    expect(readAllText(resetBtn.node)).toBe('Reset to palette');
 
-      const addBtnNarrow = findByTestId(mounted.container, 'electronic-add-channel-btn')!;
-      expect(getAttr(addBtnNarrow, 'data-icon-only')).toBe('true');
-      expect(countHiddenSvgIcons(addBtnNarrow.node)).toBe(1);
-      expect(readAllText(addBtnNarrow.node)).toBe('');
-      expect(getAttr(addBtnNarrow, 'title')).toBe('Add');
-      expect(getAttr(addBtnNarrow, 'aria-label')).toBe('Add');
+    // Legacy Add channel button is completely removed
+    expect(findByTestId(mounted.container, 'electronic-add-channel-btn')).toBeNull();
 
-      await act(async () => {
-        (addBtnNarrow.props?.onClick as () => void)();
-      });
-      expect(onAddProjectionChannel).toHaveBeenCalledWith('Cs', 'p');
+    // P2 spin display segmented control remains icon-free
+    const spinGroup = collectElements(
+      mounted.container,
+      (_n, p) => p?.role === 'radiogroup' && p?.['aria-label'] === 'Spin channel filter',
+    )[0]!;
+    expect(countHiddenSvgIcons(spinGroup.node)).toBe(0);
 
-      // Restoring wider sidebar restores button text
-      await act(async () => {
-        ro.triggerAll(PROJECTION_ADD_ICON_ONLY_WIDTH_PX + 20);
-      });
-      const addBtnRestored = findByTestId(mounted.container, 'electronic-add-channel-btn')!;
-      expect(getAttr(addBtnRestored, 'data-icon-only')).toBe('false');
-      expect(readAllText(addBtnRestored.node)).toBe('Add');
-
-      await mounted.unmount();
-      expect(ro.getDisconnectCount()).toBeGreaterThanOrEqual(1);
-    } finally {
-      ro.restore();
-    }
+    await mounted.unmount();
   });
 
   it('adds Trash2 and Check icons to ElectronicSourceFermiSection while keeping P2 Fermi mode text-only', async () => {

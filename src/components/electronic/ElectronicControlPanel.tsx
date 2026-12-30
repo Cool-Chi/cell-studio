@@ -18,6 +18,7 @@ import {
 } from '../../analysis/electronic';
 import {
   usePersistedSectionState,
+  type ElectronicColorOverrides,
   type ElectronicPlotSettings,
   type InspectorMode,
   type LoadNodeStructureResult,
@@ -365,6 +366,24 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
       }
     },
     [flushPendingColors, isHeavyColorline],
+  );
+
+  const handleSetLockProjectionColors = useCallback(
+    (locked: boolean, snapshotColors?: ElectronicColorOverrides) => {
+      if (locked) {
+        if (colorTimeoutIdRef.current !== null) {
+          window.clearTimeout(colorTimeoutIdRef.current);
+          colorTimeoutIdRef.current = null;
+        }
+        if (colorRafIdRef.current !== null) {
+          window.cancelAnimationFrame(colorRafIdRef.current);
+          colorRafIdRef.current = null;
+        }
+        flushPendingColors();
+      }
+      workspace.setLockProjectionColors(locked, snapshotColors);
+    },
+    [flushPendingColors, workspace.setLockProjectionColors],
   );
 
   const handleFileChange = useCallback(
@@ -719,6 +738,7 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
             <ElectronicProjectionSection
               expanded={projectionOpen}
               onToggle={handleToggleProjection}
+              activeTabKey={workspace.activeElectronicTabId ?? workspace.groupId ?? ''}
               hasProjectedBand={hasProjectedBand}
               hasPdos={hasPdos}
               isSpinPolarized={isSpinPolarized}
@@ -729,14 +749,14 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
               availableSpecies={workspace.availableSpecies}
               availableOrbitals={workspace.availableOrbitals}
               projectionChannels={workspace.projectionChannels}
+              activeProjectionPresetMode={workspace.activeProjectionPresetMode}
               colorDrafts={colorDrafts}
               onSchedulePlotSettingsPatch={schedulePlotSettingsPatch}
               onUpdatePlotSettings={workspace.updatePlotSettings}
               onApplyProjectionPreset={workspace.applyProjectionPreset}
               onResetProjectionChannelColors={workspace.resetProjectionChannelColors}
-              onAddProjectionChannel={workspace.addProjectionChannel}
+              onSetLockProjectionColors={handleSetLockProjectionColors}
               onToggleProjectionChannel={workspace.toggleProjectionChannel}
-              onRemoveProjectionChannel={workspace.removeProjectionChannel}
               onScheduleChannelColorChange={scheduleChannelColorChange}
             />
           )}
