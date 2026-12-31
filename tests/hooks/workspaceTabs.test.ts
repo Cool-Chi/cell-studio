@@ -11,6 +11,7 @@ import {
   MAX_WORKSPACE_TABS,
   addWorkspaceTab,
   addWorkspaceTabToGroup,
+  applyCameraStateToAllTabs,
   closeWorkspaceTab,
   countDirtyWorkspaceTabs,
   createDefaultWorkspaceTab,
@@ -775,6 +776,68 @@ describe('workspaceTabs reorder and tabGroups CRUD', () => {
     const tempGroupId = created2.group.id;
     const afterClose = closeWorkspaceTab(created2.state, 'tab-1');
     expect(afterClose.state.tabGroups.some((g) => g.id === tempGroupId)).toBe(false);
+  });
+
+  it('applyCameraStateToAllTabs syncs identical cells exactly, scales different cells proportionally, and stays immutable', () => {
+    const baseStruct = loadSampleStructure('cspbbr3-cubic');
+    const largerStruct = loadSampleStructure('catio3-triclinic');
+
+    let state = createInitialWorkspaceTabsState(
+      createWorkspaceTab({
+        id: 'tab-a',
+        sourceLabel: 'CsPbBr3 A',
+        editor: createEditorState(baseStruct),
+      }),
+    );
+    const addedSame = addWorkspaceTab(state, {
+      id: 'tab-b',
+      sourceLabel: 'CsPbBr3 B',
+      editor: createEditorState(baseStruct),
+    });
+    if (!addedSame.ok) throw new Error('expected ok');
+    state = addedSame.state;
+
+    const addedOther = addWorkspaceTab(state, {
+      id: 'tab-c',
+      sourceLabel: 'CaTiO3',
+      editor: createEditorState(largerStruct),
+    });
+    if (!addedOther.ok) throw new Error('expected ok');
+    state = switchWorkspaceTab(addedOther.state, 'tab-a');
+
+    const sourceCam: CameraSnapshotState = {
+      position: [12, 8, 15],
+      target: [2.93, 2.93, 2.93],
+      up: [0, 1, 0],
+      projection: 'perspective',
+      orthoHalfHeight: 6.5,
+      fov: 42,
+    };
+
+    const prevTabsRef = state.tabs;
+    const { state: next, syncedCount } = applyCameraStateToAllTabs(state, sourceCam);
+
+    expect(syncedCount).toBe(3);
+    expect(next.tabs).not.toBe(prevTabsRef);
+    expect(prevTabsRef[1]!.cameraState).toBeNull();
+
+    const tabA = next.tabs.find((t) => t.id === 'tab-a')!;
+    const tabB = next.tabs.find((t) => t.id === 'tab-b')!;
+    const tabC = next.tabs.find((t) => t.id === 'tab-c')!;
+
+    expect(tabA.settings.projection).toBe('perspective');
+    expect(tabB.settings.projection).toBe('perspective');
+    expect(tabC.settings.projection).toBe('perspective');
+
+    // Identical cell (tab-b) gets exact pixel-identical camera coordinates
+    expect(tabB.cameraState?.position).toEqual(tabA.cameraState?.position);
+    expect(tabB.cameraState?.target).toEqual(tabA.cameraState?.target);
+    expect(tabB.cameraState?.orthoHalfHeight).toBeCloseTo(6.5, 6);
+
+    // Different cell (tab-c) keeps same projection & fov and auto-frames its own center
+    expect(tabC.cameraState?.projection).toBe('perspective');
+    expect(tabC.cameraState?.fov).toBe(42);
+    expect(tabC.cameraState?.target).not.toEqual(tabA.cameraState?.target);
   });
 });
 

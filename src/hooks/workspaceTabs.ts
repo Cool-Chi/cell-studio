@@ -13,11 +13,14 @@ import {
   DEFAULT_VECTOR_OVERLAY_SETTINGS,
   DEFAULT_VIEWER_SETTINGS,
   EMPTY_HIGHLIGHT_ANNOTATIONS,
+  alignCameraStateToBounds,
   cloneHighlightAnnotations,
+  computeStructureBoundingSphere,
   detectBondSpecs,
   getSampleById,
   loadSampleStructure,
   type AxisPreset,
+  type CameraBoundingSphere,
   type ColorPaletteId,
   type MeasurementMode,
   type MeasurementRecord,
@@ -46,6 +49,30 @@ import {
 export const MAX_WORKSPACE_TABS = 16;
 export const DEFAULT_TAB_SYMPREC = 1e-2;
 export const WORKSPACE_LARGE_STRUCTURE_THRESHOLD = 2000;
+export const CAMERA_VIEW_BOOKMARK_SLOTS = 3;
+
+export interface CameraViewBookmark {
+  readonly cameraState: CameraSnapshotState;
+  readonly sourceBounds: CameraBoundingSphere;
+  readonly savedAt: number;
+}
+
+export type CameraViewBookmarkSlots = readonly [
+  CameraViewBookmark | null,
+  CameraViewBookmark | null,
+  CameraViewBookmark | null,
+];
+
+export interface ApplyCameraStateToAllTabsOptions {
+  readonly sourceStructure?: StructureState;
+  readonly sourceBounds?: CameraBoundingSphere;
+  readonly activeTabPatch?: WorkspaceTabSnapshotPatch;
+}
+
+export interface ApplyCameraStateToAllTabsResult {
+  readonly state: WorkspaceTabsState;
+  readonly syncedCount: number;
+}
 
 export const WORKSPACE_TAB_GROUP_ADAPTER: TabGroupAdapter<WorkspaceTab> = {
   getId: (tab) => tab.id,
@@ -775,6 +802,69 @@ export function syncWorkspaceColorPalette(
   return {
     ...state,
     tabs: nextTabs,
+  };
+}
+
+/**
+ * Synchronizes `sourceCameraState` across all 3D workspace tabs using relative framing alignment:
+ * - The active tab (and any tab with identical unit-cell bounds) receives an exact pixel-identical copy.
+ * - Tabs with different structure bounds auto-center on their own bounding sphere and scale distance
+ *   and orthographic half-height proportionally while preserving orientation and projection mode.
+ * - Every synced tab updates `settings.projection` to match `sourceCameraState.projection`.
+ * Strictly pure & immutable (`ADR-068`).
+ */
+export function applyCameraStateToAllTabs(
+  state: WorkspaceTabsState,
+  sourceCameraState: CameraSnapshotState,
+  options?: ApplyCameraStateToAllTabsOptions,
+): ApplyCameraStateToAllTabsResult {
+  if (state.tabs.length === 0) {
+    return { state, syncedCount: 0 };
+  }
+
+  const baseState = options?.activeTabPatch
+    ? updateTabSnapshot(state, state.activeTabId, options.activeTabPatch)
+    : state;
+
+  const activeTab = getActiveWorkspaceTab(baseState);
+  const sourceBounds =
+    options?.sourceBounds ??
+    computeStructureBoundingSphere(options?.sourceStructure ?? activeTab.editor.current);
+
+  const nextTabs = baseState.tabs.map((tab) => {
+    const isSourceTab = tab.id === baseState.activeTabId;
+    const targetCamera = isSourceTab
+      ? cloneCameraState(sourceCameraState)!
+      : cloneCameraState(
+          alignCameraStateToBounds(
+            sourceCameraState,
+            sourceBounds,
+            computeStructureBoundingSphere(tab.editor.current),
+          ),
+        )!;
+
+    const nextSettings: ViewerSettings =
+      tab.settings.projection === sourceCameraState.projection
+        ? tab.settings
+        : {
+            ...tab.settings,
+            projection: sourceCameraState.projection,
+          };
+
+    return {
+      ...tab,
+      cameraState: targetCamera,
+      settings: nextSettings,
+      activeAxisPreset: isSourceTab ? tab.activeAxisPreset : null,
+    };
+  });
+
+  return {
+    state: {
+      ...baseState,
+      tabs: nextTabs,
+    },
+    syncedCount: nextTabs.length,
   };
 }
 

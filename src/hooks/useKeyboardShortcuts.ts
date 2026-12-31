@@ -21,6 +21,7 @@ export interface UseKeyboardShortcutsParams {
   readonly selectedCount: number;
   readonly hiddenCount?: number;
   readonly hasDisambiguation: boolean;
+  readonly hasGizmoPopover?: boolean;
   readonly hasPendingMeasurement?: boolean;
   readonly onUndo: () => void;
   readonly onRedo: () => void;
@@ -28,6 +29,7 @@ export interface UseKeyboardShortcutsParams {
   readonly onHideSelected?: () => void;
   readonly onShowAllAtoms?: () => void;
   readonly onDismissDisambiguation: () => void;
+  readonly onDismissGizmoPopover?: () => void;
   readonly onClearSelection: () => void;
   readonly onClearPendingMeasurement?: () => void;
   readonly onCycleMeasurementMode?: () => void;
@@ -48,6 +50,7 @@ export function useKeyboardShortcuts({
   selectedCount,
   hiddenCount = 0,
   hasDisambiguation,
+  hasGizmoPopover = false,
   hasPendingMeasurement = false,
   onUndo,
   onRedo,
@@ -55,6 +58,7 @@ export function useKeyboardShortcuts({
   onHideSelected,
   onShowAllAtoms,
   onDismissDisambiguation,
+  onDismissGizmoPopover,
   onClearSelection,
   onClearPendingMeasurement,
   onCycleMeasurementMode,
@@ -67,7 +71,20 @@ export function useKeyboardShortcuts({
 }: UseKeyboardShortcutsParams): void {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (anyModalOpen || event.isComposing || isEditableElement(event.target)) return;
+      if (anyModalOpen || event.isComposing) return;
+
+      if (
+        event.key === 'Escape' &&
+        mainView === '3d' &&
+        hasGizmoPopover &&
+        onDismissGizmoPopover
+      ) {
+        event.preventDefault();
+        onDismissGizmoPopover();
+        return;
+      }
+
+      if (isEditableElement(event.target)) return;
 
       const mod = event.ctrlKey || event.metaKey;
       const key = event.key.toLowerCase();
@@ -175,6 +192,7 @@ export function useKeyboardShortcuts({
     selectedCount,
     hiddenCount,
     hasDisambiguation,
+    hasGizmoPopover,
     hasPendingMeasurement,
     onUndo,
     onRedo,
@@ -182,6 +200,7 @@ export function useKeyboardShortcuts({
     onHideSelected,
     onShowAllAtoms,
     onDismissDisambiguation,
+    onDismissGizmoPopover,
     onClearSelection,
     onClearPendingMeasurement,
     onCycleMeasurementMode,

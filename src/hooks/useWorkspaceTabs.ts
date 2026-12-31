@@ -16,6 +16,8 @@ import {
   DEFAULT_SAMPLE_ID,
   DEFAULT_VECTOR_OVERLAY_SETTINGS,
   DEFAULT_VIEWER_SETTINGS,
+  alignCameraStateToBounds,
+  computeStructureBoundingSphere,
   detectBondSpecs,
   getSampleById,
   loadSampleStructure,
@@ -27,6 +29,7 @@ import {
   type VectorFieldData,
   type ViewerSettings,
 } from '../viewer';
+import type { CameraSnapshotState } from '../io';
 import type { ViewportCanvasHandle } from '../renderer';
 import { useI18n } from '../i18n';
 import {
@@ -41,6 +44,8 @@ import {
   MAX_WORKSPACE_TABS,
   addWorkspaceTab,
   addWorkspaceTabToGroup,
+  applyCameraStateToAllTabs,
+  cloneCameraState,
   closeWorkspaceTab,
   createInitialWorkspaceTabsState,
   createWorkspaceTab,
@@ -59,6 +64,8 @@ import {
   toggleWorkspaceTabGroupCollapsed,
   ungroupWorkspaceTabGroup,
   updateTabSnapshot,
+  type CameraViewBookmark,
+  type CameraViewBookmarkSlots,
   type WorkspaceTab,
   type WorkspaceTabSnapshotPatch,
   type WorkspaceTabsState,
@@ -176,6 +183,11 @@ export interface UseWorkspaceTabsReturn {
   readonly handleWindowDropFile: (content: string, filename: string) => void;
   readonly handleSyncTheme: (theme: ThemeMode) => void;
   readonly handleSyncColorPalette: (palette: ColorPaletteId) => void;
+  readonly handleApplyCameraStateToAllTabs: () => number;
+  readonly cameraBookmarks: CameraViewBookmarkSlots;
+  readonly handleSaveCameraBookmark: (slotIndex: 0 | 1 | 2) => boolean;
+  readonly handleResolveCameraBookmark: (slotIndex: 0 | 1 | 2) => CameraSnapshotState | null;
+  readonly handleClearCameraBookmark: (slotIndex: 0 | 1 | 2) => void;
   readonly handleOpenProjectPinnedTab: (payload: OpenProjectTabPayload) => boolean;
   readonly captureWorkspaceTabsState: () => WorkspaceTabsState;
   readonly replaceWorkspaceTabsState: (
@@ -250,6 +262,14 @@ export function useWorkspaceTabs({
   const [pendingCloseTab, setPendingCloseTab] = useState<PendingCloseTabInfo | null>(null);
   const pendingCloseTabRef = useRef<PendingCloseTabInfo | null>(pendingCloseTab);
   pendingCloseTabRef.current = pendingCloseTab;
+
+  const [cameraBookmarks, setCameraBookmarks] = useState<CameraViewBookmarkSlots>([
+    null,
+    null,
+    null,
+  ]);
+  const cameraBookmarksRef = useRef<CameraViewBookmarkSlots>(cameraBookmarks);
+  cameraBookmarksRef.current = cameraBookmarks;
 
   const tabsStateRef = useRef<WorkspaceTabsState>(tabsState);
   tabsStateRef.current = tabsState;
@@ -779,6 +799,71 @@ export function useWorkspaceTabs({
     }
   }, []);
 
+  const handleApplyCameraStateToAllTabs = useCallback((): number => {
+    const liveCameraState = viewportRef.current?.getCameraState() ?? null;
+    if (!liveCameraState || tabsStateRef.current.tabs.length <= 1) {
+      return 0;
+    }
+
+    const liveSnapshot = captureLiveSnapshot();
+    const sourceBounds = computeStructureBoundingSphere(liveRef.current.editor.current);
+    const result = applyCameraStateToAllTabs(tabsStateRef.current, liveCameraState, {
+      sourceBounds,
+      activeTabPatch: liveSnapshot,
+    });
+    tabsStateRef.current = result.state;
+    setTabsState(result.state);
+    onInfoNotice(tRef.current('viewer.gizmoAppliedAllTabs', { count: result.syncedCount }));
+    return result.syncedCount;
+  }, [viewportRef, captureLiveSnapshot, onInfoNotice]);
+
+  const handleSaveCameraBookmark = useCallback(
+    (slotIndex: 0 | 1 | 2): boolean => {
+      const liveCameraState = viewportRef.current?.getCameraState() ?? null;
+      if (!liveCameraState) return false;
+      const cloned = cloneCameraState(liveCameraState);
+      if (!cloned) return false;
+      const sourceBounds = computeStructureBoundingSphere(liveRef.current.editor.current);
+      const entry: CameraViewBookmark = {
+        cameraState: cloned,
+        sourceBounds,
+        savedAt: Date.now(),
+      };
+      const prev = cameraBookmarksRef.current;
+      const next: CameraViewBookmarkSlots = [
+        slotIndex === 0 ? entry : prev[0],
+        slotIndex === 1 ? entry : prev[1],
+        slotIndex === 2 ? entry : prev[2],
+      ];
+      cameraBookmarksRef.current = next;
+      setCameraBookmarks(next);
+      return true;
+    },
+    [viewportRef],
+  );
+
+  const handleResolveCameraBookmark = useCallback(
+    (slotIndex: 0 | 1 | 2): CameraSnapshotState | null => {
+      const slot = cameraBookmarksRef.current[slotIndex];
+      if (!slot) return null;
+      const currentBounds = computeStructureBoundingSphere(liveRef.current.editor.current);
+      return alignCameraStateToBounds(slot.cameraState, slot.sourceBounds, currentBounds);
+    },
+    [],
+  );
+
+  const handleClearCameraBookmark = useCallback((slotIndex: 0 | 1 | 2): void => {
+    const prev = cameraBookmarksRef.current;
+    if (prev[slotIndex] === null) return;
+    const next: CameraViewBookmarkSlots = [
+      slotIndex === 0 ? null : prev[0],
+      slotIndex === 1 ? null : prev[1],
+      slotIndex === 2 ? null : prev[2],
+    ];
+    cameraBookmarksRef.current = next;
+    setCameraBookmarks(next);
+  }, []);
+
   const handleOpenProjectPinnedTab = useCallback(
     (payload: OpenProjectTabPayload): boolean => {
       const prevActiveId = tabsStateRef.current.activeTabId;
@@ -931,6 +1016,11 @@ export function useWorkspaceTabs({
       handleWindowDropFile,
       handleSyncTheme,
       handleSyncColorPalette,
+      handleApplyCameraStateToAllTabs,
+      cameraBookmarks,
+      handleSaveCameraBookmark,
+      handleResolveCameraBookmark,
+      handleClearCameraBookmark,
       handleOpenProjectPinnedTab,
       captureWorkspaceTabsState,
       replaceWorkspaceTabsState,
@@ -964,6 +1054,11 @@ export function useWorkspaceTabs({
       handleWindowDropFile,
       handleSyncTheme,
       handleSyncColorPalette,
+      handleApplyCameraStateToAllTabs,
+      cameraBookmarks,
+      handleSaveCameraBookmark,
+      handleResolveCameraBookmark,
+      handleClearCameraBookmark,
       handleOpenProjectPinnedTab,
       captureWorkspaceTabsState,
       replaceWorkspaceTabsState,

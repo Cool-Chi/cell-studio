@@ -68,6 +68,11 @@ export interface PlatformClipboard {
    * for restricted contexts). Never throws; resolves `true` on success.
    */
   writeText(text: string): Promise<boolean>;
+  /**
+   * Read plain text from the system clipboard. Never throws; resolves `null` when
+   * permission is denied or the Clipboard API is unsupported.
+   */
+  readText(): Promise<string | null>;
 }
 
 export interface PlatformStorage {

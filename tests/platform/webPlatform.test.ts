@@ -407,6 +407,7 @@ describe('platform/webPlatform', () => {
       },
       clipboard: {
         writeText,
+        readText: vi.fn(async () => null),
       },
       storage: {
         getItem,
@@ -433,6 +434,8 @@ describe('platform/webPlatform', () => {
 
     await expect(copyTextToClipboard('copied')).resolves.toBe(true);
     expect(writeText).toHaveBeenCalledWith('copied');
+
+    await expect(getPlatformBridge().clipboard.readText()).resolves.toBeNull();
 
     expect(getStorageItem('cellstudio.locale')).toBe('zh-TW');
     expect(getItem).toHaveBeenCalledWith('cellstudio.locale');

@@ -33,6 +33,7 @@ function installMockClipboard(writeText: (text: string) => Promise<boolean>): vo
     },
     clipboard: {
       writeText,
+      readText: async () => null,
     },
     storage: {
       getItem: () => null,

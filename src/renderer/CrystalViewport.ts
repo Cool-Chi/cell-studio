@@ -15,6 +15,7 @@ import type { CameraSnapshotState } from '../io';
 import {
   EMPTY_HIGHLIGHT_ANNOTATIONS,
   type AxisPreset,
+  type CameraStepAxis,
   type HighlightAnnotationState,
   type HitCandidate,
   type LatticePlaneRule,
@@ -73,6 +74,8 @@ export interface ViewportCanvasHandle {
   resetView: () => void;
   getCameraState: () => CameraSnapshotState | null;
   setCameraState: (state: CameraSnapshotState) => void;
+  flipView180: () => CameraSnapshotState | null;
+  applyStepRotation: (axis: CameraStepAxis, angleDeg: number) => CameraSnapshotState | null;
   syncThemeImmediate: (theme: ThemeMode) => void;
   setViewportBottomInset: (insetPx: number) => void;
   captureSnapshot: (options: SnapshotOptions) => Promise<Blob>;
@@ -85,6 +88,7 @@ export interface CrystalViewportCallbacks {
   readonly onBoxSelectPreview?: (rect: BoxSelectPreviewRect | null) => void;
   readonly onBoxSelectCommit?: (payload: BoxSelectCommitPayload) => void;
   readonly onCameraQuaternionChange?: (quaternion: THREE.Quaternion) => void;
+  readonly onCameraControlsEnd?: () => void;
   readonly onOverlaysChange?: (overlays: readonly MeasurementOverlayItem[]) => void;
   readonly onContextLostChange?: (lost: boolean) => void;
 }
@@ -163,6 +167,7 @@ export class CrystalViewport {
       this.renderer.domElement,
       this.isSoftwareGl,
       () => this.requestRender(),
+      () => this.callbacks.onCameraControlsEnd?.(),
     );
 
     // 2. Scene meshes, shared geometries/materials, and Toon 4-level DataTexture
@@ -343,6 +348,14 @@ export class CrystalViewport {
 
   public setCameraState(state: CameraSnapshotState): void {
     this.cameraController.setCameraState(state);
+  }
+
+  public flipView180(): CameraSnapshotState {
+    return this.cameraController.flipView180();
+  }
+
+  public applyStepRotation(axis: CameraStepAxis, angleDeg: number): CameraSnapshotState {
+    return this.cameraController.applyStepRotation(axis, angleDeg);
   }
 
   public setProjection(mode: ProjectionMode): void {

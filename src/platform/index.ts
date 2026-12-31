@@ -131,6 +131,14 @@ export function copyTextToClipboard(text: string): Promise<boolean> {
 }
 
 /**
+ * Read plain text from the system clipboard through the active `PlatformBridge`.
+ * Safely resolves `null` if permission is denied or the API is unavailable.
+ */
+export function readTextFromClipboard(): Promise<string | null> {
+  return getPlatformBridge().clipboard.readText();
+}
+
+/**
  * Read a string value from persistent key-value storage through the active `PlatformBridge`.
  */
 export function getStorageItem(key: string): string | null {

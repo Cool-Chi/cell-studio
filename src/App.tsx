@@ -19,7 +19,7 @@ import {
   type VectorFieldData,
   type ViewerSettings,
 } from './viewer';
-import type { ProjectArchiveV1 } from './io';
+import type { CameraSnapshotState, ProjectArchiveV1 } from './io';
 import type { FileSystemDirectoryHandleLike, ProjectFileEntry } from './project';
 import type { SnapshotOptions } from './renderer';
 import {
@@ -55,6 +55,10 @@ import {
   type ThemeTransitionOrigin,
 } from './motion';
 import { AppHeader, type MainCanvasView } from './components/AppHeader';
+import {
+  AxisGizmoPopover,
+  type AxisGizmoLiveSyncHandle,
+} from './components/AxisGizmoPopover';
 import { CameraControlBar } from './components/CameraControlBar';
 import { ViewportEditorBars } from './components/EditorToolbar';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -132,9 +136,11 @@ export function App() {
   const [isAnalysisTabActive, setIsAnalysisTabActive] = useState<boolean>(false);
   const [electronicCanvasEntered, setElectronicCanvasEntered] = useState<boolean>(false);
   const [hasBackgroundDirtyTabs, setHasBackgroundDirtyTabs] = useState<boolean>(false);
+  const [gizmoPopoverOpen, setGizmoPopoverOpen] = useState<boolean>(false);
   const modals = useWorkspaceModalControls();
 
   const viewportRef = useRef<ViewportCanvasHandle | null>(null);
+  const gizmoLiveSyncRef = useRef<AxisGizmoLiveSyncHandle | null>(null);
   const windowDropHandlerRef = useRef<(content: string, filename: string) => void>(NOOP);
   const windowDropRawFilesRef = useRef<(files: FileList | readonly File[]) => boolean>(() => false);
   const windowDropProjectZipRef = useRef<(file: File) => void>(NOOP);
@@ -788,6 +794,7 @@ export function App() {
     selectedCount: editorSession.editor.selectedAtomIds.size,
     hiddenCount: viewportState.settings.hiddenAtomIds?.length ?? 0,
     hasDisambiguation: viewportState.disambiguation !== null,
+    hasGizmoPopover: gizmoPopoverOpen,
     hasPendingMeasurement: viewportState.pendingMeasurementKeys.length > 0,
     onUndo: editorSession.handleUndo,
     onRedo: editorSession.handleRedo,
@@ -795,6 +802,7 @@ export function App() {
     onHideSelected: handleHideSelected,
     onShowAllAtoms: showAllAtoms,
     onDismissDisambiguation: handleDismissDisambiguation,
+    onDismissGizmoPopover: () => setGizmoPopoverOpen(false),
     onClearPendingMeasurement: clearPendingMeasurement,
     onCycleMeasurementMode: viewportState.handleCycleMeasurementMode,
     onToggleBoxSelectMode: viewportState.handleToggleBoxSelectMode,
@@ -886,6 +894,53 @@ export function App() {
       handleUpdateSettings({ projection });
     },
     [handleUpdateSettings],
+  );
+
+  // Auto-close AxisGizmo popover on Zen mode, non-3D view, or expanded mobile sheet
+  useEffect(() => {
+    if (
+      chrome.zenMode ||
+      mainView !== '3d' ||
+      chrome.mobileSheetSnap === 'half' ||
+      chrome.mobileSheetSnap === 'full'
+    ) {
+      setGizmoPopoverOpen(false);
+    }
+  }, [chrome.zenMode, mainView, chrome.mobileSheetSnap]);
+
+  const handleToggleGizmoPopover = useCallback(() => {
+    setGizmoPopoverOpen((prev) => !prev);
+  }, []);
+
+  const handleCloseGizmoPopover = useCallback(() => {
+    setGizmoPopoverOpen(false);
+  }, []);
+
+  const handleLiveGizmoEuler = useCallback(
+    (euler: { readonly x: number; readonly y: number; readonly z: number }) => {
+      gizmoLiveSyncRef.current?.syncEulerFromLiveCamera(euler);
+    },
+    [],
+  );
+
+  const handleApplyGizmoCameraState = useCallback(
+    (next: CameraSnapshotState) => {
+      if (next.projection !== viewportState.settings.projection) {
+        handleChangeProjection(next.projection);
+      }
+      viewportRef.current?.setCameraState(next);
+    },
+    [viewportState.settings.projection, handleChangeProjection],
+  );
+
+  const handleApplyGizmoBookmark = useCallback(
+    (slotIndex: 0 | 1 | 2): boolean => {
+      const resolved = workspaceTabs.handleResolveCameraBookmark(slotIndex);
+      if (!resolved) return false;
+      handleApplyGizmoCameraState(resolved);
+      return true;
+    },
+    [workspaceTabs, handleApplyGizmoCameraState],
   );
 
   const handleSelectEquivalentVoid = useCallback(() => {
@@ -1113,11 +1168,38 @@ export function App() {
                   onPick={viewportState.handleViewportPick}
                   onBoxSelectCommit={viewportState.handleViewportBoxSelect}
                   onRemoveMeasurement={viewportState.removeMeasurement}
+                  gizmoPopoverOpen={gizmoPopoverOpen}
+                  onToggleGizmoPopover={handleToggleGizmoPopover}
+                  onLiveGizmoEuler={handleLiveGizmoEuler}
                   consumePendingCameraState={editorSession.consumePendingCameraState}
                   getInitialBottomInset={chrome.getInitialViewportBottomInset}
                 />
               </Suspense>
             </ErrorBoundary>
+
+            {!chrome.zenMode && mainView === '3d' && (
+              <AxisGizmoPopover
+                open={gizmoPopoverOpen}
+                isBottomSheetMode={chrome.isBottomSheetMode}
+                isCompactLandscape={chrome.isCompactLandscapeMode}
+                hasMobileBottomBar={hasMobileSelectionBar}
+                tabCount={workspaceTabs.tabCount}
+                bookmarks={workspaceTabs.cameraBookmarks}
+                liveSyncRef={gizmoLiveSyncRef}
+                getCameraState={() => viewportRef.current?.getCameraState() ?? null}
+                onApplyCameraState={handleApplyGizmoCameraState}
+                onStepRotate={(axis, deg) =>
+                  viewportRef.current?.applyStepRotation(axis, deg) ?? null
+                }
+                onAlignAxis={(preset) => viewportRef.current?.alignToAxis(preset)}
+                onFlip180={() => viewportRef.current?.flipView180() ?? null}
+                onSaveBookmark={workspaceTabs.handleSaveCameraBookmark}
+                onApplyBookmark={handleApplyGizmoBookmark}
+                onClearBookmark={workspaceTabs.handleClearCameraBookmark}
+                onApplyAllTabs={workspaceTabs.handleApplyCameraStateToAllTabs}
+                onClose={handleCloseGizmoPopover}
+              />
+            )}
 
             {/* Top-Left Floating Camera & Axis Alignment Control Bar (hidden in Zen mode) */}
             {!chrome.zenMode && (

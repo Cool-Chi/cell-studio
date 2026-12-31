@@ -221,6 +221,22 @@ async function writeWebClipboardText(text: string): Promise<boolean> {
   }
 }
 
+async function readWebClipboardText(): Promise<string | null> {
+  if (
+    typeof navigator === 'undefined' ||
+    !navigator.clipboard ||
+    typeof navigator.clipboard.readText !== 'function'
+  ) {
+    return null;
+  }
+  try {
+    const text = await navigator.clipboard.readText();
+    return typeof text === 'string' ? text : null;
+  } catch {
+    return null;
+  }
+}
+
 function readWebStorageItem(key: string): string | null {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
@@ -297,6 +313,9 @@ export function createWebPlatformBridge(): PlatformBridge {
     clipboard: {
       writeText(text) {
         return writeWebClipboardText(text);
+      },
+      readText() {
+        return readWebClipboardText();
       },
     },
     storage: {

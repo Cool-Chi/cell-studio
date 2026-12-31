@@ -12,7 +12,10 @@ import { useI18n } from '../i18n';
 import type { CameraSnapshotState } from '../io';
 import {
   EMPTY_HIGHLIGHT_ANNOTATIONS,
+  quaternionToEulerDeg,
   type AxisPreset,
+  type CameraEulerDeg,
+  type CameraStepAxis,
   type HighlightAnnotationState,
   type HitCandidate,
   type LatticePlaneRule,
@@ -77,6 +80,9 @@ export interface ViewportCanvasProps {
   readonly onPick: (candidates: readonly HitCandidate[], point: PickScreenPoint) => void;
   readonly onBoxSelectCommit?: (payload: BoxSelectCommitPayload) => void;
   readonly onRemoveMeasurement?: (id: string) => void;
+  readonly gizmoPopoverOpen?: boolean;
+  readonly onToggleGizmoPopover?: () => void;
+  readonly onLiveGizmoEuler?: (euler: CameraEulerDeg) => void;
   readonly consumePendingCameraState?: () => CameraSnapshotState | null;
   readonly getInitialBottomInset?: () => number;
 }
@@ -117,6 +123,9 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
       onPick,
       onBoxSelectCommit,
       onRemoveMeasurement,
+      gizmoPopoverOpen = false,
+      onToggleGizmoPopover,
+      onLiveGizmoEuler,
       consumePendingCameraState,
       getInitialBottomInset,
     },
@@ -141,6 +150,8 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
     const highlightAnnotationsRef = useRef<HighlightAnnotationState>(highlightAnnotations);
     const onPickRef = useRef(onPick);
     const onBoxSelectCommitRef = useRef(onBoxSelectCommit);
+    const gizmoPopoverOpenRef = useRef(gizmoPopoverOpen);
+    const onLiveGizmoEulerRef = useRef(onLiveGizmoEuler);
     const consumePendingCameraStateRef = useRef(consumePendingCameraState);
     const getInitialBottomInsetRef = useRef(getInitialBottomInset);
 
@@ -155,6 +166,8 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
     highlightAnnotationsRef.current = highlightAnnotations;
     onPickRef.current = onPick;
     onBoxSelectCommitRef.current = onBoxSelectCommit;
+    gizmoPopoverOpenRef.current = gizmoPopoverOpen;
+    onLiveGizmoEulerRef.current = onLiveGizmoEuler;
     consumePendingCameraStateRef.current = consumePendingCameraState;
     getInitialBottomInsetRef.current = getInitialBottomInset;
 
@@ -172,6 +185,12 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
         },
         setCameraState(state: CameraSnapshotState) {
           viewportRef.current?.setCameraState(state);
+        },
+        flipView180() {
+          return viewportRef.current?.flipView180() ?? null;
+        },
+        applyStepRotation(axis: CameraStepAxis, angleDeg: number) {
+          return viewportRef.current?.applyStepRotation(axis, angleDeg) ?? null;
         },
         syncThemeImmediate(nextTheme: ThemeMode) {
           viewportRef.current?.setTheme(nextTheme, true);
@@ -232,6 +251,16 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
         },
         onCameraQuaternionChange: (quaternion) => {
           gizmo.render(quaternion);
+          if (gizmoPopoverOpenRef.current && onLiveGizmoEulerRef.current) {
+            onLiveGizmoEulerRef.current(
+              quaternionToEulerDeg({
+                x: quaternion.x,
+                y: quaternion.y,
+                z: quaternion.z,
+                w: quaternion.w,
+              }),
+            );
+          }
         },
         onOverlaysChange: (items) => {
           overlayLayerRef.current?.syncOverlays(items);
@@ -432,10 +461,16 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
         />
 
         {/* Bottom-left AxisGizmo (tracks mobile sheet top edge & toolbar fade smoothly on GPU) */}
-        <canvas
-          ref={gizmoCanvasRef}
-          aria-label={t('viewport.gizmoAria')}
-          className={`pointer-events-none absolute z-10 ${
+        <button
+          type="button"
+          data-testid="axis-gizmo-button"
+          data-no-drawer-swipe="true"
+          aria-label={t('gizmo.openPopoverAria')}
+          aria-expanded={gizmoPopoverOpen}
+          aria-controls="axis-gizmo-popover"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={() => onToggleGizmoPopover?.()}
+          className={`pointer-events-auto absolute z-10 h-[88px] w-[88px] cursor-pointer rounded-full p-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent)] ${
             isCompactLandscape
               ? `transition-[bottom] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] ${
                   mobileSheetSnap === 'collapsed'
@@ -448,7 +483,13 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
                 ? 'bottom-3 left-3 [transform:translate3d(0,calc(-1*var(--mobile-sheet-inset,0px)-var(--mobile-gizmo-toolbar-gap,48px)),0)]'
                 : 'bottom-4 left-4'
           }`}
-        />
+        >
+          <canvas
+            ref={gizmoCanvasRef}
+            aria-label={t('viewport.gizmoAria')}
+            className="pointer-events-none block"
+          />
+        </button>
 
         {/* WebGL context-lost fallback */}
         {contextLost && (
