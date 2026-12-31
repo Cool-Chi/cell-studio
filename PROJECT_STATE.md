@@ -6,9 +6,9 @@
 | 欄 | 值 |
 | :--- | :--- |
 | **專案名稱** | CellStudio (Repo: `cell-studio`) |
-| **目前版本** | `v1.3.5` |
-| **當前階段** | `v1.3.5` 多原子框選, 單原子顯隱與簡報高亮出圖 (Phase 1~3) 已完成並併入 `main` |
-| **現行實測基準** | 原始碼 290 TS/TSX + 1 CSS (`src/` 291 檔); 測試 97 測試檔 / 887 測試案例; `npm run guard` 0 違規 / 0 循環依賴; 主包 433.55 kB / gzip 97.26 kB (`< 500 kB`, 0 警告); ADR 87 筆 |
+| **目前版本** | `v1.3.6` |
+| **當前階段** | `v1.3.6` 行動端介面精修與電子結構工作區資料夾自動拆頁匯入 (Phase 1~2) 已完成並直交 `main` |
+| **現行實測基準** | 原始碼 291 TS/TSX + 1 CSS (`src/` 292 檔); 測試 98 測試檔 / 896 測試案例; `npm run guard` 0 違規 / 0 循環依賴; 主包 437.91 kB / gzip 98.24 kB (`< 500 kB`, 0 警告); ADR 88 筆 |
 | **最後更新** | 2026-12-31 |
 
 ---
@@ -43,6 +43,7 @@
 | **v1.3.3** | `v1.3.3` | 投影軌域與自旋樣式優化 (Phase 1, 2): 12 色雙底通用色盤與 body Portal 色盤彈窗, `PROCAR`/`DOSCAR` 軌域聯集提取, 依元素預設摺疊全開關分組 (`LORBIT=11` 次級展開) 與單一預設切換器, 跨分頁記憶體配色鎖定 (`lockProjectionColors`) | 已完成 | `docs/archive/V1_3_3_AUDIT_REPORT.md` (local-only) |
 | **v1.3.4** | `v1.3.4` | 3D 量測工作流與拾取優化 (Phase 1, 2): 多筆常駐量測模型與鍵長/鍵角分流狀態機, 3D 多線/夾角圓弧與高解析 PNG 2D 縮放合成, 零重渲染可關閉 2D 標籤層, 預設直選最上層與 `Alt+點擊` 重疊選單 (1-9 快選), 左上角次級量測條/全模式清空鈕與 `M`/`Esc` 3D 快捷鍵 | 已完成 | `docs/archive/V1_3_4_3D_INTERACTION_AUDIT_REPORT.md` (local-only) |
 | **v1.3.5** | `v1.3.5` | 多原子框選, 單原子顯隱與簡報高亮出圖 (Phase 1~3): 零 GC 2D 矩形框選引擎與跨裝置手勢隔離 (`B` 鍵與 `Shift+拖曳`), 單原子非破壞顯隱與 Boundary Mode 2 / 多面體防復活聯動 (`H`/`Shift+H`), 原子/鍵結/鍵角自訂高亮標註圖層與簡報級 PNG 出圖同步 | 已完成 | `docs/archive/V1_3_4_3D_INTERACTION_AUDIT_REPORT.md` (local-only) |
+| **v1.3.6** | `v1.3.6` | 行動端介面精修與電子結構匯入重構 (Phase 1~2): 窄窗正交/透視純圖示與量測單行橫捲條, 行動端頂列外顯檢視/量測切換且維持右側零位移, 電子頂列移除重複能隙與上傳鈕, 電子頁籤列 `+` 能力偵測分流選單與多計算子目錄自動拆頁擷取 (暫態記憶體索引隔離, 冷分頁懶載與 4 槽 LRU) | 已完成 | `docs/V1_3_6_MOBILE_AND_ELECTRONIC_AUDIT_REPORT.md` |
 
 ## 3. 檔案結構索引
 
@@ -68,5 +69,5 @@
 
 ## 4. 下一步
 
-1. **完成 `v1.3.5` 線上驗收與 Draft Release 發布**: 推送 `main` 與 `v1.3.5` Tag 後, 確認 GitHub Actions `deploy.yml` 完成 GitHub Pages 部署與繁中 Draft Release 建立, 經人工核對後正式發布.
+1. **完成 `v1.3.6` 線上驗收與 Draft Release 發布**: 推送 `main` 與 `v1.3.6` Tag 後, 確認 GitHub Actions `deploy.yml` 完成 GitHub Pages 部署與繁中 Draft Release 建立, 經人工核對後正式發布.
 2. **規劃下一里程碑**: 後續 Feature Phase 啟動前同步 AI Studio 副本並切出對應開發分支.
