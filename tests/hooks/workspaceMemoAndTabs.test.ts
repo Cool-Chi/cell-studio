@@ -19,6 +19,7 @@ import {
   useViewportSettings,
   useWorkspaceTabs,
   type AppVersionEnvironment,
+  type ElectronicFolderInput,
   type ParseErrorState,
   type UseAppVersionCheckResult,
   type UseEditorSessionReturn,
@@ -37,7 +38,14 @@ import {
   useWorkspaceModalControls,
   type WorkspaceModalControls,
 } from '../../src/hooks/useWorkspaceModalControls';
-import { createMemoryProjectStorage } from '../../src/project';
+import {
+  createWebPlatformBridge,
+  setPlatformBridgeForTesting,
+} from '../../src/platform';
+import {
+  createMemoryProjectStorage,
+  type FileSystemDirectoryHandleLike,
+} from '../../src/project';
 import { loadSampleStructure } from '../../src/viewer';
 import {
   useWorkspacePanelSlices,
@@ -1820,5 +1828,287 @@ describe('hooks/workspaceMemoAndTabs (A3-03 memo stability, DW-06 dirty ref sync
 
     await mounted.unmount();
   });
+
+  it('opens electronic + split menu when folder capability exists, routes pickDirectory and webkitdirectory without accept, and degrades on mobile Safari', async () => {
+    const getElementReactProps = (node: unknown): Record<string, unknown> | null => {
+      const record = node as Record<string, unknown> | null;
+      if (!record) return null;
+      for (const key of Object.keys(record)) {
+        if (key.startsWith('__reactProps$')) {
+          return (record[key] as Record<string, unknown>) ?? null;
+        }
+      }
+      return null;
+    };
+
+    const pickedFolders: ElectronicFolderInput[] = [];
+    const pickDirectorySpy = vi.fn(async (): Promise<FileSystemDirectoryHandleLike | null> => ({
+      kind: 'directory',
+      name: 'BandBatch',
+      async *entries() {
+        // empty mock directory handle
+      },
+      async getDirectoryHandle() {
+        throw new DOMException('Not found', 'NotFoundError');
+      },
+      async getFileHandle() {
+        throw new DOMException('Not found', 'NotFoundError');
+      },
+    }));
+
+    const baseBridge = createWebPlatformBridge();
+    setPlatformBridgeForTesting({
+      ...baseBridge,
+      getCapabilities: () => ({
+        runtime: 'web',
+        supportsDirectoryHandle: true,
+        supportsFileHandle: true,
+        supportsLiveDirectoryObserver: false,
+        supportsWebkitDirectoryInput: true,
+      }),
+      picker: {
+        ...baseBridge.picker,
+        pickDirectory: pickDirectorySpy,
+      },
+    });
+
+    try {
+      // 1. Desktop Chromium path (supportsDirectoryHandle = true)
+      const desktopMounted = await renderReactTree(
+        React.createElement(WorkspaceTabBar, {
+          viewMode: 'electronic',
+          tabs: [
+            {
+              id: 't1',
+              formula: 'Si',
+              sourceLabel: 'POSCAR',
+              isDirty: false,
+              isActive: true,
+            },
+          ],
+          maxTabs: MAX_WORKSPACE_TABS,
+          canAddTab: true,
+          onSelectTab: vi.fn(),
+          onCloseTab: vi.fn(),
+          onNewTab: vi.fn(),
+          electronicTabs: [],
+          maxElectronicTabs: MAX_ELECTRONIC_TABS,
+          canAddElectronicTab: true,
+          onAddElectronicFiles: vi.fn(),
+          onLoadElectronicFolder: (input) => {
+            pickedFolders.push(input);
+          },
+          supportsElectronicFolderHandle: true,
+          supportsElectronicWebkitDirectory: true,
+        }),
+      );
+
+      // Closed state preserves single + button and zero accept attributes on file inputs
+      expect(desktopMounted.container.querySelectorAll('button')).toHaveLength(1);
+      const fileInput = desktopMounted.container.querySelector(
+        '[data-testid="electronic-tab-file-input"]',
+      ) as HTMLInputElement | null;
+      const folderInput = desktopMounted.container.querySelector(
+        '[data-testid="electronic-tab-folder-input"]',
+      ) as HTMLInputElement | null;
+      expect(fileInput?.getAttribute('accept')).toBeNull();
+      expect(folderInput?.getAttribute('accept')).toBeNull();
+      expect(folderInput?.hasAttribute('webkitdirectory')).toBe(true);
+
+      const addBtn = desktopMounted.container.querySelector(
+        '[data-testid="electronic-tab-add-button"]',
+      ) as HTMLButtonElement | null;
+      expect(addBtn?.getAttribute('aria-haspopup')).toBe('menu');
+
+      // Click + opens portaled split menu with role="menu" and >=36px touch-target menuitems
+      await act(async () => {
+        (getElementReactProps(addBtn)?.onClick as ((e: unknown) => void) | undefined)?.({
+          currentTarget: addBtn,
+        });
+      });
+      const menu = document.body.querySelector('[data-testid="electronic-add-split-menu"]');
+      expect(menu).not.toBeNull();
+      expect(menu?.getAttribute('role')).toBe('menu');
+      const selectFilesItem = document.body.querySelector(
+        '[data-testid="electronic-add-select-files"]',
+      );
+      const selectFolderItem = document.body.querySelector(
+        '[data-testid="electronic-add-select-folder"]',
+      );
+      expect(selectFilesItem?.getAttribute('role')).toBe('menuitem');
+      expect(selectFilesItem?.getAttribute('data-touch-target')).toBe('true');
+      expect(selectFolderItem?.getAttribute('role')).toBe('menuitem');
+      expect(selectFolderItem?.getAttribute('data-touch-target')).toBe('true');
+
+      // Escape dismisses split menu
+      await act(async () => {
+        fakeWindow.dispatchEvent({
+          ...createTestEvent('keydown'),
+          key: 'Escape',
+          stopPropagation: vi.fn(),
+        } as unknown as Parameters<typeof fakeWindow.dispatchEvent>[0]);
+      });
+      expect(document.body.querySelector('[data-testid="electronic-add-split-menu"]')).toBeNull();
+
+      // Re-open and dismiss via outside pointerdown
+      await act(async () => {
+        (getElementReactProps(addBtn)?.onClick as ((e: unknown) => void) | undefined)?.({
+          currentTarget: addBtn,
+        });
+      });
+      expect(
+        document.body.querySelector('[data-testid="electronic-add-split-menu"]'),
+      ).not.toBeNull();
+      await act(async () => {
+        fakeWindow.dispatchEvent({
+          ...createTestEvent('pointerdown'),
+          target: document.body,
+        } as unknown as Parameters<typeof fakeWindow.dispatchEvent>[0]);
+      });
+      expect(document.body.querySelector('[data-testid="electronic-add-split-menu"]')).toBeNull();
+
+      // Re-open and select "Select folder" -> calls platform.picker.pickDirectory({ id: 'cellstudio-electronic-folder' })
+      await act(async () => {
+        (getElementReactProps(addBtn)?.onClick as ((e: unknown) => void) | undefined)?.({
+          currentTarget: addBtn,
+        });
+      });
+      const selectFolderBtn = document.body.querySelector(
+        '[data-testid="electronic-add-select-folder"]',
+      );
+      await act(async () => {
+        (getElementReactProps(selectFolderBtn)?.onClick as (() => void) | undefined)?.();
+        await flushMicrotasks();
+      });
+      expect(pickDirectorySpy).toHaveBeenCalledWith({ id: 'cellstudio-electronic-folder' });
+      expect(pickedFolders).toHaveLength(1);
+      expect(pickedFolders[0]!.kind).toBe('directory-handles');
+
+      await desktopMounted.unmount();
+
+      // 2. Webkitdirectory fallback (Firefox / Desktop Safari: handle = false, webkitDir = true)
+      const webkitFolders: ElectronicFolderInput[] = [];
+      const webkitMounted = await renderReactTree(
+        React.createElement(WorkspaceTabBar, {
+          viewMode: 'electronic',
+          tabs: [
+            {
+              id: 't1',
+              formula: 'Si',
+              sourceLabel: 'POSCAR',
+              isDirty: false,
+              isActive: true,
+            },
+          ],
+          maxTabs: MAX_WORKSPACE_TABS,
+          canAddTab: true,
+          onSelectTab: vi.fn(),
+          onCloseTab: vi.fn(),
+          onNewTab: vi.fn(),
+          electronicTabs: [],
+          maxElectronicTabs: MAX_ELECTRONIC_TABS,
+          canAddElectronicTab: true,
+          onAddElectronicFiles: vi.fn(),
+          onLoadElectronicFolder: (input) => {
+            webkitFolders.push(input);
+          },
+          supportsElectronicFolderHandle: false,
+          supportsElectronicWebkitDirectory: true,
+        }),
+      );
+      const webkitFolderInput = webkitMounted.container.querySelector(
+        '[data-testid="electronic-tab-folder-input"]',
+      ) as HTMLInputElement | null;
+      expect(webkitFolderInput).not.toBeNull();
+      expect(webkitFolderInput?.getAttribute('accept')).toBeNull();
+      const folderClickSpy = vi.fn();
+      (webkitFolderInput as unknown as { click: () => void }).click = folderClickSpy;
+
+      const webkitAddBtn = webkitMounted.container.querySelector(
+        '[data-testid="electronic-tab-add-button"]',
+      ) as HTMLButtonElement | null;
+      await act(async () => {
+        (getElementReactProps(webkitAddBtn)?.onClick as ((e: unknown) => void) | undefined)?.({
+          currentTarget: webkitAddBtn,
+        });
+      });
+      const webkitSelectFolderBtn = document.body.querySelector(
+        '[data-testid="electronic-add-select-folder"]',
+      );
+      await act(async () => {
+        (getElementReactProps(webkitSelectFolderBtn)?.onClick as (() => void) | undefined)?.();
+      });
+      expect(folderClickSpy).toHaveBeenCalledTimes(1);
+
+      const mockFile = new File(['dummy'], 'EIGENVAL');
+      await act(async () => {
+        (getElementReactProps(webkitFolderInput)?.onChange as ((e: unknown) => void) | undefined)?.(
+          {
+            target: {
+              files: [mockFile],
+              value: 'C:\\fakepath\\EIGENVAL',
+            },
+          },
+        );
+      });
+      expect(webkitFolders).toHaveLength(1);
+      expect(webkitFolders[0]!.kind).toBe('file-list');
+
+      await webkitMounted.unmount();
+
+      // 3. Mobile / iOS Safari degradation (both directory APIs unavailable)
+      const mobileMounted = await renderReactTree(
+        React.createElement(WorkspaceTabBar, {
+          viewMode: 'electronic',
+          tabs: [
+            {
+              id: 't1',
+              formula: 'Si',
+              sourceLabel: 'POSCAR',
+              isDirty: false,
+              isActive: true,
+            },
+          ],
+          maxTabs: MAX_WORKSPACE_TABS,
+          canAddTab: true,
+          onSelectTab: vi.fn(),
+          onCloseTab: vi.fn(),
+          onNewTab: vi.fn(),
+          electronicTabs: [],
+          maxElectronicTabs: MAX_ELECTRONIC_TABS,
+          canAddElectronicTab: true,
+          onAddElectronicFiles: vi.fn(),
+          onLoadElectronicFolder: vi.fn(),
+          supportsElectronicFolderHandle: false,
+          supportsElectronicWebkitDirectory: false,
+        }),
+      );
+      expect(
+        mobileMounted.container.querySelector('[data-testid="electronic-tab-folder-input"]'),
+      ).toBeNull();
+      const mobileFileInput = mobileMounted.container.querySelector(
+        '[data-testid="electronic-tab-file-input"]',
+      ) as HTMLInputElement | null;
+      const mobileFileClickSpy = vi.fn();
+      (mobileFileInput as unknown as { click: () => void }).click = mobileFileClickSpy;
+      const mobileAddBtn = mobileMounted.container.querySelector(
+        '[data-testid="electronic-tab-add-button"]',
+      ) as HTMLButtonElement | null;
+      expect(mobileAddBtn?.getAttribute('aria-haspopup')).toBeNull();
+
+      await act(async () => {
+        (getElementReactProps(mobileAddBtn)?.onClick as ((e: unknown) => void) | undefined)?.({
+          currentTarget: mobileAddBtn,
+        });
+      });
+      expect(document.body.querySelector('[data-testid="electronic-add-split-menu"]')).toBeNull();
+      expect(mobileFileClickSpy).toHaveBeenCalledTimes(1);
+
+      await mobileMounted.unmount();
+    } finally {
+      setPlatformBridgeForTesting(null);
+    }
+  });
 });
+
 

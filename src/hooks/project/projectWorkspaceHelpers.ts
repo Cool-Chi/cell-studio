@@ -7,12 +7,13 @@ import {
   applyManualGroupOverride,
   buildElectronicGroups,
   buildProjectOverviewTree,
+  collectFilesFromEntries,
+  collectFilesFromList,
+  deriveFolderProjectName,
   getInitialExpandedOverviewFolderIds,
-  isBlacklistedDirSegment,
   isContcarName,
   isPoscarName,
   isPotentiallyNonEmptyFile,
-  normalizeArchivePath,
   type DirectoryScanProgress,
   type ElectronicGroup,
   type ElectronicGroupOverride,
@@ -22,13 +23,14 @@ import {
   type ProjectTreeNode,
 } from '../../project';
 import type {
-  CollectedFolderFile,
   ElectronicCacheGuard,
   FileSystemEntryLike,
   FolderImportInput,
   MutableBox,
   ProjectImportProgress,
 } from './projectWorkspaceTypes';
+
+export { collectFilesFromEntries, collectFilesFromList, deriveFolderProjectName };
 
 export function yieldToEventLoop(): Promise<void> {
   return new Promise((resolve) => {
@@ -64,106 +66,6 @@ export function isFileSystemEntryArray(
     'isFile' in first &&
     !(first instanceof File)
   );
-}
-
-function readAllDirectoryEntries(
-  dirEntry: FileSystemEntryLike,
-): Promise<readonly FileSystemEntryLike[]> {
-  return new Promise((resolve, reject) => {
-    if (typeof dirEntry.createReader !== 'function') {
-      resolve([]);
-      return;
-    }
-    const reader = dirEntry.createReader();
-    const collected: FileSystemEntryLike[] = [];
-    const readNextBatch = () => {
-      reader.readEntries(
-        (batch) => {
-          if (!batch || batch.length === 0) {
-            resolve(collected);
-            return;
-          }
-          collected.push(...batch);
-          readNextBatch();
-        },
-        (err) => reject(err),
-      );
-    };
-    readNextBatch();
-  });
-}
-
-function readFileFromEntry(fileEntry: FileSystemEntryLike): Promise<File | null> {
-  return new Promise((resolve) => {
-    if (typeof fileEntry.file !== 'function') {
-      resolve(null);
-      return;
-    }
-    fileEntry.file(
-      (file) => resolve(file),
-      () => resolve(null),
-    );
-  });
-}
-
-export async function collectFilesFromEntries(
-  entries: readonly FileSystemEntryLike[],
-): Promise<CollectedFolderFile[]> {
-  const results: CollectedFolderFile[] = [];
-
-  const walk = async (entry: FileSystemEntryLike, prefix: string): Promise<void> => {
-    if (entry.isDirectory) {
-      if (isBlacklistedDirSegment(entry.name)) return;
-      const nextPrefix = prefix ? `${prefix}/${entry.name}` : entry.name;
-      const children = await readAllDirectoryEntries(entry);
-      for (const child of children) {
-        await walk(child, nextPrefix);
-      }
-      return;
-    }
-
-    if (entry.isFile) {
-      const file = await readFileFromEntry(entry);
-      if (!file) return;
-      const rawPath = prefix ? `${prefix}/${entry.name}` : entry.name;
-      const normalized = normalizeArchivePath(rawPath);
-      if (!normalized) return;
-      results.push({ sourcePath: normalized, file });
-    }
-  };
-
-  for (const entry of entries) {
-    await walk(entry, '');
-  }
-  return results;
-}
-
-export function collectFilesFromList(
-  list: FileList | readonly File[],
-): CollectedFolderFile[] {
-  const results: CollectedFolderFile[] = [];
-  for (const file of Array.from(list)) {
-    const webkitRel = (file as File & { webkitRelativePath?: string }).webkitRelativePath;
-    const rawRel = typeof webkitRel === 'string' && webkitRel.length > 0 ? webkitRel : file.name;
-    const normalized = normalizeArchivePath(rawRel);
-    if (normalized) {
-      results.push({ sourcePath: normalized, file });
-    }
-  }
-  return results;
-}
-
-export function deriveFolderProjectName(
-  collected: readonly CollectedFolderFile[],
-  hint?: string,
-): string {
-  if (hint && hint.trim().length > 0) return hint.trim();
-  const firstPath = collected[0]?.sourcePath;
-  if (firstPath && firstPath.includes('/')) {
-    const topSegment = firstPath.split('/')[0]?.trim();
-    if (topSegment) return topSegment;
-  }
-  return 'Project';
 }
 
 export function collectDefaultExpandedIds(nodes: readonly ProjectTreeNode[]): string[] {

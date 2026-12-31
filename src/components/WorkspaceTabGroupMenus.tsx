@@ -5,9 +5,10 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactElement,
+  type RefObject,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Copy, FolderPlus, LogOut, Ungroup } from 'lucide-react';
+import { Check, Copy, FilePlus2, FolderOpen, FolderPlus, LogOut, Ungroup } from 'lucide-react';
 import {
   TAB_GROUP_COLOR_TOKENS,
   type TabGroup,
@@ -416,3 +417,95 @@ export function TabGroupManagePopover({
     </div>,
   );
 }
+
+export interface ElectronicAddSplitMenuPopoverProps {
+  readonly anchor: TabDragAnchorRect;
+  readonly triggerRef?: RefObject<HTMLButtonElement | null>;
+  readonly onSelectFiles: () => void;
+  readonly onSelectFolder: () => void;
+  readonly onClose: (restoreFocus?: boolean) => void;
+}
+
+export function ElectronicAddSplitMenuPopover({
+  anchor,
+  triggerRef,
+  onSelectFiles,
+  onSelectFolder,
+  onClose,
+}: ElectronicAddSplitMenuPopoverProps) {
+  const { t } = useI18n();
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const [coords, setCoords] = useState(() => computePopoverCoords(anchor, 192, 88));
+
+  useLayoutEffect(() => {
+    const el = menuRef.current;
+    const rect =
+      el && typeof el.getBoundingClientRect === 'function'
+        ? el.getBoundingClientRect()
+        : null;
+    const width = rect && rect.width > 0 ? rect.width : 192;
+    const height = rect && rect.height > 0 ? rect.height : 88;
+    setCoords(computePopoverCoords(anchor, width, height));
+  }, [anchor]);
+
+  useEffect(() => {
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (menuRef.current && target && menuRef.current.contains(target)) {
+        return;
+      }
+      if (triggerRef?.current && target && triggerRef.current.contains(target)) {
+        return;
+      }
+      onClose(false);
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose(true);
+      }
+    };
+    window.addEventListener('pointerdown', handlePointerDown, true);
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown, true);
+      window.removeEventListener('keydown', handleKeyDown, true);
+    };
+  }, [onClose, triggerRef]);
+
+  return renderInBodyPortal(
+    <div
+      ref={menuRef}
+      role="menu"
+      aria-label={t('tabs.electronicAddMenuAria')}
+      data-testid="electronic-add-split-menu"
+      style={{ left: `${coords.left}px`, top: `${coords.top}px` }}
+      className="fixed z-[60] w-48 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-surface)] p-1 text-[length:var(--text-sm)] text-[var(--color-text)] shadow-lg"
+    >
+      <button
+        type="button"
+        role="menuitem"
+        data-testid="electronic-add-select-files"
+        data-touch-target="true"
+        onClick={onSelectFiles}
+        className="flex min-h-9 w-full items-center gap-2 rounded-sm px-2.5 text-left font-medium text-[var(--color-text)] transition-[background-color,color] [transition-duration:var(--duration-ui)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+      >
+        <FilePlus2 className="h-4 w-4 shrink-0 text-[var(--color-accent)]" aria-hidden="true" />
+        <span className="truncate">{t('tabs.electronicAddSelectFiles')}</span>
+      </button>
+      <button
+        type="button"
+        role="menuitem"
+        data-testid="electronic-add-select-folder"
+        data-touch-target="true"
+        onClick={onSelectFolder}
+        className="flex min-h-9 w-full items-center gap-2 rounded-sm px-2.5 text-left font-medium text-[var(--color-text)] transition-[background-color,color] [transition-duration:var(--duration-ui)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+      >
+        <FolderOpen className="h-4 w-4 shrink-0 text-[var(--color-accent)]" aria-hidden="true" />
+        <span className="truncate">{t('tabs.electronicAddSelectFolder')}</span>
+      </button>
+    </div>,
+  );
+}
+

@@ -21,6 +21,7 @@ import type {
   ElectronicCacheOptions,
   ElectronicGroup,
   ElectronicGroupOverride,
+  FileSystemDirectoryHandleLike,
   HandlePermissionState,
   PersistedHandleKind,
   ProjectIndex,
@@ -28,6 +29,7 @@ import type {
 } from '../../project';
 import type {
   ElectronicCacheGuard,
+  FileSystemEntryLike,
   MutableBox,
   OpenProjectBinarySourceResult,
   OpenProjectFileStreamResult,
@@ -439,6 +441,46 @@ export interface LoadStandaloneElectronicOptions {
   readonly forceNewTab?: boolean;
 }
 
+export type ElectronicFolderInput =
+  | {
+      readonly kind: 'directory-handles';
+      readonly handles: readonly FileSystemDirectoryHandleLike[];
+    }
+  | {
+      readonly kind: 'file-list';
+      readonly files: FileList | readonly File[];
+    }
+  | {
+      readonly kind: 'entries';
+      readonly entries: readonly FileSystemEntryLike[];
+    };
+
+/**
+ * Lightweight in-memory lazy file accessor retained per folder-batch electronic tab.
+ * Stored exclusively in `pendingFolderSourcesRef` (never persisted to IndexedDB) and
+ * released immediately when the corresponding tab is closed or cleared.
+ */
+export interface ElectronicFolderTabSource {
+  readonly group: ElectronicGroup;
+  readonly bundle: ResolvedElectronicBundle;
+  readonly readNodeFileText: (
+    nodeId: string,
+    overrideFilePath?: string,
+  ) => Promise<ReadNodeFileTextResult>;
+  readonly readProjectFileTailText: (
+    nodeId: string,
+    fileRelativePath: string,
+    tailBytes?: number,
+  ) => Promise<ReadNodeFileTextResult>;
+  readonly openProjectFileStream: (
+    nodeId: string,
+    fileRelativePath: string,
+  ) => Promise<OpenProjectFileStreamResult>;
+  readonly openWavecarBinarySource: (
+    wavecarRelativePath?: string | null,
+  ) => Promise<OpenProjectBinarySourceResult>;
+}
+
 export interface RestoreElectronicTabsOptions {
   /** When true (e.g. target project session was on 'electronic' view), rehydrates cold active tab. */
   readonly autoHydrateActive?: boolean;
@@ -527,6 +569,7 @@ export interface UseElectronicWorkspaceReturn {
     files: FileList | readonly File[],
     options?: LoadStandaloneElectronicOptions,
   ) => Promise<boolean>;
+  readonly loadElectronicFolder: (input: ElectronicFolderInput) => Promise<boolean>;
   readonly runBandUnfolding: (input?: RunBandUnfoldingInput) => Promise<boolean>;
   readonly cancelBandUnfolding: () => void;
   readonly clearBandUnfolding: () => void;
@@ -607,6 +650,10 @@ export interface ElectronicGroupTransition {
   readonly cacheWriteStartEpoch?: number;
   readonly cacheProjectId?: string | null;
   readonly sessionMeta?: ElectronicSessionMeta;
+  readonly openFileStreamOverride?: (
+    nodeId: string,
+    fileRelativePath: string,
+  ) => Promise<OpenProjectFileStreamResult>;
 }
 
 export interface PreviewContainerSize {
@@ -648,6 +695,7 @@ export interface ElectronicWorkspaceRefs {
   readonly plotSettingsRef: MutableBox<ElectronicPlotSettings>;
   readonly tabsStateRef: MutableBox<ElectronicTabsState>;
   readonly hotCacheRef: MutableBox<ElectronicHotCachePool>;
+  readonly pendingFolderSourcesRef: MutableBox<Map<string, ElectronicFolderTabSource>>;
   readonly activeLoadedTabIdRef: MutableBox<string | null>;
   readonly previousCommittedTabIdRef: MutableBox<string | null>;
   readonly stashRef: MutableBox<ElectronicRawStash>;
@@ -732,6 +780,11 @@ export interface ElectronicGroupLoaderController {
     tabId: string,
     options?: { readonly bypassCache?: boolean },
   ) => Promise<boolean>;
+  readonly hydratePendingFolderTab: (
+    tabId: string,
+    folderSource: ElectronicFolderTabSource,
+    options?: { readonly bypassCache?: boolean },
+  ) => Promise<boolean>;
   readonly restoreCommittedSessionSnapshot: () => boolean;
   readonly rebuildFromStash: (
     reqSeq: number,
@@ -766,6 +819,7 @@ export interface ElectronicSessionActionsController {
   readonly invalidateHotCacheByPaths: UseElectronicWorkspaceReturn['invalidateHotCacheByPaths'];
   readonly evictHotCacheForProject: UseElectronicWorkspaceReturn['evictHotCacheForProject'];
   readonly loadStandaloneElectronicFiles: UseElectronicWorkspaceReturn['loadStandaloneElectronicFiles'];
+  readonly loadElectronicFolder: UseElectronicWorkspaceReturn['loadElectronicFolder'];
   readonly clearElectronicWorkspace: UseElectronicWorkspaceReturn['clearElectronicWorkspace'];
   readonly toggleProjectionChannel: UseElectronicWorkspaceReturn['toggleProjectionChannel'];
   readonly addProjectionChannel: UseElectronicWorkspaceReturn['addProjectionChannel'];

@@ -131,6 +131,7 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     loadedFiles: workspace.loadedFiles,
     onResetWindowDrag,
     onLoadFiles: workspace.loadStandaloneElectronicFiles,
+    onLoadFolder: workspace.loadElectronicFolder,
   });
 
   const resolvedElectronicGroups = useMemo<readonly ElectronicGroup[]>(() => {

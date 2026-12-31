@@ -640,6 +640,7 @@ describe('Phase 1 Task 4: Session field sanitizers and 64-entry LRU gap pair mem
         plotSettingsRef: { current: currentPlotSettings },
         tabsStateRef: { current: initialTabs },
         hotCacheRef: { current: hotCache },
+        pendingFolderSourcesRef: { current: new Map() },
         activeLoadedTabIdRef: { current: 'tab-A' },
         previousCommittedTabIdRef: { current: 'tab-A' },
         stashRef: { current: createEmptyStash() },

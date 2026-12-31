@@ -36,8 +36,13 @@ export {
 
 export {
   DIR_WALK_CONCURRENCY,
+  collectFilesFromEntries,
+  collectFilesFromList,
+  deriveFolderProjectName,
   scanDirectoryHandle,
+  type CollectedFolderFile,
   type DirectoryScanProgress,
+  type FileSystemEntryLike,
   type ScanDirectoryHandleOptions,
   type ScanDirectoryHandleResult,
 } from './scanner/directoryWalker';

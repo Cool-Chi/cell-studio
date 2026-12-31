@@ -22,7 +22,12 @@ import {
   type UnfoldedBandData,
   type UnfoldingColorMode,
 } from '../../analysis/electronic';
-import type { UseElectronicWorkspaceReturn } from '../../hooks';
+import type {
+  ElectronicFolderInput,
+  FileSystemEntryLike,
+  UseElectronicWorkspaceReturn,
+} from '../../hooks';
+import type { FileSystemDirectoryHandleLike } from '../../project';
 import { useI18n } from '../../i18n';
 
 export interface ElectronicUnfoldingPlotOverrides {
@@ -367,7 +372,8 @@ export interface UseCanvasFileDropOptions {
   readonly status: UseElectronicWorkspaceReturn['status'];
   readonly loadedFiles: UseElectronicWorkspaceReturn['loadedFiles'];
   readonly onResetWindowDrag?: () => void;
-  readonly onLoadFiles: (files: FileList) => Promise<unknown> | void;
+  readonly onLoadFiles: (files: FileList | readonly File[]) => Promise<unknown> | void;
+  readonly onLoadFolder?: (input: ElectronicFolderInput) => Promise<unknown> | void;
 }
 
 /**
@@ -379,6 +385,7 @@ export function useCanvasFileDrop({
   loadedFiles,
   onResetWindowDrag,
   onLoadFiles,
+  onLoadFolder,
 }: UseCanvasFileDropOptions) {
   const [dragActive, setDragActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -462,9 +469,65 @@ export function useCanvasFileDrop({
     event.stopPropagation();
     resetLocalDragState();
     onResetWindowDrag?.();
-    const files = event.dataTransfer.files;
-    if (files && files.length > 0) {
-      void onLoadFiles(files);
+
+    const filesSnapshot = event.dataTransfer?.files ? Array.from(event.dataTransfer.files) : [];
+
+    if (onLoadFolder && event.dataTransfer?.items) {
+      const handlePromises: Promise<unknown>[] = [];
+      const entries: FileSystemEntryLike[] = [];
+      for (let i = 0; i < event.dataTransfer.items.length; i += 1) {
+        const item = event.dataTransfer.items[i] as DataTransferItem & {
+          getAsFileSystemHandle?: () => Promise<unknown>;
+          webkitGetAsEntry?: () => FileSystemEntryLike | null;
+        };
+        if (typeof item?.getAsFileSystemHandle === 'function') {
+          try {
+            handlePromises.push(item.getAsFileSystemHandle().catch(() => null));
+          } catch {
+            // Ignore unsupported handle extraction
+          }
+        }
+        const entry =
+          typeof item?.webkitGetAsEntry === 'function' ? item.webkitGetAsEntry() : null;
+        if (entry) {
+          entries.push(entry);
+        }
+      }
+
+      if (handlePromises.length > 0) {
+        void (async () => {
+          const resolved = await Promise.all(handlePromises);
+          const directoryHandles = resolved.filter(
+            (h): h is FileSystemDirectoryHandleLike =>
+              Boolean(
+                h &&
+                  typeof h === 'object' &&
+                  (h as { readonly kind?: unknown }).kind === 'directory',
+              ),
+          );
+          if (directoryHandles.length > 0) {
+            void onLoadFolder({ kind: 'directory-handles', handles: directoryHandles });
+            return;
+          }
+          if (entries.some((entry) => entry.isDirectory)) {
+            void onLoadFolder({ kind: 'entries', entries });
+            return;
+          }
+          if (filesSnapshot.length > 0) {
+            void onLoadFiles(filesSnapshot);
+          }
+        })();
+        return;
+      }
+
+      if (entries.some((entry) => entry.isDirectory)) {
+        void onLoadFolder({ kind: 'entries', entries });
+        return;
+      }
+    }
+
+    if (filesSnapshot.length > 0) {
+      void onLoadFiles(filesSnapshot);
     }
   };
 

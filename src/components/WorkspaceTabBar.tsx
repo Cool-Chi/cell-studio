@@ -22,6 +22,7 @@ import {
   MAX_ELECTRONIC_TABS,
   buildTabStripRenderItems,
   resolveAdjacentVisibleTabId,
+  type ElectronicFolderInput,
   type ElectronicTabDisplayItem,
   type TabGroup,
   type TabGroupAdapter,
@@ -38,8 +39,11 @@ import {
   type TabDragDescriptor,
   type TabGroupHeaderDescriptor,
 } from '../motion';
+import { getPlatformBridge } from '../platform';
+import { isAbortError } from '../project';
 import { normalizeWheelDeltaToPx } from './EditorToolbar';
 import {
+  ElectronicAddSplitMenuPopover,
   TabContextMenuPopover,
   TabGroupManagePopover,
   getTabGroupBgVar,
@@ -82,6 +86,9 @@ export interface WorkspaceTabBarProps {
   readonly onSelectElectronicTab?: (tabId: string) => void;
   readonly onCloseElectronicTab?: (tabId: string) => void;
   readonly onAddElectronicFiles?: (files: FileList | readonly File[]) => void;
+  readonly onLoadElectronicFolder?: (input: ElectronicFolderInput) => Promise<boolean> | void;
+  readonly supportsElectronicFolderHandle?: boolean;
+  readonly supportsElectronicWebkitDirectory?: boolean;
   readonly onElectronicTabLimitReached?: () => void;
   readonly onReorderElectronicTabs?: (
     draggedTabId: string,
@@ -607,6 +614,7 @@ type OpenPopoverState =
       readonly anchor: TabDragAnchorRect;
       readonly autoFocusInput: boolean;
     }
+  | { readonly kind: 'electronic-add-menu'; readonly anchor: TabDragAnchorRect }
   | null;
 
 export function WorkspaceTabBar({
@@ -636,6 +644,9 @@ export function WorkspaceTabBar({
   onSelectElectronicTab,
   onCloseElectronicTab,
   onAddElectronicFiles,
+  onLoadElectronicFolder,
+  supportsElectronicFolderHandle,
+  supportsElectronicWebkitDirectory,
   onElectronicTabLimitReached,
   onReorderElectronicTabs,
   onCreateElectronicTabGroup,
@@ -651,7 +662,18 @@ export function WorkspaceTabBar({
   const showCloseButton3D = tabs.length > 1;
   const actionButtonClass = useTouchTargetSizing ? 'h-9! w-9!' : 'h-7! w-7!';
 
+  const platformCaps = useMemo(() => getPlatformBridge().getCapabilities(), []);
+  const resolvedSupportsFolderHandle =
+    supportsElectronicFolderHandle ?? platformCaps.supportsDirectoryHandle;
+  const resolvedSupportsWebkitDir =
+    supportsElectronicWebkitDirectory ?? platformCaps.supportsWebkitDirectoryInput;
+  const canSelectElectronicFolder =
+    Boolean(onLoadElectronicFolder) &&
+    (resolvedSupportsFolderHandle || resolvedSupportsWebkitDir);
+
   const electronicFileInputRef = useRef<HTMLInputElement | null>(null);
+  const electronicFolderInputRef = useRef<HTMLInputElement | null>(null);
+  const electronicAddButtonRef = useRef<HTMLButtonElement | null>(null);
   const tabButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const groupHeaderNodesRef = useRef<Map<string, HTMLElement>>(new Map());
   const pendingGroupToggleAnchorRef = useRef<{
@@ -664,6 +686,14 @@ export function WorkspaceTabBar({
     setOpenPopover(null);
     pendingGroupToggleAnchorRef.current = null;
   }, [viewMode, projectId]);
+
+  // Configure non-standard webkitdirectory imperatively (strictly zero accept attribute per ADR-002)
+  useEffect(() => {
+    const input = electronicFolderInputRef.current;
+    if (!input || !resolvedSupportsWebkitDir) return;
+    input.setAttribute('webkitdirectory', '');
+    input.setAttribute('directory', '');
+  }, [isElectronicMode, resolvedSupportsWebkitDir, onLoadElectronicFolder]);
 
   const activeGroups = isElectronicMode ? electronicTabGroups : tabGroups;
   const activeTabId = useMemo(
@@ -928,23 +958,90 @@ export function WorkspaceTabBar({
     [onCloseElectronicTab],
   );
 
-  const handleTriggerNewElectronicTab = useCallback(() => {
-    if (!canAddElectronicTab) {
-      onElectronicTabLimitReached?.();
+  const handleTriggerNewElectronicTab = useCallback(
+    (event: ReactMouseEvent<HTMLButtonElement>) => {
+      if (!canAddElectronicTab) {
+        setOpenPopover(null);
+        onElectronicTabLimitReached?.();
+        return;
+      }
+      if (canSelectElectronicFolder) {
+        const anchor = rectFromElement(event.currentTarget);
+        setOpenPopover((prev) =>
+          prev?.kind === 'electronic-add-menu'
+            ? null
+            : { kind: 'electronic-add-menu', anchor },
+        );
+        return;
+      }
+      electronicFileInputRef.current?.click();
+    },
+    [canAddElectronicTab, canSelectElectronicFolder, onElectronicTabLimitReached],
+  );
+
+  const handleCloseElectronicAddMenu = useCallback((restoreFocus = false) => {
+    setOpenPopover((prev) => (prev?.kind === 'electronic-add-menu' ? null : prev));
+    if (restoreFocus) {
+      electronicAddButtonRef.current?.focus();
+    }
+  }, []);
+
+  const handleSelectElectronicFilesFromMenu = useCallback(() => {
+    setOpenPopover(null);
+    electronicFileInputRef.current?.click();
+  }, []);
+
+  const handleSelectElectronicFolderFromMenu = useCallback(() => {
+    setOpenPopover(null);
+    if (!onLoadElectronicFolder) return;
+    if (resolvedSupportsFolderHandle) {
+      void (async () => {
+        try {
+          const handle = await getPlatformBridge().picker.pickDirectory({
+            id: 'cellstudio-electronic-folder',
+          });
+          if (handle) {
+            void onLoadElectronicFolder({
+              kind: 'directory-handles',
+              handles: [handle],
+            });
+          }
+        } catch (err) {
+          if (!isAbortError(err)) {
+            // Non-abort picker errors are safely contained without crashing the tab bar
+          }
+        }
+      })();
       return;
     }
-    electronicFileInputRef.current?.click();
-  }, [canAddElectronicTab, onElectronicTabLimitReached]);
+    if (resolvedSupportsWebkitDir) {
+      electronicFolderInputRef.current?.click();
+    }
+  }, [onLoadElectronicFolder, resolvedSupportsFolderHandle, resolvedSupportsWebkitDir]);
 
   const handleElectronicFileChange = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => {
       const files = event.target.files;
       if (files && files.length > 0) {
-        onAddElectronicFiles?.(files);
+        onAddElectronicFiles?.(Array.from(files));
       }
       event.target.value = '';
     },
     [onAddElectronicFiles],
+  );
+
+  const handleElectronicFolderChange = useCallback(
+    (event: ChangeEvent<HTMLInputElement>) => {
+      const files = event.target.files;
+      if (files && files.length > 0) {
+        void onLoadElectronicFolder?.({
+          kind: 'file-list',
+          files: Array.from(files),
+        });
+      }
+      event.target.value = '';
+    },
+    [onLoadElectronicFolder],
   );
 
   // Standard tablist ArrowLeft / ArrowRight navigation across visible tabs (clamped, no wrap per Q4)
@@ -1213,13 +1310,31 @@ export function WorkspaceTabBar({
               onChange={handleElectronicFileChange}
               className="sr-only"
             />
+            {resolvedSupportsWebkitDir && Boolean(onLoadElectronicFolder) && (
+              <input
+                ref={electronicFolderInputRef}
+                type="file"
+                multiple
+                data-testid="electronic-tab-folder-input"
+                aria-label={t('tabs.electronicAddSelectFolder')}
+                onChange={handleElectronicFolderChange}
+                className="sr-only"
+              />
+            )}
             <Button
+              ref={electronicAddButtonRef}
               variant="ghost"
               size="sm"
               iconOnly
               data-testid="electronic-tab-add-button"
               onClick={handleTriggerNewElectronicTab}
               aria-label={t('tabs.newElectronicTabAria')}
+              aria-haspopup={canSelectElectronicFolder ? 'menu' : undefined}
+              aria-expanded={
+                canSelectElectronicFolder
+                  ? openPopover?.kind === 'electronic-add-menu'
+                  : undefined
+              }
               title={
                 canAddElectronicTab
                   ? t('tabs.newElectronicTabTitle')
@@ -1278,6 +1393,17 @@ export function WorkspaceTabBar({
           }
           onUngroup={(groupId) => activeUngroupHandler?.(groupId)}
           onClose={() => setOpenPopover(null)}
+        />
+      )}
+
+      {/* Lightweight electronic + split menu popover (Select files / Select folder) */}
+      {openPopover?.kind === 'electronic-add-menu' && canSelectElectronicFolder && (
+        <ElectronicAddSplitMenuPopover
+          anchor={openPopover.anchor}
+          triggerRef={electronicAddButtonRef}
+          onSelectFiles={handleSelectElectronicFilesFromMenu}
+          onSelectFolder={handleSelectElectronicFolderFromMenu}
+          onClose={handleCloseElectronicAddMenu}
         />
       )}
     </nav>

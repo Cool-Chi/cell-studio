@@ -1,7 +1,9 @@
 import { extractFermiFromOutcarText } from '../../analysis/electronic';
 import { invalidateElectronicCacheByPaths } from '../../project';
+import { planElectronicFolderBatch } from './electronicFolderBatch';
 import {
   classifyStandaloneFileRole,
+  collectBundleSourcePaths,
   createEmptyStash,
   filterRemainingUncachedFiles,
   parseStructureTextSafe,
@@ -32,6 +34,7 @@ import {
   createEmptyElectronicTabsState,
   formatElectronicLeafTitle,
   getActiveElectronicTab,
+  openFolderBatchElectronicTabs,
   openStandaloneElectronicTab,
   recolorElectronicTabGroup as recolorElectronicTabGroupState,
   removeElectronicTabFromGroup as removeElectronicTabFromGroupState,
@@ -222,6 +225,7 @@ export function createElectronicSessionActionsController(
       unfoldingActions?.abortInFlightUnfolding({ restoreCommitted: false });
     }
     refs.hotCacheRef.current.delete(tabId);
+    refs.pendingFolderSourcesRef.current.delete(tabId);
     if (target.sourceMode === 'standalone') {
       if (target.cacheKey) {
         cleanupStandaloneIdbEntry(target.cacheKey);
@@ -889,6 +893,77 @@ export function createElectronicSessionActionsController(
       );
     };
 
+  const loadElectronicFolder: ElectronicSessionActionsController['loadElectronicFolder'] =
+    async (input) => {
+      const plan = await planElectronicFolderBatch(input);
+
+      if (plan.status === 'vasprun-only') {
+        const message = refs.tRef.current('electronic.folderBatchVasprunOnlyNotice');
+        refs.onInfoNoticeRef.current?.(message);
+        if (refs.tabsStateRef.current.tabs.length === 0) {
+          setters.setErrorMessage(message);
+        }
+        return false;
+      }
+
+      if (plan.status === 'empty') {
+        const message = refs.tRef.current('electronic.folderBatchEmptyNotice');
+        refs.onInfoNoticeRef.current?.(message);
+        if (refs.tabsStateRef.current.tabs.length === 0) {
+          setters.setErrorMessage(message);
+        }
+        return false;
+      }
+
+      groupLoader.syncActiveHotEntryMetadata();
+
+      const currentTabsState = refs.tabsStateRef.current;
+      const opened = openFolderBatchElectronicTabs(
+        currentTabsState,
+        plan.items.map((item) => ({
+          fullPath: item.bundle.groupName,
+          title: formatElectronicLeafTitle(item.bundle.groupName),
+          sourcePaths: collectBundleSourcePaths(item.bundle),
+          activeGroup: item.group,
+          activeBundle: item.bundle,
+        })),
+      );
+
+      if (!opened.ok) {
+        refs.onInfoNoticeRef.current?.(
+          refs.tRef.current('electronic.tabLimitReachedNotice', {
+            max: MAX_ELECTRONIC_TABS,
+          }),
+        );
+        return false;
+      }
+
+      for (let i = 0; i < opened.createdTabs.length; i++) {
+        const createdTab = opened.createdTabs[i]!;
+        const plannedItem = plan.items[i]!;
+        refs.pendingFolderSourcesRef.current.set(createdTab.id, plannedItem.tabSource);
+      }
+
+      commitTabsState(opened.state);
+      setters.setFermiMode('auto');
+      setters.setManualEFermi(null);
+
+      if (opened.truncatedCount > 0) {
+        refs.onInfoNoticeRef.current?.(
+          refs.tRef.current('electronic.folderBatchTruncatedNotice', {
+            opened: opened.createdTabs.length,
+            total: plan.items.length,
+            max: MAX_ELECTRONIC_TABS,
+          }),
+        );
+      }
+
+      // Eagerly parse ONLY the 1st created tab; all remaining tabs stay cold until switched to.
+      const firstTab = opened.createdTabs[0]!;
+      const firstSource = plan.items[0]!.tabSource;
+      return await groupLoader.hydratePendingFolderTab(firstTab.id, firstSource);
+    };
+
   const clearElectronicWorkspace: ElectronicSessionActionsController['clearElectronicWorkspace'] =
     () => {
       unfoldingActions?.abortInFlightUnfolding({ restoreCommitted: false });
@@ -896,7 +971,8 @@ export function createElectronicSessionActionsController(
       refs.abortControllerRef.current?.abort();
       refs.abortControllerRef.current = null;
 
-      // Clean up RAM hot cache entries for the tabs being cleared
+      // Clean up RAM hot cache entries and retained folder-batch file references
+      refs.pendingFolderSourcesRef.current.clear();
       for (const tab of refs.tabsStateRef.current.tabs) {
         refs.hotCacheRef.current.delete(tab.id);
         if (tab.sourceMode === 'standalone') {
@@ -1250,6 +1326,7 @@ export function createElectronicSessionActionsController(
     invalidateHotCacheByPaths,
     evictHotCacheForProject,
     loadStandaloneElectronicFiles,
+    loadElectronicFolder,
     clearElectronicWorkspace,
     toggleProjectionChannel,
     addProjectionChannel,

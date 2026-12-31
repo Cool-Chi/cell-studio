@@ -50,7 +50,7 @@ import {
   type ProjectArchiveV1,
 } from '../io';
 import { DEFAULT_SAMPLE_ID, getSampleById, loadSampleStructure } from '../viewer';
-import { isZipSignature } from '../project';
+import { isZipSignature, type FileSystemDirectoryHandleLike } from '../project';
 import { useI18n } from '../i18n';
 import {
   INITIAL_INFO_WARNINGS_GATE_STATE,
@@ -101,8 +101,11 @@ export interface UseEditorSessionParams {
   readonly initialEditor?: EditorState;
   readonly disableBeforeUnload?: boolean;
   readonly onWindowDropFile?: (content: string, filename: string) => void;
-  readonly onWindowDropRawFiles?: (files: FileList) => boolean;
+  readonly onWindowDropRawFiles?: (files: FileList | readonly File[]) => boolean;
   readonly onWindowDropProjectZip?: (file: File) => void;
+  readonly onWindowDropDirectoryHandles?: (
+    handles: readonly FileSystemDirectoryHandleLike[],
+  ) => boolean | void;
   readonly onWindowDropProjectEntries?: (entries: readonly FileSystemEntryLike[]) => void;
   readonly onClearTransientViewport: (options?: {
     readonly resetAxisPreset?: boolean;
@@ -264,6 +267,7 @@ export function useEditorSession({
   onWindowDropFile,
   onWindowDropRawFiles,
   onWindowDropProjectZip,
+  onWindowDropDirectoryHandles,
   onWindowDropProjectEntries,
   onClearTransientViewport,
   onNewStructureViewportReset,
@@ -312,6 +316,8 @@ export function useEditorSession({
   onWindowDropRawFilesRef.current = onWindowDropRawFiles;
   const onWindowDropProjectZipRef = useRef(onWindowDropProjectZip);
   onWindowDropProjectZipRef.current = onWindowDropProjectZip;
+  const onWindowDropDirectoryHandlesRef = useRef(onWindowDropDirectoryHandles);
+  onWindowDropDirectoryHandlesRef.current = onWindowDropDirectoryHandles;
   const onWindowDropProjectEntriesRef = useRef(onWindowDropProjectEntries);
   onWindowDropProjectEntriesRef.current = onWindowDropProjectEntries;
 
@@ -805,34 +811,79 @@ export function useEditorSession({
       if (e.defaultPrevented || !hasFiles(e)) return;
       e.preventDefault();
 
-      // Synchronously extract webkitGetAsEntry items before browser clears DataTransfer
-      if (onWindowDropProjectEntriesRef.current && e.dataTransfer?.items) {
-        const entries: FileSystemEntryLike[] = [];
-        for (let i = 0; i < e.dataTransfer.items.length; i += 1) {
-          const item = e.dataTransfer.items[i] as DataTransferItem & {
+      // Synchronously snapshot DataTransfer items/files before the browser clears DataTransfer after this tick (ADR-043)
+      const items = e.dataTransfer?.items;
+      const handlePromises: Promise<unknown>[] = [];
+      const entries: FileSystemEntryLike[] = [];
+      if (items) {
+        for (let i = 0; i < items.length; i += 1) {
+          const item = items[i] as DataTransferItem & {
+            getAsFileSystemHandle?: () => Promise<unknown>;
             webkitGetAsEntry?: () => FileSystemEntryLike | null;
           };
+          if (
+            onWindowDropDirectoryHandlesRef.current &&
+            typeof item?.getAsFileSystemHandle === 'function'
+          ) {
+            try {
+              handlePromises.push(item.getAsFileSystemHandle().catch(() => null));
+            } catch {
+              // Ignore unsupported item handle extraction
+            }
+          }
           const entry =
             typeof item?.webkitGetAsEntry === 'function' ? item.webkitGetAsEntry() : null;
           if (entry) {
             entries.push(entry);
           }
         }
-        if (entries.some((entry) => entry.isDirectory)) {
+      }
+
+      const filesSnapshot = e.dataTransfer?.files ? Array.from(e.dataTransfer.files) : [];
+
+      if (handlePromises.length === 0) {
+        if (onWindowDropProjectEntriesRef.current && entries.some((entry) => entry.isDirectory)) {
           windowDropSeqRef.current += 1;
           onWindowDropProjectEntriesRef.current(entries);
           return;
         }
+        if (filesSnapshot.length === 0) return;
       }
-
-      const files = e.dataTransfer?.files;
-      const file = files?.[0];
-      if (!file || !files) return;
 
       const dropSeq = ++windowDropSeqRef.current;
 
       void (async () => {
         try {
+          if (handlePromises.length > 0 && onWindowDropDirectoryHandlesRef.current) {
+            const resolvedHandles = await Promise.all(handlePromises);
+            if (dropSeq !== windowDropSeqRef.current) return;
+            const directoryHandles = resolvedHandles.filter(
+              (h): h is FileSystemDirectoryHandleLike =>
+                Boolean(
+                  h &&
+                    typeof h === 'object' &&
+                    (h as { readonly kind?: unknown }).kind === 'directory',
+                ),
+            );
+            if (directoryHandles.length > 0) {
+              const handled = onWindowDropDirectoryHandlesRef.current(directoryHandles);
+              if (handled !== false) {
+                return;
+              }
+            }
+          }
+
+          if (
+            onWindowDropProjectEntriesRef.current &&
+            entries.some((entry) => entry.isDirectory)
+          ) {
+            onWindowDropProjectEntriesRef.current(entries);
+            return;
+          }
+
+          const file = filesSnapshot[0];
+          if (!file) return;
+
           const isZip =
             Boolean(onWindowDropProjectZipRef.current) &&
             (file.name.toLowerCase().endsWith('.zip') || (await isZipSignature(file)));
@@ -843,7 +894,10 @@ export function useEditorSession({
             return;
           }
 
-          if (onWindowDropRawFilesRef.current && onWindowDropRawFilesRef.current(files)) {
+          if (
+            onWindowDropRawFilesRef.current &&
+            onWindowDropRawFilesRef.current(filesSnapshot)
+          ) {
             return;
           }
 
@@ -859,7 +913,7 @@ export function useEditorSession({
           if (ok) onCloseImportModal();
         } catch (err) {
           if (dropSeq !== windowDropSeqRef.current) return;
-          const fallbackName = file.name || 'POSCAR';
+          const fallbackName = filesSnapshot[0]?.name || 'POSCAR';
           onOperationErrorRef.current(
             err instanceof Error && err.message
               ? err.message

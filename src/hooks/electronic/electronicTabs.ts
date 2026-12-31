@@ -96,6 +96,28 @@ export interface OpenStandaloneElectronicTabInput {
   readonly unfoldingConfig?: ElectronicTabUnfoldingConfig | null;
 }
 
+export interface OpenFolderBatchElectronicTabInput {
+  readonly id?: string;
+  readonly fullPath: string;
+  readonly title?: string;
+  readonly sourcePaths?: readonly string[];
+  readonly activeGroup?: ElectronicGroup | null;
+  readonly activeBundle?: ResolvedElectronicBundle | null;
+}
+
+export type OpenFolderBatchElectronicTabsResult =
+  | {
+      readonly ok: true;
+      readonly state: ElectronicTabsState;
+      readonly createdTabs: readonly ElectronicTab[];
+      readonly truncatedCount: number;
+    }
+  | {
+      readonly ok: false;
+      readonly reason: 'limit-reached' | 'empty';
+      readonly state: ElectronicTabsState;
+    };
+
 export function cloneUnfoldingConfig(
   config: ElectronicTabUnfoldingConfig | null | undefined,
 ): ElectronicTabUnfoldingConfig | null {
@@ -369,6 +391,86 @@ export function openStandaloneElectronicTab(
       tabs: [...state.tabs, newTab],
       tabGroups: state.tabGroups,
       activeTabId: newTab.id,
+    },
+  };
+}
+
+/**
+ * Appends up to `MAX_ELECTRONIC_TABS - state.tabs.length` standalone electronic tabs
+ * from a batch folder scan in `forceNewTab` mode without overwriting existing tabs.
+ * Only the first newly created tab becomes active (`status: 'loading'`); all remaining
+ * tabs are created as lightweight cold tabs (`status: 'idle'`) for on-demand hydration.
+ */
+export function openFolderBatchElectronicTabs(
+  state: ElectronicTabsState,
+  inputs: readonly OpenFolderBatchElectronicTabInput[],
+): OpenFolderBatchElectronicTabsResult {
+  if (inputs.length === 0) {
+    return {
+      ok: false,
+      reason: 'empty',
+      state,
+    };
+  }
+
+  const remaining = MAX_ELECTRONIC_TABS - state.tabs.length;
+  if (remaining <= 0) {
+    return {
+      ok: false,
+      reason: 'limit-reached',
+      state,
+    };
+  }
+
+  const accepted = inputs.slice(0, remaining);
+  const truncatedCount = Math.max(0, inputs.length - accepted.length);
+  const existingIds = new Set(state.tabs.map((t) => t.id));
+  const createdTabs: ElectronicTab[] = [];
+
+  for (let i = 0; i < accepted.length; i++) {
+    const item = accepted[i]!;
+    const id =
+      item.id && !existingIds.has(item.id)
+        ? item.id
+        : generateElectronicTabId(existingIds);
+    existingIds.add(id);
+
+    const newTab: ElectronicTab = {
+      id,
+      sourceMode: 'standalone',
+      projectId: null,
+      groupId: null,
+      projectTarget: null,
+      title: item.title ?? formatElectronicLeafTitle(item.fullPath),
+      fullPath: item.fullPath,
+      structureFormula: null,
+      sourcePaths: item.sourcePaths ? [...item.sourcePaths] : [],
+      cacheKey: buildStandaloneElectronicCacheKey(id),
+      groupOverride: null,
+      fermiOverride: { ...DEFAULT_ELECTRONIC_TAB_FERMI_OVERRIDE },
+      status: i === 0 ? 'loading' : 'idle',
+      loadedFromBinaryCache: false,
+      needsHandleReconnect: false,
+      loadedFiles: [],
+      uncachedFiles: [],
+      warningMessages: [],
+      errorMessage: null,
+      activeGroup: item.activeGroup ?? null,
+      activeBundle: item.activeBundle ?? null,
+      unfoldingConfig: null,
+      activeGapPairIndex: 0,
+    };
+    createdTabs.push(newTab);
+  }
+
+  return {
+    ok: true,
+    createdTabs,
+    truncatedCount,
+    state: {
+      tabs: [...state.tabs, ...createdTabs],
+      tabGroups: state.tabGroups,
+      activeTabId: createdTabs[0]!.id,
     },
   };
 }

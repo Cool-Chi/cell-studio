@@ -20,7 +20,7 @@ import {
   type ViewerSettings,
 } from './viewer';
 import type { ProjectArchiveV1 } from './io';
-import type { ProjectFileEntry } from './project';
+import type { FileSystemDirectoryHandleLike, ProjectFileEntry } from './project';
 import type { SnapshotOptions } from './renderer';
 import {
   LARGE_STRUCTURE_ATOM_THRESHOLD,
@@ -136,8 +136,11 @@ export function App() {
 
   const viewportRef = useRef<ViewportCanvasHandle | null>(null);
   const windowDropHandlerRef = useRef<(content: string, filename: string) => void>(NOOP);
-  const windowDropRawFilesRef = useRef<(files: FileList) => boolean>(() => false);
+  const windowDropRawFilesRef = useRef<(files: FileList | readonly File[]) => boolean>(() => false);
   const windowDropProjectZipRef = useRef<(file: File) => void>(NOOP);
+  const windowDropDirectoryHandlesRef = useRef<
+    (handles: readonly FileSystemDirectoryHandleLike[]) => boolean
+  >(() => false);
   const windowDropProjectEntriesRef = useRef<
     (entries: readonly FileSystemEntryLike[]) => void
   >(NOOP);
@@ -267,12 +270,21 @@ export function App() {
   const handleWindowDropBridge = useCallback((content: string, filename: string) => {
     windowDropHandlerRef.current(content, filename);
   }, []);
-  const handleWindowDropRawFilesBridge = useCallback((files: FileList): boolean => {
-    return windowDropRawFilesRef.current(files);
-  }, []);
+  const handleWindowDropRawFilesBridge = useCallback(
+    (files: FileList | readonly File[]): boolean => {
+      return windowDropRawFilesRef.current(files);
+    },
+    [],
+  );
   const handleWindowDropProjectZipBridge = useCallback((file: File) => {
     windowDropProjectZipRef.current(file);
   }, []);
+  const handleWindowDropDirectoryHandlesBridge = useCallback(
+    (handles: readonly FileSystemDirectoryHandleLike[]): boolean => {
+      return windowDropDirectoryHandlesRef.current(handles);
+    },
+    [],
+  );
   const handleWindowDropProjectEntriesBridge = useCallback(
     (entries: readonly FileSystemEntryLike[]) => {
       windowDropProjectEntriesRef.current(entries);
@@ -286,6 +298,7 @@ export function App() {
     onWindowDropFile: handleWindowDropBridge,
     onWindowDropRawFiles: handleWindowDropRawFilesBridge,
     onWindowDropProjectZip: handleWindowDropProjectZipBridge,
+    onWindowDropDirectoryHandles: handleWindowDropDirectoryHandlesBridge,
     onWindowDropProjectEntries: handleWindowDropProjectEntriesBridge,
     onClearTransientViewport: handleClearTransientViewport,
     onNewStructureViewportReset: handleNewStructureViewportReset,
@@ -574,7 +587,7 @@ export function App() {
   }, [editorRef, hideAtoms]);
 
   windowDropHandlerRef.current = workspaceTabs.handleWindowDropFile;
-  windowDropRawFilesRef.current = (files: FileList): boolean => {
+  windowDropRawFilesRef.current = (files: FileList | readonly File[]): boolean => {
     if (mainView === 'electronic') {
       editorSession.resetWindowDragState();
       void electronicWorkspace.loadStandaloneElectronicFiles(files);
@@ -585,7 +598,28 @@ export function App() {
   windowDropProjectZipRef.current = (file: File) => {
     void bridge.handleImportProjectZip(file);
   };
+  windowDropDirectoryHandlesRef.current = (
+    handles: readonly FileSystemDirectoryHandleLike[],
+  ): boolean => {
+    if (mainView === 'electronic') {
+      editorSession.resetWindowDragState();
+      void electronicWorkspace.loadElectronicFolder({
+        kind: 'directory-handles',
+        handles,
+      });
+      return true;
+    }
+    return false;
+  };
   windowDropProjectEntriesRef.current = (entries: readonly FileSystemEntryLike[]) => {
+    if (mainView === 'electronic') {
+      editorSession.resetWindowDragState();
+      void electronicWorkspace.loadElectronicFolder({
+        kind: 'entries',
+        entries,
+      });
+      return;
+    }
     void bridge.handleImportProjectFolder(entries);
   };
 
@@ -952,6 +986,7 @@ export function App() {
           onSelectElectronicTab={handleSelectElectronicTab}
           onCloseElectronicTab={electronicWorkspace.closeElectronicTab}
           onAddElectronicFiles={handleAddElectronicFiles}
+          onLoadElectronicFolder={electronicWorkspace.loadElectronicFolder}
           onElectronicTabLimitReached={handleElectronicTabLimitReached}
           onReorderElectronicTabs={electronicWorkspace.reorderElectronicTabs}
           onCreateElectronicTabGroup={electronicWorkspace.createElectronicTabGroup}

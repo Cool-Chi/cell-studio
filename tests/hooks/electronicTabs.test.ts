@@ -602,6 +602,7 @@ function createLockTestHarness(options?: {
       plotSettingsRef: { current: currentPlotSettings },
       tabsStateRef: { current: createEmptyElectronicTabsState() },
       hotCacheRef: { current: hotCache },
+      pendingFolderSourcesRef: { current: new Map() },
       activeLoadedTabIdRef: { current: null },
       previousCommittedTabIdRef: { current: null },
       stashRef: { current: createEmptyStash() },

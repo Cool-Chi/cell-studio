@@ -5,10 +5,12 @@ import {
   MAX_ELECTRONIC_CACHE_TOTAL_BYTES,
   MAX_PROJECT_CACHE_BYTES,
   type ActiveResourceWatchContext,
+  type CollectedFolderFile,
   type DirectoryScanProgress,
   type ElectronicGroup,
   type ElectronicGroupOverride,
   type FileSystemDirectoryHandleLike,
+  type FileSystemEntryLike,
   type FileSystemFileHandleLike,
   type FileSystemFileLike,
   type FileSystemObserverHostLike,
@@ -76,26 +78,7 @@ export const EMPTY_CACHE_QUOTA_SUMMARY: ProjectCacheQuotaSummary = {
   browserQuotaBytes: null,
 };
 
-/**
- * Minimal structural typing for WebKit drag-and-drop `FileSystemEntry` objects
- * so desktop recursive folder drops work cleanly under strict TypeScript.
- */
-export interface FileSystemEntryLike {
-  readonly isFile: boolean;
-  readonly isDirectory: boolean;
-  readonly name: string;
-  readonly fullPath?: string;
-  file?: (
-    successCallback: (file: File) => void,
-    errorCallback?: (error: unknown) => void,
-  ) => void;
-  createReader?: () => {
-    readEntries(
-      successCallback: (entries: readonly FileSystemEntryLike[]) => void,
-      errorCallback?: (error: unknown) => void,
-    ): void;
-  };
-}
+export type { CollectedFolderFile, FileSystemEntryLike };
 
 export type FolderImportInput =
   | FileList
@@ -397,11 +380,6 @@ export type HandleConcurrencyLimiter = ReturnType<typeof createHandleConcurrency
 export interface ActiveZipSession {
   readonly file: File;
   readonly entryBySourcePath: ReadonlyMap<string, ZipEntryRecord>;
-}
-
-export interface CollectedFolderFile {
-  readonly sourcePath: string;
-  readonly file: File;
 }
 
 export interface ProjectUiPersistPatch {

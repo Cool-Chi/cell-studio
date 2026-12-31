@@ -624,61 +624,84 @@ export function createElectronicUnfoldingActionsController(
 
     // Resolve WAVECAR source without calling getFile() yet so Cache-First can hit at O(1)
     const activeBundle = refs.activeBundleRef.current ?? activeTab?.activeBundle ?? null;
+    const pendingFolderSource = targetTabId
+      ? refs.pendingFolderSourcesRef.current.get(targetTabId) ?? null
+      : null;
     const standaloneFile: File | null =
       input?.wavecarFile !== undefined
         ? input.wavecarFile
         : refs.stashRef.current.wavecarFile;
 
     let projectWavecar: ResolvedProjectWavecarSource | null = null;
+    let folderWavecar: ResolvedProjectWavecarSource | null = null;
     if (!standaloneFile) {
       const requestedPath = input?.wavecarPath ?? baseConfig?.wavecarPath ?? null;
-      if (requestedPath && input?.wavecarNodeId) {
-        const entry = findProjectFileInNode(
-          refs.projectIndexRef.current,
-          input.wavecarNodeId,
-          requestedPath,
-        );
-        projectWavecar = {
-          nodeId: input.wavecarNodeId,
-          relativePath: entry?.relativePath ?? requestedPath,
-          size: entry?.size ?? 0,
-          lastModified: entry?.lastModified,
-        };
-      } else if (
-        requestedPath &&
-        activeBundle?.wavecar &&
-        normalizeRelativePath(activeBundle.wavecar.entry.relativePath) ===
-          normalizeRelativePath(requestedPath)
-      ) {
-        projectWavecar = {
-          nodeId: activeBundle.wavecar.nodeId,
-          relativePath: activeBundle.wavecar.entry.relativePath,
-          size: activeBundle.wavecar.entry.size,
-          lastModified: activeBundle.wavecar.entry.lastModified,
-        };
-      } else if (requestedPath) {
-        projectWavecar = findProjectWavecarByPath(
-          refs.projectIndexRef.current,
-          requestedPath,
-        );
-      } else if (activeBundle?.wavecar) {
-        projectWavecar = {
-          nodeId: activeBundle.wavecar.nodeId,
-          relativePath: activeBundle.wavecar.entry.relativePath,
-          size: activeBundle.wavecar.entry.size,
-          lastModified: activeBundle.wavecar.entry.lastModified,
-        };
+      if (pendingFolderSource?.bundle.wavecar) {
+        const wf = pendingFolderSource.bundle.wavecar;
+        if (
+          !requestedPath ||
+          normalizeRelativePath(wf.entry.relativePath) === normalizeRelativePath(requestedPath)
+        ) {
+          folderWavecar = {
+            nodeId: wf.nodeId,
+            relativePath: wf.entry.relativePath,
+            size: wf.entry.size,
+            lastModified: wf.entry.lastModified,
+          };
+        }
+      }
+      if (!folderWavecar) {
+        if (requestedPath && input?.wavecarNodeId) {
+          const entry = findProjectFileInNode(
+            refs.projectIndexRef.current,
+            input.wavecarNodeId,
+            requestedPath,
+          );
+          projectWavecar = {
+            nodeId: input.wavecarNodeId,
+            relativePath: entry?.relativePath ?? requestedPath,
+            size: entry?.size ?? 0,
+            lastModified: entry?.lastModified,
+          };
+        } else if (
+          requestedPath &&
+          activeBundle?.wavecar &&
+          normalizeRelativePath(activeBundle.wavecar.entry.relativePath) ===
+            normalizeRelativePath(requestedPath)
+        ) {
+          projectWavecar = {
+            nodeId: activeBundle.wavecar.nodeId,
+            relativePath: activeBundle.wavecar.entry.relativePath,
+            size: activeBundle.wavecar.entry.size,
+            lastModified: activeBundle.wavecar.entry.lastModified,
+          };
+        } else if (requestedPath) {
+          projectWavecar = findProjectWavecarByPath(
+            refs.projectIndexRef.current,
+            requestedPath,
+          );
+        } else if (activeBundle?.wavecar) {
+          projectWavecar = {
+            nodeId: activeBundle.wavecar.nodeId,
+            relativePath: activeBundle.wavecar.entry.relativePath,
+            size: activeBundle.wavecar.entry.size,
+            lastModified: activeBundle.wavecar.entry.lastModified,
+          };
+        }
       }
     }
 
-    if (!standaloneFile && !projectWavecar) {
+    if (!standaloneFile && !projectWavecar && !folderWavecar) {
       return failImmediate(refs.tRef.current('runtime.unfoldingNoWavecar'));
     }
 
-    const isProjectWavecar = !standaloneFile && projectWavecar !== null;
+    const isFolderWavecar = !standaloneFile && folderWavecar !== null;
+    const isProjectWavecar = !standaloneFile && !isFolderWavecar && projectWavecar !== null;
     const wavecarRelativePath = standaloneFile
       ? standaloneFile.name
-      : projectWavecar!.relativePath;
+      : isFolderWavecar
+        ? folderWavecar!.relativePath
+        : projectWavecar!.relativePath;
     const currentProjectId = isProjectWavecar
       ? (activeTab?.projectId ?? refs.projectIndexRef.current?.id ?? null)
       : STANDALONE_ELECTRONIC_CACHE_PROJECT_ID;
@@ -706,9 +729,11 @@ export function createElectronicUnfoldingActionsController(
     );
     const wavecarKeyPart = standaloneFile
       ? `${standaloneFile.name}:${standaloneFile.size}:${standaloneFile.lastModified ?? 0}`
-      : usesStableHandleKey
-        ? projectWavecar!.relativePath
-        : `${projectWavecar!.relativePath}:${projectWavecar!.size}:${projectWavecar!.lastModified ?? 0}`;
+      : isFolderWavecar
+        ? `${folderWavecar!.relativePath}:${folderWavecar!.size}:${folderWavecar!.lastModified ?? 0}`
+        : usesStableHandleKey
+          ? projectWavecar!.relativePath
+          : `${projectWavecar!.relativePath}:${projectWavecar!.size}:${projectWavecar!.lastModified ?? 0}`;
 
     const unfoldedCacheKey = computeUnfoldedCacheKey(
       baseCacheKey,
@@ -791,6 +816,18 @@ export function createElectronicUnfoldingActionsController(
     let binarySource: BinarySliceSourceLike;
     if (standaloneFile) {
       binarySource = standaloneFile;
+    } else if (isFolderWavecar && pendingFolderSource) {
+      const openResult = await pendingFolderSource.openWavecarBinarySource(
+        folderWavecar!.relativePath,
+      );
+      if (isRunStale()) return false;
+      if (!openResult.ok) {
+        if (refs.unfoldingAbortControllerRef.current === controller) {
+          refs.unfoldingAbortControllerRef.current = null;
+        }
+        return failImmediate(openResult.message);
+      }
+      binarySource = openResult.kind === 'file' ? openResult.file : openResult.blob;
     } else {
       const openBinary = refs.openProjectBinarySourceRef.current;
       if (!openBinary) {

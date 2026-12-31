@@ -48,6 +48,7 @@ import {
   type CommittedUnfoldingSnapshot,
   type ElectronicColorOverrides,
   type ElectronicFermiMode,
+  type ElectronicFolderTabSource,
   type ElectronicHotCachePool,
   type ElectronicLoadedFileItem,
   type ElectronicParseProgress,
@@ -117,6 +118,7 @@ export {
   generateElectronicTabId,
   getActiveElectronicTab,
   openElectronicGroupTab,
+  openFolderBatchElectronicTabs,
   openStandaloneElectronicTab,
   recolorElectronicTabGroup,
   removeElectronicTabFromGroup,
@@ -133,9 +135,16 @@ export {
   type OpenElectronicGroupTabInput,
   type OpenElectronicTabOutcome,
   type OpenElectronicTabResult,
+  type OpenFolderBatchElectronicTabInput,
+  type OpenFolderBatchElectronicTabsResult,
   type OpenStandaloneElectronicTabInput,
   type StandaloneDropRoutingAction,
 } from './electronic/electronicTabs';
+export {
+  planElectronicFolderBatch,
+  type PlanElectronicFolderBatchResult,
+  type PlannedElectronicFolderTab,
+} from './electronic/electronicFolderBatch';
 export {
   DEFAULT_ELECTRONIC_PLOT_SETTINGS,
   DEFAULT_ELECTRONIC_TAB_FERMI_OVERRIDE,
@@ -155,6 +164,8 @@ export type {
   ElectronicColorOverrides,
   ElectronicFermiMode,
   ElectronicFileRoleKey,
+  ElectronicFolderInput,
+  ElectronicFolderTabSource,
   ElectronicHotCacheEntry,
   ElectronicHotCachePool,
   ElectronicLoadedFileItem,
@@ -301,6 +312,7 @@ export function useElectronicWorkspace(
   const hotCacheRef = useRef<ElectronicHotCachePool>(
     createElectronicHotCachePool(MAX_ELECTRONIC_HOT_CACHE),
   );
+  const pendingFolderSourcesRef = useRef<Map<string, ElectronicFolderTabSource>>(new Map());
   const activeLoadedTabIdRef = useRef<string | null>(null);
   const previousCommittedTabIdRef = useRef<string | null>(null);
   const stashRef = useRef<ElectronicRawStash>(createEmptyStash());
@@ -314,13 +326,15 @@ export function useElectronicWorkspace(
   const unfoldingWorkerClientRef = useRef<BandUnfoldingWorkerClient | null>(null);
   const committedUnfoldingSnapshotRef = useRef<CommittedUnfoldingSnapshot | null>(null);
 
-  // Abort any in-flight stream parse or band unfolding Worker on unmount
+  // Abort any in-flight stream parse or band unfolding Worker and release retained folder refs on unmount
   useEffect(() => {
+    const folderSources = pendingFolderSourcesRef.current;
     return () => {
       abortControllerRef.current?.abort();
       unfoldingAbortControllerRef.current?.abort();
       unfoldingWorkerClientRef.current?.dispose();
       unfoldingWorkerClientRef.current = null;
+      folderSources.clear();
     };
   }, []);
 
@@ -539,6 +553,7 @@ export function useElectronicWorkspace(
         plotSettingsRef,
         tabsStateRef,
         hotCacheRef,
+        pendingFolderSourcesRef,
         activeLoadedTabIdRef,
         previousCommittedTabIdRef,
         stashRef,
@@ -677,6 +692,7 @@ export function useElectronicWorkspace(
       loadElectronicFromGroup: controllers.groupLoader.loadElectronicFromGroup,
       reloadActiveElectronic: controllers.groupLoader.reloadActiveElectronic,
       loadStandaloneElectronicFiles: controllers.sessionActions.loadStandaloneElectronicFiles,
+      loadElectronicFolder: controllers.sessionActions.loadElectronicFolder,
       runBandUnfolding: controllers.unfoldingActions.runBandUnfolding,
       cancelBandUnfolding: controllers.unfoldingActions.cancelBandUnfolding,
       clearBandUnfolding: controllers.unfoldingActions.clearBandUnfolding,

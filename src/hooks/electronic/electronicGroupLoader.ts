@@ -19,6 +19,7 @@ import {
   extractAvailableOrbitals,
   extractSpeciesForChannels,
   findMatchingGroupForNodeId,
+  makeLoadedFileMeta,
   parseStructureTextSafe,
   tryReadGuardedElectronicCache,
   tryReadGuardedUnfoldedCache,
@@ -570,14 +571,26 @@ export function createElectronicGroupLoaderController(
     },
   ): Promise<boolean> => {
     const stash = refs.stashRef.current;
+    const streamTabId =
+      groupTransition.targetTabId ??
+      groupTransition.sessionMeta?.tabId ??
+      refs.tabsStateRef.current.activeTabId;
+    const pendingStreamOpener = streamTabId
+      ? refs.pendingFolderSourcesRef.current.get(streamTabId)?.openProjectFileStream
+      : undefined;
+    const effectiveStreamOpener =
+      groupTransition.openFileStreamOverride ??
+      pendingStreamOpener ??
+      ((nodeId: string, relPath: string) =>
+        refs.openProjectFileStreamRef.current(nodeId, relPath));
+
     const parsed = await parseElectronicStash({
       stash,
       extraUncached,
       extraWarnings,
       signal,
       isStale: () => isRequestStale(reqSeq, signal),
-      openProjectFileStream: (nodeId, relPath) =>
-        refs.openProjectFileStreamRef.current(nodeId, relPath),
+      openProjectFileStream: effectiveStreamOpener,
       onProgress: setters.setProgress,
       t: refs.tRef.current,
     });
@@ -954,6 +967,165 @@ export function createElectronicGroupLoaderController(
     );
   };
 
+  const hydratePendingFolderTab: ElectronicGroupLoaderController['hydratePendingFolderTab'] =
+    async (tabId, folderSource, options) => {
+      const tab = refs.tabsStateRef.current.tabs.find((t) => t.id === tabId);
+      if (!tab) return false;
+
+      const bypassCache = Boolean(options?.bypassCache);
+      const { bundle, group } = folderSource;
+      const cacheKey = tab.cacheKey ?? '';
+      const cacheSourcePaths = cacheKey ? [cacheKey] : [];
+
+      unfoldingActions?.abortInFlightUnfolding({ restoreCommitted: false });
+      refs.abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      refs.abortControllerRef.current = controller;
+      const reqSeq = ++refs.requestSeqRef.current;
+
+      refs.statusRef.current = 'loading';
+      setters.setStatus('loading');
+      setters.setSourceMode('standalone');
+      setters.setGroupId(null);
+      setters.setGroupName(tab.fullPath);
+      setters.setActiveGroup(group);
+      setters.setActiveBundle(bundle);
+      setters.setLoadedFromBinaryCache(false);
+      setters.setNeedsHandleReconnect(false);
+      setters.setErrorMessage(null);
+      setters.setWarningMessages([]);
+      setters.setUncachedFiles([]);
+      setters.setProgress({
+        active: true,
+        phase: 'reading',
+        fileName: tab.title,
+        bytesRead: 0,
+        totalBytes: null,
+        percent: null,
+      });
+
+      commitTabsState(
+        updateElectronicTab(refs.tabsStateRef.current, tab.id, {
+          status: 'loading',
+          activeGroup: group,
+          activeBundle: bundle,
+          errorMessage: null,
+        }),
+      );
+
+      const pendingSessionMeta: ElectronicSessionMeta = {
+        tabId: tab.id,
+        projectId: null,
+        sourceMode: 'standalone',
+        groupId: null,
+        groupName: tab.fullPath,
+        activeGroup: group,
+        activeBundle: bundle,
+        activeProjectTarget: null,
+        cacheKey: tab.cacheKey,
+        sourcePaths: tab.sourcePaths,
+      };
+
+      const standaloneCacheOptions = {
+        ...refs.electronicCacheOptionsRef.current,
+        projectId: STANDALONE_ELECTRONIC_CACHE_PROJECT_ID,
+      };
+
+      if (!bypassCache && cacheKey) {
+        const cacheResult = await tryReadGuardedElectronicCache({
+          cacheKey,
+          bypassCache: false,
+          cacheSourcePaths: [],
+          guard: undefined,
+          cacheOptions: standaloneCacheOptions,
+          isStale: () => isRequestStale(reqSeq, controller.signal),
+        });
+        if (cacheResult.status === 'aborted') return false;
+
+        if (cacheResult.status === 'hit' && cacheResult.data) {
+          let restoredUnfolded = null;
+          const unfoldedKey = tab.unfoldingConfig?.unfoldedCacheKey ?? null;
+          if (unfoldedKey) {
+            const unfoldedHit = await tryReadGuardedUnfoldedCache({
+              cacheKey: unfoldedKey,
+              bypassCache: false,
+              cacheSourcePaths: [],
+              guard: undefined,
+              cacheOptions: standaloneCacheOptions,
+              isStale: () => isRequestStale(reqSeq, controller.signal),
+            });
+            if (unfoldedHit.status === 'aborted') return false;
+            if (unfoldedHit.status === 'hit' && unfoldedHit.unfolded) {
+              restoredUnfolded = unfoldedHit.unfolded;
+            }
+          }
+
+          const cachedData = cacheResult.data;
+          refs.stashRef.current = createEmptyStash();
+          if (bundle.wavecar) {
+            refs.stashRef.current.wavecarMeta = makeLoadedFileMeta('wavecar', bundle.wavecar.entry);
+          }
+          commitReadyPayload({
+            targetTabId: tab.id,
+            band: cachedData.band,
+            projected: cachedData.projected,
+            dos: cachedData.dos,
+            unfoldedBand: restoredUnfolded,
+            rawFermiInputs: buildRawFermiInputsFromCachedEntry(
+              cachedData.fermi,
+              cachedData.dos,
+              bundle,
+            ),
+            structureFormula: cachedData.structureFormula ?? tab.structureFormula,
+            loadedFromBinaryCache: true,
+            needsHandleReconnect: false,
+            loadedFiles:
+              tab.loadedFiles.length > 0 ? tab.loadedFiles : buildLoadedFilesFromBundle(bundle),
+            uncachedFiles: [],
+            warnings: collectDosWarnings(cachedData.dos, refs.tRef.current),
+            isSameGroup: false,
+            nextGroupId: null,
+            sessionMeta: pendingSessionMeta,
+          });
+          return true;
+        }
+      }
+
+      const readResult = await readBundleFilesIntoStash({
+        bundle,
+        readNodeFileText: folderSource.readNodeFileText,
+        readProjectFileTailText: folderSource.readProjectFileTailText,
+        isStale: () => isRequestStale(reqSeq, controller.signal),
+        onProgress: setters.setProgress,
+        t: refs.tRef.current,
+      });
+      if (readResult.aborted) return false;
+
+      // ADR-075: Attach lightweight WAVECAR metadata only (strictly 0 getFile() calls here).
+      if (bundle.wavecar) {
+        readResult.stash.wavecarMeta = makeLoadedFileMeta('wavecar', bundle.wavecar.entry);
+      }
+
+      refs.stashRef.current = readResult.stash;
+      return await rebuildFromStash(
+        reqSeq,
+        controller.signal,
+        readResult.uncached,
+        readResult.warnings,
+        cacheKey || null,
+        {
+          isSameGroup: false,
+          nextGroupId: null,
+          targetTabId: tab.id,
+          cacheSourcePaths,
+          cacheWriteStartEpoch: 0,
+          cacheProjectId: STANDALONE_ELECTRONIC_CACHE_PROJECT_ID,
+          sessionMeta: pendingSessionMeta,
+          openFileStreamOverride: folderSource.openProjectFileStream,
+        },
+      );
+    };
+
   const hydrateTabById: ElectronicGroupLoaderController['hydrateTabById'] = async (
     tabId,
     options,
@@ -1046,6 +1218,12 @@ export function createElectronicGroupLoaderController(
         }),
       );
       return false;
+    }
+
+    // Cold standalone folder-batch tab: lazy on-demand hydration from retained handle/File reference
+    const pendingFolderSource = refs.pendingFolderSourcesRef.current.get(tab.id);
+    if (pendingFolderSource) {
+      return await hydratePendingFolderTab(tab.id, pendingFolderSource, options);
     }
 
     // Cold standalone tab: transparent Cache-First rehydration from IndexedDB `electronic_cache`
@@ -1355,6 +1533,7 @@ export function createElectronicGroupLoaderController(
     syncActiveHotEntryMetadata,
     hydrateHotCacheEntry,
     hydrateTabById,
+    hydratePendingFolderTab,
     restoreCommittedSessionSnapshot,
     rebuildFromStash,
     loadElectronicFromGroup,

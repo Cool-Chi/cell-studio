@@ -179,6 +179,7 @@ function makeMinimalElectronicWorkspace(
     loadElectronicFromGroup: async () => false,
     reloadActiveElectronic: async () => false,
     loadStandaloneElectronicFiles: async () => false,
+    loadElectronicFolder: async () => false,
     cancelElectronicLoad: NOOP,
     clearElectronicWorkspace: NOOP,
     runBandUnfolding: async () => false,
