@@ -457,5 +457,155 @@ describe('ViewportSceneMeshes, PolyhedraLayer, and ViewportMeasurementOverlay', 
     expect(arcMatSpy).toHaveBeenCalledTimes(1);
     expect(group.children).toHaveLength(0);
   });
+
+  it('renders multi-color annotationHighlightMesh (order 4.5), overrides single bondMesh in-place (ADR-034), and manages highlightAngleGroup (order 9) with clean dispose', () => {
+    const scene = new THREE.Scene();
+    const container = { clientWidth: 800, clientHeight: 600 } as unknown as HTMLElement;
+    const onOverlaysChange = vi.fn();
+
+    const sceneMeshes = new ViewportSceneMeshes(scene);
+    const overlay = new ViewportMeasurementOverlay(scene, container, onOverlaysChange);
+    const sceneData = makeRichSceneData();
+
+    // Atom 0 is selected, atom 1 is measured, atom 2 is neither -> only atom 2 gets custom outline
+    sceneMeshes.setSceneData(sceneData, [sceneData.atoms[1]!]);
+    const bondMeshBefore = sceneMeshes.getBondMesh()!;
+    expect(bondMeshBefore).not.toBeNull();
+    const initialBondCount = bondMeshBefore.count;
+
+    const baseBondMatrix = new THREE.Matrix4();
+    const basePos = new THREE.Vector3();
+    const baseQuat = new THREE.Quaternion();
+    const baseScale = new THREE.Vector3();
+    bondMeshBefore.getMatrixAt(0, baseBondMatrix);
+    baseBondMatrix.decompose(basePos, baseQuat, baseScale);
+
+    sceneMeshes.setHighlightAnnotations({
+      atoms: [
+        { id: 'atom:0:0,0,0', atomId: '0:0,0,0', colorHex: '#e11d48' }, // shadowed by Selection
+        { id: 'atom:1:0,0,0', atomId: '1:0,0,0', colorHex: '#f59e0b' }, // shadowed by Measurement
+        { id: 'atom:2:0,0,0', atomId: '2:0,0,0', colorHex: '#06b6d4' }, // rendered in annotationHighlightMesh
+      ],
+      bonds: [
+        {
+          id: 'bond:0:0,0,0|1:0,0,0',
+          atomIdA: '0:0,0,0',
+          atomIdB: '1:0,0,0',
+          colorHex: '#e11d48',
+          thicknessMultiplier: 2.0,
+        },
+      ],
+      angles: [
+        {
+          id: 'angle:1:0,0,0|0:0,0,0|2:0,0,0',
+          atomIdA: '1:0,0,0',
+          vertexAtomId: '0:0,0,0',
+          atomIdC: '2:0,0,0',
+          colorHex: '#8b5cf6',
+          showSector: true,
+        },
+      ],
+    });
+
+    // 1. Multi-color BackSide annotationHighlightMesh at renderOrder = 4.5
+    const annotationMesh = sceneMeshes.getAnnotationHighlightMesh()!;
+    expect(annotationMesh).not.toBeNull();
+    expect(annotationMesh.renderOrder).toBe(4.5);
+    expect(annotationMesh.count).toBe(1);
+    const annotationMat = annotationMesh.material as THREE.MeshBasicMaterial;
+    expect(annotationMat.color.getHex()).toBe(0xffffff);
+    expect(annotationMat.side).toBe(THREE.BackSide);
+    expect(annotationMat.depthWrite).toBe(false);
+    expect(annotationMat.fog).toBe(false);
+
+    const instColor = new THREE.Color();
+    annotationMesh.getColorAt(0, instColor);
+    expect(instColor.getHex()).toBe(0x06b6d4);
+
+    // 2. Single bondMesh reference and instance count strictly unchanged (ADR-034)
+    const bondMeshAfter = sceneMeshes.getBondMesh()!;
+    expect(bondMeshAfter).toBe(bondMeshBefore);
+    expect(bondMeshAfter.count).toBe(initialBondCount);
+
+    const hlBondMatrix = new THREE.Matrix4();
+    const hlScale = new THREE.Vector3();
+    bondMeshAfter.getMatrixAt(0, hlBondMatrix);
+    hlBondMatrix.decompose(basePos, baseQuat, hlScale);
+    expect(hlScale.x).toBeCloseTo(baseScale.x * 2.0, 5);
+    bondMeshAfter.getColorAt(0, instColor);
+    expect(instColor.getHex()).toBe(0xe11d48);
+
+    // Temporarily hiding highlights hides annotation outline and restores base bond radius in-place
+    sceneMeshes.setHighlightsVisible(false);
+    expect(annotationMesh.visible).toBe(false);
+    expect(sceneMeshes.getBondMesh()).toBe(bondMeshBefore);
+    bondMeshAfter.getMatrixAt(0, hlBondMatrix);
+    hlBondMatrix.decompose(basePos, baseQuat, hlScale);
+    expect(hlScale.x).toBeCloseTo(baseScale.x, 5);
+
+    sceneMeshes.setHighlightsVisible(true);
+    expect(annotationMesh.visible).toBe(true);
+    bondMeshAfter.getMatrixAt(0, hlBondMatrix);
+    hlBondMatrix.decompose(basePos, baseQuat, hlScale);
+    expect(hlScale.x).toBeCloseTo(baseScale.x * 2.0, 5);
+
+    // 3. Highlight angle group renders arc + translucent DoubleSide sector at renderOrder = 9
+    overlay.setHighlightAngles(
+      [
+        {
+          id: 'angle:1:0,0,0|0:0,0,0|2:0,0,0',
+          atomIdA: '1:0,0,0',
+          vertexAtomId: '0:0,0,0',
+          atomIdC: '2:0,0,0',
+          colorHex: '#8b5cf6',
+          showSector: true,
+        },
+      ],
+      sceneData.atoms,
+    );
+    const hlGroup = overlay.getHighlightAngleGroup();
+    expect(hlGroup.children).toHaveLength(2);
+    const arcObj = hlGroup.children.find((c): c is THREE.LineSegments => c instanceof THREE.LineSegments);
+    const sectorObj = hlGroup.children.find((c): c is THREE.Mesh => c instanceof THREE.Mesh);
+    expect(arcObj?.renderOrder).toBe(9);
+    expect(sectorObj?.renderOrder).toBe(9);
+    const sectorMat = sectorObj!.material as THREE.MeshBasicMaterial;
+    expect(sectorMat.side).toBe(THREE.DoubleSide);
+    expect(sectorMat.depthWrite).toBe(false);
+    expect(sectorMat.transparent).toBe(true);
+
+    // Toggling showSector: false removes sector Mesh while keeping arc LineSegments
+    const sectorGeoSpy = vi.spyOn(sectorObj!.geometry, 'dispose');
+    const sectorMatSpy = vi.spyOn(sectorMat, 'dispose');
+    overlay.setHighlightAngles(
+      [
+        {
+          id: 'angle:1:0,0,0|0:0,0,0|2:0,0,0',
+          atomIdA: '1:0,0,0',
+          vertexAtomId: '0:0,0,0',
+          atomIdC: '2:0,0,0',
+          colorHex: '#8b5cf6',
+          showSector: false,
+        },
+      ],
+      sceneData.atoms,
+    );
+    expect(sectorGeoSpy).toHaveBeenCalledTimes(1);
+    expect(sectorMatSpy).toHaveBeenCalledTimes(1);
+    expect(hlGroup.children).toHaveLength(1);
+    expect(hlGroup.children[0]).toBeInstanceOf(THREE.LineSegments);
+
+    const remainingArc = hlGroup.children[0] as THREE.LineSegments;
+    const remainingArcGeoSpy = vi.spyOn(remainingArc.geometry, 'dispose');
+    const remainingArcMatSpy = vi.spyOn(remainingArc.material as THREE.Material, 'dispose');
+
+    overlay.dispose();
+    sceneMeshes.dispose();
+
+    expect(remainingArcGeoSpy).toHaveBeenCalledTimes(1);
+    expect(remainingArcMatSpy).toHaveBeenCalledTimes(1);
+    expect(hlGroup.children).toHaveLength(0);
+    expect(sceneMeshes.getAnnotationHighlightMesh()).toBeNull();
+  });
 });
 

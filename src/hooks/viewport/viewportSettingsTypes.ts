@@ -5,6 +5,7 @@ import type {
   AxisPreset,
   BondSpec,
   ColorPaletteId,
+  HighlightAnnotationState,
   HitCandidate,
   LatticePlaneRule,
   MeasurementMode,
@@ -164,6 +165,31 @@ export interface UseViewportSettingsReturn {
   readonly showAtoms: (ids: readonly string[]) => void;
   readonly toggleAtomVisibility: (id: string) => void;
   readonly showAllAtoms: () => void;
+  readonly highlightAnnotations: HighlightAnnotationState;
+  readonly addAtomHighlights: (atomIds: readonly string[], colorHex: string) => void;
+  readonly addBondHighlight: (
+    atomIdA: string,
+    atomIdB: string,
+    colorHex: string,
+    thicknessMultiplier?: number,
+  ) => void;
+  readonly addAngleHighlight: (
+    atomIdA: string,
+    vertexAtomId: string,
+    atomIdC: string,
+    colorHex: string,
+    showSector?: boolean,
+    instanceKeys?: readonly [string, string, string],
+  ) => void;
+  readonly promoteMeasurementToHighlight: (
+    measurement: ResolvedMeasurement,
+    colorHex: string,
+    thicknessMultiplier?: number,
+    showSector?: boolean,
+  ) => void;
+  readonly toggleAngleHighlightSector: (id: string) => void;
+  readonly removeHighlightAnnotation: (kind: 'atom' | 'bond' | 'angle', id: string) => void;
+  readonly clearHighlightAnnotations: () => void;
 }
 
 export interface ViewportRuntimeContext {
@@ -244,4 +270,11 @@ export interface ViewportActionsController {
   readonly showAtoms: UseViewportSettingsReturn['showAtoms'];
   readonly toggleAtomVisibility: UseViewportSettingsReturn['toggleAtomVisibility'];
   readonly showAllAtoms: UseViewportSettingsReturn['showAllAtoms'];
+  readonly addAtomHighlights: UseViewportSettingsReturn['addAtomHighlights'];
+  readonly addBondHighlight: UseViewportSettingsReturn['addBondHighlight'];
+  readonly addAngleHighlight: UseViewportSettingsReturn['addAngleHighlight'];
+  readonly promoteMeasurementToHighlight: UseViewportSettingsReturn['promoteMeasurementToHighlight'];
+  readonly toggleAngleHighlightSector: UseViewportSettingsReturn['toggleAngleHighlightSector'];
+  readonly removeHighlightAnnotation: UseViewportSettingsReturn['removeHighlightAnnotation'];
+  readonly clearHighlightAnnotations: UseViewportSettingsReturn['clearHighlightAnnotations'];
 }

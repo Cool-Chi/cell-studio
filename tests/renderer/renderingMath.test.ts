@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { RenderAtomInstance, RenderBondHalf } from '../../src/viewer';
 import {
+  applyBondHighlightOverrides,
+  buildAngleSectorGeometryData,
   buildHitCandidateFromAtom,
   buildToonGradientBytes,
   computeBondOutlineScale,
@@ -25,6 +27,8 @@ import {
   OUTLINE_MIN_DELTA,
   OUTLINE_TARGET_PX,
   partitionHighlightAtoms,
+  partitionHighlightAtomsWithAnnotations,
+  resolveAngleHighlightTriplet,
   resolveSnapshotFogColor,
   STUDIO_KEY_LIGHT_LOCAL_DIR,
   TOON_GRADIENT_LEVELS,
@@ -507,5 +511,206 @@ describe('renderingMath', () => {
     );
     expect(selectedOnly.map((a) => a.instanceKey)).toEqual(['2:-1,0,0']);
     expect(measured.map((a) => a.instanceKey)).toEqual(['3:0,-1,0']);
+  });
+
+  it('enforces Measurement > Selection > Custom Highlight atom outline priority across periodic images (ADR-087)', () => {
+    const aMeasured = makeAtom({
+      instanceKey: '0:0,0,0',
+      atomId: 'atom-0',
+      isSelected: true,
+    });
+    const aSelected = makeAtom({
+      instanceKey: '1:0,0,0',
+      atomId: 'atom-1',
+      isSelected: true,
+    });
+    const aCustomPrimary = makeAtom({
+      instanceKey: '2:0,0,0',
+      atomId: 'atom-2',
+      isSelected: false,
+    });
+    const aCustomBoundary = makeAtom({
+      instanceKey: '2:1,0,0',
+      atomId: 'atom-2',
+      isSelected: false,
+      isBoundaryImage: true,
+      imageShift: [1, 0, 0],
+    });
+
+    const result = partitionHighlightAtomsWithAnnotations(
+      [aMeasured, aSelected, aCustomPrimary, aCustomBoundary],
+      [aMeasured],
+      [
+        { id: 'atom:atom-0', atomId: 'atom-0', colorHex: '#ef4444' },
+        { id: 'atom:atom-1', atomId: 'atom-1', colorHex: '#f59e0b' },
+        { id: 'atom:atom-2', atomId: 'atom-2', colorHex: '#06b6d4' },
+      ],
+    );
+
+    expect(result.measured.map((a) => a.instanceKey)).toEqual(['0:0,0,0']);
+    expect(result.selectedOnly.map((a) => a.instanceKey)).toEqual(['1:0,0,0']);
+    expect(result.annotated.map((e) => e.atom.instanceKey)).toEqual(['2:0,0,0', '2:1,0,0']);
+    expect(result.annotated.every((e) => e.colorHex === '#06b6d4')).toBe(true);
+
+    // Annotation outline keeps identical world-space thickness between live 720p and 4K snapshot (ADR-025)
+    const liveDelta = computeWorldOutlineDelta(
+      OUTLINE_TARGET_PX.annotation,
+      0.7,
+      OUTLINE_MAX_RATIO.annotation,
+      OUTLINE_MIN_DELTA.annotation,
+      { mode: 'orthographic', viewportHeightPx: 720, resolutionScale: 1, zoom: 1, orthoFrustumHeight: 16 },
+    );
+    const snapDelta = computeWorldOutlineDelta(
+      OUTLINE_TARGET_PX.annotation,
+      0.7,
+      OUTLINE_MAX_RATIO.annotation,
+      OUTLINE_MIN_DELTA.annotation,
+      {
+        mode: 'orthographic',
+        viewportHeightPx: 2160,
+        resolutionScale: computeSnapshotResolutionScale(2160, 720),
+        zoom: 1,
+        orthoFrustumHeight: 16,
+      },
+    );
+    expect(snapDelta).toBeCloseTo(liveDelta, 8);
+  });
+
+  it('overrides undirected physical bond pairs across all periodic images without changing cylinder count (ADR-034, ADR-087)', () => {
+    const halves: readonly RenderBondHalf[] = [
+      {
+        from: [0, 0, 0],
+        to: [1.5, 0, 0],
+        radius: 0.09,
+        colorHex: '#575961',
+        fromInstanceKey: '0:0,0,0',
+        toInstanceKey: '1:0,0,0',
+        fromAtomId: 'pb-0',
+        toAtomId: 'br-1',
+        bondLength: 3.0,
+        style: 'solid',
+      },
+      {
+        from: [3.0, 0, 0],
+        to: [1.5, 0, 0],
+        radius: 0.09,
+        colorHex: '#a62929',
+        fromInstanceKey: '1:0,0,0',
+        toInstanceKey: '0:0,0,0',
+        fromAtomId: 'br-1',
+        toAtomId: 'pb-0',
+        bondLength: 3.0,
+        style: 'solid',
+      },
+      // Periodic image of the same physical pair (pb-0, br-1)
+      {
+        from: [0, 0, 0],
+        to: [-1.5, 0, 0],
+        radius: 0.09,
+        colorHex: '#575961',
+        fromInstanceKey: '0:0,0,0',
+        toInstanceKey: '1:-1,0,0',
+        fromAtomId: 'pb-0',
+        toAtomId: 'br-1',
+        bondLength: 3.0,
+        style: 'solid',
+      },
+      // Unrelated pair (pb-0, br-2)
+      {
+        from: [0, 0, 0],
+        to: [0, 1.5, 0],
+        radius: 0.09,
+        colorHex: '#575961',
+        fromInstanceKey: '0:0,0,0',
+        toInstanceKey: '2:0,0,0',
+        fromAtomId: 'pb-0',
+        toAtomId: 'br-2',
+        bondLength: 3.0,
+        style: 'solid',
+      },
+    ];
+
+    const baseSegments = expandBondHalvesToCylinders(halves);
+    const overridden = applyBondHighlightOverrides(baseSegments, [
+      {
+        id: 'bond:br-1|pb-0',
+        atomIdA: 'br-1',
+        atomIdB: 'pb-0',
+        colorHex: '#e11d48',
+        thicknessMultiplier: 2.0,
+      },
+    ]);
+
+    expect(overridden).toHaveLength(baseSegments.length);
+    for (let i = 0; i < 3; i++) {
+      expect(overridden[i]!.colorHex).toBe('#e11d48');
+      expect(overridden[i]!.radius).toBeCloseTo(0.18, 8);
+    }
+    expect(overridden[3]!.colorHex).toBe('#575961');
+    expect(overridden[3]!.radius).toBeCloseTo(0.09, 8);
+  });
+
+  it('computes exact analytical 3D circular sector triangle fan area and resolves nearest periodic angle triplet', () => {
+    const segCount = 24;
+    const pV: readonly [number, number, number] = [0, 0, 0];
+    const arcRadius = 0.68;
+    // Independent analytical quarter-circle arc in the XY plane (zero dependency on computeAngleArcPoints)
+    const arcPoints: Array<readonly [number, number, number]> = [];
+    for (let k = 0; k <= segCount; k += 1) {
+      const theta = (k / segCount) * (Math.PI / 2);
+      arcPoints.push([arcRadius * Math.cos(theta), arcRadius * Math.sin(theta), 0]);
+    }
+
+    const tri = buildAngleSectorGeometryData(pV, arcPoints);
+    expect(tri.length).toBe(segCount * 3 * 3);
+
+    // Sum exact 3D triangle areas via cross product and compare against closed-form inscribed sector area:
+    // A_poly = 0.5 * N * R^2 * sin((pi / 2) / N)
+    let totalArea = 0;
+    for (let i = 0; i < tri.length; i += 9) {
+      const ux = tri[i + 3]! - tri[i]!;
+      const uy = tri[i + 4]! - tri[i + 1]!;
+      const uz = tri[i + 5]! - tri[i + 2]!;
+      const vx = tri[i + 6]! - tri[i]!;
+      const vy = tri[i + 7]! - tri[i + 1]!;
+      const vz = tri[i + 8]! - tri[i + 2]!;
+      const cx = uy * vz - uz * vy;
+      const cy = uz * vx - ux * vz;
+      const cz = ux * vy - uy * vx;
+      totalArea += 0.5 * Math.hypot(cx, cy, cz);
+    }
+    const analyticalPolyArea =
+      0.5 * segCount * arcRadius * arcRadius * Math.sin(Math.PI / 2 / segCount);
+    expect(totalArea).toBeCloseTo(analyticalPolyArea, 6);
+
+    // Degenerate / empty arc returns empty Float32Array
+    expect(buildAngleSectorGeometryData(pV, []).length).toBe(0);
+
+    // resolveAngleHighlightTriplet picks nearest periodic image legs around primary vertex
+    const resolved = resolveAngleHighlightTriplet(
+      {
+        id: 'angle:a|v|c',
+        atomIdA: 'a',
+        vertexAtomId: 'v',
+        atomIdC: 'c',
+        colorHex: '#06b6d4',
+        showSector: true,
+      },
+      [
+        makeAtom({ instanceKey: '0:0,0,0', atomId: 'v', cart: [0, 0, 0] }),
+        makeAtom({ instanceKey: '1:0,0,0', atomId: 'a', cart: [5.0, 0, 0] }),
+        makeAtom({
+          instanceKey: '1:-1,0,0',
+          atomId: 'a',
+          cart: [-1.0, 0, 0],
+          isBoundaryImage: true,
+          imageShift: [-1, 0, 0],
+        }),
+        makeAtom({ instanceKey: '2:0,0,0', atomId: 'c', cart: [0, 1.5, 0] }),
+      ],
+    );
+    expect(resolved?.[0].instanceKey).toBe('1:-1,0,0');
+    expect(resolved?.[1].instanceKey).toBe('0:0,0,0');
+    expect(resolved?.[2].instanceKey).toBe('2:0,0,0');
   });
 });

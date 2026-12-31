@@ -9,12 +9,23 @@ import {
 } from '../../editor';
 import type { BoxSelectCommitPayload, PickScreenPoint } from '../../renderer';
 import {
+  DEFAULT_BOND_HIGHLIGHT_THICKNESS,
+  EMPTY_HIGHLIGHT_ANNOTATIONS,
   detectBondSpecs,
+  hasAnyHighlightAnnotations,
+  promoteMeasurementToHighlight as promoteMeasurementToHighlightState,
+  removeHighlightAnnotationFromState,
+  toggleAngleHighlightSectorInState,
+  upsertAngleHighlight,
+  upsertAtomHighlights,
+  upsertBondHighlight,
   type AxisPreset,
   type BondSpec,
   type ColorPaletteId,
+  type HighlightAnnotationState,
   type HitCandidate,
   type MeasurementMode,
+  type ResolvedMeasurement,
   type ViewerSettings,
 } from '../../viewer';
 import {
@@ -644,6 +655,114 @@ export function createViewportActionsController(
     );
   };
 
+  const buildValidAtomIdSet = (): ReadonlySet<string> => {
+    const atoms = refs.structureRef.current.atoms;
+    const set = new Set<string>();
+    for (let i = 0; i < atoms.length; i += 1) {
+      set.add(atoms[i]!.id);
+    }
+    return set;
+  };
+
+  const updateHighlightAnnotations = (
+    updater: (prev: HighlightAnnotationState) => HighlightAnnotationState,
+  ): void => {
+    const prevAnnotations = refs.settingsRef.current.highlightAnnotations ?? EMPTY_HIGHLIGHT_ANNOTATIONS;
+    const nextAnnotations = updater(prevAnnotations);
+    if (nextAnnotations === prevAnnotations) return;
+    refs.settingsRef.current = {
+      ...refs.settingsRef.current,
+      highlightAnnotations: nextAnnotations,
+    };
+    setters.setSettings((prev) => {
+      const current = prev.highlightAnnotations ?? EMPTY_HIGHLIGHT_ANNOTATIONS;
+      const updated = updater(current);
+      return updated === current ? prev : { ...prev, highlightAnnotations: updated };
+    });
+  };
+
+  const addAtomHighlights = (atomIds: readonly string[], colorHex: string): void => {
+    if (atomIds.length === 0) return;
+    const validIds = buildValidAtomIdSet();
+    updateHighlightAnnotations((prev) => upsertAtomHighlights(prev, atomIds, colorHex, validIds));
+  };
+
+  const addBondHighlight = (
+    atomIdA: string,
+    atomIdB: string,
+    colorHex: string,
+    thicknessMultiplier: number = DEFAULT_BOND_HIGHLIGHT_THICKNESS,
+  ): void => {
+    const validIds = buildValidAtomIdSet();
+    updateHighlightAnnotations((prev) =>
+      upsertBondHighlight(prev, atomIdA, atomIdB, colorHex, thicknessMultiplier, validIds),
+    );
+  };
+
+  const addAngleHighlight = (
+    atomIdA: string,
+    vertexAtomId: string,
+    atomIdC: string,
+    colorHex: string,
+    showSector = true,
+    instanceKeys?: readonly [string, string, string],
+  ): void => {
+    const validIds = buildValidAtomIdSet();
+    updateHighlightAnnotations((prev) =>
+      upsertAngleHighlight(
+        prev,
+        atomIdA,
+        vertexAtomId,
+        atomIdC,
+        colorHex,
+        showSector,
+        instanceKeys,
+        validIds,
+      ),
+    );
+  };
+
+  const promoteMeasurementToHighlight = (
+    measurement: ResolvedMeasurement,
+    colorHex: string,
+    thicknessMultiplier: number = DEFAULT_BOND_HIGHLIGHT_THICKNESS,
+    showSector = true,
+  ): void => {
+    const validIds = buildValidAtomIdSet();
+    updateHighlightAnnotations((prev) =>
+      promoteMeasurementToHighlightState(
+        prev,
+        measurement,
+        colorHex,
+        thicknessMultiplier,
+        showSector,
+        validIds,
+      ),
+    );
+  };
+
+  const toggleAngleHighlightSector = (id: string): void => {
+    updateHighlightAnnotations((prev) => toggleAngleHighlightSectorInState(prev, id));
+  };
+
+  const removeHighlightAnnotation = (kind: 'atom' | 'bond' | 'angle', id: string): void => {
+    updateHighlightAnnotations((prev) => removeHighlightAnnotationFromState(prev, kind, id));
+  };
+
+  const clearHighlightAnnotations = (): void => {
+    const current = refs.settingsRef.current.highlightAnnotations;
+    if (!hasAnyHighlightAnnotations(current)) return;
+    refs.settingsRef.current = {
+      ...refs.settingsRef.current,
+      highlightAnnotations: EMPTY_HIGHLIGHT_ANNOTATIONS,
+    };
+    setters.setSettings((prev) =>
+      !hasAnyHighlightAnnotations(prev.highlightAnnotations)
+        ? prev
+        : { ...prev, highlightAnnotations: EMPTY_HIGHLIGHT_ANNOTATIONS },
+    );
+  };
+
   return {
     setPolyhedraAutoEnabled,
     setHasCustomColorPalette,
@@ -678,5 +797,12 @@ export function createViewportActionsController(
     showAtoms,
     toggleAtomVisibility,
     showAllAtoms,
+    addAtomHighlights,
+    addBondHighlight,
+    addAngleHighlight,
+    promoteMeasurementToHighlight,
+    toggleAngleHighlightSector,
+    removeHighlightAnnotation,
+    clearHighlightAnnotations,
   };
 }

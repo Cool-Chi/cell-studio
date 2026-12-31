@@ -55,6 +55,7 @@ vi.mock('../../src/renderer', () => {
     setInteractionMode = vi.fn();
     setBoxSelectMode = vi.fn();
     setMultiSelectMode = vi.fn();
+    setHighlightAnnotations = vi.fn();
     setViewportBottomInset = vi.fn();
     alignToAxis = vi.fn();
     resetView = vi.fn();

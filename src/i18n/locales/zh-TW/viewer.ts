@@ -120,6 +120,7 @@ export const zhTWViewer = {
   'inspector.measurementHintAngle': '依序點選 3 顆原子以固定一筆鍵角, 可連續點選累加多筆量測.',
   'inspector.measurementPendingTitle': '進行中 ({count}/{target})',
   'inspector.measurementRemoveAria': '移除此筆量測 {value}',
+  'inspector.measurementHighlightAria': '將此筆量測轉為高亮標註 {value}',
   'inspector.angleDegenerate': '共線退化',
   'inspector.polyhedronTitle': '配位多面體',
   'inspector.polyhedronCn': 'CN',
@@ -171,6 +172,25 @@ export const zhTWViewer = {
   'visibility.showAll': '全部顯示',
   'visibility.showOne': '顯示',
   'visibility.showOneAria': '顯示 {element} #{index}',
+
+  // Custom Highlight Annotations
+  'highlights.title': '高亮標註',
+  'highlights.clearAll': '全部清除',
+  'highlights.colorLabel': '標註色票',
+  'highlights.paletteAria': '高亮標註色盤',
+  'highlights.swatchAria': '選擇標註色票 {color}',
+  'highlights.bondThicknessLabel': '鍵結加粗',
+  'highlights.bondThicknessAria': '高亮鍵結加粗倍率',
+  'highlights.addAtoms': '標註原子 ({count})',
+  'highlights.addBond': '標註鍵結',
+  'highlights.addAngle': '標註鍵角',
+  'highlights.emptyHint': '於 3D 畫布選取原子, 或自幾何量測一鍵加入簡報級高亮標註.',
+  'highlights.kindAtom': '原子描邊',
+  'highlights.kindBond': '高亮鍵結 ({thickness}x)',
+  'highlights.kindAngle': '高亮鍵角',
+  'highlights.sectorLabel': '扇形',
+  'highlights.toggleSectorAria': '切換 {label} 半透明扇形顯示',
+  'highlights.removeAria': '移除高亮標註 {label}',
 
   // Bond Rules Section
   'bondRules.completeBoundary': '補齊晶胞邊界配體',

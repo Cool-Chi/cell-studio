@@ -3,14 +3,17 @@ import type { InteractionMode } from '../../editor';
 import {
   DEFAULT_VECTOR_OVERLAY_SETTINGS,
   DEFAULT_VIEWER_SETTINGS,
+  EMPTY_HIGHLIGHT_ANNOTATIONS,
   autoDetectPolyhedronRules,
   buildMeasurementCanonicalKey,
   createDefaultBondSpecForPair,
   detectBondSpecs,
+  pruneHighlightAnnotations,
   type BondRulesMode,
   type BondSpec,
   type ColorPaletteId,
   type DisplayStyle,
+  type HighlightAnnotationState,
   type LatticePlaneRule,
   type MeasurementMode,
   type MeasurementRecord,
@@ -339,6 +342,7 @@ export function buildTier1SceneSettings(settings: ViewerSettings): ViewerSetting
     silhouetteOutline: false,
     depthCueing: false,
     hiddenAtomIds: settings.hiddenAtomIds ?? EMPTY_HIDDEN_ATOM_IDS,
+    highlightAnnotations: EMPTY_HIGHLIGHT_ANNOTATIONS,
   };
 }
 
@@ -530,6 +534,22 @@ export function pruneHiddenAtomIdsForStructure(
 
   if (!changed) return hiddenAtomIds;
   return surviving.length === 0 ? EMPTY_HIDDEN_ATOM_IDS : surviving;
+}
+
+/**
+ * Remove stale highlight annotations referencing atoms deleted from `structure.atoms`.
+ * Preserves reference identity when unaffected to avoid redundant Tier-2 updates.
+ */
+export function pruneHighlightAnnotationsForStructure(
+  annotations: HighlightAnnotationState | undefined,
+  structure: StructureState,
+): HighlightAnnotationState {
+  if (!annotations) return EMPTY_HIGHLIGHT_ANNOTATIONS;
+  const validIds = new Set<string>();
+  for (let i = 0; i < structure.atoms.length; i += 1) {
+    validIds.add(structure.atoms[i]!.id);
+  }
+  return pruneHighlightAnnotations(annotations, validIds);
 }
 
 export interface HideAtomIdsResult {

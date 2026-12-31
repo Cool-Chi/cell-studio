@@ -146,6 +146,8 @@ export const enModals = {
   'snapshotModal.includeSelectionNone': 'Include selection rings (none active)',
   'snapshotModal.includeMeasurements': 'Include measurements',
   'snapshotModal.includeMeasurementsNone': 'Include measurements (none active)',
+  'snapshotModal.includeHighlights': 'Include custom highlights',
+  'snapshotModal.includeHighlightsNone': 'Include custom highlights (none active)',
   'snapshotModal.previewTitle': 'Preview (≤ 1280 px)',
   'snapshotModal.updatingPreview': 'Updating preview...',
   'snapshotModal.previewSize': 'Preview size: {width} × {height} px',

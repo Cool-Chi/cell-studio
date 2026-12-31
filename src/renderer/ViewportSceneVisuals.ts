@@ -247,8 +247,10 @@ export interface OutlineMatrixUpdateInput {
   readonly atomOutlineMesh: THREE.InstancedMesh | null;
   readonly bondOutlineMesh: THREE.InstancedMesh | null;
   readonly selectedHighlightMesh: THREE.InstancedMesh | null;
+  readonly annotationHighlightMesh?: THREE.InstancedMesh | null;
   readonly measureHighlightMesh: THREE.InstancedMesh | null;
   readonly selectedOutlineAtoms: readonly RenderAtomInstance[];
+  readonly annotatedOutlineAtoms?: readonly RenderAtomInstance[];
   readonly measuredOutlineAtoms: readonly RenderAtomInstance[];
   readonly activeCamera: THREE.PerspectiveCamera | THREE.OrthographicCamera;
   readonly perspCamera: THREE.PerspectiveCamera;
@@ -266,8 +268,10 @@ export function updateOutlineMatrices(input: OutlineMatrixUpdateInput): void {
     atomOutlineMesh,
     bondOutlineMesh,
     selectedHighlightMesh,
+    annotationHighlightMesh = null,
     measureHighlightMesh,
     selectedOutlineAtoms,
+    annotatedOutlineAtoms = [],
     measuredOutlineAtoms,
     activeCamera,
     perspCamera,
@@ -280,8 +284,9 @@ export function updateOutlineMatrices(input: OutlineMatrixUpdateInput): void {
   const hasSilhouette =
     silhouetteOutline && sceneData !== null && (atomOutlineMesh !== null || bondOutlineMesh !== null);
   const hasSelection = selectedHighlightMesh !== null && selectedOutlineAtoms.length > 0;
+  const hasAnnotated = annotationHighlightMesh !== null && annotatedOutlineAtoms.length > 0;
   const hasMeasured = measureHighlightMesh !== null && measuredOutlineAtoms.length > 0;
-  if (!hasSilhouette && !hasSelection && !hasMeasured) return;
+  if (!hasSilhouette && !hasSelection && !hasAnnotated && !hasMeasured) return;
 
   activeCamera.updateMatrixWorld();
   const isOrtho = activeCamera === orthoCamera;
@@ -355,6 +360,19 @@ export function updateOutlineMatrices(input: OutlineMatrixUpdateInput): void {
     );
   }
 
+  if (annotationHighlightMesh && annotatedOutlineAtoms.length > 0) {
+    writeSphereOutlineMatrices(
+      annotationHighlightMesh,
+      annotatedOutlineAtoms,
+      OUTLINE_TARGET_PX.annotation,
+      OUTLINE_MAX_RATIO.annotation,
+      OUTLINE_MIN_DELTA.annotation,
+      isOrtho,
+      invWorld,
+      scratch,
+    );
+  }
+
   if (measureHighlightMesh && measuredOutlineAtoms.length > 0) {
     writeSphereOutlineMatrices(
       measureHighlightMesh,
@@ -402,25 +420,13 @@ export function buildAtomInstancedMesh(
   return mesh;
 }
 
-export function buildBondInstancedMesh(
-  sceneData: RenderSceneData,
-  geometry: THREE.CylinderGeometry,
-  material: SurfaceMaterial,
+export function writeBondInstancesInPlace(
+  mesh: THREE.InstancedMesh,
+  segments: readonly BondCylinderSegment[],
   scratch: SceneMeshScratchPool,
-): {
-  readonly mesh: THREE.InstancedMesh | null;
-  readonly segments: readonly BondCylinderSegment[];
-} {
-  const segments = expandBondHalvesToCylinders(sceneData.bondHalves);
-  const count = segments.length;
-  if (count === 0) {
-    return { mesh: null, segments };
-  }
-
-  const mesh = new THREE.InstancedMesh(geometry, material, count);
-  mesh.instanceMatrix.setUsage(THREE.StaticDrawUsage);
-
-  for (let i = 0; i < count; i++) {
+): void {
+  const count = Math.min(mesh.count, segments.length);
+  for (let i = 0; i < count; i += 1) {
     const seg = segments[i]!;
     scratch.vecA.set(seg.center[0], seg.center[1], seg.center[2]);
     scratch.vecC.set(seg.direction[0], seg.direction[1], seg.direction[2]);
@@ -442,6 +448,26 @@ export function buildBondInstancedMesh(
   if (mesh.instanceColor) {
     mesh.instanceColor.needsUpdate = true;
   }
+}
+
+export function buildBondInstancedMesh(
+  sceneData: RenderSceneData,
+  geometry: THREE.CylinderGeometry,
+  material: SurfaceMaterial,
+  scratch: SceneMeshScratchPool,
+): {
+  readonly mesh: THREE.InstancedMesh | null;
+  readonly segments: readonly BondCylinderSegment[];
+} {
+  const segments = expandBondHalvesToCylinders(sceneData.bondHalves);
+  const count = segments.length;
+  if (count === 0) {
+    return { mesh: null, segments };
+  }
+
+  const mesh = new THREE.InstancedMesh(geometry, material, count);
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  writeBondInstancesInPlace(mesh, segments, scratch);
   mesh.computeBoundingBox();
   mesh.computeBoundingSphere();
   return { mesh, segments };

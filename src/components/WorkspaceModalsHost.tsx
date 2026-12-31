@@ -2,6 +2,7 @@ import { Suspense, lazy, memo, useCallback, useMemo, useRef, type RefObject } fr
 import { AlertTriangle } from 'lucide-react';
 import { setSelectedAtomIds } from '../editor';
 import type { SnapshotOptions } from '../renderer';
+import { hasAnyHighlightAnnotations } from '../viewer';
 import type {
   FileSystemDirectoryHandleLike,
   FileSystemFileHandleLike,
@@ -372,6 +373,7 @@ export const WorkspaceModalsHost = memo(function WorkspaceModalsHost({
               viewportState.resolvedMeasurements.length > 0 ||
               viewportState.pendingMeasurementAtoms.length > 0
             }
+            hasHighlights={hasAnyHighlightAnnotations(viewportState.highlightAnnotations)}
             onCapture={onCaptureSnapshot}
             onClose={onCloseSnapshot}
           />

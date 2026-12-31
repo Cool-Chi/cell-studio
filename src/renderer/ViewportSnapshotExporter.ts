@@ -41,6 +41,7 @@ export interface SnapshotOptions {
   readonly includeGizmo: boolean;
   readonly includeSelection: boolean;
   readonly includeMeasurements: boolean;
+  readonly includeHighlights?: boolean;
 }
 
 export interface MeasurementSnapshotOverlayInput {
@@ -65,10 +66,13 @@ export interface ViewportSnapshotContext {
   readonly selectedHighlightMesh: THREE.InstancedMesh | null;
   readonly highlightGroup: THREE.Group;
   readonly measurementGroup?: THREE.Group | null;
+  readonly highlightAngleGroup?: THREE.Group | null;
   readonly measurementLine: THREE.Line | null;
   readonly measurementAtoms: readonly RenderAtomInstance[];
   readonly resolvedMeasurements?: readonly ResolvedMeasurement[];
   readonly pendingMeasurementAtoms?: readonly RenderAtomInstance[];
+  readonly isHighlightsVisible?: () => boolean;
+  readonly setHighlightsVisible?: (visible: boolean) => void;
   readonly scratchVecA: THREE.Vector3;
   readonly isContextUnavailable: () => boolean;
   readonly getMaxRenderSize: () => number;
@@ -377,6 +381,7 @@ export async function exportViewportSnapshot(
     selectedHighlightMesh,
     highlightGroup,
     measurementGroup,
+    highlightAngleGroup,
     measurementLine,
     measurementAtoms,
     resolvedMeasurements,
@@ -420,6 +425,8 @@ export async function exportViewportSnapshot(
   const origMeasureHighlightVis = highlightGroup.visible;
   const origMeasureGroupVis = measurementGroup?.visible ?? true;
   const origMeasureLineVis = measurementLine?.visible ?? true;
+  const origHighlightsVis = snapshotCtx.isHighlightsVisible?.() ?? true;
+  const origHighlightAngleGroupVis = highlightAngleGroup?.visible ?? true;
   const liveEffectiveHeight = snapshotCtx.getEffectiveVisibleHeight(Math.max(1, origSize.y));
   const snapshotResolutionScale = computeSnapshotResolutionScale(targetH, liveEffectiveHeight);
 
@@ -482,6 +489,12 @@ export async function exportViewportSnapshot(
         selectedHighlightMesh.visible = options.includeSelection;
       }
       highlightGroup.visible = options.includeMeasurements;
+
+      const includeHighlights = options.includeHighlights ?? true;
+      snapshotCtx.setHighlightsVisible?.(includeHighlights);
+      if (highlightAngleGroup) {
+        highlightAngleGroup.visible = includeHighlights;
+      }
 
       // Suppress WebGL 1px measurement lines when 2D Canvas draws scaled lines/arcs (Q4 Option 1)
       if (measurementGroup) {
@@ -552,6 +565,10 @@ export async function exportViewportSnapshot(
         selectedHighlightMesh.visible = origSelectedVis;
       }
       highlightGroup.visible = origMeasureHighlightVis;
+      snapshotCtx.setHighlightsVisible?.(origHighlightsVis);
+      if (highlightAngleGroup) {
+        highlightAngleGroup.visible = origHighlightAngleGroupVis;
+      }
       if (measurementGroup) {
         measurementGroup.visible = origMeasureGroupVis;
       }

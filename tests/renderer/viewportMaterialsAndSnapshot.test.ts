@@ -887,6 +887,99 @@ describe('ViewportSnapshotExporter', () => {
     h.selectedHighlightMesh.geometry.dispose();
     h.measurementLine.geometry.dispose();
   });
+
+  it('toggles custom highlights and highlightAngleGroup via includeHighlights and restores unconditionally in finally (ADR-065, ADR-087)', async () => {
+    const h = createSnapshotHarness({ depthCueing: false });
+    const highlightAngleGroup = new THREE.Group();
+    highlightAngleGroup.visible = true;
+    let highlightsVisibleState = true;
+    const observedHighlightsDuringRender: Array<{ readonly mesh: boolean; readonly angleGroup: boolean }> = [];
+
+    const origRender = h.snapshotCtx.renderer.render as ReturnType<typeof vi.fn>;
+    h.snapshotCtx.renderer.render = vi.fn((...args: unknown[]) => {
+      observedHighlightsDuringRender.push({
+        mesh: highlightsVisibleState,
+        angleGroup: highlightAngleGroup.visible,
+      });
+      return origRender(...args);
+    }) as unknown as THREE.WebGLRenderer['render'];
+
+    const ctxWithHighlights: ViewportSnapshotContext = {
+      ...h.snapshotCtx,
+      highlightAngleGroup,
+      isHighlightsVisible: () => highlightsVisibleState,
+      setHighlightsVisible: (visible: boolean) => {
+        highlightsVisibleState = visible;
+      },
+    };
+
+    // 1. includeHighlights: false hides both during capture and restores both after
+    await exportViewportSnapshot(ctxWithHighlights, {
+      width: 800,
+      height: 800,
+      background: 'transparent',
+      includeGizmo: false,
+      includeSelection: false,
+      includeMeasurements: false,
+      includeHighlights: false,
+    });
+    expect(observedHighlightsDuringRender[0]).toEqual({ mesh: false, angleGroup: false });
+    expect(highlightsVisibleState).toBe(true);
+    expect(highlightAngleGroup.visible).toBe(true);
+    expect(h.createdCanvas.width).toBe(0);
+    expect(h.createdCanvas.height).toBe(0);
+
+    // 2. includeHighlights: true keeps both visible during capture
+    observedHighlightsDuringRender.length = 0;
+    await exportViewportSnapshot(ctxWithHighlights, {
+      width: 800,
+      height: 800,
+      background: 'white',
+      includeGizmo: false,
+      includeSelection: false,
+      includeMeasurements: false,
+      includeHighlights: true,
+    });
+    expect(observedHighlightsDuringRender[0]).toEqual({ mesh: true, angleGroup: true });
+    expect(highlightsVisibleState).toBe(true);
+    expect(highlightAngleGroup.visible).toBe(true);
+
+    // 3. Even when render throws, finally unconditionally restores highlight visibility and zeros canvas
+    const errHarness = createSnapshotHarness({ renderThrows: true });
+    const errAngleGroup = new THREE.Group();
+    errAngleGroup.visible = true;
+    let errHighlightsVisible = true;
+    await expect(
+      exportViewportSnapshot(
+        {
+          ...errHarness.snapshotCtx,
+          highlightAngleGroup: errAngleGroup,
+          isHighlightsVisible: () => errHighlightsVisible,
+          setHighlightsVisible: (visible: boolean) => {
+            errHighlightsVisible = visible;
+          },
+        },
+        {
+          width: 800,
+          height: 800,
+          background: 'transparent',
+          includeGizmo: false,
+          includeSelection: false,
+          includeMeasurements: false,
+          includeHighlights: false,
+        },
+      ),
+    ).rejects.toThrow('simulated render error');
+    expect(errHighlightsVisible).toBe(true);
+    expect(errAngleGroup.visible).toBe(true);
+    expect(errHarness.createdCanvas.width).toBe(0);
+    expect(errHarness.createdCanvas.height).toBe(0);
+
+    h.selectedHighlightMesh.geometry.dispose();
+    h.measurementLine.geometry.dispose();
+    errHarness.selectedHighlightMesh.geometry.dispose();
+    errHarness.measurementLine.geometry.dispose();
+  });
 });
 
 interface FakeNodeLike {
@@ -1011,7 +1104,7 @@ describe('SnapshotModal decoupled aspect/resolution presets and live auto-previe
       await flushMicrotasks(8);
     });
 
-    // Default initial capture: 1:1 + low = 800x800, transparent background
+    // Default initial capture: 1:1 + low = 800x800, transparent background, includeHighlights true
     expect(capturedOptions[0]).toEqual({
       width: 800,
       height: 800,
@@ -1019,6 +1112,7 @@ describe('SnapshotModal decoupled aspect/resolution presets and live auto-previe
       includeGizmo: true,
       includeSelection: false,
       includeMeasurements: true,
+      includeHighlights: true,
     });
     expect(readAllText(findByTestId(mounted.container, 'snapshot-output-dims')!.node)).toContain(
       '800 × 800 px',
@@ -1139,6 +1233,7 @@ describe('SnapshotModal decoupled aspect/resolution presets and live auto-previe
       includeGizmo: true,
       includeSelection: false,
       includeMeasurements: true,
+      includeHighlights: true,
     });
     expect(findByTestId(mounted.container, 'snapshot-preview-loading')).not.toBeNull();
     expect(findByTestId(mounted.container, 'preview-outdated-badge')).toBeNull();
@@ -1195,6 +1290,7 @@ describe('SnapshotModal decoupled aspect/resolution presets and live auto-previe
       includeGizmo: true,
       includeSelection: false,
       includeMeasurements: true,
+      includeHighlights: true,
     });
 
     // While second preview is rendering, previous image stays mounted (no white flash) alongside loading indicator
@@ -1238,5 +1334,61 @@ describe('SnapshotModal decoupled aspect/resolution presets and live auto-previe
     // 4. Unmount revokes the active preview ObjectURL cleanly
     await mounted.unmount();
     expect(revokedUrls).toEqual(['blob:snapshot-preview-1', 'blob:snapshot-preview-2']);
+  });
+
+  it('toggles includeHighlights switch (default true) and propagates to both preview and Download PNG', async () => {
+    const capturedOptions: SnapshotOptions[] = [];
+    const onCapture = vi.fn(async (options: SnapshotOptions) => {
+      capturedOptions.push(options);
+      return new Blob(['png'], { type: 'image/png' });
+    });
+
+    const mounted = await renderReactTree(
+      createElement(SnapshotModal, {
+        open: true,
+        sourceLabel: 'CsPbBr3.poscar',
+        viewportSize: { width: 1200, height: 800 },
+        maxRenderSize: 4096,
+        hasSelection: false,
+        hasMeasurements: false,
+        hasHighlights: true,
+        onCapture,
+        onClose: vi.fn(),
+      }),
+      'en',
+    );
+    await act(async () => {
+      await flushMicrotasks(8);
+    });
+
+    expect(capturedOptions[0]?.includeHighlights).toBe(true);
+    const switches = collectElements(
+      mounted.container,
+      (node, props) => node.tagName === 'BUTTON' && props?.role === 'switch',
+    );
+    // 4th switch in Overlays is Include custom highlights
+    const highlightsSwitch = switches[switches.length - 1]!;
+    expect(highlightsSwitch.props?.['aria-checked']).toBe(true);
+
+    await act(async () => {
+      (highlightsSwitch.props?.onClick as () => void)();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(PREVIEW_DEBOUNCE_MS);
+      await flushMicrotasks(8);
+    });
+    expect(capturedOptions[capturedOptions.length - 1]?.includeHighlights).toBe(false);
+
+    const downloadBtn = collectElements(
+      mounted.container,
+      (node) => node.tagName === 'BUTTON' && readAllText(node).includes('Download PNG'),
+    )[0]!;
+    await act(async () => {
+      (downloadBtn.props?.onClick as () => void)();
+      await flushMicrotasks(8);
+    });
+    expect(capturedOptions[capturedOptions.length - 1]?.includeHighlights).toBe(false);
+
+    await mounted.unmount();
   });
 });

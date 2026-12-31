@@ -8,5 +8,6 @@ export * from './latticePlane';
 export * from './vectorField';
 export * from './sceneBuilder';
 export * from './measurement';
+export * from './highlights';
 export * from './cameraMath';
 export * from './samples';

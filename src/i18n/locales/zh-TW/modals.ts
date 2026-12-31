@@ -148,6 +148,8 @@ export const zhTWModals = {
   'snapshotModal.includeSelectionNone': '包含原子選取外框（目前無選取）',
   'snapshotModal.includeMeasurements': '包含幾何量測標註',
   'snapshotModal.includeMeasurementsNone': '包含幾何量測標註（目前無量測）',
+  'snapshotModal.includeHighlights': '包含自訂高亮標註',
+  'snapshotModal.includeHighlightsNone': '包含自訂高亮標註 (目前無標註)',
   'snapshotModal.previewTitle': '預覽圖（≤ 1280 px）',
   'snapshotModal.updatingPreview': '更新預覽中...',
   'snapshotModal.previewSize': '預覽尺寸：{width} × {height} px',

@@ -4,6 +4,7 @@ import type { InteractionMode } from '../editor';
 import { useI18n } from '../i18n';
 import {
   DEFAULT_VECTOR_OVERLAY_SETTINGS,
+  EMPTY_HIGHLIGHT_ANNOTATIONS,
   buildLatticePlanes,
   buildRenderScene,
   buildVectorField,
@@ -31,6 +32,7 @@ import {
   createInitialViewerSettings,
   deriveLegacyMeasurementKeys,
   pruneHiddenAtomIdsForStructure,
+  pruneHighlightAnnotationsForStructure,
   pruneVectorFieldForStructure,
   reconcileBondSpecsForStructure,
   resolveMeasurementAtoms,
@@ -82,6 +84,7 @@ export {
   deriveLegacyMeasurementKeys,
   hideAtomIdsInSettings,
   pruneHiddenAtomIdsForStructure,
+  pruneHighlightAnnotationsForStructure,
   pruneMeasurementsForHiddenAtoms,
   reconcileBondSpecsForStructure,
   removeMeasurementById,
@@ -251,13 +254,21 @@ export function useViewportSettings({
     setSettings((prev) => {
       const nextSpecs = reconcileBondSpecsForStructure(structure, prev.bondSpecs, prev.bondRulesMode);
       const nextHidden = pruneHiddenAtomIdsForStructure(prev.hiddenAtomIds, structure);
-      if (nextSpecs === prev.bondSpecs && nextHidden === prev.hiddenAtomIds) {
+      const nextHighlights = pruneHighlightAnnotationsForStructure(prev.highlightAnnotations, structure);
+      if (
+        nextSpecs === prev.bondSpecs &&
+        nextHidden === prev.hiddenAtomIds &&
+        nextHighlights === prev.highlightAnnotations
+      ) {
         return prev;
       }
       return {
         ...prev,
         ...(nextSpecs !== prev.bondSpecs ? { bondSpecs: nextSpecs } : {}),
         ...(nextHidden !== prev.hiddenAtomIds ? { hiddenAtomIds: nextHidden } : {}),
+        ...(nextHighlights !== prev.highlightAnnotations
+          ? { highlightAnnotations: nextHighlights }
+          : {}),
       };
     });
   }, [structure]);
@@ -376,6 +387,8 @@ export function useViewportSettings({
     return createViewportActionsController(runtimeCtx);
   }, []);
 
+  const highlightAnnotations = settings.highlightAnnotations ?? EMPTY_HIGHLIGHT_ANNOTATIONS;
+
   return useMemo(
     () => ({
       settings,
@@ -410,6 +423,7 @@ export function useViewportSettings({
       latticePlanesData,
       vectorOverlaySettings,
       vectorFieldRenderData,
+      highlightAnnotations,
       ...actions,
     }),
     [
@@ -439,6 +453,7 @@ export function useViewportSettings({
       latticePlanesData,
       vectorOverlaySettings,
       vectorFieldRenderData,
+      highlightAnnotations,
       actions,
     ],
   );

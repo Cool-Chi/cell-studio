@@ -12,6 +12,8 @@ import {
   DEFAULT_SAMPLE_ID,
   DEFAULT_VECTOR_OVERLAY_SETTINGS,
   DEFAULT_VIEWER_SETTINGS,
+  EMPTY_HIGHLIGHT_ANNOTATIONS,
+  cloneHighlightAnnotations,
   detectBondSpecs,
   getSampleById,
   loadSampleStructure,
@@ -276,6 +278,7 @@ export function cloneViewerSettings(
       settings.silhouetteOutline ?? DEFAULT_VIEWER_SETTINGS.silhouetteOutline,
     depthCueing: settings.depthCueing ?? DEFAULT_VIEWER_SETTINGS.depthCueing,
     hiddenAtomIds: [...(settings.hiddenAtomIds ?? [])],
+    highlightAnnotations: cloneHighlightAnnotations(settings.highlightAnnotations),
   };
 }
 
@@ -857,6 +860,7 @@ function buildFreshProjectSettings(
         bondRulesMode: 'auto',
         customCutoffs: {},
         hiddenAtomIds: [],
+        highlightAnnotations: EMPTY_HIGHLIGHT_ANNOTATIONS,
       },
       input.theme ?? inheritedSettings.theme,
     );

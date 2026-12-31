@@ -28,6 +28,7 @@ export interface SnapshotModalProps {
   readonly maxRenderSize: number;
   readonly hasSelection: boolean;
   readonly hasMeasurements: boolean;
+  readonly hasHighlights?: boolean;
   readonly onCapture: (options: SnapshotOptions) => Promise<Blob>;
   readonly onClose: () => void;
 }
@@ -79,6 +80,7 @@ export function SnapshotModal({
   maxRenderSize,
   hasSelection,
   hasMeasurements,
+  hasHighlights = false,
   onCapture,
   onClose,
 }: SnapshotModalProps) {
@@ -134,6 +136,7 @@ export function SnapshotModal({
   const [includeGizmo, setIncludeGizmo] = useState<boolean>(true);
   const [includeSelection, setIncludeSelection] = useState<boolean>(false);
   const [includeMeasurements, setIncludeMeasurements] = useState<boolean>(true);
+  const [includeHighlights, setIncludeHighlights] = useState<boolean>(true);
 
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [previewDims, setPreviewDims] = useState<{ width: number; height: number } | null>(null);
@@ -228,6 +231,7 @@ export function SnapshotModal({
       includeGizmo,
       includeSelection,
       includeMeasurements,
+      includeHighlights,
     };
 
     const runPreview = async () => {
@@ -286,6 +290,7 @@ export function SnapshotModal({
     includeGizmo,
     includeSelection,
     includeMeasurements,
+    includeHighlights,
   ]);
 
   const handleDownloadPng = async () => {
@@ -299,6 +304,7 @@ export function SnapshotModal({
         includeGizmo,
         includeSelection,
         includeMeasurements,
+        includeHighlights,
       });
       if (unmountedRef.current) return;
       downloadBlobFile(blob, `${sanitizeFileStem(sourceLabel)}_snapshot.png`);
@@ -521,6 +527,18 @@ export function SnapshotModal({
                 }
                 checked={includeMeasurements}
                 onChange={setIncludeMeasurements}
+              />
+            </div>
+            <div className="py-1.5">
+              <Switch
+                size="sm"
+                label={
+                  hasHighlights
+                    ? t('snapshotModal.includeHighlights')
+                    : t('snapshotModal.includeHighlightsNone')
+                }
+                checked={includeHighlights}
+                onChange={setIncludeHighlights}
               />
             </div>
           </div>

@@ -470,4 +470,111 @@ describe('ProjectArchiveV1 (.cellstudio.json)', () => {
     const { archive: degraded } = deserializeProjectArchive(JSON.stringify(nonArrayHidden));
     expect(degraded.viewerSettings.hiddenAtomIds).toEqual([]);
   });
+
+  it('round-trips highlightAnnotations, defaults legacy archives cleanly, and sanitizes corrupt entries (ADR-087)', () => {
+    const baseArchive = makeSampleArchive();
+    const validIds = baseArchive.structure.current.atoms.map((a) => a.id);
+    const archiveWithHighlights: ProjectArchiveV1 = {
+      ...baseArchive,
+      viewerSettings: {
+        ...baseArchive.viewerSettings,
+        highlightAnnotations: {
+          atoms: [{ id: `atom:${validIds[0]!}`, atomId: validIds[0]!, colorHex: '#E11D48' }],
+          bonds: [
+            {
+              id: `bond:${[validIds[0]!, validIds[1]!].sort().join('|')}`,
+              atomIdA: validIds[0]!,
+              atomIdB: validIds[1]!,
+              colorHex: '#2563EB',
+              thicknessMultiplier: 2.5,
+            },
+          ],
+          angles: [
+            {
+              id: `angle:${validIds[1]!}|${validIds[0]!}|${validIds[2]!}`,
+              atomIdA: validIds[1]!,
+              vertexAtomId: validIds[0]!,
+              atomIdC: validIds[2]!,
+              colorHex: '#059669',
+              showSector: false,
+            },
+          ],
+        },
+      },
+    };
+
+    const json = serializeProjectArchive(archiveWithHighlights);
+    const { archive: restored, warnings } = deserializeProjectArchive(json);
+    expect(warnings).toHaveLength(0);
+    expect(restored.viewerSettings.highlightAnnotations).toEqual(
+      archiveWithHighlights.viewerSettings.highlightAnnotations,
+    );
+
+    // Legacy archive without highlightAnnotations loads with 0 warnings and empty collections
+    const parsedLegacy = JSON.parse(serializeProjectArchive(baseArchive)) as Record<string, unknown>;
+    const legacySettings = parsedLegacy.viewerSettings as Record<string, unknown>;
+    delete legacySettings.highlightAnnotations;
+    const { archive: legacyRestored, warnings: legacyWarnings } = deserializeProjectArchive(
+      JSON.stringify(parsedLegacy),
+    );
+    expect(legacyWarnings).toHaveLength(0);
+    expect(legacyRestored.viewerSettings.highlightAnnotations).toEqual({
+      atoms: [],
+      bonds: [],
+      angles: [],
+    });
+
+    // Corrupt / stale / out-of-range highlight entries are sanitized cleanly
+    const corrupt = {
+      ...parsedLegacy,
+      viewerSettings: {
+        ...legacySettings,
+        highlightAnnotations: {
+          atoms: [
+            { id: 'bad-hex', atomId: validIds[0], colorHex: 'not-a-color' },
+            { id: 'stale', atomId: 'deleted-id', colorHex: '#e11d48' },
+          ],
+          bonds: [
+            {
+              id: 'self-bond',
+              atomIdA: validIds[0],
+              atomIdB: validIds[0],
+              colorHex: '#2563eb',
+              thicknessMultiplier: 2.0,
+            },
+            {
+              id: 'clamped-bond',
+              atomIdA: validIds[1],
+              atomIdB: validIds[0],
+              colorHex: '#2563EB',
+              thicknessMultiplier: 99,
+            },
+          ],
+          angles: [
+            {
+              id: 'dup-vertex',
+              atomIdA: validIds[0],
+              vertexAtomId: validIds[0],
+              atomIdC: validIds[2],
+              colorHex: '#059669',
+            },
+            {
+              id: 'default-sector',
+              atomIdA: validIds[1],
+              vertexAtomId: validIds[0],
+              atomIdC: validIds[2],
+              colorHex: '#059669',
+            },
+          ],
+        },
+      },
+    };
+    const { archive: sanitized } = deserializeProjectArchive(JSON.stringify(corrupt));
+    expect(sanitized.viewerSettings.highlightAnnotations?.atoms).toHaveLength(1);
+    expect(sanitized.viewerSettings.highlightAnnotations?.atoms[0]?.colorHex).toBe('#E11D48');
+    expect(sanitized.viewerSettings.highlightAnnotations?.bonds).toHaveLength(1);
+    expect(sanitized.viewerSettings.highlightAnnotations?.bonds[0]?.thicknessMultiplier).toBe(4);
+    expect(sanitized.viewerSettings.highlightAnnotations?.angles).toHaveLength(1);
+    expect(sanitized.viewerSettings.highlightAnnotations?.angles[0]?.showSector).toBe(true);
+  });
 });

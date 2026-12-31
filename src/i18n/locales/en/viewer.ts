@@ -118,6 +118,7 @@ export const enViewer = {
   'inspector.measurementHintAngle': 'Pick 3 atoms in the 3D viewport to pin a bond angle. Repeat to add multiple measurements.',
   'inspector.measurementPendingTitle': 'In progress ({count}/{target})',
   'inspector.measurementRemoveAria': 'Remove measurement {value}',
+  'inspector.measurementHighlightAria': 'Highlight measurement {value}',
   'inspector.angleDegenerate': 'Degenerate',
   'inspector.polyhedronTitle': 'Coordination polyhedron',
   'inspector.polyhedronCn': 'CN',
@@ -169,6 +170,25 @@ export const enViewer = {
   'visibility.showAll': 'Show all',
   'visibility.showOne': 'Show',
   'visibility.showOneAria': 'Show {element} #{index}',
+
+  // Custom Highlight Annotations
+  'highlights.title': 'Highlights',
+  'highlights.clearAll': 'Clear all',
+  'highlights.colorLabel': 'Annotation color',
+  'highlights.paletteAria': 'Highlight annotation color palette',
+  'highlights.swatchAria': 'Select highlight color {color}',
+  'highlights.bondThicknessLabel': 'Bond width',
+  'highlights.bondThicknessAria': 'Highlight bond thickness scale',
+  'highlights.addAtoms': 'Highlight atoms ({count})',
+  'highlights.addBond': 'Highlight bond',
+  'highlights.addAngle': 'Highlight angle',
+  'highlights.emptyHint': 'Select atoms in the 3D viewport or promote a measurement to pin presentation highlights.',
+  'highlights.kindAtom': 'Atom outline',
+  'highlights.kindBond': 'Bond ({thickness}x)',
+  'highlights.kindAngle': 'Bond angle',
+  'highlights.sectorLabel': 'Sector',
+  'highlights.toggleSectorAria': 'Toggle translucent sector for {label}',
+  'highlights.removeAria': 'Remove highlight {label}',
 
   // Bond Rules Section
   'bondRules.completeBoundary': 'Complete boundary ligands',

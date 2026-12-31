@@ -7,7 +7,15 @@ import {
   type KeyboardEvent,
   type MutableRefObject,
 } from 'react';
-import { BarChart3, Diamond, Eye, SlidersHorizontal, Trash2, X } from 'lucide-react';
+import {
+  BarChart3,
+  Diamond,
+  Eye,
+  Highlighter,
+  SlidersHorizontal,
+  Trash2,
+  X,
+} from 'lucide-react';
 import type { CutoffMode, PerovskiteSiteRole, StructureAnalysisReport } from '../analysis';
 import type { SelectiveDynamicsFlags, StructureState, Vec3 } from '../core';
 import { idsToIndices, type InteractionMode } from '../editor';
@@ -24,7 +32,12 @@ import { useI18n } from '../i18n';
 import { useLiquidIndicator, type SheetAnchorMetrics } from '../motion';
 import type { SymmetryAnalysisResult, WyckoffOrbit } from '../symmetry';
 import {
+  DEFAULT_BOND_HIGHLIGHT_THICKNESS,
+  DEFAULT_HIGHLIGHT_COLOR_HEX,
+  EMPTY_HIGHLIGHT_ANNOTATIONS,
   getElementColor,
+  type BondHighlightThickness,
+  type HighlightAnnotationState,
   type MeasurementMode,
   type RenderAtomInstance,
   type RenderPolyhedron,
@@ -36,6 +49,7 @@ import {
 import { AnalysisPanel } from './AnalysisPanel';
 import { AtomEditSection } from './AtomEditSection';
 import { ControlPanel } from './ControlPanel';
+import { HighlightAnnotationSection } from './HighlightAnnotationSection';
 import { RightPanelShell, type MobileSheetSnap } from './RightPanelShell';
 import { SymmetryPanel } from './SymmetryPanel';
 import { Button, SectionHeader } from './ui';
@@ -64,6 +78,7 @@ export interface InspectorInspectSlice {
   readonly measurementMode?: MeasurementMode;
   readonly selectedAtomIds: ReadonlySet<string>;
   readonly hiddenAtomIds?: readonly string[];
+  readonly highlightAnnotations?: HighlightAnnotationState;
   readonly lastPickedAtom: RenderAtomInstance | null;
   readonly measurementAtoms: readonly RenderAtomInstance[];
   readonly resolvedMeasurements?: readonly ResolvedMeasurement[];
@@ -71,6 +86,29 @@ export interface InspectorInspectSlice {
   readonly resolveElementColor?: (symbol: string) => string;
   readonly onClearMeasurement: () => void;
   readonly onRemoveMeasurement?: (id: string) => void;
+  readonly onAddAtomHighlights?: (atomIds: readonly string[], colorHex: string) => void;
+  readonly onAddBondHighlight?: (
+    atomIdA: string,
+    atomIdB: string,
+    colorHex: string,
+    thicknessScale: BondHighlightThickness,
+  ) => void;
+  readonly onAddAngleHighlight?: (
+    atomIdA: string,
+    vertexAtomId: string,
+    atomIdC: string,
+    colorHex: string,
+    showSector?: boolean,
+  ) => void;
+  readonly onPromoteMeasurementToHighlight?: (
+    measurement: ResolvedMeasurement,
+    colorHex: string,
+    thicknessScale?: BondHighlightThickness,
+    showSector?: boolean,
+  ) => void;
+  readonly onToggleAngleHighlightSector?: (id: string) => void;
+  readonly onRemoveHighlightAnnotation?: (kind: 'atom' | 'bond' | 'angle', id: string) => void;
+  readonly onClearHighlightAnnotations?: () => void;
   readonly onSubstitute: (indices: readonly number[], newElement: string) => void;
   readonly onSetPosition: (index: number, coord: Vec3, mode: 'Direct' | 'Cartesian') => void;
   readonly onBatchShift: (indices: readonly number[], delta: Vec3, mode: 'Direct' | 'Cartesian') => void;
@@ -316,6 +354,12 @@ export const InspectorPanel = memo(function InspectorPanel({
 }: InspectorPanelProps) {
   const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<PanelTab>('inspect');
+  const [activeHighlightColor, setActiveHighlightColor] = useState<string>(
+    DEFAULT_HIGHLIGHT_COLOR_HEX,
+  );
+  const [activeBondThickness, setActiveBondThickness] = useState<BondHighlightThickness>(
+    DEFAULT_BOND_HIGHLIGHT_THICKNESS,
+  );
 
   const resolveElementColor = inspect.resolveElementColor ?? getElementColor;
   const { onSymmetryTabActiveChange } = symmetry;
@@ -671,19 +715,41 @@ export const InspectorPanel = memo(function InspectorPanel({
                                     {valueText}
                                   </div>
                                 </div>
-                                {inspect.onRemoveMeasurement && (
-                                  <button
-                                    type="button"
-                                    onClick={() => inspect.onRemoveMeasurement?.(rec.id)}
-                                    aria-label={t('inspector.measurementRemoveAria', {
-                                      value: valueText,
-                                    })}
-                                    data-testid={`inspector-remove-measurement-${rec.id}`}
-                                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[length:var(--text-sm)] text-[var(--color-text-muted)] transition-[background-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-danger-subtle)] hover:text-[var(--color-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
-                                  >
-                                    <X className="h-3.5 w-3.5" aria-hidden="true" />
-                                  </button>
-                                )}
+                                <div className="flex shrink-0 items-center gap-1">
+                                  {inspect.onPromoteMeasurementToHighlight && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        inspect.onPromoteMeasurementToHighlight?.(
+                                          rec,
+                                          activeHighlightColor,
+                                          activeBondThickness,
+                                          true,
+                                        )
+                                      }
+                                      aria-label={t('inspector.measurementHighlightAria', {
+                                        value: valueText,
+                                      })}
+                                      data-testid={`inspector-highlight-measurement-${rec.id}`}
+                                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[length:var(--text-sm)] text-[var(--color-text-muted)] transition-[background-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-accent-subtle)] hover:text-[var(--color-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+                                    >
+                                      <Highlighter className="h-3.5 w-3.5" aria-hidden="true" />
+                                    </button>
+                                  )}
+                                  {inspect.onRemoveMeasurement && (
+                                    <button
+                                      type="button"
+                                      onClick={() => inspect.onRemoveMeasurement?.(rec.id)}
+                                      aria-label={t('inspector.measurementRemoveAria', {
+                                        value: valueText,
+                                      })}
+                                      data-testid={`inspector-remove-measurement-${rec.id}`}
+                                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[length:var(--text-sm)] text-[var(--color-text-muted)] transition-[background-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-danger-subtle)] hover:text-[var(--color-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+                                    >
+                                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                                    </button>
+                                  )}
+                                </div>
                               </li>
                             );
                           }
@@ -712,19 +778,41 @@ export const InspectorPanel = memo(function InspectorPanel({
                                   </span>
                                 </div>
                               </div>
-                              {inspect.onRemoveMeasurement && (
-                                <button
-                                  type="button"
-                                  onClick={() => inspect.onRemoveMeasurement?.(rec.id)}
-                                  aria-label={t('inspector.measurementRemoveAria', {
-                                    value: valueText,
-                                  })}
-                                  data-testid={`inspector-remove-measurement-${rec.id}`}
-                                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[length:var(--text-sm)] text-[var(--color-text-muted)] transition-[background-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-danger-subtle)] hover:text-[var(--color-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
-                                >
-                                  <X className="h-3.5 w-3.5" aria-hidden="true" />
-                                </button>
-                              )}
+                              <div className="flex shrink-0 items-center gap-1">
+                                {inspect.onPromoteMeasurementToHighlight && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      inspect.onPromoteMeasurementToHighlight?.(
+                                        rec,
+                                        activeHighlightColor,
+                                        activeBondThickness,
+                                        true,
+                                      )
+                                    }
+                                    aria-label={t('inspector.measurementHighlightAria', {
+                                      value: valueText,
+                                    })}
+                                    data-testid={`inspector-highlight-measurement-${rec.id}`}
+                                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[length:var(--text-sm)] text-[var(--color-text-muted)] transition-[background-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-accent-subtle)] hover:text-[var(--color-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+                                  >
+                                    <Highlighter className="h-3.5 w-3.5" aria-hidden="true" />
+                                  </button>
+                                )}
+                                {inspect.onRemoveMeasurement && (
+                                  <button
+                                    type="button"
+                                    onClick={() => inspect.onRemoveMeasurement?.(rec.id)}
+                                    aria-label={t('inspector.measurementRemoveAria', {
+                                      value: valueText,
+                                    })}
+                                    data-testid={`inspector-remove-measurement-${rec.id}`}
+                                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[length:var(--text-sm)] text-[var(--color-text-muted)] transition-[background-color,color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-danger-subtle)] hover:text-[var(--color-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+                                  >
+                                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                                  </button>
+                                )}
+                              </div>
                             </li>
                           );
                         })}
@@ -734,6 +822,23 @@ export const InspectorPanel = memo(function InspectorPanel({
                 )}
               </section>
             )}
+
+            {/* Presentation Highlight Annotations */}
+            <HighlightAnnotationSection
+              structure={inspect.structure}
+              selectedAtomIds={inspect.selectedAtomIds}
+              highlightAnnotations={inspect.highlightAnnotations ?? EMPTY_HIGHLIGHT_ANNOTATIONS}
+              activeColorHex={activeHighlightColor}
+              activeBondThickness={activeBondThickness}
+              onChangeActiveColorHex={setActiveHighlightColor}
+              onChangeActiveBondThickness={setActiveBondThickness}
+              onAddAtomHighlights={inspect.onAddAtomHighlights}
+              onAddBondHighlight={inspect.onAddBondHighlight}
+              onAddAngleHighlight={inspect.onAddAngleHighlight}
+              onToggleAngleSector={inspect.onToggleAngleHighlightSector}
+              onRemoveAnnotation={inspect.onRemoveHighlightAnnotation}
+              onClearAll={inspect.onClearHighlightAnnotations}
+            />
 
             {/* Coordination Polyhedron Metrics (when selected atom is an active polyhedron center) */}
             {selectedPolyhedron && (

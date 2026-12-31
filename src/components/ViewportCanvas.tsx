@@ -10,19 +10,21 @@ import type { Mat3 } from '../core';
 import type { InteractionMode } from '../editor';
 import { useI18n } from '../i18n';
 import type { CameraSnapshotState } from '../io';
-import type {
-  AxisPreset,
-  HitCandidate,
-  LatticePlaneRule,
-  ProjectionMode,
-  RenderAtomInstance,
-  RenderLatticePlanesData,
-  RenderSceneData,
-  RenderVectorFieldData,
-  ResolvedMeasurement,
-  ShadingStyle,
-  ThemeMode,
-  VectorOverlaySettings,
+import {
+  EMPTY_HIGHLIGHT_ANNOTATIONS,
+  type AxisPreset,
+  type HighlightAnnotationState,
+  type HitCandidate,
+  type LatticePlaneRule,
+  type ProjectionMode,
+  type RenderAtomInstance,
+  type RenderLatticePlanesData,
+  type RenderSceneData,
+  type RenderVectorFieldData,
+  type ResolvedMeasurement,
+  type ShadingStyle,
+  type ThemeMode,
+  type VectorOverlaySettings,
 } from '../viewer';
 import {
   AxisGizmo,
@@ -63,6 +65,7 @@ export interface ViewportCanvasProps {
   readonly measurementAtoms: readonly RenderAtomInstance[];
   readonly resolvedMeasurements?: readonly ResolvedMeasurement[];
   readonly pendingMeasurementAtoms?: readonly RenderAtomInstance[];
+  readonly highlightAnnotations?: HighlightAnnotationState;
   readonly interactionMode: InteractionMode;
   readonly boxSelectMode?: boolean;
   readonly multiSelectMode?: boolean;
@@ -102,6 +105,7 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
       measurementAtoms,
       resolvedMeasurements,
       pendingMeasurementAtoms,
+      highlightAnnotations = EMPTY_HIGHLIGHT_ANNOTATIONS,
       interactionMode,
       boxSelectMode = false,
       multiSelectMode = false,
@@ -134,6 +138,7 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
     const interactionModeRef = useRef<InteractionMode>(interactionMode);
     const boxSelectModeRef = useRef<boolean>(boxSelectMode);
     const multiSelectModeRef = useRef<boolean>(multiSelectMode);
+    const highlightAnnotationsRef = useRef<HighlightAnnotationState>(highlightAnnotations);
     const onPickRef = useRef(onPick);
     const onBoxSelectCommitRef = useRef(onBoxSelectCommit);
     const consumePendingCameraStateRef = useRef(consumePendingCameraState);
@@ -147,6 +152,7 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
     interactionModeRef.current = interactionMode;
     boxSelectModeRef.current = boxSelectMode;
     multiSelectModeRef.current = multiSelectMode;
+    highlightAnnotationsRef.current = highlightAnnotations;
     onPickRef.current = onPick;
     onBoxSelectCommitRef.current = onBoxSelectCommit;
     consumePendingCameraStateRef.current = consumePendingCameraState;
@@ -238,6 +244,7 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
       viewport.setInteractionMode(interactionModeRef.current);
       viewport.setBoxSelectMode(boxSelectModeRef.current);
       viewport.setMultiSelectMode(multiSelectModeRef.current);
+      viewport.setHighlightAnnotations(highlightAnnotationsRef.current);
 
       const initialInset = getInitialBottomInsetRef.current?.() ?? 0;
       if (initialInset > 0) {
@@ -368,6 +375,11 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
       }
       viewport.setMeasurementAtoms(measurementAtoms);
     }, [measurementAtoms, resolvedMeasurements, pendingMeasurementAtoms]);
+
+    // Tier-2 pure visual sync for custom atom, bond, and angle highlight annotations (ADR-078)
+    useEffect(() => {
+      viewportRef.current?.setHighlightAnnotations(highlightAnnotations);
+    }, [highlightAnnotations]);
 
     useEffect(() => {
       viewportRef.current?.setInteractionMode(interactionMode);

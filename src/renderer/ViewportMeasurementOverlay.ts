@@ -18,9 +18,11 @@ import {
   computeAngleLabelAnchor,
   measureAngle,
   measureDistance,
+  type AngleHighlightAnnotation,
   type RenderAtomInstance,
   type ResolvedMeasurement,
 } from '../viewer';
+import { buildAngleSectorGeometryData, resolveAngleHighlightTriplet } from './renderingMath';
 
 export interface MeasurementOverlayItem {
   readonly id: string;
@@ -40,9 +42,11 @@ export class ViewportMeasurementOverlay {
   private readonly onOverlaysChange?: (overlays: readonly MeasurementOverlayItem[]) => void;
 
   private readonly measurementGroup: THREE.Group;
+  private readonly highlightAngleGroup: THREE.Group;
   private resolvedMeasurements: readonly ResolvedMeasurement[] = [];
   private pendingAtoms: readonly RenderAtomInstance[] = [];
   private highlightedAtoms: readonly RenderAtomInstance[] = [];
+  private highlightAngles: readonly AngleHighlightAnnotation[] = [];
 
   private dashedLineSegments: THREE.LineSegments | null = null;
   private angleArcSegments: THREE.LineSegments | null = null;
@@ -59,11 +63,21 @@ export class ViewportMeasurementOverlay {
     this.onOverlaysChange = onOverlaysChange;
     this.measurementGroup = new THREE.Group();
     this.measurementGroup.name = 'measurement-overlay-group';
-    this.scene.add(this.measurementGroup);
+    this.highlightAngleGroup = new THREE.Group();
+    this.highlightAngleGroup.name = 'highlight-angle-overlay-group';
+    this.scene.add(this.measurementGroup, this.highlightAngleGroup);
   }
 
   public getMeasurementGroup(): THREE.Group {
     return this.measurementGroup;
+  }
+
+  public getHighlightAngleGroup(): THREE.Group {
+    return this.highlightAngleGroup;
+  }
+
+  public setHighlightAnglesVisible(visible: boolean): void {
+    this.highlightAngleGroup.visible = visible;
   }
 
   public getMeasurementLine(): THREE.Line | null {
@@ -255,12 +269,88 @@ export class ViewportMeasurementOverlay {
     }
   }
 
+  public setHighlightAngles(
+    angles: readonly AngleHighlightAnnotation[],
+    atoms: readonly RenderAtomInstance[],
+  ): void {
+    this.highlightAngles = angles;
+    this.rebuildHighlightAngles(atoms);
+  }
+
+  public rebuildHighlightAngles(atoms: readonly RenderAtomInstance[]): void {
+    this.clearHighlightAngleMeshes();
+    if (this.highlightAngles.length === 0 || atoms.length === 0) return;
+
+    for (let i = 0; i < this.highlightAngles.length; i += 1) {
+      const ann = this.highlightAngles[i]!;
+      const triplet = resolveAngleHighlightTriplet(ann, atoms);
+      if (!triplet) continue;
+
+      const [atomA, vertex, atomC] = triplet;
+      const arcPoints = computeAngleArcPoints(atomA.cart, vertex.cart, atomC.cart);
+      if (arcPoints.length < 2) continue;
+
+      // 3D crisp angle arc (renderOrder = 9, ADR-087)
+      const arcPositions = new Float32Array((arcPoints.length - 1) * 6);
+      for (let j = 0; j + 1 < arcPoints.length; j += 1) {
+        const p0 = arcPoints[j]!;
+        const p1 = arcPoints[j + 1]!;
+        const offset = j * 6;
+        arcPositions[offset] = p0[0];
+        arcPositions[offset + 1] = p0[1];
+        arcPositions[offset + 2] = p0[2];
+        arcPositions[offset + 3] = p1[0];
+        arcPositions[offset + 4] = p1[1];
+        arcPositions[offset + 5] = p1[2];
+      }
+      const arcGeo = new THREE.BufferGeometry();
+      arcGeo.setAttribute('position', new THREE.BufferAttribute(arcPositions, 3));
+      const arcMat = new THREE.LineBasicMaterial({
+        color: ann.colorHex,
+        transparent: true,
+        opacity: 0.96,
+        depthTest: true,
+        depthWrite: false,
+        fog: false,
+      });
+      const arcLines = new THREE.LineSegments(arcGeo, arcMat);
+      arcLines.renderOrder = 9;
+      arcLines.frustumCulled = false;
+      this.highlightAngleGroup.add(arcLines);
+
+      // Optional translucent 3D sector fill (DoubleSide, depthWrite: false, renderOrder = 9)
+      if (ann.showSector) {
+        const sectorPositions = buildAngleSectorGeometryData(vertex.cart, arcPoints);
+        if (sectorPositions.length > 0) {
+          const sectorGeo = new THREE.BufferGeometry();
+          sectorGeo.setAttribute('position', new THREE.BufferAttribute(sectorPositions, 3));
+          const sectorMat = new THREE.MeshBasicMaterial({
+            color: ann.colorHex,
+            side: THREE.DoubleSide,
+            transparent: true,
+            opacity: 0.24,
+            depthTest: true,
+            depthWrite: false,
+            fog: false,
+          });
+          const sectorMesh = new THREE.Mesh(sectorGeo, sectorMat);
+          sectorMesh.renderOrder = 9;
+          sectorMesh.frustumCulled = false;
+          this.highlightAngleGroup.add(sectorMesh);
+        }
+      }
+    }
+  }
+
   public dispose(): void {
     this.clearMeshes();
+    this.clearHighlightAngleMeshes();
     this.scene.remove(this.measurementGroup);
+    this.scene.remove(this.highlightAngleGroup);
     this.resolvedMeasurements = [];
     this.pendingAtoms = [];
     this.highlightedAtoms = [];
+    this.highlightAngles = [];
     this.lastOverlaySignature = '';
   }
 
@@ -276,6 +366,25 @@ export class ViewportMeasurementOverlay {
       this.angleArcSegments.geometry.dispose();
       (this.angleArcSegments.material as THREE.Material).dispose();
       this.angleArcSegments = null;
+    }
+  }
+
+  private clearHighlightAngleMeshes(): void {
+    while (this.highlightAngleGroup.children.length > 0) {
+      const child = this.highlightAngleGroup.children[0]!;
+      this.highlightAngleGroup.remove(child);
+      if (
+        child instanceof THREE.Mesh ||
+        child instanceof THREE.LineSegments ||
+        child instanceof THREE.Line
+      ) {
+        child.geometry.dispose();
+        if (Array.isArray(child.material)) {
+          child.material.forEach((m) => m.dispose());
+        } else {
+          child.material.dispose();
+        }
+      }
     }
   }
 

@@ -12,18 +12,20 @@ import * as THREE from 'three';
 import type { Mat3 } from '../core';
 import type { InteractionMode } from '../editor';
 import type { CameraSnapshotState } from '../io';
-import type {
-  AxisPreset,
-  HitCandidate,
-  LatticePlaneRule,
-  ProjectionMode,
-  RenderAtomInstance,
-  RenderLatticePlanesData,
-  RenderSceneData,
-  RenderVectorFieldData,
-  ResolvedMeasurement,
-  ShadingStyle,
-  ThemeMode,
+import {
+  EMPTY_HIGHLIGHT_ANNOTATIONS,
+  type AxisPreset,
+  type HighlightAnnotationState,
+  type HitCandidate,
+  type LatticePlaneRule,
+  type ProjectionMode,
+  type RenderAtomInstance,
+  type RenderLatticePlanesData,
+  type RenderSceneData,
+  type RenderVectorFieldData,
+  type ResolvedMeasurement,
+  type ShadingStyle,
+  type ThemeMode,
 } from '../viewer';
 
 import type { AxisGizmo } from './AxisGizmo';
@@ -121,6 +123,7 @@ export class CrystalViewport {
   private interactionMode: InteractionMode = 'inspect';
   private boxSelectMode = false;
   private multiSelectMode = false;
+  private highlightAnnotations: HighlightAnnotationState = EMPTY_HIGHLIGHT_ANNOTATIONS;
 
   private readonly scratchSnapshotVec = new THREE.Vector3();
   private readonly resizeObserver: ResizeObserver;
@@ -348,12 +351,23 @@ export class CrystalViewport {
 
   public setSceneData(sceneData: RenderSceneData, resetCamera = false): void {
     this.sceneMeshes.setSceneData(sceneData, this.measurementOverlay.getHighlightedAtoms());
+    this.measurementOverlay.setHighlightAngles(this.highlightAnnotations.angles, sceneData.atoms);
     this.polyhedraLayer.update(sceneData.polyhedra);
     if (resetCamera) {
       this.resetView();
     } else {
       this.requestRender();
     }
+  }
+
+  public setHighlightAnnotations(annotations: HighlightAnnotationState): void {
+    this.highlightAnnotations = annotations;
+    this.sceneMeshes.setHighlightAnnotations(annotations);
+    this.measurementOverlay.setHighlightAngles(
+      annotations.angles,
+      this.sceneMeshes.getSceneData()?.atoms ?? [],
+    );
+    this.requestRender();
   }
 
   public setMeasurements(
@@ -417,10 +431,13 @@ export class CrystalViewport {
         selectedHighlightMesh: snap.selectedHighlightMesh,
         highlightGroup: snap.highlightGroup,
         measurementGroup: this.measurementOverlay.getMeasurementGroup(),
+        highlightAngleGroup: this.measurementOverlay.getHighlightAngleGroup(),
         measurementLine: this.measurementOverlay.getMeasurementLine(),
         measurementAtoms: this.measurementOverlay.getHighlightedAtoms(),
         resolvedMeasurements: this.measurementOverlay.getResolvedMeasurements(),
         pendingMeasurementAtoms: this.measurementOverlay.getPendingAtoms(),
+        isHighlightsVisible: () => this.sceneMeshes.isHighlightsVisible(),
+        setHighlightsVisible: (visible) => this.sceneMeshes.setHighlightsVisible(visible),
         scratchVecA: this.scratchSnapshotVec,
         isContextUnavailable: () => this.renderLoop.isContextUnavailable(),
         getMaxRenderSize: () => this.getMaxRenderSize(),
@@ -498,6 +515,7 @@ export class CrystalViewport {
     if (sceneData) {
       this.polyhedraLayer.update(sceneData.polyhedra);
       this.measurementOverlay.rebuildMeasurementLines();
+      this.measurementOverlay.rebuildHighlightAngles(sceneData.atoms);
     }
     this.latticePlaneLayer.update(this.latticePlanesData);
     if (this.latticePlaneRules.length > 0) {

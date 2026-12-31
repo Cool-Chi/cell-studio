@@ -8,7 +8,16 @@
  * - Procedural 4-step toon gradient ramp data
  * - Selection vs measurement outline deduplication (measurement takes priority)
  */
-import type { RenderAtomInstance, RenderBondHalf, ShadingStyle, ThemeMode } from '../viewer';
+import {
+  buildBondHighlightPairKey,
+  type AngleHighlightAnnotation,
+  type AtomHighlightAnnotation,
+  type BondHighlightAnnotation,
+  type RenderAtomInstance,
+  type RenderBondHalf,
+  type ShadingStyle,
+  type ThemeMode,
+} from '../viewer';
 
 export const DARK_VIEWPORT_BG = 0x0b0d10;
 export const LIGHT_VIEWPORT_BG = 0xf5f7fa;
@@ -36,6 +45,7 @@ export const OUTLINE_TARGET_PX = {
   silhouetteAtom: 1.75,
   silhouetteBond: 1.5,
   selection: 2.75,
+  annotation: 2.8,
   measurement: 2.85,
 } as const;
 
@@ -43,6 +53,7 @@ export const OUTLINE_MAX_RATIO = {
   silhouetteAtom: 0.28,
   silhouetteBond: 0.52,
   selection: 0.45,
+  annotation: 0.46,
   measurement: 0.48,
 } as const;
 
@@ -50,6 +61,7 @@ export const OUTLINE_MIN_DELTA = {
   silhouetteAtom: 0.015,
   silhouetteBond: 0.01,
   selection: 0.03,
+  annotation: 0.032,
   measurement: 0.035,
 } as const;
 
@@ -83,6 +95,15 @@ export interface DepthCueingFogRange {
 export interface HighlightAtomPartition {
   readonly selectedOnly: readonly RenderAtomInstance[];
   readonly measured: readonly RenderAtomInstance[];
+}
+
+export interface AnnotatedAtomEntry {
+  readonly atom: RenderAtomInstance;
+  readonly colorHex: string;
+}
+
+export interface HighlightAtomPartitionWithAnnotations extends HighlightAtomPartition {
+  readonly annotated: readonly AnnotatedAtomEntry[];
 }
 
 export type SnapshotFogBackground = 'transparent' | 'white' | 'current';
@@ -420,6 +441,53 @@ export function partitionHighlightAtoms(
   return { selectedOnly, measured };
 }
 
+/**
+ * Splits highlighted atoms into three mutually exclusive outline buckets with strict priority:
+ * Measurement (renderOrder 5) > Selection (renderOrder 4) > Custom Highlight Annotation (renderOrder 4.5).
+ * Matches custom atom annotations by physical `atomId` across all visible periodic images (ADR-087).
+ */
+export function partitionHighlightAtomsWithAnnotations(
+  atoms: readonly RenderAtomInstance[],
+  measurementAtoms: readonly RenderAtomInstance[],
+  atomHighlights: readonly AtomHighlightAnnotation[],
+): HighlightAtomPartitionWithAnnotations {
+  const base = partitionHighlightAtoms(atoms, measurementAtoms);
+  if (atomHighlights.length === 0) {
+    return {
+      selectedOnly: base.selectedOnly,
+      measured: base.measured,
+      annotated: [],
+    };
+  }
+
+  const measureKeySet = new Set<string>();
+  for (let i = 0; i < base.measured.length; i += 1) {
+    measureKeySet.add(base.measured[i]!.instanceKey);
+  }
+
+  const colorByAtomId = new Map<string, string>();
+  for (let i = 0; i < atomHighlights.length; i += 1) {
+    const entry = atomHighlights[i]!;
+    colorByAtomId.set(entry.atomId, entry.colorHex);
+  }
+
+  const annotated: AnnotatedAtomEntry[] = [];
+  for (let i = 0; i < atoms.length; i += 1) {
+    const atom = atoms[i]!;
+    if (atom.isSelected || measureKeySet.has(atom.instanceKey)) continue;
+    const colorHex = colorByAtomId.get(atom.atomId);
+    if (colorHex !== undefined) {
+      annotated.push({ atom, colorHex });
+    }
+  }
+
+  return {
+    selectedOnly: base.selectedOnly,
+    measured: base.measured,
+    annotated,
+  };
+}
+
 /** Dashed bond cylinder visual calibration constants (M9.9 Phase 2). */
 export const DASHED_BOND_RADIUS_RATIO = 0.85;
 export const DASHED_BOND_DUTY_CYCLE = 0.55;
@@ -434,6 +502,8 @@ export interface BondCylinderSegment {
   readonly colorHex: string;
   readonly isDashed: boolean;
   readonly gapWidth: number;
+  readonly fromAtomId: string;
+  readonly toAtomId: string;
 }
 
 export interface BondOutlineScale {
@@ -497,6 +567,8 @@ export function expandBondHalfToCylinders(
       colorHex: half.colorHex,
       isDashed: false,
       gapWidth: 0,
+      fromAtomId: half.fromAtomId,
+      toAtomId: half.toAtomId,
     });
     return out;
   }
@@ -524,6 +596,8 @@ export function expandBondHalfToCylinders(
       colorHex: half.colorHex,
       isDashed: true,
       gapWidth,
+      fromAtomId: half.fromAtomId,
+      toAtomId: half.toAtomId,
     });
   }
 
@@ -542,6 +616,152 @@ export function expandBondHalvesToCylinders(
     expandBondHalfToCylinders(bondHalves[i]!, result);
   }
   return result;
+}
+
+/**
+ * Applies custom bond highlight color and radius multiplier overrides across all periodic
+ * images of each undirected physical atom pair `(atomIdA, atomIdB)` for single-batch
+ * `bondMesh` rendering (ADR-034, ADR-087).
+ */
+export function applyBondHighlightOverrides(
+  baseSegments: readonly BondCylinderSegment[],
+  bondHighlights: readonly BondHighlightAnnotation[],
+): readonly BondCylinderSegment[] {
+  if (baseSegments.length === 0 || bondHighlights.length === 0) {
+    return baseSegments;
+  }
+
+  const byPairKey = new Map<string, BondHighlightAnnotation>();
+  for (let i = 0; i < bondHighlights.length; i += 1) {
+    const hl = bondHighlights[i]!;
+    byPairKey.set(buildBondHighlightPairKey(hl.atomIdA, hl.atomIdB), hl);
+  }
+
+  let anyModified = false;
+  const result: BondCylinderSegment[] = new Array(baseSegments.length);
+  for (let i = 0; i < baseSegments.length; i += 1) {
+    const seg = baseSegments[i]!;
+    const hl = byPairKey.get(buildBondHighlightPairKey(seg.fromAtomId, seg.toAtomId));
+    if (hl) {
+      anyModified = true;
+      result[i] = {
+        ...seg,
+        radius: seg.radius * hl.thicknessMultiplier,
+        colorHex: hl.colorHex,
+      };
+    } else {
+      result[i] = seg;
+    }
+  }
+  return anyModified ? result : baseSegments;
+}
+
+/**
+ * Builds flat triangle-fan vertex coordinates `[x0, y0, z0, ...]` for a translucent 3D
+ * angle highlight sector spanning `(vertex, arcPoints[i], arcPoints[i + 1])`.
+ * Returns an empty Float32Array for degenerate or collinear configurations (`arcPoints.length < 2`).
+ */
+export function buildAngleSectorGeometryData(
+  vertex: readonly [number, number, number],
+  arcPoints: readonly (readonly [number, number, number])[],
+): Float32Array {
+  if (arcPoints.length < 2) {
+    return new Float32Array(0);
+  }
+  const triCount = arcPoints.length - 1;
+  const positions = new Float32Array(triCount * 9);
+  for (let i = 0; i < triCount; i += 1) {
+    const p1 = arcPoints[i]!;
+    const p2 = arcPoints[i + 1]!;
+    const offset = i * 9;
+    positions[offset] = vertex[0];
+    positions[offset + 1] = vertex[1];
+    positions[offset + 2] = vertex[2];
+    positions[offset + 3] = p1[0];
+    positions[offset + 4] = p1[1];
+    positions[offset + 5] = p1[2];
+    positions[offset + 6] = p2[0];
+    positions[offset + 7] = p2[1];
+    positions[offset + 8] = p2[2];
+  }
+  return positions;
+}
+
+/**
+ * Resolves the 3 rendered atom instances `(a, vertex, c)` for an `AngleHighlightAnnotation`.
+ * Prefers exact `instanceKeys` captured from a measurement when still visible; otherwise
+ * picks a primary-cell vertex instance and the nearest visible periodic images of endpoints `a` and `c`.
+ */
+export function resolveAngleHighlightTriplet(
+  annotation: AngleHighlightAnnotation,
+  atoms: readonly RenderAtomInstance[],
+): readonly [RenderAtomInstance, RenderAtomInstance, RenderAtomInstance] | null {
+  if (atoms.length === 0) return null;
+
+  if (annotation.instanceKeys) {
+    const [ka, kv, kc] = annotation.instanceKeys;
+    let instA: RenderAtomInstance | undefined;
+    let instV: RenderAtomInstance | undefined;
+    let instC: RenderAtomInstance | undefined;
+    for (let i = 0; i < atoms.length; i += 1) {
+      const atom = atoms[i]!;
+      if (atom.instanceKey === ka) instA = atom;
+      else if (atom.instanceKey === kv) instV = atom;
+      else if (atom.instanceKey === kc) instC = atom;
+    }
+    if (instA && instV && instC) {
+      return [instA, instV, instC];
+    }
+  }
+
+  let vertex: RenderAtomInstance | null = null;
+  const candidatesA: RenderAtomInstance[] = [];
+  const candidatesC: RenderAtomInstance[] = [];
+
+  for (let i = 0; i < atoms.length; i += 1) {
+    const atom = atoms[i]!;
+    if (atom.atomId === annotation.vertexAtomId) {
+      if (vertex === null || (vertex.isBoundaryImage && !atom.isBoundaryImage)) {
+        vertex = atom;
+      }
+    }
+    if (atom.atomId === annotation.atomIdA) {
+      candidatesA.push(atom);
+    }
+    if (atom.atomId === annotation.atomIdC) {
+      candidatesC.push(atom);
+    }
+  }
+
+  if (!vertex || candidatesA.length === 0 || candidatesC.length === 0) {
+    return null;
+  }
+
+  const pickClosest = (
+    list: readonly RenderAtomInstance[],
+    origin: readonly [number, number, number],
+  ): RenderAtomInstance => {
+    let best = list[0]!;
+    let bestDistSq = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < list.length; i += 1) {
+      const item = list[i]!;
+      const dx = item.cart[0] - origin[0];
+      const dy = item.cart[1] - origin[1];
+      const dz = item.cart[2] - origin[2];
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 < bestDistSq) {
+        bestDistSq = d2;
+        best = item;
+      }
+    }
+    return best;
+  };
+
+  return [
+    pickClosest(candidatesA, vertex.cart),
+    vertex,
+    pickClosest(candidatesC, vertex.cart),
+  ];
 }
 
 /**

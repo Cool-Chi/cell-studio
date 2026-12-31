@@ -135,5 +135,13 @@ describe('i18n helpers', () => {
     expect(translate('zh-TW', 'selection.count', { count: 4 })).toBe('已選 4 顆');
     expect(translate('zh-TW', 'crystalSystem.Cubic')).toBe('立方晶系');
     expect(translate('en', 'crystalSystem.Cubic')).toBe('Cubic');
+    expect(translate('en', 'toolbar.boxSelect')).toBe('Box select');
+    expect(translate('zh-TW', 'toolbar.boxSelect')).toBe('框選模式');
+    expect(translate('en', 'selection.hide')).toBe('Hide');
+    expect(translate('zh-TW', 'selection.hide')).toBe('隱藏');
+    expect(translate('en', 'highlights.addAtoms', { count: 3 })).toBe('Highlight atoms (3)');
+    expect(translate('zh-TW', 'highlights.addAtoms', { count: 3 })).toBe('標註原子 (3)');
+    expect(translate('en', 'snapshotModal.includeHighlights')).toBe('Include custom highlights');
+    expect(translate('zh-TW', 'snapshotModal.includeHighlights')).toBe('包含自訂高亮標註');
   });
 });

@@ -4,21 +4,33 @@
 import { det3, norm3 } from '../core';
 import type { AtomSite, Mat3, ParseWarning, SelectiveDynamicsFlags, StructureState, Vec3 } from '../core';
 import {
+  DEFAULT_BOND_HIGHLIGHT_THICKNESS,
+  DEFAULT_HIGHLIGHT_COLOR_HEX,
   DEFAULT_MIN_BOND_LENGTH,
   DEFAULT_VECTOR_OVERLAY_SETTINGS,
   DEFAULT_VIEWER_SETTINGS,
+  EMPTY_HIGHLIGHT_ANNOTATIONS,
+  MAX_BOND_HIGHLIGHT_THICKNESS,
+  MIN_BOND_HIGHLIGHT_THICKNESS,
   VALID_COLOR_PALETTES,
+  buildAngleHighlightId,
+  buildAtomHighlightId,
+  buildBondHighlightId,
   detectBondSpecs,
   makePairKey,
   normalizeElementOverrides,
   orderBondPairElements,
 } from '../viewer';
 import type {
+  AngleHighlightAnnotation,
+  AtomHighlightAnnotation,
+  BondHighlightAnnotation,
   BondRulesMode,
   BondSpec,
   BondStyle,
   ColorPaletteId,
   DisplayStyle,
+  HighlightAnnotationState,
   LatticePlaneRule,
   PolyhedronRule,
   ProjectionMode,
@@ -487,6 +499,129 @@ function parseHiddenAtomIds(raw: unknown, currentStructure: StructureState): str
   return out;
 }
 
+function parseHighlightAnnotations(
+  raw: unknown,
+  currentStructure: StructureState,
+): HighlightAnnotationState {
+  if (!isRecord(raw)) {
+    return EMPTY_HIGHLIGHT_ANNOTATIONS;
+  }
+
+  const validIds = new Set<string>();
+  for (const atom of currentStructure.atoms) {
+    validIds.add(atom.id);
+  }
+
+  const atoms: AtomHighlightAnnotation[] = [];
+  const seenAtomIds = new Set<string>();
+  if (Array.isArray(raw.atoms)) {
+    for (let i = 0; i < raw.atoms.length; i += 1) {
+      const item = raw.atoms[i];
+      if (!isRecord(item) || typeof item.atomId !== 'string') continue;
+      const atomId = item.atomId.trim();
+      if (!validIds.has(atomId) || seenAtomIds.has(atomId)) continue;
+      seenAtomIds.add(atomId);
+      atoms.push({
+        id: buildAtomHighlightId(atomId),
+        atomId,
+        colorHex: parseHexColor(item.colorHex, DEFAULT_HIGHLIGHT_COLOR_HEX).toUpperCase(),
+      });
+    }
+  }
+
+  const bonds: BondHighlightAnnotation[] = [];
+  const seenBondIds = new Set<string>();
+  if (Array.isArray(raw.bonds)) {
+    for (let i = 0; i < raw.bonds.length; i += 1) {
+      const item = raw.bonds[i];
+      if (
+        !isRecord(item) ||
+        typeof item.atomIdA !== 'string' ||
+        typeof item.atomIdB !== 'string'
+      ) {
+        continue;
+      }
+      const rawA = item.atomIdA.trim();
+      const rawB = item.atomIdB.trim();
+      if (rawA === rawB || !validIds.has(rawA) || !validIds.has(rawB)) continue;
+      const [atomIdA, atomIdB] = rawA <= rawB ? [rawA, rawB] : [rawB, rawA];
+      const id = buildBondHighlightId(atomIdA, atomIdB);
+      if (seenBondIds.has(id)) continue;
+      seenBondIds.add(id);
+      bonds.push({
+        id,
+        atomIdA,
+        atomIdB,
+        colorHex: parseHexColor(item.colorHex, DEFAULT_HIGHLIGHT_COLOR_HEX).toUpperCase(),
+        thicknessMultiplier: parseNumberInRange(
+          item.thicknessMultiplier,
+          DEFAULT_BOND_HIGHLIGHT_THICKNESS,
+          MIN_BOND_HIGHLIGHT_THICKNESS,
+          MAX_BOND_HIGHLIGHT_THICKNESS,
+        ),
+      });
+    }
+  }
+
+  const angles: AngleHighlightAnnotation[] = [];
+  const seenAngleIds = new Set<string>();
+  if (Array.isArray(raw.angles)) {
+    for (let i = 0; i < raw.angles.length; i += 1) {
+      const item = raw.angles[i];
+      if (
+        !isRecord(item) ||
+        typeof item.atomIdA !== 'string' ||
+        typeof item.vertexAtomId !== 'string' ||
+        typeof item.atomIdC !== 'string'
+      ) {
+        continue;
+      }
+      const atomIdA = item.atomIdA.trim();
+      const vertexAtomId = item.vertexAtomId.trim();
+      const atomIdC = item.atomIdC.trim();
+      if (
+        atomIdA === vertexAtomId ||
+        atomIdC === vertexAtomId ||
+        atomIdA === atomIdC ||
+        !validIds.has(atomIdA) ||
+        !validIds.has(vertexAtomId) ||
+        !validIds.has(atomIdC)
+      ) {
+        continue;
+      }
+      const id = buildAngleHighlightId(atomIdA, vertexAtomId, atomIdC);
+      if (seenAngleIds.has(id)) continue;
+      seenAngleIds.add(id);
+      let instanceKeys: readonly [string, string, string] | undefined;
+      if (
+        Array.isArray(item.instanceKeys) &&
+        item.instanceKeys.length === 3 &&
+        item.instanceKeys.every((k): k is string => typeof k === 'string' && k.trim().length > 0)
+      ) {
+        instanceKeys = [
+          item.instanceKeys[0]!.trim(),
+          item.instanceKeys[1]!.trim(),
+          item.instanceKeys[2]!.trim(),
+        ];
+      }
+      angles.push({
+        id,
+        atomIdA,
+        vertexAtomId,
+        atomIdC,
+        colorHex: parseHexColor(item.colorHex, DEFAULT_HIGHLIGHT_COLOR_HEX).toUpperCase(),
+        showSector: typeof item.showSector === 'boolean' ? item.showSector : true,
+        ...(instanceKeys ? { instanceKeys } : {}),
+      });
+    }
+  }
+
+  if (atoms.length === 0 && bonds.length === 0 && angles.length === 0) {
+    return EMPTY_HIGHLIGHT_ANNOTATIONS;
+  }
+  return { atoms, bonds, angles };
+}
+
 function mergeViewerSettings(raw: unknown, currentStructure: StructureState): ViewerSettings {
   const defaults = DEFAULT_VIEWER_SETTINGS;
   if (!isRecord(raw)) {
@@ -501,6 +636,7 @@ function mergeViewerSettings(raw: unknown, currentStructure: StructureState): Vi
       vectorOverlay: { ...DEFAULT_VECTOR_OVERLAY_SETTINGS },
       elementColorOverrides: {},
       hiddenAtomIds: [],
+      highlightAnnotations: EMPTY_HIGHLIGHT_ANNOTATIONS,
     };
   }
 
@@ -595,6 +731,7 @@ function mergeViewerSettings(raw: unknown, currentStructure: StructureState): Vi
         : defaults.silhouetteOutline,
     depthCueing: typeof raw.depthCueing === 'boolean' ? raw.depthCueing : defaults.depthCueing,
     hiddenAtomIds: parseHiddenAtomIds(raw.hiddenAtomIds, currentStructure),
+    highlightAnnotations: parseHighlightAnnotations(raw.highlightAnnotations, currentStructure),
   };
 }
 

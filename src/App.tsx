@@ -1066,6 +1066,7 @@ export function App() {
                   measurementAtoms={viewportState.measurementAtoms}
                   resolvedMeasurements={viewportState.resolvedMeasurements}
                   pendingMeasurementAtoms={viewportState.pendingMeasurementAtoms}
+                  highlightAnnotations={viewportState.highlightAnnotations}
                   interactionMode={viewportState.interactionMode}
                   boxSelectMode={viewportState.boxSelectMode}
                   multiSelectMode={editorSession.editor.multiSelectMode}

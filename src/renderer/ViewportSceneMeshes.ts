@@ -10,16 +10,19 @@
  * - Zero React imports.
  */
 import * as THREE from 'three';
-import type {
-  RenderAtomInstance,
-  RenderSceneData,
-  ShadingStyle,
-  ThemeMode,
+import {
+  EMPTY_HIGHLIGHT_ANNOTATIONS,
+  type HighlightAnnotationState,
+  type RenderAtomInstance,
+  type RenderSceneData,
+  type ShadingStyle,
+  type ThemeMode,
 } from '../viewer';
 import {
+  applyBondHighlightOverrides,
   getOutlineThemeColors,
   getUnitCellEdgeStyle,
-  partitionHighlightAtoms,
+  partitionHighlightAtomsWithAnnotations,
   type BondCylinderSegment,
 } from './renderingMath';
 import {
@@ -38,6 +41,7 @@ import {
   disposeGroupChildren,
   populateUnitCellGroup,
   updateOutlineMatrices,
+  writeBondInstancesInPlace,
 } from './ViewportSceneVisuals';
 
 export interface SnapshotSceneResources {
@@ -62,6 +66,7 @@ export class ViewportSceneMeshes {
   private readonly silhouetteMaterial: THREE.MeshBasicMaterial;
   private readonly highlightGeometry: THREE.SphereGeometry;
   private readonly selectedHighlightMaterial: THREE.MeshBasicMaterial;
+  private readonly annotationHighlightMaterial: THREE.MeshBasicMaterial;
   private readonly measureHighlightMaterial: THREE.MeshBasicMaterial;
   private readonly selectiveDynamicsMaterial: THREE.LineBasicMaterial;
   private readonly unitCellEdgeMaterial: THREE.LineBasicMaterial;
@@ -75,11 +80,13 @@ export class ViewportSceneMeshes {
   private atomOutlineMesh: THREE.InstancedMesh | null = null;
   private bondOutlineMesh: THREE.InstancedMesh | null = null;
   private selectedHighlightMesh: THREE.InstancedMesh | null = null;
+  private annotationHighlightMesh: THREE.InstancedMesh | null = null;
   private measureHighlightMesh: THREE.InstancedMesh | null = null;
   private selectiveDynamicsLines: THREE.LineSegments | null = null;
 
   // Cached scene & visual state
   private sceneData: RenderSceneData | null = null;
+  private baseBondSegments: readonly BondCylinderSegment[] = [];
   private bondSegments: readonly BondCylinderSegment[] = [];
   private showUnitCell = true;
   private showSelectiveDynamics = true;
@@ -87,7 +94,11 @@ export class ViewportSceneMeshes {
   private silhouetteOutline = false;
   private depthCueing = false;
   private theme: ThemeMode = 'dark';
+  private highlightAnnotations: HighlightAnnotationState = EMPTY_HIGHLIGHT_ANNOTATIONS;
+  private highlightsVisible = true;
+  private lastMeasurementAtoms: readonly RenderAtomInstance[] = [];
   private selectedOutlineAtoms: readonly RenderAtomInstance[] = [];
+  private annotatedOutlineAtoms: readonly RenderAtomInstance[] = [];
   private measuredOutlineAtoms: readonly RenderAtomInstance[] = [];
   private lastDynamicVisualSignature = '';
 
@@ -117,6 +128,14 @@ export class ViewportSceneMeshes {
     this.highlightGeometry = new THREE.SphereGeometry(1, 32, 24);
     this.selectedHighlightMaterial = new THREE.MeshBasicMaterial({
       color: initialColors.selection,
+      side: THREE.BackSide,
+      depthTest: true,
+      depthWrite: false,
+      fog: false,
+    });
+    // Pure white base color so per-instance setColorAt renders exact swatch hues without tinting (ADR-087)
+    this.annotationHighlightMaterial = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
       side: THREE.BackSide,
       depthTest: true,
       depthWrite: false,
@@ -154,6 +173,18 @@ export class ViewportSceneMeshes {
     return this.atomMesh;
   }
 
+  public getBondMesh(): THREE.InstancedMesh | null {
+    return this.bondMesh;
+  }
+
+  public getAnnotationHighlightMesh(): THREE.InstancedMesh | null {
+    return this.annotationHighlightMesh;
+  }
+
+  public getBondSegments(): readonly BondCylinderSegment[] {
+    return this.bondSegments;
+  }
+
   public getSceneData(): RenderSceneData | null {
     return this.sceneData;
   }
@@ -168,6 +199,10 @@ export class ViewportSceneMeshes {
 
   public isDepthCueingEnabled(): boolean {
     return this.depthCueing;
+  }
+
+  public isHighlightsVisible(): boolean {
+    return this.highlightsVisible;
   }
 
   public getSnapshotResources(): SnapshotSceneResources {
@@ -296,11 +331,35 @@ export class ViewportSceneMeshes {
     this.lastDynamicVisualSignature = '';
   }
 
+  public setHighlightAnnotations(annotations: HighlightAnnotationState): void {
+    this.highlightAnnotations = annotations;
+    this.rebuildHighlights(this.lastMeasurementAtoms);
+    this.applyActiveBondHighlights();
+    this.lastDynamicVisualSignature = '';
+  }
+
+  public setHighlightsVisible(visible: boolean): void {
+    if (this.highlightsVisible === visible) return;
+    this.highlightsVisible = visible;
+    if (this.annotationHighlightMesh) {
+      this.annotationHighlightMesh.visible = visible;
+    }
+    this.applyActiveBondHighlights();
+    this.lastDynamicVisualSignature = '';
+  }
+
   public rebuildHighlights(measurementAtoms: readonly RenderAtomInstance[]): void {
+    this.lastMeasurementAtoms = measurementAtoms;
+
     if (this.selectedHighlightMesh) {
       this.scene.remove(this.selectedHighlightMesh);
       this.selectedHighlightMesh.dispose();
       this.selectedHighlightMesh = null;
+    }
+    if (this.annotationHighlightMesh) {
+      this.scene.remove(this.annotationHighlightMesh);
+      this.annotationHighlightMesh.dispose();
+      this.annotationHighlightMesh = null;
     }
     if (this.measureHighlightMesh) {
       this.highlightGroup.remove(this.measureHighlightMesh);
@@ -309,16 +368,19 @@ export class ViewportSceneMeshes {
     }
 
     this.selectedOutlineAtoms = [];
+    this.annotatedOutlineAtoms = [];
     this.measuredOutlineAtoms = [];
 
     if (!this.sceneData) return;
 
-    const { selectedOnly, measured } = partitionHighlightAtoms(
+    const { selectedOnly, measured, annotated } = partitionHighlightAtomsWithAnnotations(
       this.sceneData.atoms,
       measurementAtoms,
+      this.highlightAnnotations.atoms,
     );
     this.selectedOutlineAtoms = selectedOnly;
     this.measuredOutlineAtoms = measured;
+    this.annotatedOutlineAtoms = annotated.map((entry) => entry.atom);
 
     // Plan A pure BackSide InstancedMesh for selected atoms (excludes measured endpoints)
     if (selectedOnly.length > 0) {
@@ -331,6 +393,28 @@ export class ViewportSceneMeshes {
       mesh.frustumCulled = false;
       mesh.renderOrder = 4;
       this.selectedHighlightMesh = mesh;
+      this.scene.add(mesh);
+    }
+
+    // Multi-color custom highlight annotation outline (renderOrder = 4.5, ADR-025 & ADR-087)
+    if (annotated.length > 0) {
+      const mesh = new THREE.InstancedMesh(
+        this.highlightGeometry,
+        this.annotationHighlightMaterial,
+        annotated.length,
+      );
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.frustumCulled = false;
+      mesh.renderOrder = 4.5;
+      mesh.visible = this.highlightsVisible;
+      for (let i = 0; i < annotated.length; i += 1) {
+        this.scratch.color.set(annotated[i]!.colorHex);
+        mesh.setColorAt(i, this.scratch.color);
+      }
+      if (mesh.instanceColor) {
+        mesh.instanceColor.needsUpdate = true;
+      }
+      this.annotationHighlightMesh = mesh;
       this.scene.add(mesh);
     }
 
@@ -378,8 +462,10 @@ export class ViewportSceneMeshes {
       atomOutlineMesh: this.atomOutlineMesh,
       bondOutlineMesh: this.bondOutlineMesh,
       selectedHighlightMesh: this.selectedHighlightMesh,
+      annotationHighlightMesh: this.annotationHighlightMesh,
       measureHighlightMesh: this.measureHighlightMesh,
       selectedOutlineAtoms: this.selectedOutlineAtoms,
+      annotatedOutlineAtoms: this.annotatedOutlineAtoms,
       measuredOutlineAtoms: this.measuredOutlineAtoms,
       activeCamera,
       perspCamera,
@@ -399,7 +485,7 @@ export class ViewportSceneMeshes {
   ): void {
     const isOrtho = activeCamera === orthoCamera;
     const frustumH = isOrtho ? orthoCamera.top - orthoCamera.bottom : perspCamera.fov;
-    const sig = `${isOrtho ? 'O' : 'P'}|${activeCamera.position.x.toFixed(3)},${activeCamera.position.y.toFixed(3)},${activeCamera.position.z.toFixed(3)}|${activeCamera.quaternion.x.toFixed(4)},${activeCamera.quaternion.y.toFixed(4)},${activeCamera.quaternion.z.toFixed(4)},${activeCamera.quaternion.w.toFixed(4)}|${activeCamera.zoom.toFixed(4)}|${frustumH.toFixed(3)}|${effectiveHeight.toFixed(1)}|${this.silhouetteOutline ? 1 : 0}|${this.depthCueing ? 1 : 0}|${this.selectedOutlineAtoms.length}|${this.measuredOutlineAtoms.length}|${this.bondSegments.length}`;
+    const sig = `${isOrtho ? 'O' : 'P'}|${activeCamera.position.x.toFixed(3)},${activeCamera.position.y.toFixed(3)},${activeCamera.position.z.toFixed(3)}|${activeCamera.quaternion.x.toFixed(4)},${activeCamera.quaternion.y.toFixed(4)},${activeCamera.quaternion.z.toFixed(4)},${activeCamera.quaternion.w.toFixed(4)}|${activeCamera.zoom.toFixed(4)}|${frustumH.toFixed(3)}|${effectiveHeight.toFixed(1)}|${this.silhouetteOutline ? 1 : 0}|${this.depthCueing ? 1 : 0}|${this.selectedOutlineAtoms.length}|${this.annotatedOutlineAtoms.length}|${this.measuredOutlineAtoms.length}|${this.highlightsVisible ? 1 : 0}|${this.bondSegments.length}`;
 
     if (!force && sig === this.lastDynamicVisualSignature) {
       return;
@@ -443,11 +529,17 @@ export class ViewportSceneMeshes {
       this.bondOutlineMesh.dispose();
       this.bondOutlineMesh = null;
     }
+    this.baseBondSegments = [];
     this.bondSegments = [];
     if (this.selectedHighlightMesh) {
       this.scene.remove(this.selectedHighlightMesh);
       this.selectedHighlightMesh.dispose();
       this.selectedHighlightMesh = null;
+    }
+    if (this.annotationHighlightMesh) {
+      this.scene.remove(this.annotationHighlightMesh);
+      this.annotationHighlightMesh.dispose();
+      this.annotationHighlightMesh = null;
     }
     if (this.measureHighlightMesh) {
       this.highlightGroup.remove(this.measureHighlightMesh);
@@ -472,6 +564,7 @@ export class ViewportSceneMeshes {
     this.silhouetteMaterial.dispose();
     this.highlightGeometry.dispose();
     this.selectedHighlightMaterial.dispose();
+    this.annotationHighlightMaterial.dispose();
     this.measureHighlightMaterial.dispose();
     this.selectiveDynamicsMaterial.dispose();
     this.unitCellEdgeMaterial.dispose();
@@ -548,10 +641,22 @@ export class ViewportSceneMeshes {
       this.bondMaterials[this.shadingStyle],
       this.scratch,
     );
+    this.baseBondSegments = segments;
     this.bondSegments = segments;
     if (mesh) {
       this.bondMesh = mesh;
       this.scene.add(mesh);
+      this.applyActiveBondHighlights();
+    }
+  }
+
+  private applyActiveBondHighlights(): void {
+    const nextSegments = this.highlightsVisible
+      ? applyBondHighlightOverrides(this.baseBondSegments, this.highlightAnnotations.bonds)
+      : this.baseBondSegments;
+    this.bondSegments = nextSegments;
+    if (this.bondMesh && nextSegments.length > 0) {
+      writeBondInstancesInPlace(this.bondMesh, nextSegments, this.scratch);
     }
   }
 

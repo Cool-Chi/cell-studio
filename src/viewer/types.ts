@@ -198,6 +198,41 @@ export interface BondSpec {
   readonly style: BondStyle;
 }
 
+export type BondHighlightThickness = 1.5 | 2.0 | 2.5;
+
+export interface AtomHighlightAnnotation {
+  readonly id: string;
+  readonly atomId: string;
+  readonly colorHex: string;
+}
+
+export interface BondHighlightAnnotation {
+  readonly id: string;
+  readonly atomIdA: string;
+  readonly atomIdB: string;
+  readonly colorHex: string;
+  /** Cylinder radius multiplier applied to matching half-bonds (default 2.0, presets 1.5 / 2.0 / 2.5). */
+  readonly thicknessMultiplier: number;
+}
+
+export interface AngleHighlightAnnotation {
+  readonly id: string;
+  readonly atomIdA: string;
+  readonly vertexAtomId: string;
+  readonly atomIdC: string;
+  readonly colorHex: string;
+  /** Render translucent 3D sector fill inside the angle arc (default true). */
+  readonly showSector: boolean;
+  /** Optional periodic instance keys captured when promoted from a measurement record. */
+  readonly instanceKeys?: readonly [string, string, string];
+}
+
+export interface HighlightAnnotationState {
+  readonly atoms: readonly AtomHighlightAnnotation[];
+  readonly bonds: readonly BondHighlightAnnotation[];
+  readonly angles: readonly AngleHighlightAnnotation[];
+}
+
 export interface ViewerSettings {
   readonly style: DisplayStyle;
   readonly showUnitCell: boolean;
@@ -250,6 +285,8 @@ export interface ViewerSettings {
   readonly depthCueing?: boolean;
   /** Non-destructive list of hidden physical `AtomSite.id` values excluded from 3D rendering (default []). */
   readonly hiddenAtomIds?: readonly string[];
+  /** Non-destructive Tier-2 custom highlight annotations for atoms, bonds, and angles (ADR-087). */
+  readonly highlightAnnotations?: HighlightAnnotationState;
 }
 
 export const DEFAULT_VIEWER_SETTINGS: Omit<Required<ViewerSettings>, 'bondSpecs'> & {
@@ -282,6 +319,11 @@ export const DEFAULT_VIEWER_SETTINGS: Omit<Required<ViewerSettings>, 'bondSpecs'
   silhouetteOutline: false,
   depthCueing: false,
   hiddenAtomIds: Object.freeze([]),
+  highlightAnnotations: Object.freeze({
+    atoms: Object.freeze([]),
+    bonds: Object.freeze([]),
+    angles: Object.freeze([]),
+  }),
 });
 
 export interface RenderAtomInstance {
