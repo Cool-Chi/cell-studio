@@ -281,6 +281,7 @@ describe('Phase 2 measurement UI, closable 2D overlay, and Alt+Click disambiguat
       projection: 'orthographic' as const,
       activeAxisPreset: null,
       isCompactAxisBar: true,
+      useTouchTargetSizing: true,
       onChangeProjection: vi.fn(),
       onAxisClick: vi.fn(),
       onResetView: vi.fn(),
@@ -301,7 +302,7 @@ describe('Phase 2 measurement UI, closable 2D overlay, and Alt+Click disambiguat
     expect(findByTestId(mounted.container, 'measure-subbar')).toBeNull();
     expect(findByTestId(mounted.container, 'clear-measurements-btn')).toBeNull();
 
-    // Measure mode (angle) with 1 completed and 2 pending: shows sub-mode switcher, 2/3 progress, and clear button
+    // Measure mode (angle) with 1 completed and 2 pending in compact bar: single-line, short labels, 2/3 progress, count-only clear
     await mounted.rerender(
       createElement(CameraControlBar, {
         ...baseProps,
@@ -311,15 +312,50 @@ describe('Phase 2 measurement UI, closable 2D overlay, and Alt+Click disambiguat
         pendingMeasurementCount: 2,
       }),
     );
-    expect(findByTestId(mounted.container, 'measure-subbar')).not.toBeNull();
-    expect(findByTestId(mounted.container, 'measure-submode-control')).not.toBeNull();
-    expect(readText(findByTestId(mounted.container, 'measure-pending-progress')!.node)).toContain(
-      '2/3',
-    );
+    const measureSubbar = findByTestId(mounted.container, 'measure-subbar')!;
+    expect(measureSubbar).not.toBeNull();
+    expect(measureSubbar.props?.['data-single-line']).toBe('true');
+
+    const submodeControl = findByTestId(mounted.container, 'measure-submode-control')!;
+    expect(submodeControl).not.toBeNull();
+    const submodeRadios = collectElements(submodeControl.node, (_n, p) => p?.role === 'radio');
+    expect(submodeRadios).toHaveLength(2);
+    expect(readText(submodeRadios[0]!.node)).toBe('Length');
+    expect(submodeRadios[0]!.props?.['aria-label']).toBe('Length (2)');
+    expect(submodeRadios[0]!.props?.title).toBe('Length (2)');
+    expect(readText(submodeRadios[1]!.node)).toBe('Angle');
+    expect(submodeRadios[1]!.props?.['aria-label']).toBe('Angle (3)');
+    expect(submodeRadios[1]!.props?.title).toBe('Angle (3)');
+
+    const pendingProgress = findByTestId(mounted.container, 'measure-pending-progress')!;
+    expect(readText(pendingProgress.node)).toBe('2/3');
+    expect(pendingProgress.props?.['aria-label']).toBe('2/3 pts');
+    expect(pendingProgress.props?.title).toBe('2/3 pts');
+
     const clearBtnMeasure = findByTestId(mounted.container, 'clear-measurements-btn')!;
     expect(clearBtnMeasure).not.toBeNull();
+    expect(readText(clearBtnMeasure.node)).toBe('1');
+    expect(clearBtnMeasure.props?.['data-touch-target']).toBe('true');
+    expect(typeof clearBtnMeasure.props?.['aria-label']).toBe('string');
+    expect(typeof clearBtnMeasure.props?.title).toBe('string');
     (clearBtnMeasure.props?.onClick as () => void)();
     expect(onClearAllMeasurements).toHaveBeenCalledTimes(1);
+
+    // Compact bar with 0 completed and 1 pending: clear button renders icon-only with accessible label/title
+    await mounted.rerender(
+      createElement(CameraControlBar, {
+        ...baseProps,
+        interactionMode: 'measure',
+        measurementMode: 'distance',
+        measurementCount: 0,
+        pendingMeasurementCount: 1,
+      }),
+    );
+    const clearBtnPendingOnly = findByTestId(mounted.container, 'clear-measurements-btn')!;
+    expect(clearBtnPendingOnly).not.toBeNull();
+    expect(readText(clearBtnPendingOnly.node)).toBe('');
+    expect(typeof clearBtnPendingOnly.props?.['aria-label']).toBe('string');
+    expect(typeof clearBtnPendingOnly.props?.title).toBe('string');
 
     // Compact axes drawer toggle coexists cleanly with measure subbar
     const axesToggle = findByTestId(mounted.container, 'camera-axes-toggle-btn')!;
@@ -327,6 +363,31 @@ describe('Phase 2 measurement UI, closable 2D overlay, and Alt+Click disambiguat
       (axesToggle.props?.onClick as () => void)();
     });
     expect(findByTestId(mounted.container, 'measure-subbar')).not.toBeNull();
+
+    // Wide bar preserves full labels, progress suffix, and full clear text
+    await mounted.rerender(
+      createElement(CameraControlBar, {
+        ...baseProps,
+        isCompactAxisBar: false,
+        useTouchTargetSizing: false,
+        interactionMode: 'measure',
+        measurementMode: 'angle',
+        measurementCount: 1,
+        pendingMeasurementCount: 2,
+      }),
+    );
+    const wideSubmodeRadios = collectElements(
+      findByTestId(mounted.container, 'measure-submode-control')!.node,
+      (_n, p) => p?.role === 'radio',
+    );
+    expect(readText(wideSubmodeRadios[0]!.node)).toBe('Length (2)');
+    expect(readText(wideSubmodeRadios[1]!.node)).toBe('Angle (3)');
+    expect(readText(findByTestId(mounted.container, 'measure-pending-progress')!.node)).toBe(
+      '2/3 pts',
+    );
+    expect(readText(findByTestId(mounted.container, 'clear-measurements-btn')!.node)).toBe(
+      'Clear (1)',
+    );
 
     // Inspect mode with existing persisted measurements: hides sub-mode bar, keeps compact clear button
     await mounted.rerender(

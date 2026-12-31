@@ -297,7 +297,6 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     zenMode,
     progress: workspace.progress,
     groupName: workspace.groupName,
-    bandGap: workspace.bandGap,
     activeSpinGap,
     hasBand,
     hasDos,
@@ -312,7 +311,6 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
     onChangeLayoutMode: handleChangeLayoutMode,
     onChangeProjectionStyle: handleChangeProjectionStyle,
     onCycleGapMarkerPair: workspace.cycleGapMarkerPair,
-    onTriggerAddFiles: handleTriggerAddFiles,
   };
 
   return (

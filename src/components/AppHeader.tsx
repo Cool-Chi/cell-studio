@@ -137,19 +137,15 @@ export function resolveAppHeaderLayout(
   const showInlineTheme = !isCompact;
   const showInlineUtilities =
     showInlineZen && showInlineShortcuts && showInlineLocale && showInlineTheme;
-  const showInteractionModeInMore = isCompact;
+  const showInteractionModeInMore = false;
   const showMoreMenu =
-    showInteractionModeInMore ||
-    !showInlineZen ||
-    !showInlineShortcuts ||
-    !showInlineLocale ||
-    !showInlineTheme;
+    !showInlineZen || !showInlineShortcuts || !showInlineLocale || !showInlineTheme;
 
   return {
     showLeftContext: !isCompact,
     showLeftSourcePath: !isCompact,
     showElectronicGapSummary: isWide,
-    showInlineInteractionMode: !isCompact,
+    showInlineInteractionMode: true,
     showInteractionModeLabels: isWide,
     showInlineZen,
     showInlineShortcuts,
@@ -243,11 +239,7 @@ export function AppHeader({
     layout.showInlineTheme;
   const shouldRenderMoreMenu =
     layout.showMoreMenu &&
-    ((mainView === '3d' && layout.showInteractionModeInMore) ||
-      showZenInMore ||
-      showShortcutsInMore ||
-      showLocaleInMore ||
-      showThemeInMore);
+    (showZenInMore || showShortcutsInMore || showLocaleInMore || showThemeInMore);
   const effectiveMoreOpen = shouldRenderMoreMenu && moreMenuOpen;
   const effectiveExportMenuOpen = mainView === '3d' && exportMenuOpen;
 
@@ -346,28 +338,20 @@ export function AppHeader({
       value: 'inspect',
       ariaLabel: t('header.inspectAria'),
       title: t('header.inspectTitle'),
-      label: (
-        <span className="inline-flex items-center gap-1.5">
-          <MousePointerClick className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          {layout.showInteractionModeLabels && <span>{t('header.inspect')}</span>}
-        </span>
-      ),
+      icon: <MousePointerClick aria-hidden="true" />,
+      label: t('header.inspect'),
     },
     {
       value: 'measure',
       ariaLabel: t('header.measureAria'),
       title: t('header.measureTitle'),
-      label: (
-        <span className="inline-flex items-center gap-1.5">
-          <Ruler
-            className={`h-3.5 w-3.5 shrink-0 ${
-              interactionMode === 'measure' ? 'text-[var(--color-warning)]' : ''
-            }`}
-            aria-hidden="true"
-          />
-          {layout.showInteractionModeLabels && <span>{t('header.measure')}</span>}
-        </span>
+      icon: (
+        <Ruler
+          className={interactionMode === 'measure' ? 'text-[var(--color-warning)]' : ''}
+          aria-hidden="true"
+        />
       ),
+      label: t('header.measure'),
     },
   ];
 
@@ -388,8 +372,12 @@ export function AppHeader({
       : '[&>button]:min-h-7! [&>button]:min-w-7! [&>button]:px-2!';
 
   const modeSegmentedClass = useTouchTargetSizing
-    ? '[&>button]:min-h-9! [&>button]:min-w-9! [&>button]:px-2.5!'
-    : '[&>button]:min-h-7! [&>button]:px-2.5!';
+    ? layout.showInteractionModeLabels
+      ? '[&>button]:min-h-9! [&>button]:min-w-9! [&>button]:px-2.5!'
+      : '[&>button]:min-h-9! [&>button]:min-w-9! [&>button]:px-2!'
+    : layout.showInteractionModeLabels
+      ? '[&>button]:min-h-7! [&>button]:min-w-0! [&>button]:px-2.5!'
+      : '[&>button]:min-h-7! [&>button]:min-w-7! [&>button]:px-2!';
 
   const displaySourceLabel = formatLeafStructureFolder(sourceLabel);
   const displayElectronicGroupName = formatLeafGroupName(electronicGroupName);
@@ -449,7 +437,7 @@ export function AppHeader({
         </Button>
 
         <span
-          className={`shrink-0 whitespace-nowrap font-semibold leading-none tracking-[-0.03em] text-[var(--color-text)] ${brandWordmarkSizeClass}`}
+          className={`hidden shrink-0 whitespace-nowrap font-semibold leading-none tracking-[-0.03em] text-[var(--color-text)] min-[390px]:inline ${brandWordmarkSizeClass}`}
         >
           CellStudio
         </span>
@@ -538,6 +526,7 @@ export function AppHeader({
             onChange={onToggleMode}
             ariaLabel={t('header.interactionModeAria')}
             size="sm"
+            iconOnly={!layout.showInteractionModeLabels}
             className={modeSegmentedClass}
           />
         </div>
@@ -780,35 +769,6 @@ export function AppHeader({
                   effectiveMoreOpen ? '' : 'pointer-events-none'
                 }`.trim()}
               >
-                {mainView === '3d' && layout.showInteractionModeInMore && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setMoreMenuOpen(false);
-                      onToggleMode(interactionMode === 'measure' ? 'inspect' : 'measure');
-                    }}
-                    className="flex min-h-10 w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[length:var(--text-body)] font-medium leading-[1.4] text-[var(--color-text)] transition-[background-color] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] hover:bg-[var(--color-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)]"
-                  >
-                    {interactionMode === 'measure' ? (
-                      <MousePointerClick
-                        className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]"
-                        aria-hidden="true"
-                      />
-                    ) : (
-                      <Ruler
-                        className="h-4 w-4 shrink-0 text-[var(--color-warning)]"
-                        aria-hidden="true"
-                      />
-                    )}
-                    <span>
-                      {interactionMode === 'measure'
-                        ? t('header.inspect')
-                        : t('header.measure')}
-                    </span>
-                  </button>
-                )}
-
                 {showZenInMore && onToggleZenMode && (
                   <button
                     type="button"

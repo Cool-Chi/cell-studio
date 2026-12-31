@@ -7,11 +7,9 @@ import {
   Minus,
   Palette,
   Spline,
-  Upload,
   X,
 } from 'lucide-react';
 import type {
-  BandGapResult,
   BandProjectionStyle,
   PlotLayoutMode,
   SpinGapInfo,
@@ -36,15 +34,6 @@ export function resolveElectronicTopBarFullLabelMode(
   return headerTier === 'wide';
 }
 
-function formatGapSummary(
-  info: SpinGapInfo,
-  labels: { readonly direct: string; readonly indirect: string; readonly metal: string },
-): string {
-  if (info.isMetal) return labels.metal;
-  const kind = info.isDirect ? labels.direct : labels.indirect;
-  return `${info.gapEv.toFixed(3)} eV · ${kind}`;
-}
-
 export interface ElectronicCanvasTopBarProps {
   readonly headerTier: HeaderTier;
   readonly hasData: boolean;
@@ -52,7 +41,6 @@ export interface ElectronicCanvasTopBarProps {
   readonly zenMode: boolean;
   readonly progress: ElectronicParseProgress;
   readonly groupName: string | null;
-  readonly bandGap: BandGapResult | null;
   readonly activeSpinGap: SpinGapInfo | null;
   readonly hasBand: boolean;
   readonly hasDos: boolean;
@@ -66,7 +54,6 @@ export interface ElectronicCanvasTopBarProps {
   readonly onChangeLayoutMode: (mode: PlotLayoutMode) => void;
   readonly onChangeProjectionStyle: (style: BandProjectionStyle) => void;
   readonly onCycleGapMarkerPair: () => void;
-  readonly onTriggerAddFiles: () => void;
 }
 
 /**
@@ -81,7 +68,6 @@ export const ElectronicCanvasTopBar = memo(function ElectronicCanvasTopBar({
   zenMode,
   progress,
   groupName,
-  bandGap,
   activeSpinGap,
   hasBand,
   hasDos,
@@ -95,7 +81,6 @@ export const ElectronicCanvasTopBar = memo(function ElectronicCanvasTopBar({
   onChangeLayoutMode,
   onChangeProjectionStyle,
   onCycleGapMarkerPair,
-  onTriggerAddFiles,
 }: ElectronicCanvasTopBarProps) {
   const { t } = useI18n();
   const barRef = useRef<HTMLDivElement | null>(null);
@@ -200,7 +185,6 @@ export const ElectronicCanvasTopBar = memo(function ElectronicCanvasTopBar({
     hasProjectedBand,
     showGapMarkers,
     groupName,
-    bandGap,
   ]);
 
   const layoutOptions = useMemo<readonly SegmentedControlOption<PlotLayoutMode>[]>(
@@ -242,24 +226,6 @@ export const ElectronicCanvasTopBar = memo(function ElectronicCanvasTopBar({
         icon: <Spline className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />,
       },
     ],
-    [t],
-  );
-
-  const gapLabels = useMemo(
-    () => ({
-      direct: t('electronic.gapDirect'),
-      indirect: t('electronic.gapIndirect'),
-      metal: t('electronic.gapMetal'),
-    }),
-    [t],
-  );
-
-  const compactGapLabels = useMemo(
-    () => ({
-      direct: t('header.gapDirectShort'),
-      indirect: t('header.gapIndirectShort'),
-      metal: t('header.gapMetalShort'),
-    }),
     [t],
   );
 
@@ -414,19 +380,6 @@ export const ElectronicCanvasTopBar = memo(function ElectronicCanvasTopBar({
                 {displayGroupTitle}
               </span>
             )}
-            {bandGap && (
-              <span className="shrink-0 whitespace-nowrap font-mono text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-accent)] tabular-nums">
-                {isFullLabelMode
-                  ? formatGapSummary(bandGap.overall, gapLabels)
-                  : bandGap.overall.isMetal
-                    ? compactGapLabels.metal
-                    : `${bandGap.overall.gapEv.toFixed(2)} eV · ${
-                        bandGap.overall.isDirect
-                          ? compactGapLabels.direct
-                          : compactGapLabels.indirect
-                      }`}
-              </span>
-            )}
           </div>
 
           <div
@@ -479,21 +432,6 @@ export const ElectronicCanvasTopBar = memo(function ElectronicCanvasTopBar({
                 </span>
               </Button>
             )}
-
-            <Button
-              variant="secondary"
-              size="sm"
-              iconOnly={!isFullLabelMode}
-              onClick={onTriggerAddFiles}
-              aria-label={t('electronic.addFiles')}
-              title={t('electronic.addFiles')}
-              data-testid="electronic-add-files-btn"
-              data-icon-only={!isFullLabelMode ? 'true' : 'false'}
-              className={isFullLabelMode ? 'shrink-0' : 'h-7! w-7! shrink-0'}
-            >
-              <Upload className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              {isFullLabelMode && <span>{t('electronic.addFiles')}</span>}
-            </Button>
           </div>
         </div>
       )}

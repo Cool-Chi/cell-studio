@@ -143,5 +143,9 @@ describe('i18n helpers', () => {
     expect(translate('zh-TW', 'highlights.addAtoms', { count: 3 })).toBe('標註原子 (3)');
     expect(translate('en', 'snapshotModal.includeHighlights')).toBe('Include custom highlights');
     expect(translate('zh-TW', 'snapshotModal.includeHighlights')).toBe('包含自訂高亮標註');
+    expect(translate('en', 'camera.measureDistanceShort')).toBe('Length');
+    expect(translate('zh-TW', 'camera.measureDistanceShort')).toBe('鍵長');
+    expect(translate('en', 'camera.measureAngleShort')).toBe('Angle');
+    expect(translate('zh-TW', 'camera.measureAngleShort')).toBe('鍵角');
   });
 });

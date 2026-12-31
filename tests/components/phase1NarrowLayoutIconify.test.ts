@@ -8,12 +8,17 @@ import {
   resolveElectronicTopBarFullLabelMode,
   type ElectronicCanvasTopBarProps,
 } from '../../src/components/electronic/ElectronicCanvasTopBar';
+import { ElectronicPlotCanvas } from '../../src/components/electronic/ElectronicPlotCanvas';
 import {
   INSPECTOR_TABS_ICON_ONLY_WIDTH_PX,
   InspectorTabBar,
 } from '../../src/components/InspectorPanel';
 import { RightPanelShell } from '../../src/components/RightPanelShell';
 import { SegmentedControl, type SegmentedControlOption } from '../../src/components/ui';
+import {
+  DEFAULT_ELECTRONIC_PLOT_SETTINGS,
+  type UseElectronicWorkspaceReturn,
+} from '../../src/hooks';
 import {
   act,
   createTestEvent,
@@ -196,29 +201,6 @@ function makeTopBarProps(
       percent: null,
     },
     groupName: 'vasp-project/CsPbBr3/band',
-    bandGap: {
-      overall: {
-        isMetal: false,
-        isDirect: true,
-        gapEv: 1.752,
-        vbm: null,
-        cbm: null,
-        vbmCandidates: [],
-        cbmCandidates: [],
-        degeneratePairs: [],
-      },
-      spinUp: {
-        isMetal: false,
-        isDirect: true,
-        gapEv: 1.752,
-        vbm: null,
-        cbm: null,
-        vbmCandidates: [],
-        cbmCandidates: [],
-        degeneratePairs: [],
-      },
-      spinDown: null,
-    },
     activeSpinGap: {
       isMetal: false,
       isDirect: true,
@@ -241,7 +223,6 @@ function makeTopBarProps(
     onChangeLayoutMode: vi.fn(),
     onChangeProjectionStyle: vi.fn(),
     onCycleGapMarkerPair: vi.fn(),
-    onTriggerAddFiles: vi.fn(),
     ...overrides,
   };
 }
@@ -417,11 +398,10 @@ describe('Phase 1: ElectronicCanvasTopBar container-width iconification & scroll
       expect((getAttr(radio, 'title') as string).length).toBeGreaterThan(0);
     }
 
-    const addFilesBtn = findByTestId(mounted.container, 'electronic-add-files-btn')!;
-    expect(addFilesBtn).not.toBeNull();
-    expect(getAttr(addFilesBtn, 'data-icon-only')).toBe('true');
-    expect(typeof getAttr(addFilesBtn, 'aria-label')).toBe('string');
-    expect(typeof getAttr(addFilesBtn, 'title')).toBe('string');
+    // Top bar omits redundant add-files button and left gap summary text (Q2, Q3)
+    expect(findByTestId(mounted.container, 'electronic-add-files-btn')).toBeNull();
+    expect(readAllText(bar.node)).not.toContain('eV');
+    expect(readAllText(bar.node)).not.toContain('Direct');
 
     const compactGapBtn = findByTestId(mounted.container, 'electronic-compact-gap-markers-btn')!;
     expect(compactGapBtn).not.toBeNull();
@@ -456,9 +436,10 @@ describe('Phase 1: ElectronicCanvasTopBar container-width iconification & scroll
       ro.triggerAll(1040);
     });
 
-    expect(getAttr(findByTestId(mounted.container, 'electronic-desktop-top-bar')!, 'data-bar-density')).toBe(
-      'full',
-    );
+    const fullBar = findByTestId(mounted.container, 'electronic-desktop-top-bar')!;
+    expect(getAttr(fullBar, 'data-bar-density')).toBe('full');
+    expect(findByTestId(mounted.container, 'electronic-add-files-btn')).toBeNull();
+    expect(readAllText(fullBar.node)).not.toContain('eV');
     const fullGroups = collectElements(mounted.container, (_n, p) => p?.role === 'radiogroup');
     for (const group of fullGroups) {
       expect(getAttr(group, 'data-icon-only')).toBe('false');
@@ -547,6 +528,77 @@ describe('Phase 1: ElectronicCanvasTopBar container-width iconification & scroll
 
     await mounted.unmount();
   });
+
+  it('preserves ElectronicEmptyState file input trigger inside ElectronicPlotCanvas with zero accept attribute', async () => {
+    const emptyWorkspace = {
+      activeElectronicTabId: 'e-tab-1',
+      status: 'idle',
+      errorMessage: null,
+      needsHandleReconnect: false,
+      groupId: null,
+      groupName: null,
+      bandData: null,
+      dosData: null,
+      projectedBand: null,
+      bandGap: null,
+      loadedFiles: [],
+      uncachedFiles: [],
+      progress: {
+        active: false,
+        phase: 'reading',
+        fileName: null,
+        bytesRead: 0,
+        totalBytes: null,
+        percent: null,
+      },
+      plotSettings: DEFAULT_ELECTRONIC_PLOT_SETTINGS,
+      projectionChannels: [],
+      resolvedFermi: { eFermi: 0, source: 'none' },
+      previewContainerSize: { width: 800, height: 480 },
+      unfoldedBand: null,
+      unfoldingStatus: 'idle',
+      setPreviewContainerSize: vi.fn(),
+      updatePlotSettings: vi.fn(),
+      cycleGapMarkerPair: vi.fn(),
+      cancelElectronicLoad: vi.fn(),
+      cancelBandUnfolding: vi.fn(),
+      loadStandaloneElectronicFiles: vi.fn(),
+      loadElectronicFromGroup: vi.fn(),
+    } as unknown as UseElectronicWorkspaceReturn;
+
+    const mounted = await renderReactTree(
+      createElement(ElectronicPlotCanvas, {
+        workspace: emptyWorkspace,
+        projectIndex: null,
+        theme: 'dark',
+        headerTier: 'wide',
+      }),
+    );
+
+    const fileInputs = collectElements(
+      mounted.container,
+      (n, p) => n.tagName === 'INPUT' && p?.type === 'file',
+    );
+    expect(fileInputs).toHaveLength(1);
+    expect(fileInputs[0]!.props?.multiple).toBe(true);
+    expect(fileInputs[0]!.props?.accept).toBeUndefined();
+
+    const clickSpy = vi.fn();
+    (fileInputs[0]!.node as unknown as { click?: () => void }).click = clickSpy;
+
+    const selectFilesBtn = collectElements(
+      mounted.container,
+      (n) => n.tagName === 'BUTTON' && readAllText(n).includes('Select VASP files'),
+    )[0];
+    expect(selectFilesBtn).toBeDefined();
+
+    await act(async () => {
+      (selectFilesBtn!.props?.onClick as () => void)();
+    });
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+
+    await mounted.unmount();
+  });
 });
 
 describe('Phase 1: InspectorTabBar, CameraControlBar & RightPanelShell narrow safeguards', () => {
@@ -619,17 +671,40 @@ describe('Phase 1: InspectorTabBar, CameraControlBar & RightPanelShell narrow sa
     await mounted.unmount();
   });
 
-  it('adds Axis3d compact axes toggle a11y and wheel horizontal scroll to CameraControlBar', async () => {
+  it('iconifies Ortho/Persp in compact bar, preserves full projection labels on desktop, and keeps Axis3d toggle a11y & wheel scroll in CameraControlBar', async () => {
     const mounted = await renderReactTree(
       createElement(CameraControlBar, {
         projection: 'orthographic',
         activeAxisPreset: null,
         isCompactAxisBar: true,
+        useTouchTargetSizing: true,
         onChangeProjection: vi.fn(),
         onAxisClick: vi.fn(),
         onResetView: vi.fn(),
       }),
     );
+
+    // Compact bar: Ortho/Persp uses iconOnly with accessible aria-label/title and SVG icons
+    const compactProjGroup = collectElements(
+      mounted.container,
+      (_n, p) => p?.role === 'radiogroup',
+    )[0]!;
+    expect(compactProjGroup).toBeDefined();
+    expect(getAttr(compactProjGroup, 'data-icon-only')).toBe('true');
+    const compactProjRadios = collectElements(
+      compactProjGroup.node,
+      (_n, p) => p?.role === 'radio',
+    );
+    expect(compactProjRadios).toHaveLength(2);
+    for (const radio of compactProjRadios) {
+      expect(getAttr(radio, 'data-icon-only')).toBe('true');
+      expect(readAllText(radio.node)).toBe('');
+      expect(typeof getAttr(radio, 'aria-label')).toBe('string');
+      expect((getAttr(radio, 'aria-label') as string).length).toBeGreaterThan(0);
+      expect(typeof getAttr(radio, 'title')).toBe('string');
+      expect((getAttr(radio, 'title') as string).length).toBeGreaterThan(0);
+      expect(collectElements(radio.node, (n) => n.tagName === 'SVG')).toHaveLength(1);
+    }
 
     const axesBtn = findByTestId(mounted.container, 'camera-axes-toggle-btn')!;
     expect(axesBtn).not.toBeNull();
@@ -647,17 +722,31 @@ describe('Phase 1: InspectorTabBar, CameraControlBar & RightPanelShell narrow sa
       true,
     );
 
-    // Switch to non-compact horizontal bar and verify wheel-to-scrollLeft and reset a11y
+    // Switch to non-compact horizontal bar and verify non-iconOnly Ortho/Persp, wheel-to-scrollLeft, and reset a11y
     await mounted.rerender(
       createElement(CameraControlBar, {
         projection: 'orthographic',
         activeAxisPreset: null,
         isCompactAxisBar: false,
+        useTouchTargetSizing: false,
         onChangeProjection: vi.fn(),
         onAxisClick: vi.fn(),
         onResetView: vi.fn(),
       }),
     );
+
+    const desktopProjGroup = collectElements(
+      mounted.container,
+      (_n, p) => p?.role === 'radiogroup',
+    )[0]!;
+    expect(getAttr(desktopProjGroup, 'data-icon-only')).toBe('false');
+    const desktopProjRadios = collectElements(
+      desktopProjGroup.node,
+      (_n, p) => p?.role === 'radio',
+    );
+    expect(desktopProjRadios).toHaveLength(2);
+    expect(readAllText(desktopProjRadios[0]!.node)).toBe('Ortho');
+    expect(readAllText(desktopProjRadios[1]!.node)).toBe('Persp');
 
     const resetBtn = findByTestId(mounted.container, 'camera-reset-btn')!;
     expect(resetBtn).not.toBeNull();

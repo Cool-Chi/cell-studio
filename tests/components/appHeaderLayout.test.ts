@@ -119,14 +119,14 @@ function makeBaseHeaderProps(overrides: Partial<AppHeaderProps> = {}): AppHeader
 }
 
 describe('resolveAppHeaderLayout', () => {
-  it('allocates compact header with icon-only export, More menu, and no standalone snapshot flag', () => {
+  it('allocates compact header with inline icon-only interaction mode, icon-only export, 4-item More menu, and no standalone snapshot flag', () => {
     const flags = resolveAppHeaderLayout('compact', 'bottom-sheet');
 
     expect(flags).toEqual({
       showLeftContext: false,
       showLeftSourcePath: false,
       showElectronicGapSummary: false,
-      showInlineInteractionMode: false,
+      showInlineInteractionMode: true,
       showInteractionModeLabels: false,
       showInlineZen: false,
       showInlineShortcuts: false,
@@ -134,7 +134,7 @@ describe('resolveAppHeaderLayout', () => {
       showInlineTheme: false,
       showInlineUtilities: false,
       showMoreMenu: true,
-      showInteractionModeInMore: true,
+      showInteractionModeInMore: false,
       showInlineInspectorToggle: false,
       showMainViewLabels: false,
       showExportLabel: false,
@@ -302,14 +302,32 @@ describe('AppHeader rendered DOM contracts across all four headerTiers and dual 
       }
 
       // Standalone camera button is completely removed across all tiers (ADR-081)
+      // Inline Inspect/Measure is exposed across all tiers in 3D view with unified iconOnly semantics
       const center3d = findByTestId(mounted.container, 'header-center-3d-tools');
       const rightActions3d = findByTestId(mounted.container, 'header-right-actions');
       expect(rightActions3d).not.toBeNull();
       expect(findByTestId(mounted.container, 'header-snapshot-btn')).toBeNull();
-      if (cfg.headerTier === 'compact') {
-        expect(center3d).toBeNull();
+      expect(center3d).not.toBeNull();
+      const modeGroup = collectElements(center3d!.node, (_n, p) => p?.role === 'radiogroup')[0]!;
+      expect(modeGroup).toBeDefined();
+      const modeRadios = collectElements(modeGroup.node, (_n, p) => p?.role === 'radio');
+      expect(modeRadios).toHaveLength(2);
+      for (const radio of modeRadios) {
+        expect(radio.props?.['aria-label']).toBeTruthy();
+        expect(radio.props?.title).toBeTruthy();
+        expect(collectElements(radio.node, (n) => n.tagName === 'SVG')).toHaveLength(1);
+      }
+      if (cfg.headerTier === 'wide') {
+        expect(modeGroup.props?.['data-icon-only']).toBe('false');
+        expect(modeRadios[0]!.props?.['data-icon-only']).toBe('false');
+        expect(readAllText(modeRadios[0]!.node)).toBe('Inspect');
+        expect(readAllText(modeRadios[1]!.node)).toBe('Measure');
       } else {
-        expect(center3d).not.toBeNull();
+        expect(modeGroup.props?.['data-icon-only']).toBe('true');
+        expect(modeRadios[0]!.props?.['data-icon-only']).toBe('true');
+        expect(modeRadios[1]!.props?.['data-icon-only']).toBe('true');
+        expect(readAllText(modeRadios[0]!.node)).toBe('');
+        expect(readAllText(modeRadios[1]!.node)).toBe('');
       }
 
       // Verify duplicate top-right Import button is removed across all tiers, and Export container sits directly beside [3D | Band & DOS]
@@ -358,10 +376,11 @@ describe('AppHeader rendered DOM contracts across all four headerTiers and dual 
           expect(menuLabels.some((label) => /theme/i.test(label))).toBe(false);
           expect(menuLabels.some((label) => /measure|inspect/i.test(label))).toBe(false);
         } else {
-          // Compact tier keeps Theme & interaction mode inside More
+          // Compact tier keeps 4 utilities (Zen, Shortcuts, Locale, Theme) in More while Inspect/Measure stays inline
           expect(findByTestId(mounted.container, 'theme-toggle')).toBeNull();
+          expect(menuLabels).toHaveLength(4);
           expect(menuLabels.some((label) => /theme/i.test(label))).toBe(true);
-          expect(menuLabels.some((label) => /measure/i.test(label))).toBe(true);
+          expect(menuLabels.some((label) => /measure|inspect/i.test(label))).toBe(false);
         }
       } else {
         // Medium & Wide tiers expose all 4 utilities inline and omit More completely
@@ -618,7 +637,6 @@ describe('AppHeader rendered DOM contracts across all four headerTiers and dual 
             percent: null,
           },
           groupName: 'vasp-project/VASP_CsPbBr3/Sn/band',
-          bandGap: null,
           activeSpinGap: null,
           hasBand: true,
           hasDos: true,
@@ -632,7 +650,6 @@ describe('AppHeader rendered DOM contracts across all four headerTiers and dual 
           onChangeLayoutMode: vi.fn(),
           onChangeProjectionStyle: vi.fn(),
           onCycleGapMarkerPair: vi.fn(),
-          onTriggerAddFiles: vi.fn(),
         }),
       );
 
@@ -642,6 +659,7 @@ describe('AppHeader rendered DOM contracts across all four headerTiers and dual 
       expect(titleEl).not.toBeNull();
       expect(readAllText(titleEl!.node)).toBe('Sn/band');
       expect(titleEl!.props?.title).toBe('vasp-project/VASP_CsPbBr3/Sn/band');
+      expect(findByTestId(mounted.container, 'electronic-add-files-btn')).toBeNull();
 
       await mounted.unmount();
     }

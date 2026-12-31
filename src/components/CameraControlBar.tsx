@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Axis3d, ChevronDown, RotateCcw, Trash2 } from 'lucide-react';
+import { Axis3d, Box, ChevronDown, Eye, RotateCcw, Trash2 } from 'lucide-react';
 import type { InteractionMode } from '../editor';
 import type { BaseAxis } from '../hooks';
 import { useI18n } from '../i18n';
@@ -166,25 +166,46 @@ export function CameraControlBar({
   });
 
   const projectionOptions: readonly SegmentedControlOption<ProjectionMode>[] = [
-    { value: 'orthographic', label: t('camera.ortho'), ariaLabel: t('camera.orthoAria') },
-    { value: 'perspective', label: t('camera.persp'), ariaLabel: t('camera.perspAria') },
+    {
+      value: 'orthographic',
+      label: t('camera.ortho'),
+      icon: <Box aria-hidden="true" />,
+      ariaLabel: t('camera.orthoAria'),
+      title: t('camera.orthoAria'),
+    },
+    {
+      value: 'perspective',
+      label: t('camera.persp'),
+      icon: <Eye aria-hidden="true" />,
+      ariaLabel: t('camera.perspAria'),
+      title: t('camera.perspAria'),
+    },
   ];
 
   const measurementModeOptions: readonly SegmentedControlOption<MeasurementMode>[] = [
     {
       value: 'distance',
-      label: t('camera.measureDistance'),
+      label: isCompactAxisBar ? t('camera.measureDistanceShort') : t('camera.measureDistance'),
       ariaLabel: t('camera.measureDistance'),
+      title: t('camera.measureDistance'),
     },
     {
       value: 'angle',
-      label: t('camera.measureAngle'),
+      label: isCompactAxisBar ? t('camera.measureAngleShort') : t('camera.measureAngle'),
       ariaLabel: t('camera.measureAngle'),
+      title: t('camera.measureAngle'),
     },
   ];
 
   const hasAnyMeasurement = measurementCount > 0 || pendingMeasurementCount > 0;
   const targetPointCount = measurementMode === 'angle' ? 3 : 2;
+  const fullProgressLabel = t('camera.measureProgress', {
+    count: pendingMeasurementCount,
+    target: targetPointCount,
+  });
+  const displayProgressLabel = isCompactAxisBar
+    ? `${pendingMeasurementCount}/${targetPointCount}`
+    : fullProgressLabel;
   const clearButtonLabel =
     measurementCount > 0
       ? t('camera.clearMeasurementsCount', { count: measurementCount })
@@ -236,7 +257,12 @@ export function CameraControlBar({
             onChange={onChangeProjection}
             ariaLabel={t('camera.projectionAria')}
             size={useTouchTargetSizing ? 'md' : 'sm'}
-            className="shrink-0"
+            iconOnly={isCompactAxisBar}
+            className={
+              isCompactAxisBar && useTouchTargetSizing
+                ? 'shrink-0 [&>button]:min-h-9! [&>button]:min-w-9! [&>button]:px-2!'
+                : 'shrink-0'
+            }
           />
 
           <span aria-hidden="true" className="mx-0.5 h-5 w-px shrink-0 bg-[var(--color-border)]" />
@@ -332,7 +358,8 @@ export function CameraControlBar({
           role="region"
           aria-label={t('camera.measureBarAria')}
           data-testid="measure-subbar"
-          className="pointer-events-auto flex max-w-full flex-wrap items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)]/92 p-1 shadow-sm backdrop-blur-sm"
+          data-single-line="true"
+          className="pointer-events-auto flex max-w-full touch-pan-x flex-nowrap items-center gap-1.5 overflow-x-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)]/92 p-1 shadow-sm backdrop-blur-sm [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
           <div data-testid="measure-submode-control" className="shrink-0">
             <SegmentedControl
@@ -341,17 +368,21 @@ export function CameraControlBar({
               onChange={(next) => onChangeMeasurementMode?.(next)}
               ariaLabel={t('camera.measureModeAria')}
               size={useTouchTargetSizing ? 'md' : 'sm'}
+              className={
+                isCompactAxisBar && useTouchTargetSizing
+                  ? '[&>button]:min-h-9! [&>button]:px-2.5!'
+                  : undefined
+              }
             />
           </div>
 
           <span
             data-testid="measure-pending-progress"
-            className="px-1.5 text-[length:var(--text-sm)] font-medium leading-[1.4] whitespace-nowrap text-[var(--color-text-muted)] tabular-nums"
+            title={fullProgressLabel}
+            aria-label={fullProgressLabel}
+            className="shrink-0 px-1.5 text-[length:var(--text-sm)] font-medium leading-[1.4] whitespace-nowrap text-[var(--color-text-muted)] tabular-nums"
           >
-            {t('camera.measureProgress', {
-              count: pendingMeasurementCount,
-              target: targetPointCount,
-            })}
+            {displayProgressLabel}
           </span>
 
           {hasAnyMeasurement && onClearAllMeasurements && (
@@ -360,16 +391,30 @@ export function CameraControlBar({
               <Button
                 variant="ghost"
                 size="sm"
+                iconOnly={isCompactAxisBar && measurementCount === 0}
                 onClick={onClearAllMeasurements}
                 aria-label={t('camera.clearMeasurementsAria')}
                 title={t('camera.clearMeasurementsAria')}
                 data-testid="clear-measurements-btn"
+                data-touch-target={useTouchTargetSizing ? 'true' : undefined}
                 className={`${
-                  useTouchTargetSizing ? 'min-h-9! px-2.5!' : 'min-h-7! px-2!'
-                } text-[var(--color-danger)] hover:bg-[var(--color-danger-subtle)] hover:text-[var(--color-danger)]`}
+                  useTouchTargetSizing
+                    ? isCompactAxisBar
+                      ? 'min-h-9! min-w-9! px-2!'
+                      : 'min-h-9! px-2.5!'
+                    : isCompactAxisBar
+                      ? 'min-h-7! min-w-7! px-2!'
+                      : 'min-h-7! px-2!'
+                } shrink-0 text-[var(--color-danger)] hover:bg-[var(--color-danger-subtle)] hover:text-[var(--color-danger)]`}
               >
                 <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>{clearButtonLabel}</span>
+                {isCompactAxisBar ? (
+                  measurementCount > 0 ? (
+                    <span className="tabular-nums">{measurementCount}</span>
+                  ) : null
+                ) : (
+                  <span>{clearButtonLabel}</span>
+                )}
               </Button>
             </>
           )}
