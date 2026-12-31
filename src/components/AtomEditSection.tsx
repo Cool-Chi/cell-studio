@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useState, type FormEvent } from 'react';
-import { AlertTriangle, ArrowDownToLine, Check, Lock, Unlock, X } from 'lucide-react';
+import { AlertTriangle, ArrowDownToLine, Check, Eye, Lock, Unlock, X } from 'lucide-react';
 import {
   cartToFrac,
   fracToCart,
@@ -23,12 +23,15 @@ import {
 export interface AtomEditSectionProps {
   readonly structure: StructureState;
   readonly selectedAtomIds: ReadonlySet<string>;
+  readonly hiddenAtomIds?: readonly string[];
   readonly lastPickedAtom: RenderAtomInstance | null;
   readonly onSubstitute: (indices: readonly number[], newElement: string) => void;
   readonly onSetPosition: (index: number, coord: Vec3, mode: 'Direct' | 'Cartesian') => void;
   readonly onBatchShift: (indices: readonly number[], delta: Vec3, mode: 'Direct' | 'Cartesian') => void;
   readonly onSetSelectiveDynamics: (indices: readonly number[], flags: SelectiveDynamicsFlags) => void;
   readonly onClearSelection: () => void;
+  readonly onShowAtoms?: (ids: readonly string[]) => void;
+  readonly onShowAllAtoms?: () => void;
   readonly resolveElementColor?: (symbol: string) => string;
 }
 
@@ -45,12 +48,15 @@ function formatNum(value: number, digits: number): string {
 export const AtomEditSection = memo(function AtomEditSection({
   structure,
   selectedAtomIds,
+  hiddenAtomIds,
   lastPickedAtom,
   onSubstitute,
   onSetPosition,
   onBatchShift,
   onSetSelectiveDynamics,
   onClearSelection,
+  onShowAtoms,
+  onShowAllAtoms,
   resolveElementColor = getElementColor,
 }: AtomEditSectionProps) {
   const { t } = useI18n();
@@ -158,14 +164,91 @@ export const AtomEditSection = memo(function AtomEditSection({
     return Array.from(counts.entries()).sort((a, b) => a[0].localeCompare(b[0]));
   }, [selectedIndices, structure.atoms]);
 
+  const hiddenAtomEntries = useMemo(() => {
+    if (!hiddenAtomIds || hiddenAtomIds.length === 0) return [];
+    const hiddenSet = new Set(hiddenAtomIds);
+    const list: { readonly id: string; readonly index: number; readonly element: string }[] = [];
+    for (let i = 0; i < structure.atoms.length; i += 1) {
+      const atom = structure.atoms[i]!;
+      if (hiddenSet.has(atom.id)) {
+        list.push({ id: atom.id, index: i, element: atom.element });
+      }
+    }
+    return list;
+  }, [hiddenAtomIds, structure.atoms]);
+
+  const hiddenAtomsBlock =
+    hiddenAtomEntries.length > 0 ? (
+      <div
+        data-testid="atom-edit-hidden-section"
+        className="space-y-2 border-t border-[var(--color-border)] pt-3"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)] tabular-nums">
+            {t('visibility.hiddenCountTitle', { count: hiddenAtomEntries.length })}
+          </span>
+          {onShowAllAtoms && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={onShowAllAtoms}
+              data-testid="atom-edit-show-all-btn"
+              className="min-h-7! px-2! text-[var(--color-accent)]"
+            >
+              <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{t('visibility.showAll')}</span>
+            </Button>
+          )}
+        </div>
+        <ul className="max-h-40 divide-y divide-[var(--color-border)]/60 overflow-y-auto border-y border-[var(--color-border)]">
+          {hiddenAtomEntries.map((item) => (
+            <li
+              key={item.id}
+              data-testid={`atom-edit-hidden-item-${item.id}`}
+              className="flex items-center justify-between gap-2 py-1.5 text-[length:var(--text-sm)] leading-[1.4] tabular-nums"
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <span
+                  className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/20"
+                  style={{ backgroundColor: resolveElementColor(item.element) }}
+                  aria-hidden="true"
+                />
+                <span className="font-medium text-[var(--color-text)]">{item.element}</span>
+                <span className="text-[var(--color-text-muted)]">#{item.index + 1}</span>
+              </span>
+              {onShowAtoms && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => onShowAtoms([item.id])}
+                  aria-label={t('visibility.showOneAria', {
+                    element: item.element,
+                    index: item.index + 1,
+                  })}
+                  data-testid={`atom-edit-show-atom-${item.id}`}
+                  className="min-h-7! shrink-0 px-2! text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+                >
+                  <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>{t('visibility.showOne')}</span>
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      </div>
+    ) : null;
+
   // Empty selection
   if (selectedIndices.length === 0) {
     return (
-      <section className="space-y-2">
-        <SectionHeader title={t('atomEdit.title')} />
-        <p className="text-[length:var(--text-sm)] leading-[1.5] text-[var(--color-text-muted)]">
-          {t('atomEdit.emptyHint')}
-        </p>
+      <section className="space-y-3">
+        <div className="space-y-2">
+          <SectionHeader title={t('atomEdit.title')} />
+          <p className="text-[length:var(--text-sm)] leading-[1.5] text-[var(--color-text-muted)]">
+            {t('atomEdit.emptyHint')}
+          </p>
+        </div>
+        {hiddenAtomsBlock}
       </section>
     );
   }
@@ -431,6 +514,8 @@ export const AtomEditSection = memo(function AtomEditSection({
             })}
           </div>
         </div>
+
+        {hiddenAtomsBlock}
       </section>
     );
   }
@@ -648,6 +733,8 @@ export const AtomEditSection = memo(function AtomEditSection({
           {t('atomEdit.batchSdHint')}
         </p>
       </div>
+
+      {hiddenAtomsBlock}
     </section>
   );
 });

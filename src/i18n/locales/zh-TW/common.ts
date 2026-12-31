@@ -132,6 +132,8 @@ export const zhTWCommon = {
   'shortcutsModal.undo': '復原結構編輯',
   'shortcutsModal.redo': '重做結構編輯',
   'shortcutsModal.deleteSelected': '刪除已選原子',
+  'shortcutsModal.hideSelected': '隱藏已選原子',
+  'shortcutsModal.showAllAtoms': '顯示全部隱藏原子',
   'shortcutsModal.snapshot3d': '3D 畫面截圖 (PNG)',
   'shortcutsModal.pinTab': '釘選預覽分頁',
   'shortcutsModal.keyDoubleClickTab': '雙擊分頁',

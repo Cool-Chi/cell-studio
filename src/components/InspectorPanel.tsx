@@ -63,6 +63,7 @@ export interface InspectorInspectSlice {
   readonly interactionMode: InteractionMode;
   readonly measurementMode?: MeasurementMode;
   readonly selectedAtomIds: ReadonlySet<string>;
+  readonly hiddenAtomIds?: readonly string[];
   readonly lastPickedAtom: RenderAtomInstance | null;
   readonly measurementAtoms: readonly RenderAtomInstance[];
   readonly resolvedMeasurements?: readonly ResolvedMeasurement[];
@@ -78,6 +79,8 @@ export interface InspectorInspectSlice {
     flags: SelectiveDynamicsFlags,
   ) => void;
   readonly onClearSelection: () => void;
+  readonly onShowAtoms?: (ids: readonly string[]) => void;
+  readonly onShowAllAtoms?: () => void;
 }
 
 export interface InspectorDisplaySlice {
@@ -98,6 +101,8 @@ export interface InspectorDisplaySlice {
   readonly onSetElementColor: (symbol: string, hex: string, applyGlobally?: boolean) => void;
   readonly onResetElementColor: (symbol: string, applyGlobally?: boolean) => void;
   readonly onResetAllElementColors: (applyGlobally?: boolean) => void;
+  readonly onShowAtoms?: (ids: readonly string[]) => void;
+  readonly onShowAllAtoms?: () => void;
 }
 
 export interface InspectorSymmetrySlice {
@@ -424,6 +429,8 @@ export const InspectorPanel = memo(function InspectorPanel({
             onSetElementColor={display.onSetElementColor}
             onResetElementColor={display.onResetElementColor}
             onResetAllElementColors={display.onResetAllElementColors}
+            onShowAtoms={display.onShowAtoms}
+            onShowAllAtoms={display.onShowAllAtoms}
           />
         ) : activeTab === 'symmetry' ? (
           <SymmetryPanel
@@ -797,6 +804,7 @@ export const InspectorPanel = memo(function InspectorPanel({
             <AtomEditSection
               structure={inspect.structure}
               selectedAtomIds={inspect.selectedAtomIds}
+              hiddenAtomIds={inspect.hiddenAtomIds}
               lastPickedAtom={inspect.lastPickedAtom}
               resolveElementColor={resolveElementColor}
               onSubstitute={inspect.onSubstitute}
@@ -804,6 +812,8 @@ export const InspectorPanel = memo(function InspectorPanel({
               onBatchShift={inspect.onBatchShift}
               onSetSelectiveDynamics={inspect.onSetSelectiveDynamics}
               onClearSelection={inspect.onClearSelection}
+              onShowAtoms={inspect.onShowAtoms}
+              onShowAllAtoms={inspect.onShowAllAtoms}
             />
           </div>
         )}

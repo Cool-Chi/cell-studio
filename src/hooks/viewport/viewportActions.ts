@@ -34,12 +34,16 @@ import {
   cloneMeasurementRecords,
   commitMeasurementPickState,
   deriveLegacyMeasurementKeys,
+  hideAtomIdsInSettings,
   mergeSettingsPatchWithBondMode,
+  pruneMeasurementsForHiddenAtoms,
   removeMeasurementById,
   resolveNextMeasurementCycleState,
+  showAtomIdsInSettings,
 } from './viewportSettingsRules';
 import {
   EMPTY_ELEMENT_COLORS,
+  EMPTY_HIDDEN_ATOM_IDS,
   EMPTY_MEASUREMENTS,
   EMPTY_MEASUREMENT_KEYS,
   type BaseAxis,
@@ -538,6 +542,108 @@ export function createViewportActionsController(
     setters.setDisambiguation(null);
   };
 
+  const hideAtoms = (ids: readonly string[]): void => {
+    if (ids.length === 0) return;
+
+    const structure = refs.structureRef.current;
+    const { settings: nextSettings, newlyHiddenIds } = hideAtomIdsInSettings(
+      refs.settingsRef.current,
+      ids,
+      structure,
+    );
+
+    if (nextSettings !== refs.settingsRef.current) {
+      refs.settingsRef.current = nextSettings;
+      setters.setSettings((prev) => hideAtomIdsInSettings(prev, ids, refs.structureRef.current).settings);
+    }
+
+    const activeHiddenSet = new Set<string>(newlyHiddenIds);
+    const currentHidden = nextSettings.hiddenAtomIds ?? EMPTY_HIDDEN_ATOM_IDS;
+    for (let i = 0; i < ids.length; i += 1) {
+      const id = ids[i]!;
+      if (currentHidden.includes(id)) {
+        activeHiddenSet.add(id);
+      }
+    }
+    if (activeHiddenSet.size === 0) return;
+
+    // Remove hidden atoms from active selection without touching StructureState, isDirty, or Undo/Redo (ADR-066)
+    refs.setEditorRef.current((prev) => {
+      let hasOverlap = false;
+      for (const id of activeHiddenSet) {
+        if (prev.selectedAtomIds.has(id)) {
+          hasOverlap = true;
+          break;
+        }
+      }
+      if (!hasOverlap) return prev;
+      const remaining: string[] = [];
+      for (const id of prev.selectedAtomIds) {
+        if (!activeHiddenSet.has(id)) {
+          remaining.push(id);
+        }
+      }
+      return setSelectedAtomIds(prev, remaining);
+    });
+
+    setters.setLastPickedAtom((prev) =>
+      prev && activeHiddenSet.has(prev.atomId) ? null : prev,
+    );
+
+    if (refs.disambiguationRef.current !== null) {
+      refs.disambiguationRef.current = null;
+      setters.setDisambiguation(null);
+    }
+
+    const pruned = pruneMeasurementsForHiddenAtoms(
+      refs.measurementsRef.current,
+      refs.pendingMeasurementKeysRef.current,
+      activeHiddenSet,
+      structure,
+      refs.atomByKeyRef.current,
+    );
+    if (pruned.measurements !== refs.measurementsRef.current) {
+      refs.measurementsRef.current = pruned.measurements;
+      setters.setMeasurementsState(pruned.measurements);
+    }
+    if (pruned.pendingKeys !== refs.pendingMeasurementKeysRef.current) {
+      refs.pendingMeasurementKeysRef.current = pruned.pendingKeys;
+      setters.setPendingMeasurementKeysState(pruned.pendingKeys);
+    }
+  };
+
+  const showAtoms = (ids: readonly string[]): void => {
+    if (ids.length === 0) return;
+    const nextSettings = showAtomIdsInSettings(refs.settingsRef.current, ids);
+    if (nextSettings === refs.settingsRef.current) return;
+    refs.settingsRef.current = nextSettings;
+    setters.setSettings((prev) => showAtomIdsInSettings(prev, ids));
+  };
+
+  const toggleAtomVisibility = (id: string): void => {
+    const currentHidden = refs.settingsRef.current.hiddenAtomIds ?? EMPTY_HIDDEN_ATOM_IDS;
+    if (currentHidden.includes(id)) {
+      showAtoms([id]);
+    } else {
+      hideAtoms([id]);
+    }
+  };
+
+  const showAllAtoms = (): void => {
+    const currentHidden = refs.settingsRef.current.hiddenAtomIds ?? EMPTY_HIDDEN_ATOM_IDS;
+    if (currentHidden.length === 0) return;
+    const nextSettings: ViewerSettings = {
+      ...refs.settingsRef.current,
+      hiddenAtomIds: EMPTY_HIDDEN_ATOM_IDS,
+    };
+    refs.settingsRef.current = nextSettings;
+    setters.setSettings((prev) =>
+      (prev.hiddenAtomIds?.length ?? 0) === 0
+        ? prev
+        : { ...prev, hiddenAtomIds: EMPTY_HIDDEN_ATOM_IDS },
+    );
+  };
+
   return {
     setPolyhedraAutoEnabled,
     setHasCustomColorPalette,
@@ -568,5 +674,9 @@ export function createViewportActionsController(
     handleResetView,
     handleToggleMode,
     handleCycleMeasurementMode,
+    hideAtoms,
+    showAtoms,
+    toggleAtomVisibility,
+    showAllAtoms,
   };
 }

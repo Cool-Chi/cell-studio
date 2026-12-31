@@ -25,6 +25,7 @@ export interface BatchSelectModalProps {
   readonly open?: boolean;
   readonly structure: StructureState;
   readonly currentSelectedIds: ReadonlySet<string>;
+  readonly hiddenAtomIds?: ReadonlySet<string>;
   readonly onApplySelection: (nextIds: ReadonlySet<string>) => void;
   readonly onClose: () => void;
   readonly resolveElementColor?: (symbol: string) => string;
@@ -39,6 +40,7 @@ export function BatchSelectModal({
   open = true,
   structure,
   currentSelectedIds,
+  hiddenAtomIds,
   onApplySelection,
   onClose,
   resolveElementColor = getElementColor,
@@ -74,8 +76,16 @@ export function BatchSelectModal({
 
   const initialCenterIndex = useMemo(() => {
     const indices = idsToIndices(structure, currentSelectedIds);
-    return indices.length > 0 ? indices[0]! : 0;
-  }, [structure, currentSelectedIds]);
+    const firstSelectedVisible = indices.find(
+      (idx) => !hiddenAtomIds?.has(structure.atoms[idx]?.id ?? ''),
+    );
+    if (firstSelectedVisible !== undefined) return firstSelectedVisible;
+    if (hiddenAtomIds && hiddenAtomIds.size > 0) {
+      const firstVisible = structure.atoms.findIndex((atom) => !hiddenAtomIds.has(atom.id));
+      if (firstVisible >= 0) return firstVisible;
+    }
+    return 0;
+  }, [structure, currentSelectedIds, hiddenAtomIds]);
 
   const [tab, setTab] = useState<SelectTab>('element');
   const [applyMode, setApplyMode] = useState<SelectionApplyMode>('replace');
@@ -94,48 +104,71 @@ export function BatchSelectModal({
   const [radiusInput, setRadiusInput] = useState('3.2');
   const [includeCenter, setIncludeCenter] = useState(true);
 
+  const effectiveCenterAtomIndex = useMemo(() => {
+    const candidate = structure.atoms[centerAtomIndex];
+    if (candidate && !hiddenAtomIds?.has(candidate.id)) {
+      return centerAtomIndex;
+    }
+    return initialCenterIndex;
+  }, [structure.atoms, centerAtomIndex, hiddenAtomIds, initialCenterIndex]);
+
+  const filterVisibleIds = useMemo(() => {
+    return (ids: ReadonlySet<string>): Set<string> => {
+      if (!hiddenAtomIds || hiddenAtomIds.size === 0) return new Set(ids);
+      const next = new Set<string>();
+      for (const id of ids) {
+        if (!hiddenAtomIds.has(id)) next.add(id);
+      }
+      return next;
+    };
+  }, [hiddenAtomIds]);
+
   const elementCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const atom of structure.atoms) {
+      if (hiddenAtomIds?.has(atom.id)) continue;
       counts.set(atom.element, (counts.get(atom.element) ?? 0) + 1);
     }
     return Array.from(counts.entries()).sort((a, b) => a[0].localeCompare(b[0]));
-  }, [structure.atoms]);
+  }, [structure.atoms, hiddenAtomIds]);
 
   const matchedIds = useMemo(() => {
     if (structure.atoms.length === 0) return new Set<string>();
+    let raw: ReadonlySet<string>;
     if (tab === 'element') {
-      return selectByElements(structure, pickedElements);
-    }
-    if (tab === 'slice') {
+      raw = selectByElements(structure, pickedElements);
+    } else if (tab === 'slice') {
       const min = Number(sliceMin);
       const max = Number(sliceMax);
       if (!Number.isFinite(min) || !Number.isFinite(max)) return new Set<string>();
-      return selectBySlice(structure, {
+      raw = selectBySlice(structure, {
         axis: sliceAxis,
         min,
         max,
         wrapBeforeFilter,
       });
+    } else {
+      const radius = Number(radiusInput);
+      const centerAtom = structure.atoms[effectiveCenterAtomIndex];
+      if (
+        !Number.isFinite(radius) ||
+        radius <= 0 ||
+        !centerAtom ||
+        hiddenAtomIds?.has(centerAtom.id)
+      ) {
+        return new Set<string>();
+      }
+      try {
+        raw = selectByRadius(structure, {
+          centerAtomIndex: effectiveCenterAtomIndex,
+          radiusAngstrom: radius,
+          includeCenter,
+        });
+      } catch {
+        return new Set<string>();
+      }
     }
-    const radius = Number(radiusInput);
-    if (
-      !Number.isFinite(radius) ||
-      radius <= 0 ||
-      centerAtomIndex < 0 ||
-      centerAtomIndex >= structure.atoms.length
-    ) {
-      return new Set<string>();
-    }
-    try {
-      return selectByRadius(structure, {
-        centerAtomIndex,
-        radiusAngstrom: radius,
-        includeCenter,
-      });
-    } catch {
-      return new Set<string>();
-    }
+    return filterVisibleIds(raw);
   }, [
     structure,
     tab,
@@ -144,14 +177,16 @@ export function BatchSelectModal({
     sliceMin,
     sliceMax,
     wrapBeforeFilter,
-    centerAtomIndex,
+    effectiveCenterAtomIndex,
     radiusInput,
     includeCenter,
+    hiddenAtomIds,
+    filterVisibleIds,
   ]);
 
   const previewResultIds = useMemo(
-    () => applySelectionMode(currentSelectedIds, matchedIds, applyMode),
-    [currentSelectedIds, matchedIds, applyMode],
+    () => filterVisibleIds(applySelectionMode(currentSelectedIds, matchedIds, applyMode)),
+    [currentSelectedIds, matchedIds, applyMode, filterVisibleIds],
   );
 
   const toggleElement = (el: string) => {
@@ -189,7 +224,7 @@ export function BatchSelectModal({
             variant="ghost"
             size="sm"
             onClick={() => {
-              onApplySelection(selectAllAtoms(structure));
+              onApplySelection(filterVisibleIds(selectAllAtoms(structure)));
               onClose();
             }}
             className="min-h-8! px-2!"
@@ -200,7 +235,7 @@ export function BatchSelectModal({
             variant="ghost"
             size="sm"
             onClick={() => {
-              onApplySelection(invertSelection(structure, currentSelectedIds));
+              onApplySelection(filterVisibleIds(invertSelection(structure, currentSelectedIds)));
               onClose();
             }}
             className="min-h-8! px-2!"
@@ -333,16 +368,18 @@ export function BatchSelectModal({
               {t('batchSelectModal.centerAtom')}
             </span>
             <select
-              value={centerAtomIndex}
+              value={effectiveCenterAtomIndex}
               onChange={(e) => setCenterAtomIndex(Number(e.target.value))}
               className={INPUT_CLASS}
             >
-              {structure.atoms.map((atom, idx) => (
-                <option key={atom.id} value={idx}>
-                  #{idx + 1} {atom.element} ({atom.frac[0].toFixed(3)}, {atom.frac[1].toFixed(3)},{' '}
-                  {atom.frac[2].toFixed(3)})
-                </option>
-              ))}
+              {structure.atoms.map((atom, idx) =>
+                hiddenAtomIds?.has(atom.id) ? null : (
+                  <option key={atom.id} value={idx}>
+                    #{idx + 1} {atom.element} ({atom.frac[0].toFixed(3)}, {atom.frac[1].toFixed(3)},{' '}
+                    {atom.frac[2].toFixed(3)})
+                  </option>
+                ),
+              )}
             </select>
           </label>
 
@@ -403,7 +440,7 @@ export function BatchSelectModal({
             size="sm"
             fullWidth
             onClick={() => {
-              onApplySelection(selectAllAtoms(structure));
+              onApplySelection(filterVisibleIds(selectAllAtoms(structure)));
               onClose();
             }}
           >
@@ -414,7 +451,7 @@ export function BatchSelectModal({
             size="sm"
             fullWidth
             onClick={() => {
-              onApplySelection(invertSelection(structure, currentSelectedIds));
+              onApplySelection(filterVisibleIds(invertSelection(structure, currentSelectedIds)));
               onClose();
             }}
           >

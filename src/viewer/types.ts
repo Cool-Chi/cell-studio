@@ -248,6 +248,8 @@ export interface ViewerSettings {
   readonly silhouetteOutline?: boolean;
   /** Toggle depth-cueing atmospheric fog matched to canvas background (default false). */
   readonly depthCueing?: boolean;
+  /** Non-destructive list of hidden physical `AtomSite.id` values excluded from 3D rendering (default []). */
+  readonly hiddenAtomIds?: readonly string[];
 }
 
 export const DEFAULT_VIEWER_SETTINGS: Omit<Required<ViewerSettings>, 'bondSpecs'> & {
@@ -279,6 +281,7 @@ export const DEFAULT_VIEWER_SETTINGS: Omit<Required<ViewerSettings>, 'bondSpecs'
   shadingStyle: 'standard',
   silhouetteOutline: false,
   depthCueing: false,
+  hiddenAtomIds: Object.freeze([]),
 });
 
 export interface RenderAtomInstance {
@@ -325,6 +328,10 @@ export interface RenderBondHalf {
   readonly fromInstanceKey: string;
   /** Instance key of the bonded partner atom. */
   readonly toInstanceKey: string;
+  /** Physical `AtomSite.id` of the owning atom at `from`. */
+  readonly fromAtomId: string;
+  /** Physical `AtomSite.id` of the bonded partner atom. */
+  readonly toAtomId: string;
   /** Full Euclidean bond length between the two bonded atoms (Å). */
   readonly bondLength: number;
   /** Bond cylinder rendering style ('solid' or 'dashed'). */

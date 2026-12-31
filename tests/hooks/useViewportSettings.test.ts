@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deleteAtoms, makeSupercell, substituteAtoms } from '../../src/core';
-import { createEditorState } from '../../src/editor';
+import { createEditorState, type EditorState } from '../../src/editor';
 import {
   DEFAULT_VIEWER_SETTINGS,
   detectBondSpecs,
@@ -18,18 +18,23 @@ import {
   applyResetElementColor,
   applyUpdateBondSpec,
   commitMeasurementPickState,
+  hideAtomIdsInSettings,
   loadApplyElementColorGlobally,
   loadGlobalColorPalette,
   loadGlobalElementColors,
+  pruneHiddenAtomIdsForStructure,
+  pruneMeasurementsForHiddenAtoms,
   reconcileBondSpecsForStructure,
   removeMeasurementById,
   resolveNextMeasurementCycleState,
   saveApplyElementColorGlobally,
   saveGlobalColorPalette,
   saveGlobalElementColors,
+  showAtomIdsInSettings,
   useViewportSettings,
   type StorageLike,
 } from '../../src/hooks/useViewportSettings';
+import { buildTier1SceneSettings } from '../../src/hooks/viewport/viewportSettingsRules';
 import {
   addWorkspaceTab,
   createDefaultWorkspaceTab,
@@ -1078,5 +1083,194 @@ describe('multi-measurement state machine, pruning, and cross-tab snapshot persi
   });
 });
 
+describe('useViewportSettings — single-atom non-destructive visibility (ADR-066 / ADR-078)', () => {
+  beforeEach(() => {
+    installTestDomGlobals();
+  });
 
+  afterEach(() => {
+    uninstallTestDomGlobals();
+  });
 
+  it('prunes hiddenAtomIds against structure, updates immutably, prunes measurements, and includes hiddenAtomIds in Tier 1 scene settings', () => {
+    const structure = loadSampleStructure('cspbbr3');
+    const [a0, a1, a2] = structure.atoms.map((a) => a.id);
+
+    // Hide & show pure reducers
+    const afterHide = hideAtomIdsInSettings(DEFAULT_VIEWER_SETTINGS, [a0!, a1!, a0!], structure);
+    expect(afterHide.settings.hiddenAtomIds).toEqual([a0, a1]);
+    expect(afterHide.newlyHiddenIds).toEqual([a0, a1]);
+    // No-op re-hide returns exact reference
+    const noopHide = hideAtomIdsInSettings(afterHide.settings, [a0!], structure);
+    expect(noopHide.settings).toBe(afterHide.settings);
+    expect(noopHide.newlyHiddenIds).toEqual([]);
+
+    const afterShowOne = showAtomIdsInSettings(afterHide.settings, [a0!]);
+    expect(afterShowOne.hiddenAtomIds).toEqual([a1]);
+    expect(showAtomIdsInSettings(afterShowOne, [a2!])).toBe(afterShowOne);
+
+    // Prune after deleting atom index 1 (a1)
+    const afterDelete = deleteAtoms(structure, [1]);
+    expect(pruneHiddenAtomIdsForStructure([a0!, a1!, 'missing'], afterDelete)).toEqual([a0]);
+
+    // Prune measurements referencing hidden atom index 0 while preserving 1-2
+    const pruned = pruneMeasurementsForHiddenAtoms(
+      [
+        { id: 'm1', kind: 'distance', instanceKeys: ['0:0,0,0', '1:0,0,0'] },
+        { id: 'm2', kind: 'distance', instanceKeys: ['1:0,0,0', '2:0,0,0'] },
+      ],
+      ['0:1,0,0'],
+      new Set([a0!]),
+      structure,
+    );
+    expect(pruned.measurements.map((m) => m.id)).toEqual(['m2']);
+    expect(pruned.pendingKeys).toEqual([]);
+
+    // ADR-078 Tier 1 sceneSettings carries hiddenAtomIds
+    const tier1 = buildTier1SceneSettings(afterHide.settings);
+    expect(tier1.hiddenAtomIds).toEqual([a0, a1]);
+  });
+
+  it('hides/shows/toggles atoms without polluting isDirty or Undo/Redo, strips selection & measurements, and prunes stale IDs on deletion', async () => {
+    const baseStructure = loadSampleStructure('cspbbr3'); // 5 atoms
+    const [a0, a1, a2, , a4] = baseStructure.atoms.map((a) => a.id);
+
+    let currentEditor: EditorState = {
+      ...createEditorState(baseStructure),
+      selectedAtomIds: new Set<string>([a0!, a1!]),
+    };
+    const setEditor = vi.fn(
+      (updater: EditorState | ((prev: EditorState) => EditorState)) => {
+        currentEditor = typeof updater === 'function' ? updater(currentEditor) : updater;
+      },
+    );
+    const onInfoNotice = vi.fn();
+    const viewportRef = { current: null };
+
+    const mounted = await renderHook(
+      ({ editor }) =>
+        useViewportSettings({
+          editor,
+          setEditor,
+          viewportRef,
+          onInfoNotice,
+        }),
+      { initialProps: { editor: currentEditor } },
+    );
+
+    const atoms = mounted.result.current.sceneData.atoms;
+    const atom0 = atoms.find((a) => a.instanceKey === '0:0,0,0')!;
+    const atom1 = atoms.find((a) => a.instanceKey === '1:0,0,0')!;
+    const atom2 = atoms.find((a) => a.instanceKey === '2:0,0,0')!;
+    const atom3 = atoms.find((a) => a.instanceKey === '3:0,0,0')!;
+    const pick = (atom: typeof atom0) => {
+      mounted.result.current.handleViewportPick(
+        [
+          {
+            instanceKey: atom.instanceKey,
+            atomIndex: atom.atomIndex,
+            atomId: atom.atomId,
+            element: atom.element,
+            rawLabel: atom.rawLabel,
+            frac: atom.frac,
+            imageShift: atom.imageShift,
+            cameraDistance: 1,
+          },
+        ],
+        {
+          clientX: 100,
+          clientY: 100,
+          localX: 100,
+          localY: 100,
+          shiftKey: false,
+          ctrlKey: false,
+          metaKey: false,
+        },
+      );
+    };
+
+    // Pin two measurements: (0-1) and (2-3), plus pending pick on atom0
+    await act(async () => {
+      mounted.result.current.setInteractionMode('measure');
+    });
+    await act(async () => {
+      pick(atom0);
+      pick(atom1);
+      pick(atom2);
+      pick(atom3);
+      pick(atom0);
+    });
+    expect(mounted.result.current.measurements).toHaveLength(2);
+    expect(mounted.result.current.pendingMeasurementKeys).toEqual(['0:0,0,0']);
+
+    // Hide a0: removes a0 from sceneData, strips a0 from selectedAtomIds, prunes (0-1) and pending pick,
+    // while keeping (2-3) and leaving StructureState/isDirty/past/future completely untouched (ADR-066)
+    await act(async () => {
+      mounted.result.current.hideAtoms([a0!]);
+    });
+    expect(mounted.result.current.settings.hiddenAtomIds).toEqual([a0]);
+    expect(mounted.result.current.sceneData.atoms.some((a) => a.atomId === a0)).toBe(false);
+    expect(Array.from(currentEditor.selectedAtomIds)).toEqual([a1]);
+    expect(mounted.result.current.measurements).toHaveLength(1);
+    expect(mounted.result.current.measurements[0]!.instanceKeys).toEqual(['2:0,0,0', '3:0,0,0']);
+    expect(mounted.result.current.pendingMeasurementKeys).toEqual([]);
+    expect(currentEditor.isDirty).toBe(false);
+    expect(currentEditor.past).toHaveLength(0);
+    expect(currentEditor.future).toHaveLength(0);
+    expect(currentEditor.current).toBe(baseStructure);
+
+    // Toggle a4 hidden -> then toggle visible again
+    await act(async () => {
+      mounted.result.current.toggleAtomVisibility(a4!);
+    });
+    expect(mounted.result.current.settings.hiddenAtomIds).toEqual([a0, a4]);
+    expect(mounted.result.current.sceneData.atoms.some((a) => a.atomId === a4)).toBe(false);
+
+    // Real structure edit deleting atom index 4 (a4) automatically prunes stale a4 from hiddenAtomIds
+    const afterDelete = deleteAtoms(baseStructure, [4]);
+    currentEditor = {
+      ...currentEditor,
+      current: afterDelete,
+      isDirty: true,
+    };
+    await mounted.rerender({ editor: currentEditor });
+    expect(mounted.result.current.settings.hiddenAtomIds).toEqual([a0]);
+
+    // Show single atom restores it to sceneData
+    await act(async () => {
+      mounted.result.current.showAtoms([a0!]);
+    });
+    expect(mounted.result.current.settings.hiddenAtomIds).toEqual([]);
+    expect(mounted.result.current.sceneData.atoms.some((a) => a.atomId === a0)).toBe(true);
+
+    // Hide multiple then showAllAtoms clears all
+    await act(async () => {
+      mounted.result.current.hideAtoms([a0!, a2!]);
+    });
+    expect(mounted.result.current.settings.hiddenAtomIds).toEqual([a0, a2]);
+    await act(async () => {
+      mounted.result.current.showAllAtoms();
+    });
+    expect(mounted.result.current.settings.hiddenAtomIds).toEqual([]);
+
+    await mounted.unmount();
+  });
+
+  it('isolates hiddenAtomIds independently across WorkspaceTab snapshots and duplicates', () => {
+    const tab1 = createDefaultWorkspaceTab();
+    const a0 = tab1.editor.current.atoms[0]!.id;
+    let state = createInitialWorkspaceTabsState(tab1);
+    state = updateTabSnapshot(state, tab1.id, {
+      settings: {
+        ...tab1.settings,
+        hiddenAtomIds: [a0],
+      },
+    });
+
+    const dup = duplicateWorkspaceTab(state, tab1.id);
+    expect(dup.ok).toBe(true);
+    if (!dup.ok) return;
+    expect(dup.tab.settings.hiddenAtomIds).toEqual([a0]);
+    expect(dup.tab.settings.hiddenAtomIds).not.toBe(state.tabs[0]!.settings.hiddenAtomIds);
+  });
+});

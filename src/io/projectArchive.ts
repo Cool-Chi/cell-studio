@@ -467,6 +467,26 @@ function parseVectorField(raw: unknown): VectorFieldData | null {
   };
 }
 
+function parseHiddenAtomIds(raw: unknown, currentStructure: StructureState): string[] {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return [];
+  }
+  const validIds = new Set<string>();
+  for (const atom of currentStructure.atoms) {
+    validIds.add(atom.id);
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const item = raw[i];
+    if (typeof item !== 'string' || item.length === 0) continue;
+    if (!validIds.has(item) || seen.has(item)) continue;
+    seen.add(item);
+    out.push(item);
+  }
+  return out;
+}
+
 function mergeViewerSettings(raw: unknown, currentStructure: StructureState): ViewerSettings {
   const defaults = DEFAULT_VIEWER_SETTINGS;
   if (!isRecord(raw)) {
@@ -480,6 +500,7 @@ function mergeViewerSettings(raw: unknown, currentStructure: StructureState): Vi
       latticePlanes: [],
       vectorOverlay: { ...DEFAULT_VECTOR_OVERLAY_SETTINGS },
       elementColorOverrides: {},
+      hiddenAtomIds: [],
     };
   }
 
@@ -573,6 +594,7 @@ function mergeViewerSettings(raw: unknown, currentStructure: StructureState): Vi
         ? raw.silhouetteOutline
         : defaults.silhouetteOutline,
     depthCueing: typeof raw.depthCueing === 'boolean' ? raw.depthCueing : defaults.depthCueing,
+    hiddenAtomIds: parseHiddenAtomIds(raw.hiddenAtomIds, currentStructure),
   };
 }
 

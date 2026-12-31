@@ -130,6 +130,8 @@ export const enCommon = {
   'shortcutsModal.undo': 'Undo edit',
   'shortcutsModal.redo': 'Redo edit',
   'shortcutsModal.deleteSelected': 'Delete selected',
+  'shortcutsModal.hideSelected': 'Hide selected atoms',
+  'shortcutsModal.showAllAtoms': 'Show all hidden atoms',
   'shortcutsModal.snapshot3d': '3D viewport snapshot (PNG)',
   'shortcutsModal.pinTab': 'Pin preview tab',
   'shortcutsModal.keyDoubleClickTab': '2× click tab',

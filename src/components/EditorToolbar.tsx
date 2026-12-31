@@ -5,6 +5,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Crosshair,
+  EyeOff,
   Filter,
   Grid3x3,
   Layers,
@@ -100,6 +101,7 @@ export interface ViewportEditorBarsProps extends EditorToolbarProps {
   readonly onSelectEquivalent: () => void;
   readonly onQuickSubstitute: (element: string) => void;
   readonly onInsertMidpoint: () => void;
+  readonly onHideSelected?: () => void;
   readonly onDeleteSelected: () => void;
   readonly onClearSelection: () => void;
   readonly resolveElementColor?: (symbol: string) => string;
@@ -144,6 +146,7 @@ export function ViewportEditorBars({
   onSelectEquivalent,
   onQuickSubstitute,
   onInsertMidpoint,
+  onHideSelected,
   onDeleteSelected,
   onClearSelection,
   resolveElementColor = getElementColor,
@@ -441,6 +444,21 @@ export function ViewportEditorBars({
               <span className="hidden 2xl:inline">{t('selection.insertMidpoint')}</span>
               <span className="2xl:hidden">{t('selection.midpointShort')}</span>
             </Button>
+
+            {onHideSelected && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={onHideSelected}
+                title={t('selection.hideTitle')}
+                aria-label={t('selection.hideAria')}
+                data-testid="selection-bar-hide-btn"
+                className={`${dockBtnMinH} px-2! text-[var(--color-text)]`}
+              >
+                <EyeOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{t('selection.hide')}</span>
+              </Button>
+            )}
 
             <Button
               variant="danger"

@@ -414,6 +414,60 @@ describe('ProjectArchiveV1 (.cellstudio.json)', () => {
       },
     ]);
   });
+
+  it('round-trips hiddenAtomIds, defaults legacy archives cleanly, and prunes stale or invalid IDs', () => {
+    const baseArchive = makeSampleArchive();
+    const validIds = baseArchive.structure.current.atoms.map((a) => a.id);
+    const archiveWithHidden: ProjectArchiveV1 = {
+      ...baseArchive,
+      viewerSettings: {
+        ...baseArchive.viewerSettings,
+        hiddenAtomIds: [validIds[0]!, validIds[2]!],
+      },
+    };
+
+    const json = serializeProjectArchive(archiveWithHidden);
+    const { archive: restored, warnings } = deserializeProjectArchive(json);
+    expect(warnings).toHaveLength(0);
+    expect(restored.viewerSettings.hiddenAtomIds).toEqual([validIds[0]!, validIds[2]!]);
+
+    // Legacy archive without hiddenAtomIds loads with zero warnings and defaults to []
+    const parsedLegacy = JSON.parse(serializeProjectArchive(baseArchive)) as Record<
+      string,
+      unknown
+    >;
+    const legacySettings = parsedLegacy.viewerSettings as Record<string, unknown>;
+    delete legacySettings.hiddenAtomIds;
+
+    const { archive: legacyRestored, warnings: legacyWarnings } = deserializeProjectArchive(
+      JSON.stringify(parsedLegacy),
+    );
+    expect(legacyWarnings).toHaveLength(0);
+    expect(legacyRestored.viewerSettings.hiddenAtomIds).toEqual([]);
+
+    // Corrupt / duplicate / stale IDs are deduplicated and pruned against current structure
+    const corruptHidden = {
+      ...parsedLegacy,
+      viewerSettings: {
+        ...legacySettings,
+        hiddenAtomIds: [validIds[1], validIds[1], 'deleted-atom-id', 42, '', null, validIds[4]],
+      },
+    };
+    const { archive: sanitized, warnings: sanitizedWarnings } = deserializeProjectArchive(
+      JSON.stringify(corruptHidden),
+    );
+    expect(sanitizedWarnings).toHaveLength(0);
+    expect(sanitized.viewerSettings.hiddenAtomIds).toEqual([validIds[1], validIds[4]]);
+
+    // Non-array hiddenAtomIds degrades silently to []
+    const nonArrayHidden = {
+      ...parsedLegacy,
+      viewerSettings: {
+        ...legacySettings,
+        hiddenAtomIds: 'not-an-array',
+      },
+    };
+    const { archive: degraded } = deserializeProjectArchive(JSON.stringify(nonArrayHidden));
+    expect(degraded.viewerSettings.hiddenAtomIds).toEqual([]);
+  });
 });
-
-

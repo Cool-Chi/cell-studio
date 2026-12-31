@@ -196,6 +196,7 @@ export function App() {
         latticePlanes: [],
         vectorOverlay: DEFAULT_VECTOR_OVERLAY_SETTINGS,
         customCutoffs: {},
+        hiddenAtomIds: [],
         ...(nextStructure
           ? {
               bondSpecs: detectBondSpecs(nextStructure),
@@ -242,12 +243,18 @@ export function App() {
           ...prev,
           showBonds: false,
           showPolyhedra: false,
+          hiddenAtomIds: [],
         }));
       } else if (disableBonds) {
         sessionBridgeRef.current.setSettings((prev) => ({
           ...prev,
           showBonds: false,
+          hiddenAtomIds: [],
         }));
+      } else {
+        sessionBridgeRef.current.setSettings((prev) =>
+          (prev.hiddenAtomIds?.length ?? 0) > 0 ? { ...prev, hiddenAtomIds: [] } : prev,
+        );
       }
     },
     [],
@@ -310,6 +317,8 @@ export function App() {
     setBoxSelectMode,
     handleUpdateSettings,
     handleSetColorPalette,
+    hideAtoms,
+    showAllAtoms,
   } = viewportState;
   const { setEditor, editorRef, bumpCameraResetKey } = editorSession;
 
@@ -324,8 +333,17 @@ export function App() {
       bumpCameraResetKey();
       if (atomCount > LARGE_STRUCTURE_ATOM_THRESHOLD) {
         setPolyhedraAutoEnabled(false);
-        setSettings((prev) => ({ ...prev, showBonds: false, showPolyhedra: false }));
+        setSettings((prev) => ({
+          ...prev,
+          showBonds: false,
+          showPolyhedra: false,
+          hiddenAtomIds: [],
+        }));
         setInfoNotice(t('runtime.standardizedLargeCell', { count: atomCount }));
+      } else {
+        setSettings((prev) =>
+          (prev.hiddenAtomIds?.length ?? 0) > 0 ? { ...prev, hiddenAtomIds: [] } : prev,
+        );
       }
     },
     [
@@ -532,7 +550,8 @@ export function App() {
 
   const handleSelectAnalysisAtoms = useCallback(
     (atomIds: readonly string[]) => {
-      const uniqueIds = Array.from(new Set(atomIds));
+      const hiddenSet = new Set(viewportState.settings.hiddenAtomIds ?? []);
+      const uniqueIds = Array.from(new Set(atomIds)).filter((id) => !hiddenSet.has(id));
       if (uniqueIds.length === 0) return;
       const currentSelected = editorRef.current.selectedAtomIds;
       const isSameSelection =
@@ -545,8 +564,14 @@ export function App() {
       }
       setLastPickedAtom(null);
     },
-    [editorRef, setEditor, setLastPickedAtom],
+    [viewportState.settings.hiddenAtomIds, editorRef, setEditor, setLastPickedAtom],
   );
+
+  const handleHideSelected = useCallback(() => {
+    const selected = editorRef.current.selectedAtomIds;
+    if (selected.size === 0) return;
+    hideAtoms(Array.from(selected));
+  }, [editorRef, hideAtoms]);
 
   windowDropHandlerRef.current = workspaceTabs.handleWindowDropFile;
   windowDropRawFilesRef.current = (files: FileList): boolean => {
@@ -727,11 +752,14 @@ export function App() {
     interactionMode: viewportState.interactionMode,
     boxSelectMode: viewportState.boxSelectMode,
     selectedCount: editorSession.editor.selectedAtomIds.size,
+    hiddenCount: viewportState.settings.hiddenAtomIds?.length ?? 0,
     hasDisambiguation: viewportState.disambiguation !== null,
     hasPendingMeasurement: viewportState.pendingMeasurementKeys.length > 0,
     onUndo: editorSession.handleUndo,
     onRedo: editorSession.handleRedo,
     onDeleteSelected: editorSession.handleDeleteSelected,
+    onHideSelected: handleHideSelected,
+    onShowAllAtoms: showAllAtoms,
     onDismissDisambiguation: handleDismissDisambiguation,
     onClearPendingMeasurement: clearPendingMeasurement,
     onCycleMeasurementMode: viewportState.handleCycleMeasurementMode,
@@ -1113,6 +1141,7 @@ export function App() {
                 onSelectEquivalent={handleSelectEquivalentVoid}
                 onQuickSubstitute={editorSession.handleQuickSubstitute}
                 onInsertMidpoint={editorSession.handleInsertMidpoint}
+                onHideSelected={handleHideSelected}
                 onDeleteSelected={editorSession.handleDeleteSelected}
                 onClearSelection={handleClearSelection}
                 resolveElementColor={viewportState.resolveEffectiveElementColor}

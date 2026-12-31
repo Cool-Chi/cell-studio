@@ -72,6 +72,9 @@ export const enViewer = {
   'selection.midpointShort': 'Midpoint',
   'selection.midpointDisabledTitle': 'Select at least 2 atoms to insert at their midpoint',
   'selection.midpointTitle': 'Insert interstitial atom at periodic midpoint',
+  'selection.hide': 'Hide',
+  'selection.hideTitle': 'Hide selected atoms (H)',
+  'selection.hideAria': 'Hide selected atoms',
   'selection.delete': 'Delete',
   'selection.deleteDisabledTitle': 'Cannot delete all atoms in the unit cell',
   'selection.deleteTitle': 'Delete selected atoms (Del)',
@@ -158,6 +161,14 @@ export const enViewer = {
   'display.atomSphereScale': 'Atom sphere scale',
   'display.atomScaleSpaceFillHint': 'Space-fill uses fixed 1.45× covalent radius.',
   'display.atomScaleStickHint': 'Stick mode matches atom joints to bond radius.',
+
+  // Atom Visibility (Non-Destructive Hide/Show)
+  'visibility.hiddenCountTitle': 'Hidden atoms ({count})',
+  'visibility.hiddenNoneTitle': 'Hidden atoms',
+  'visibility.hiddenEmptyHint': 'Select atoms and press H to hide them without modifying the structure.',
+  'visibility.showAll': 'Show all',
+  'visibility.showOne': 'Show',
+  'visibility.showOneAria': 'Show {element} #{index}',
 
   // Bond Rules Section
   'bondRules.completeBoundary': 'Complete boundary ligands',

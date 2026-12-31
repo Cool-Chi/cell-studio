@@ -739,5 +739,216 @@ describe('buildRenderScene M9.9 bondSpecs and VESTA Boundary Mode 2', () => {
   });
 });
 
+describe('buildRenderScene — single-atom visibility (hiddenAtomIds) and RenderBondHalf endpoint metadata', () => {
+  it('populates paired fromAtomId and toAtomId on RenderBondHalf across both legacy and bondSpecs pipelines', () => {
+    const state = loadSampleStructure('cspbbr3');
+    const specs = detectBondSpecs(state);
+
+    for (const settings of [
+      { ...DEFAULT_VIEWER_SETTINGS, bondTolerance: 1.12 },
+      { ...DEFAULT_VIEWER_SETTINGS, bondSpecs: specs, completeBoundaryLigands: true },
+    ]) {
+      const scene = buildRenderScene(state, settings);
+      expect(scene.bondHalves.length).toBeGreaterThan(0);
+      expect(scene.bondHalves.length % 2).toBe(0);
+
+      const atomByKey = new Map(scene.atoms.map((a) => [a.instanceKey, a]));
+      const byPair = new Map<string, typeof scene.bondHalves[number][]>();
+
+      for (const half of scene.bondHalves) {
+        const fromAtom = atomByKey.get(half.fromInstanceKey);
+        const toAtom = atomByKey.get(half.toInstanceKey);
+        expect(fromAtom).toBeDefined();
+        expect(toAtom).toBeDefined();
+        expect(half.fromAtomId).toBe(fromAtom!.atomId);
+        expect(half.toAtomId).toBe(toAtom!.atomId);
+
+        const pairId =
+          half.fromInstanceKey < half.toInstanceKey
+            ? `${half.fromInstanceKey}|${half.toInstanceKey}`
+            : `${half.toInstanceKey}|${half.fromInstanceKey}`;
+        const list = byPair.get(pairId) ?? [];
+        list.push(half);
+        byPair.set(pairId, list);
+      }
+
+      for (const pair of byPair.values()) {
+        expect(pair).toHaveLength(2);
+        expect(pair[0]!.fromAtomId).toBe(pair[1]!.toAtomId);
+        expect(pair[0]!.toAtomId).toBe(pair[1]!.fromAtomId);
+      }
+    }
+  });
+
+  it('hides primary and PBC boundary images while maintaining even bondHalves and zero dangling halves', () => {
+    const state = loadSampleStructure('cspbbr3');
+    const hiddenBrId = state.atoms[2]!.id; // One of the 3 face-centered Br atoms (2 PBC images)
+    const specs = detectBondSpecs(state);
+
+    for (const settings of [
+      { ...DEFAULT_VIEWER_SETTINGS, bondTolerance: 1.12, hiddenAtomIds: [hiddenBrId] },
+      {
+        ...DEFAULT_VIEWER_SETTINGS,
+        bondSpecs: specs,
+        completeBoundaryLigands: true,
+        hiddenAtomIds: [hiddenBrId],
+      },
+    ]) {
+      const scene = buildRenderScene(state, settings);
+      expect(scene.atoms.some((a) => a.atomId === hiddenBrId)).toBe(false);
+      // 8 Cs + 1 Pb + 4 remaining Br = 13 atoms
+      expect(scene.atoms).toHaveLength(13);
+      // 4 remaining Pb-Br bonds -> 8 halves (even, zero dangling)
+      expect(scene.bondHalves).toHaveLength(8);
+      expect(scene.bondHalves.length % 2).toBe(0);
+
+      const visibleKeys = new Set(scene.atoms.map((a) => a.instanceKey));
+      for (const half of scene.bondHalves) {
+        expect(half.fromAtomId).not.toBe(hiddenBrId);
+        expect(half.toAtomId).not.toBe(hiddenBrId);
+        expect(visibleKeys.has(half.fromInstanceKey)).toBe(true);
+        expect(visibleKeys.has(half.toInstanceKey)).toBe(true);
+      }
+    }
+  });
+
+  it('prevents Boundary Mode 2 inorganic 1-hop and molecular BFS from reviving hidden atoms', () => {
+    // 1) Inorganic corner-Pb perovskite: hiding one Br must prevent Mode 2 from spawning it as an external ligand
+    const cornerPerovskite = makeState(
+      [
+        [5.87, 0, 0],
+        [0, 5.87, 0],
+        [0, 0, 5.87],
+      ],
+      [
+        ['Pb', [0, 0, 0]],
+        ['Cs', [0.5, 0.5, 0.5]],
+        ['Br', [0.5, 0, 0]],
+        ['Br', [0, 0.5, 0]],
+        ['Br', [0, 0, 0.5]],
+      ],
+    );
+    const hiddenBrId = cornerPerovskite.atoms[2]!.id;
+    const pbBrSpec = detectBondSpecs(cornerPerovskite).find((s) => s.id === 'Br-Pb')!;
+
+    const inorganicScene = buildRenderScene(cornerPerovskite, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      bondSpecs: [pbBrSpec],
+      completeBoundaryLigands: true,
+      hiddenAtomIds: [hiddenBrId],
+    });
+    expect(inorganicScene.atoms.some((a) => a.atomId === hiddenBrId)).toBe(false);
+    expect(inorganicScene.bondHalves.length % 2).toBe(0);
+    // Each of the 8 corner Pb atoms has 4 visible Br neighbors (along +-b and +-c), never +-a
+    const pbInstances = inorganicScene.atoms.filter((a) => a.element === 'Pb');
+    expect(pbInstances).toHaveLength(8);
+    for (const pb of pbInstances) {
+      const halves = inorganicScene.bondHalves.filter((h) => h.fromInstanceKey === pb.instanceKey);
+      expect(halves).toHaveLength(4);
+    }
+
+    // 2) Molecular BFS across boundary: C(0.05) -- N(0.95) -- O(0.82) in 10 A box
+    // Hiding bridge N must prevent external N from reviving AND stop BFS from adding external O across -a
+    const chainCell = makeState(
+      [
+        [10, 0, 0],
+        [0, 10, 0],
+        [0, 0, 10],
+      ],
+      [
+        ['C', [0.05, 0.5, 0.5]],
+        ['N', [0.95, 0.5, 0.5]],
+        ['O', [0.82, 0.5, 0.5]],
+      ],
+    );
+    const chainSpecs: BondSpec[] = [
+      { id: 'C-N', elementA: 'C', elementB: 'N', minLength: 0.4, maxLength: 1.6, enabled: true, style: 'solid' },
+      { id: 'N-O', elementA: 'N', elementB: 'O', minLength: 0.4, maxLength: 1.6, enabled: true, style: 'solid' },
+    ];
+    const hiddenNId = chainCell.atoms[1]!.id;
+
+    const fullChain = buildRenderScene(chainCell, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      showBoundaryAtoms: false,
+      bondSpecs: chainSpecs,
+      completeBoundaryLigands: true,
+    });
+    expect(fullChain.atoms.some((a) => a.isBoundaryCompleted)).toBe(true);
+
+    const brokenChain = buildRenderScene(chainCell, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      showBoundaryAtoms: false,
+      bondSpecs: chainSpecs,
+      completeBoundaryLigands: true,
+      hiddenAtomIds: [hiddenNId],
+    });
+    expect(brokenChain.atoms.some((a) => a.atomId === hiddenNId)).toBe(false);
+    expect(brokenChain.atoms.filter((a) => a.isBoundaryCompleted)).toHaveLength(0);
+    expect(brokenChain.bondHalves).toHaveLength(0);
+  });
+
+  it('unions hiddenAtomIds with polyhedral auto-hidden centers without overwriting either (ADR-059)', () => {
+    const state = loadSampleStructure('cspbbr3');
+    const csId = state.atoms[0]!.id;
+    const brId = state.atoms[2]!.id;
+    const rules = [
+      {
+        id: 'Pb-Br',
+        centerElement: 'Pb',
+        ligandElement: 'Br',
+        maxDistance: 3.2,
+        minCoordination: 6,
+        enabled: true,
+      },
+    ];
+
+    // Hide Cs in polyhedral mode: both Cs (user-hidden) and Pb (polyhedron center) are hidden, 6 Br stay visible
+    const unionScene = buildRenderScene(state, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      style: 'polyhedral',
+      showPolyhedra: true,
+      polyhedronRules: rules,
+      hiddenAtomIds: [csId],
+    });
+    expect(unionScene.polyhedra.polyhedra).toHaveLength(1);
+    expect(unionScene.atoms.filter((a) => a.element === 'Cs')).toHaveLength(0);
+    expect(unionScene.atoms.filter((a) => a.element === 'Pb')).toHaveLength(0);
+    expect(unionScene.atoms.filter((a) => a.element === 'Br')).toHaveLength(6);
+
+    // Hide one Br: CN drops from 6 to 4 (< minCoordination 6), octahedron retires so Pb reappears,
+    // while Cs and the hidden Br remain hidden.
+    const collapsedScene = buildRenderScene(state, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      style: 'polyhedral',
+      showPolyhedra: true,
+      polyhedronRules: rules,
+      hiddenAtomIds: [csId, brId],
+    });
+    expect(collapsedScene.polyhedra.polyhedra).toHaveLength(0);
+    expect(collapsedScene.atoms.filter((a) => a.element === 'Pb')).toHaveLength(1);
+    expect(collapsedScene.atoms.filter((a) => a.element === 'Cs')).toHaveLength(0);
+    expect(collapsedScene.atoms.some((a) => a.atomId === brId)).toBe(false);
+    expect(collapsedScene.atoms.filter((a) => a.element === 'Br')).toHaveLength(4);
+  });
+
+  it('preserves unit cell wireframe and exact cellVertices bounding sphere when all atoms are hidden', () => {
+    const state = loadSampleStructure('cspbbr3'); // cubic a = 5.87 A
+    const allIds = state.atoms.map((a) => a.id);
+
+    const allHidden = buildRenderScene(state, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      hiddenAtomIds: allIds,
+    });
+
+    expect(allHidden.atoms).toHaveLength(0);
+    expect(allHidden.bondHalves).toHaveLength(0);
+    expect(allHidden.polyhedra.polyhedra).toHaveLength(0);
+    expect(allHidden.unitCellEdges).toHaveLength(12);
+    // Exact center and half body-diagonal of 5.87 A cube
+    expectVecClose(allHidden.center, [2.935, 2.935, 2.935], 1e-12);
+    expectClose(allHidden.boundingRadius, (5.87 * Math.sqrt(3)) / 2, 1e-12);
+  });
+});
+
 
 

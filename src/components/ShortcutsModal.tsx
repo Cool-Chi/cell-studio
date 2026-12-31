@@ -60,6 +60,8 @@ export function ShortcutsModal({
         { label: t('shortcutsModal.undo'), keyCap: 'Ctrl/⌘+Z' },
         { label: t('shortcutsModal.redo'), keyCap: 'Ctrl/⌘+⇧+Z' },
         { label: t('shortcutsModal.deleteSelected'), keyCap: 'Delete' },
+        { label: t('shortcutsModal.hideSelected'), keyCap: 'H' },
+        { label: t('shortcutsModal.showAllAtoms'), keyCap: 'Shift+H' },
         { label: t('shortcutsModal.snapshot3d'), keyCap: 'Shift+S' },
         {
           label: t('shortcutsModal.pinTab'),

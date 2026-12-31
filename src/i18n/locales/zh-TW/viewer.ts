@@ -74,6 +74,9 @@ export const zhTWViewer = {
   'selection.midpointShort': '中點',
   'selection.midpointDisabledTitle': '請至少選取 2 顆原子以於週期中點插入原子',
   'selection.midpointTitle': '於週期性最短影像中點插入間隙原子',
+  'selection.hide': '隱藏',
+  'selection.hideTitle': '隱藏選取原子 (H)',
+  'selection.hideAria': '隱藏選取原子',
   'selection.delete': '刪除',
   'selection.deleteDisabledTitle': '不可刪除晶胞內所有原子',
   'selection.deleteTitle': '刪除選取原子 (Del)',
@@ -160,6 +163,14 @@ export const zhTWViewer = {
   'display.atomSphereScale': '原子球半徑倍率',
   'display.atomScaleSpaceFillHint': '空間填充模式固定採用 1.45× 共價半徑。',
   'display.atomScaleStickHint': '棍狀模式會將原子節點與鍵棒半徑自動對齊。',
+
+  // Atom Visibility (Non-Destructive Hide/Show)
+  'visibility.hiddenCountTitle': '已隱藏原子 ({count})',
+  'visibility.hiddenNoneTitle': '已隱藏原子',
+  'visibility.hiddenEmptyHint': '選取原子後按 H 可非破壞隱藏, 不影響結構與匯出.',
+  'visibility.showAll': '全部顯示',
+  'visibility.showOne': '顯示',
+  'visibility.showOneAria': '顯示 {element} #{index}',
 
   // Bond Rules Section
   'bondRules.completeBoundary': '補齊晶胞邊界配體',

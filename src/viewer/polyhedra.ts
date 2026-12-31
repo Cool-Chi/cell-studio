@@ -299,10 +299,20 @@ export function buildPolyhedra(
   state: StructureState,
   atomInstances: readonly RenderAtomInstance[],
   settings: ViewerSettings,
+  hiddenAtomIds?: ReadonlySet<string>,
 ): RenderPolyhedraData {
   if (!(settings.showPolyhedra ?? false)) {
     return { polyhedra: [] };
   }
+
+  const effectiveHiddenSet: ReadonlySet<string> | null =
+    hiddenAtomIds !== undefined
+      ? hiddenAtomIds.size > 0
+        ? hiddenAtomIds
+        : null
+      : settings.hiddenAtomIds && settings.hiddenAtomIds.length > 0
+        ? new Set(settings.hiddenAtomIds)
+        : null;
 
   const usesBondSpecs = settings.bondSpecs !== undefined;
   const completeBoundary = usesBondSpecs
@@ -377,6 +387,7 @@ export function buildPolyhedra(
 
     for (const center of atomInstances) {
       if (center.isBoundaryCompleted) continue;
+      if (effectiveHiddenSet && effectiveHiddenSet.has(center.atomId)) continue;
       if (center.element !== rule.centerElement) continue;
 
       const ligandPoints: Vec3[] = [];
@@ -385,6 +396,10 @@ export function buildPolyhedra(
       if (completeBoundary && allPeriodicNeighbors) {
         const rawNeighbors = allPeriodicNeighbors[center.atomIndex] ?? [];
         for (const n of rawNeighbors) {
+          const ligandAtom = state.atoms[n.atomIndex];
+          if (!ligandAtom || (effectiveHiddenSet && effectiveHiddenSet.has(ligandAtom.id))) {
+            continue;
+          }
           if (
             n.element === rule.ligandElement &&
             n.distance >= minDistance - CUTOFF_EPS &&
@@ -396,6 +411,7 @@ export function buildPolyhedra(
         }
       } else {
         for (const cand of atomInstances) {
+          if (effectiveHiddenSet && effectiveHiddenSet.has(cand.atomId)) continue;
           if (cand.element !== rule.ligandElement) continue;
           if (cand.instanceKey === center.instanceKey) continue;
           const delta = sub3(cand.cart, center.cart);

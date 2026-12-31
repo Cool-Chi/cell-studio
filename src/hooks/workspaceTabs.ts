@@ -275,6 +275,7 @@ export function cloneViewerSettings(
     silhouetteOutline:
       settings.silhouetteOutline ?? DEFAULT_VIEWER_SETTINGS.silhouetteOutline,
     depthCueing: settings.depthCueing ?? DEFAULT_VIEWER_SETTINGS.depthCueing,
+    hiddenAtomIds: [...(settings.hiddenAtomIds ?? [])],
   };
 }
 
@@ -855,6 +856,7 @@ function buildFreshProjectSettings(
         bondSpecs: freshBondSpecs,
         bondRulesMode: 'auto',
         customCutoffs: {},
+        hiddenAtomIds: [],
       },
       input.theme ?? inheritedSettings.theme,
     );

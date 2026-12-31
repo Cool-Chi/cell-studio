@@ -340,6 +340,7 @@ export function useWorkspacePanelSlices({
       interactionMode: viewportState.interactionMode,
       measurementMode: viewportState.measurementMode,
       selectedAtomIds: editorSession.editor.selectedAtomIds,
+      hiddenAtomIds: viewportState.settings.hiddenAtomIds,
       lastPickedAtom: viewportState.lastPickedAtom,
       measurementAtoms: viewportState.measurementAtoms,
       resolvedMeasurements: viewportState.resolvedMeasurements,
@@ -352,6 +353,8 @@ export function useWorkspacePanelSlices({
       onBatchShift: editorSession.handleBatchShift,
       onSetSelectiveDynamics: editorSession.handleSetSelectiveDynamics,
       onClearSelection: onClearInspectorSelection,
+      onShowAtoms: viewportState.showAtoms,
+      onShowAllAtoms: viewportState.showAllAtoms,
     }),
     [
       editorSession.structure,
@@ -361,6 +364,7 @@ export function useWorkspacePanelSlices({
       viewportState.interactionMode,
       viewportState.measurementMode,
       editorSession.editor.selectedAtomIds,
+      viewportState.settings.hiddenAtomIds,
       viewportState.lastPickedAtom,
       viewportState.measurementAtoms,
       viewportState.resolvedMeasurements,
@@ -373,6 +377,8 @@ export function useWorkspacePanelSlices({
       editorSession.handleBatchShift,
       editorSession.handleSetSelectiveDynamics,
       onClearInspectorSelection,
+      viewportState.showAtoms,
+      viewportState.showAllAtoms,
     ],
   );
 
@@ -395,6 +401,8 @@ export function useWorkspacePanelSlices({
       onSetElementColor: viewportState.handleSetElementColor,
       onResetElementColor: viewportState.handleResetElementColor,
       onResetAllElementColors: viewportState.handleResetAllElementColors,
+      onShowAtoms: viewportState.showAtoms,
+      onShowAllAtoms: viewportState.showAllAtoms,
     }),
     [
       viewportState.settings,
@@ -414,6 +422,8 @@ export function useWorkspacePanelSlices({
       viewportState.handleSetElementColor,
       viewportState.handleResetElementColor,
       viewportState.handleResetAllElementColors,
+      viewportState.showAtoms,
+      viewportState.showAllAtoms,
     ],
   );
 

@@ -28,6 +28,7 @@ export const EMPTY_LATTICE_PLANES: readonly LatticePlaneRule[] = [];
 export const EMPTY_ELEMENT_COLORS: Readonly<Record<string, string>> = Object.freeze({});
 export const EMPTY_MEASUREMENT_KEYS: readonly string[] = Object.freeze([]);
 export const EMPTY_MEASUREMENTS: readonly MeasurementRecord[] = Object.freeze([]);
+export const EMPTY_HIDDEN_ATOM_IDS: readonly string[] = Object.freeze([]);
 
 export interface ViewportMutableBox<T> {
   current: T;
@@ -159,6 +160,10 @@ export interface UseViewportSettingsReturn {
   readonly handleResetView: () => void;
   readonly handleToggleMode: (mode: InteractionMode) => void;
   readonly handleCycleMeasurementMode: () => void;
+  readonly hideAtoms: (ids: readonly string[]) => void;
+  readonly showAtoms: (ids: readonly string[]) => void;
+  readonly toggleAtomVisibility: (id: string) => void;
+  readonly showAllAtoms: () => void;
 }
 
 export interface ViewportRuntimeContext {
@@ -235,4 +240,8 @@ export interface ViewportActionsController {
   readonly handleResetView: UseViewportSettingsReturn['handleResetView'];
   readonly handleToggleMode: UseViewportSettingsReturn['handleToggleMode'];
   readonly handleCycleMeasurementMode: UseViewportSettingsReturn['handleCycleMeasurementMode'];
+  readonly hideAtoms: UseViewportSettingsReturn['hideAtoms'];
+  readonly showAtoms: UseViewportSettingsReturn['showAtoms'];
+  readonly toggleAtomVisibility: UseViewportSettingsReturn['toggleAtomVisibility'];
+  readonly showAllAtoms: UseViewportSettingsReturn['showAllAtoms'];
 }

@@ -4,6 +4,7 @@ import {
   Circle,
   CircleDot,
   Contrast,
+  Eye,
   Layers,
   Minus,
   Pentagon,
@@ -27,7 +28,7 @@ import { ElementColorSection } from './ElementColorSection';
 import { LatticePlaneSection } from './LatticePlaneSection';
 import { PolyhedraSection } from './PolyhedraSection';
 import { VectorOverlaySection } from './VectorOverlaySection';
-import { CollapsibleSection, SliderField, Switch } from './ui';
+import { Button, CollapsibleSection, SliderField, Switch } from './ui';
 
 export interface ControlPanelProps {
   readonly structure: StructureState;
@@ -50,6 +51,8 @@ export interface ControlPanelProps {
   readonly onSetElementColor: (symbol: string, hex: string, applyGlobally?: boolean) => void;
   readonly onResetElementColor: (symbol: string, applyGlobally?: boolean) => void;
   readonly onResetAllElementColors: (applyGlobally?: boolean) => void;
+  readonly onShowAtoms?: (ids: readonly string[]) => void;
+  readonly onShowAllAtoms?: () => void;
 }
 
 type DisplaySectionKey =
@@ -105,6 +108,8 @@ export const ControlPanel = memo(function ControlPanel({
   onSetElementColor,
   onResetElementColor,
   onResetAllElementColors,
+  onShowAtoms,
+  onShowAllAtoms,
 }: ControlPanelProps) {
   const { t } = useI18n();
   const {
@@ -258,6 +263,20 @@ export const ControlPanel = memo(function ControlPanel({
   const geometrySummary = atomScaleDisabled
     ? activeStyleLabel
     : `${activeStyleLabel} · ${settings.atomRadiusScale.toFixed(2)}×`;
+
+  const hiddenAtomEntries = useMemo(() => {
+    const hiddenIds = settings.hiddenAtomIds;
+    if (!hiddenIds || hiddenIds.length === 0) return [];
+    const hiddenSet = new Set(hiddenIds);
+    const list: { readonly id: string; readonly index: number; readonly element: string }[] = [];
+    for (let i = 0; i < structure.atoms.length; i += 1) {
+      const atom = structure.atoms[i]!;
+      if (hiddenSet.has(atom.id)) {
+        list.push({ id: atom.id, index: i, element: atom.element });
+      }
+    }
+    return list;
+  }, [settings.hiddenAtomIds, structure.atoms]);
 
   return (
     <div className="text-[length:var(--text-body)]">
@@ -449,6 +468,70 @@ export const ControlPanel = memo(function ControlPanel({
               onChange={(checked) => onUpdateSettings({ showSelectiveDynamics: checked })}
             />
           </div>
+        </div>
+
+        {/* Hidden Atoms Visibility Control (kept inside Display & Scales to preserve 7-section layout) */}
+        <div data-testid="control-panel-hidden-atoms" className="space-y-2 pt-1">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)] tabular-nums">
+              {hiddenAtomEntries.length > 0
+                ? t('visibility.hiddenCountTitle', { count: hiddenAtomEntries.length })
+                : t('visibility.hiddenNoneTitle')}
+            </span>
+            {hiddenAtomEntries.length > 0 && onShowAllAtoms && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={onShowAllAtoms}
+                data-testid="control-panel-show-all-btn"
+                className="min-h-7! px-2! text-[var(--color-accent)]"
+              >
+                <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{t('visibility.showAll')}</span>
+              </Button>
+            )}
+          </div>
+          {hiddenAtomEntries.length > 0 ? (
+            <ul className="max-h-36 divide-y divide-[var(--color-border)]/60 overflow-y-auto border-y border-[var(--color-border)]">
+              {hiddenAtomEntries.map((item) => (
+                <li
+                  key={item.id}
+                  data-testid={`control-panel-hidden-item-${item.id}`}
+                  className="flex items-center justify-between gap-2 py-1.5 text-[length:var(--text-sm)] leading-[1.4] tabular-nums"
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span
+                      className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/20"
+                      style={{ backgroundColor: resolveElementColor(item.element) }}
+                      aria-hidden="true"
+                    />
+                    <span className="font-medium text-[var(--color-text)]">{item.element}</span>
+                    <span className="text-[var(--color-text-muted)]">#{item.index + 1}</span>
+                  </span>
+                  {onShowAtoms && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => onShowAtoms([item.id])}
+                      aria-label={t('visibility.showOneAria', {
+                        element: item.element,
+                        index: item.index + 1,
+                      })}
+                      data-testid={`control-panel-show-atom-${item.id}`}
+                      className="min-h-7! shrink-0 px-2! text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+                    >
+                      <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>{t('visibility.showOne')}</span>
+                    </Button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-[length:var(--text-sm)] leading-[1.45] text-[var(--color-text-muted)]">
+              {t('visibility.hiddenEmptyHint')}
+            </p>
+          )}
         </div>
       </CollapsibleSection>
 

@@ -19,11 +19,14 @@ export interface UseKeyboardShortcutsParams {
   readonly interactionMode: InteractionMode;
   readonly boxSelectMode?: boolean;
   readonly selectedCount: number;
+  readonly hiddenCount?: number;
   readonly hasDisambiguation: boolean;
   readonly hasPendingMeasurement?: boolean;
   readonly onUndo: () => void;
   readonly onRedo: () => void;
   readonly onDeleteSelected: () => void;
+  readonly onHideSelected?: () => void;
+  readonly onShowAllAtoms?: () => void;
   readonly onDismissDisambiguation: () => void;
   readonly onClearSelection: () => void;
   readonly onClearPendingMeasurement?: () => void;
@@ -43,11 +46,14 @@ export function useKeyboardShortcuts({
   interactionMode,
   boxSelectMode = false,
   selectedCount,
+  hiddenCount = 0,
   hasDisambiguation,
   hasPendingMeasurement = false,
   onUndo,
   onRedo,
   onDeleteSelected,
+  onHideSelected,
+  onShowAllAtoms,
   onDismissDisambiguation,
   onClearSelection,
   onClearPendingMeasurement,
@@ -118,6 +124,18 @@ export function useKeyboardShortcuts({
         return;
       }
 
+      if (!mod && !event.altKey && !event.shiftKey && key === 'h' && selectedCount > 0 && onHideSelected) {
+        event.preventDefault();
+        onHideSelected();
+        return;
+      }
+
+      if (!mod && !event.altKey && event.shiftKey && key === 'h' && hiddenCount > 0 && onShowAllAtoms) {
+        event.preventDefault();
+        onShowAllAtoms();
+        return;
+      }
+
       if (!mod && !event.altKey && event.shiftKey && key === 's' && onOpenSnapshot) {
         event.preventDefault();
         onOpenSnapshot();
@@ -155,11 +173,14 @@ export function useKeyboardShortcuts({
     interactionMode,
     boxSelectMode,
     selectedCount,
+    hiddenCount,
     hasDisambiguation,
     hasPendingMeasurement,
     onUndo,
     onRedo,
     onDeleteSelected,
+    onHideSelected,
+    onShowAllAtoms,
     onDismissDisambiguation,
     onClearSelection,
     onClearPendingMeasurement,

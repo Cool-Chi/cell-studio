@@ -19,7 +19,9 @@ import {
 } from '../../viewer';
 import {
   EMPTY_ELEMENT_COLORS,
+  EMPTY_HIDDEN_ATOM_IDS,
   EMPTY_LATTICE_PLANES,
+  EMPTY_MEASUREMENTS,
   EMPTY_MEASUREMENT_KEYS,
   type BondSpecPatch,
   type DisplayStyleTransitionResult,
@@ -336,6 +338,7 @@ export function buildTier1SceneSettings(settings: ViewerSettings): ViewerSetting
     shadingStyle: 'standard',
     silhouetteOutline: false,
     depthCueing: false,
+    hiddenAtomIds: settings.hiddenAtomIds ?? EMPTY_HIDDEN_ATOM_IDS,
   };
 }
 
@@ -493,4 +496,176 @@ export function resolveNextMeasurementCycleState(
     measurementMode: 'distance',
   };
 }
+
+/**
+ * Remove stale or duplicate `hiddenAtomIds` that no longer exist in `structure.atoms`.
+ * Preserves array reference identity when no pruning is needed to avoid redundant renders.
+ */
+export function pruneHiddenAtomIdsForStructure(
+  hiddenAtomIds: readonly string[] | undefined,
+  structure: StructureState,
+): readonly string[] {
+  if (!hiddenAtomIds || hiddenAtomIds.length === 0) {
+    return hiddenAtomIds ?? EMPTY_HIDDEN_ATOM_IDS;
+  }
+
+  const validIds = new Set<string>();
+  for (let i = 0; i < structure.atoms.length; i += 1) {
+    validIds.add(structure.atoms[i]!.id);
+  }
+
+  const seen = new Set<string>();
+  let changed = false;
+  const surviving: string[] = [];
+
+  for (let i = 0; i < hiddenAtomIds.length; i += 1) {
+    const id = hiddenAtomIds[i]!;
+    if (!validIds.has(id) || seen.has(id)) {
+      changed = true;
+      continue;
+    }
+    seen.add(id);
+    surviving.push(id);
+  }
+
+  if (!changed) return hiddenAtomIds;
+  return surviving.length === 0 ? EMPTY_HIDDEN_ATOM_IDS : surviving;
+}
+
+export interface HideAtomIdsResult {
+  readonly settings: ViewerSettings;
+  readonly newlyHiddenIds: readonly string[];
+}
+
+/**
+ * Pure non-destructive hide transition (ADR-066): appends valid, currently visible atom IDs
+ * into `settings.hiddenAtomIds` without touching `StructureState`.
+ */
+export function hideAtomIdsInSettings(
+  settings: ViewerSettings,
+  idsToHide: readonly string[],
+  structure: StructureState,
+): HideAtomIdsResult {
+  if (idsToHide.length === 0) {
+    return { settings, newlyHiddenIds: EMPTY_HIDDEN_ATOM_IDS };
+  }
+
+  const validIds = new Set<string>();
+  for (let i = 0; i < structure.atoms.length; i += 1) {
+    validIds.add(structure.atoms[i]!.id);
+  }
+
+  const prevHidden = settings.hiddenAtomIds ?? EMPTY_HIDDEN_ATOM_IDS;
+  const existingSet = new Set<string>(prevHidden);
+  const newlyHidden: string[] = [];
+
+  for (let i = 0; i < idsToHide.length; i += 1) {
+    const id = idsToHide[i]!;
+    if (!validIds.has(id) || existingSet.has(id)) continue;
+    existingSet.add(id);
+    newlyHidden.push(id);
+  }
+
+  if (newlyHidden.length === 0) {
+    return { settings, newlyHiddenIds: EMPTY_HIDDEN_ATOM_IDS };
+  }
+
+  return {
+    settings: {
+      ...settings,
+      hiddenAtomIds: [...prevHidden, ...newlyHidden],
+    },
+    newlyHiddenIds: newlyHidden,
+  };
+}
+
+/**
+ * Pure non-destructive unhide transition: removes requested atom IDs from `settings.hiddenAtomIds`.
+ */
+export function showAtomIdsInSettings(
+  settings: ViewerSettings,
+  idsToShow: readonly string[],
+): ViewerSettings {
+  const prevHidden = settings.hiddenAtomIds;
+  if (!prevHidden || prevHidden.length === 0 || idsToShow.length === 0) {
+    return settings;
+  }
+
+  const showSet = new Set<string>(idsToShow);
+  const nextHidden = prevHidden.filter((id) => !showSet.has(id));
+  if (nextHidden.length === prevHidden.length) {
+    return settings;
+  }
+
+  return {
+    ...settings,
+    hiddenAtomIds: nextHidden.length === 0 ? EMPTY_HIDDEN_ATOM_IDS : nextHidden,
+  };
+}
+
+function resolveAtomIdForInstanceKey(
+  instanceKey: string,
+  structure: StructureState,
+  atomByKey?: ReadonlyMap<string, { readonly atomId: string }>,
+): string | null {
+  const resolved = atomByKey?.get(instanceKey);
+  if (resolved) return resolved.atomId;
+  const colonIdx = instanceKey.indexOf(':');
+  if (colonIdx <= 0) return null;
+  const atomIndex = Number(instanceKey.slice(0, colonIdx));
+  if (!Number.isInteger(atomIndex) || atomIndex < 0 || atomIndex >= structure.atoms.length) {
+    return null;
+  }
+  return structure.atoms[atomIndex]?.id ?? null;
+}
+
+export interface HiddenMeasurementPruneResult {
+  readonly measurements: readonly MeasurementRecord[];
+  readonly pendingKeys: readonly string[];
+}
+
+/**
+ * Prune completed measurements and pending measurement picks whose endpoints reference
+ * any hidden physical atom ID. Preserves reference identity when unaffected.
+ */
+export function pruneMeasurementsForHiddenAtoms(
+  measurements: readonly MeasurementRecord[],
+  pendingKeys: readonly string[],
+  hiddenIdSet: ReadonlySet<string>,
+  structure: StructureState,
+  atomByKey?: ReadonlyMap<string, { readonly atomId: string }>,
+): HiddenMeasurementPruneResult {
+  if (hiddenIdSet.size === 0) {
+    return { measurements, pendingKeys };
+  }
+
+  const isHiddenKey = (key: string): boolean => {
+    const atomId = resolveAtomIdForInstanceKey(key, structure, atomByKey);
+    return atomId !== null && hiddenIdSet.has(atomId);
+  };
+
+  let nextMeasurements = measurements;
+  if (measurements.length > 0) {
+    const surviving = measurements.filter(
+      (record) => !record.instanceKeys.some((key) => isHiddenKey(key)),
+    );
+    if (surviving.length !== measurements.length) {
+      nextMeasurements = surviving.length === 0 ? EMPTY_MEASUREMENTS : surviving;
+    }
+  }
+
+  let nextPendingKeys = pendingKeys;
+  if (pendingKeys.length > 0) {
+    const survivingKeys = pendingKeys.filter((key) => !isHiddenKey(key));
+    if (survivingKeys.length !== pendingKeys.length) {
+      nextPendingKeys = survivingKeys.length === 0 ? EMPTY_MEASUREMENT_KEYS : survivingKeys;
+    }
+  }
+
+  return {
+    measurements: nextMeasurements,
+    pendingKeys: nextPendingKeys,
+  };
+}
+
 

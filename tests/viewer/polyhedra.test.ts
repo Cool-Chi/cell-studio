@@ -381,4 +381,145 @@ describe('buildPolyhedra & buildRenderScene integration', () => {
     expectClose(oct.metrics.avgBondLength, 2.0, 1e-6);
     expectClose(oct.metrics.volume, (4 / 3) * Math.pow(2.0, 3), 1e-5);
   });
+
+  it('excludes hidden center and ligand atoms in both completeBoundary true and false paths without ghost polyhedra', () => {
+    const cspbbr3 = loadSampleStructure('cspbbr3');
+    const pbId = cspbbr3.atoms[1]!.id;
+    const octRuleCn6 = [
+      {
+        id: 'Pb-Br',
+        centerElement: 'Pb',
+        ligandElement: 'Br',
+        maxDistance: 3.2,
+        minCoordination: 6,
+        enabled: true,
+      },
+    ];
+    const ruleCn5 = [{ ...octRuleCn6[0]!, minCoordination: 5 }];
+
+    const fullScene = buildRenderScene(cspbbr3, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      showPolyhedra: true,
+      polyhedronRules: octRuleCn6,
+    });
+
+    // 1) Hidden center via explicit 4th parameter -> 0 polyhedra
+    const hiddenCenterArg = buildPolyhedra(
+      cspbbr3,
+      fullScene.atoms,
+      {
+        ...DEFAULT_VIEWER_SETTINGS,
+        showPolyhedra: true,
+        polyhedronRules: octRuleCn6,
+      },
+      new Set([pbId]),
+    );
+    expect(hiddenCenterArg.polyhedra).toHaveLength(0);
+
+    // 2) Hidden center via settings.hiddenAtomIds -> 0 polyhedra
+    const hiddenCenterSettings = buildPolyhedra(cspbbr3, fullScene.atoms, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      showPolyhedra: true,
+      polyhedronRules: octRuleCn6,
+      hiddenAtomIds: [pbId],
+    });
+    expect(hiddenCenterSettings.polyhedra).toHaveLength(0);
+
+    // 3) Hidden ligand with completeBoundary = true on corner-Pb cell (8 corner Pb images):
+    // 7 periodic Br ligands around (0,0,0): +-a (2), +-b (2), +-c (2), plus 1 off-plane apex at (0.3, 0.3, 0.3).
+    // Hiding the +-a Br removes 2 axial images per corner Pb -> CN drops from 7 to 5 (non-coplanar!).
+    const lattice: Mat3 = [
+      [5.87, 0, 0],
+      [0, 5.87, 0],
+      [0, 0, 5.87],
+    ];
+    const cornerPb = deepFreeze(
+      makeState(lattice, [
+        ['Pb', [0, 0, 0]],
+        ['Br', [0.5, 0, 0]],
+        ['Br', [0, 0.5, 0]],
+        ['Br', [0, 0, 0.5]],
+        ['Br', [0.25, 0.25, 0.25]],
+      ]),
+    );
+    const cornerBrXId = cornerPb.atoms[1]!.id;
+
+    // With minCoordination = 6, hiding Br along +-a drops CN from 7 to 5 -> all 8 corner polyhedra retire
+    const retiredBoundary = buildRenderScene(cornerPb, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      showBoundaryAtoms: true,
+      showPolyhedra: true,
+      completeBoundaryPolyhedra: true,
+      polyhedronRules: octRuleCn6,
+      hiddenAtomIds: [cornerBrXId],
+    });
+    expect(retiredBoundary.polyhedra.polyhedra).toHaveLength(0);
+
+    // With minCoordination = 5, all 8 corner polyhedra survive with CN = 5 and zero +-a Br vertices
+    const reducedBoundary = buildRenderScene(cornerPb, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      showBoundaryAtoms: true,
+      showPolyhedra: true,
+      completeBoundaryPolyhedra: true,
+      polyhedronRules: ruleCn5,
+      hiddenAtomIds: [cornerBrXId],
+    });
+    expect(reducedBoundary.polyhedra.polyhedra).toHaveLength(8);
+    for (const poly of reducedBoundary.polyhedra.polyhedra) {
+      expect(poly.metrics.coordinationNumber).toBe(5);
+      const centerAtom = reducedBoundary.atoms.find(
+        (a) => a.instanceKey === poly.centerInstanceKey,
+      )!;
+      expect(centerAtom).toBeDefined();
+      // None of the remaining 5 vertices lie at (+-2.935, 0, 0) relative to center
+      for (const vertex of poly.vertices) {
+        const dx = Math.abs(vertex[0] - centerAtom.cart[0]);
+        expect(dx).toBeLessThan(2.5);
+      }
+    }
+
+    // 4) Hidden ligand with completeBoundary = false on an interior octahedron of 6 distinct Br atoms (L = 2.5 A):
+    // Hiding 1 Br leaves an exact square pyramid (CN = 5, volume = (2/3) * L^3).
+    const box10: Mat3 = [
+      [10, 0, 0],
+      [0, 10, 0],
+      [0, 0, 10],
+    ];
+    const interiorOct = deepFreeze(
+      makeState(box10, [
+        ['Pb', [0.5, 0.5, 0.5]],
+        ['Br', [0.75, 0.5, 0.5]],
+        ['Br', [0.25, 0.5, 0.5]],
+        ['Br', [0.5, 0.75, 0.5]],
+        ['Br', [0.5, 0.25, 0.5]],
+        ['Br', [0.5, 0.5, 0.75]],
+        ['Br', [0.5, 0.5, 0.25]],
+      ]),
+    );
+    const hiddenApexBrId = interiorOct.atoms[1]!.id;
+
+    const retiredLocal = buildRenderScene(interiorOct, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      showBoundaryAtoms: false,
+      showPolyhedra: true,
+      completeBoundaryPolyhedra: false,
+      polyhedronRules: octRuleCn6,
+      hiddenAtomIds: [hiddenApexBrId],
+    });
+    expect(retiredLocal.polyhedra.polyhedra).toHaveLength(0);
+
+    const reducedLocal = buildRenderScene(interiorOct, {
+      ...DEFAULT_VIEWER_SETTINGS,
+      showBoundaryAtoms: false,
+      showPolyhedra: true,
+      completeBoundaryPolyhedra: false,
+      polyhedronRules: ruleCn5,
+      hiddenAtomIds: [hiddenApexBrId],
+    });
+    expect(reducedLocal.polyhedra.polyhedra).toHaveLength(1);
+    const pyramid = reducedLocal.polyhedra.polyhedra[0]!;
+    expect(pyramid.metrics.coordinationNumber).toBe(5);
+    expectClose(pyramid.metrics.volume, (2 / 3) * Math.pow(2.5, 3), 1e-5);
+  });
 });
+

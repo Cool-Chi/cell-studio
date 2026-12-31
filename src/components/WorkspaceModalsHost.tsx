@@ -1,4 +1,4 @@
-import { Suspense, lazy, memo, useCallback, useRef, type RefObject } from 'react';
+import { Suspense, lazy, memo, useCallback, useMemo, useRef, type RefObject } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { setSelectedAtomIds } from '../editor';
 import type { SnapshotOptions } from '../renderer';
@@ -221,12 +221,21 @@ export const WorkspaceModalsHost = memo(function WorkspaceModalsHost({
   const displayedPendingRemoveProject =
     pendingRemoveProject ?? lastPendingRemoveProjectRef.current;
 
+  const hiddenAtomIdSet = useMemo(
+    () => new Set(viewportState.settings.hiddenAtomIds ?? []),
+    [viewportState.settings.hiddenAtomIds],
+  );
+
   const handleApplyBatchSelection = useCallback(
     (nextIds: ReadonlySet<string>) => {
-      setEditor((prev) => setSelectedAtomIds(prev, nextIds));
+      const visibleIds =
+        hiddenAtomIdSet.size === 0
+          ? nextIds
+          : new Set(Array.from(nextIds).filter((id) => !hiddenAtomIdSet.has(id)));
+      setEditor((prev) => setSelectedAtomIds(prev, visibleIds));
       setLastPickedAtom(null);
     },
-    [setEditor, setLastPickedAtom],
+    [hiddenAtomIdSet, setEditor, setLastPickedAtom],
   );
 
   const handleGetCameraState = useCallback(
@@ -287,6 +296,7 @@ export const WorkspaceModalsHost = memo(function WorkspaceModalsHost({
             open={batchSelectOpen}
             structure={editorSession.structure}
             currentSelectedIds={editorSession.editor.selectedAtomIds}
+            hiddenAtomIds={hiddenAtomIdSet}
             onApplySelection={handleApplyBatchSelection}
             onClose={onCloseBatchSelect}
             resolveElementColor={viewportState.resolveEffectiveElementColor}

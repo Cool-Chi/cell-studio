@@ -30,6 +30,7 @@ import {
   computeLatticePlaneGeoKey,
   createInitialViewerSettings,
   deriveLegacyMeasurementKeys,
+  pruneHiddenAtomIdsForStructure,
   pruneVectorFieldForStructure,
   reconcileBondSpecsForStructure,
   resolveMeasurementAtoms,
@@ -76,11 +77,16 @@ export {
   applyDisplayStyleTransition,
   applyRemoveBondSpec,
   applyUpdateBondSpec,
+  buildTier1SceneSettings,
   commitMeasurementPickState,
   deriveLegacyMeasurementKeys,
+  hideAtomIdsInSettings,
+  pruneHiddenAtomIdsForStructure,
+  pruneMeasurementsForHiddenAtoms,
   reconcileBondSpecsForStructure,
   removeMeasurementById,
   resolveNextMeasurementCycleState,
+  showAtomIdsInSettings,
 } from './viewport/viewportSettingsRules';
 
 function useLatestRef<T>(value: T) {
@@ -183,6 +189,7 @@ export function useViewportSettings({
       settings.polyhedronRules,
       settings.colorPalette,
       settings.elementColorOverrides,
+      settings.hiddenAtomIds,
     ],
   );
 
@@ -243,7 +250,15 @@ export function useViewportSettings({
 
     setSettings((prev) => {
       const nextSpecs = reconcileBondSpecsForStructure(structure, prev.bondSpecs, prev.bondRulesMode);
-      return nextSpecs === prev.bondSpecs ? prev : { ...prev, bondSpecs: nextSpecs };
+      const nextHidden = pruneHiddenAtomIdsForStructure(prev.hiddenAtomIds, structure);
+      if (nextSpecs === prev.bondSpecs && nextHidden === prev.hiddenAtomIds) {
+        return prev;
+      }
+      return {
+        ...prev,
+        ...(nextSpecs !== prev.bondSpecs ? { bondSpecs: nextSpecs } : {}),
+        ...(nextHidden !== prev.hiddenAtomIds ? { hiddenAtomIds: nextHidden } : {}),
+      };
     });
   }, [structure]);
 

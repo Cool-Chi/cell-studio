@@ -56,6 +56,7 @@ import type {
 
 const LEGACY_MIN_BOND_DISTANCE = 0.1;
 const MOLECULAR_BFS_MAX_ATOMS = 64;
+const EMPTY_HIDDEN_SET: ReadonlySet<string> = new Set<string>();
 
 const AXIS_COLORS = {
   a: '#ef4444',
@@ -197,6 +198,7 @@ function expandPrimaryAtomInstances(
   state: StructureState,
   settings: ViewerSettings,
   prototypes: readonly AtomVisualPrototype[],
+  hiddenSet: ReadonlySet<string>,
 ): RenderAtomInstance[] {
   const { atoms } = state;
   const tol = Math.max(0, settings.boundaryTolerance);
@@ -205,6 +207,7 @@ function expandPrimaryAtomInstances(
 
   for (let atomIndex = 0; atomIndex < atoms.length; atomIndex++) {
     const atom = atoms[atomIndex]!;
+    if (hiddenSet.has(atom.id)) continue;
     const baseFrac = wrapFrac(atom.frac);
     const baseShift: Vec3 = [
       noNegZero(Math.round(baseFrac[0] - atom.frac[0])),
@@ -256,6 +259,7 @@ function expandPrimaryAtomInstances(
 function buildLegacyBondHalves(
   atoms: readonly RenderAtomInstance[],
   settings: ViewerSettings,
+  hiddenSet: ReadonlySet<string>,
 ): RenderBondHalf[] {
   if (!settings.showBonds || settings.style === 'space-filling' || atoms.length < 2) {
     return [];
@@ -323,12 +327,14 @@ function buildLegacyBondHalves(
           for (let aIdx = 0; aIdx < cellIndices.length; aIdx++) {
             const i = cellIndices[aIdx]!;
             const atomA = atoms[i]!;
+            if (hiddenSet.has(atomA.atomId)) continue;
 
             for (let bIdx = 0; bIdx < neighborIndices.length; bIdx++) {
               const j = neighborIndices[bIdx]!;
               if (j <= i) continue;
 
               const atomB = atoms[j]!;
+              if (hiddenSet.has(atomB.atomId)) continue;
               const pairKey = makePairKey(atomA.element, atomB.element);
               const cutoff = pairCutoffs.get(pairKey) ?? 0;
               if (cutoff <= LEGACY_MIN_BOND_DISTANCE) continue;
@@ -356,6 +362,8 @@ function buildLegacyBondHalves(
                   colorHex: atomA.colorHex,
                   fromInstanceKey: atomA.instanceKey,
                   toInstanceKey: atomB.instanceKey,
+                  fromAtomId: atomA.atomId,
+                  toAtomId: atomB.atomId,
                   bondLength: dist,
                   style: 'solid',
                   specId: pairKey,
@@ -367,6 +375,8 @@ function buildLegacyBondHalves(
                   colorHex: atomB.colorHex,
                   fromInstanceKey: atomB.instanceKey,
                   toInstanceKey: atomA.instanceKey,
+                  fromAtomId: atomB.atomId,
+                  toAtomId: atomA.atomId,
                   bondLength: dist,
                   style: 'solid',
                   specId: pairKey,
@@ -426,6 +436,7 @@ function buildBondSpecsScene(
   prototypes: readonly AtomVisualPrototype[],
   settings: ViewerSettings,
   bondSpecs: readonly BondSpec[],
+  hiddenSet: ReadonlySet<string>,
 ): { readonly atoms: RenderAtomInstance[]; readonly bondHalves: RenderBondHalf[] } {
   const atomsOut = [...primaryAtoms];
   if (!settings.showBonds || settings.style === 'space-filling' || primaryAtoms.length === 0) {
@@ -496,7 +507,11 @@ function buildBondSpecsScene(
   const ensureExternalAtom = (
     atomIndex: number,
     shift: Vec3,
-  ): RenderAtomInstance => {
+  ): RenderAtomInstance | undefined => {
+    const atom = state.atoms[atomIndex];
+    if (!atom || hiddenSet.has(atom.id)) {
+      return undefined;
+    }
     const key = makeInstanceKey(atomIndex, shift[0], shift[1], shift[2]);
     const existing = atomsByKey.get(key);
     if (existing !== undefined) {
@@ -530,9 +545,12 @@ function buildBondSpecsScene(
   // Step A: Intra-primary bonds (VESTA Boundary Mode 1 baseline)
   for (let i = 0; i < primaryAtoms.length; i++) {
     const inst = primaryAtoms[i]!;
+    if (hiddenSet.has(inst.atomId)) continue;
     const neighbors = neighborLists[inst.atomIndex]!;
     for (let k = 0; k < neighbors.length; k++) {
       const n = neighbors[k]!;
+      const neighborAtom = state.atoms[n.atomIndex];
+      if (!neighborAtom || hiddenSet.has(neighborAtom.id)) continue;
       const targetShift: Vec3 = [
         noNegZero(inst.imageShift[0] + n.imageShift[0]),
         noNegZero(inst.imageShift[1] + n.imageShift[1]),
@@ -555,12 +573,15 @@ function buildBondSpecsScene(
     if (inorganicOneHopSpecsByCenter.size > 0) {
       for (let i = 0; i < primaryAtoms.length; i++) {
         const center = primaryAtoms[i]!;
+        if (hiddenSet.has(center.atomId)) continue;
         const centerSpecs = inorganicOneHopSpecsByCenter.get(center.element);
         if (!centerSpecs || centerSpecs.length === 0) continue;
 
         const neighbors = neighborLists[center.atomIndex]!;
         for (let k = 0; k < neighbors.length; k++) {
           const n = neighbors[k]!;
+          const neighborAtom = state.atoms[n.atomIndex];
+          if (!neighborAtom || hiddenSet.has(neighborAtom.id)) continue;
           let matchedSpec: BondSpec | undefined;
           for (let s = 0; s < centerSpecs.length; s++) {
             const cand = centerSpecs[s]!;
@@ -581,6 +602,7 @@ function buildBondSpecsScene(
             noNegZero(center.imageShift[2] + n.imageShift[2]),
           ];
           const ligandInst = ensureExternalAtom(n.atomIndex, targetShift);
+          if (!ligandInst) continue;
           recordBond(center, ligandInst, n.distance, matchedSpec);
         }
       }
@@ -592,6 +614,7 @@ function buildBondSpecsScene(
 
       for (let i = 0; i < primaryAtoms.length; i++) {
         const seed = primaryAtoms[i]!;
+        if (hiddenSet.has(seed.atomId)) continue;
         if (!isPureMolecularBfsElement(seed.element)) continue;
         if (globalVisitedBfs.has(seed.instanceKey)) continue;
 
@@ -607,6 +630,8 @@ function buildBondSpecsScene(
 
           for (let k = 0; k < neighbors.length; k++) {
             const n = neighbors[k]!;
+            const neighborAtom = state.atoms[n.atomIndex];
+            if (!neighborAtom || hiddenSet.has(neighborAtom.id)) continue;
             if (!isPureMolecularBfsElement(n.element)) continue;
             const spec = findMatchingSpec(bfsSpecsByPair, curr.element, n.element, n.distance);
             if (!spec) continue;
@@ -634,6 +659,7 @@ function buildBondSpecsScene(
 
             const existing = atomsByKey.get(targetKey);
             if (existing !== undefined) {
+              if (hiddenSet.has(existing.atomId)) continue;
               recordBond(curr, existing, n.distance, spec);
               if (
                 !componentKeys.has(targetKey) &&
@@ -645,6 +671,7 @@ function buildBondSpecsScene(
               }
             } else if (componentKeys.size < MOLECULAR_BFS_MAX_ATOMS) {
               const created = ensureExternalAtom(n.atomIndex, targetShift);
+              if (!created) continue;
               recordBond(curr, created, n.distance, spec);
               componentKeys.add(created.instanceKey);
               globalVisitedBfs.add(created.instanceKey);
@@ -744,7 +771,9 @@ function buildBondSpecsScene(
   for (const bond of bondsByPairKey.values()) {
     const atomA = atomsByKey.get(bond.keyA);
     const atomB = atomsByKey.get(bond.keyB);
-    if (!atomA || !atomB) continue;
+    if (!atomA || !atomB || hiddenSet.has(atomA.atomId) || hiddenSet.has(atomB.atomId)) {
+      continue;
+    }
 
     const mid: Vec3 = cleanVec3([
       (atomA.cart[0] + atomB.cart[0]) * 0.5,
@@ -760,6 +789,8 @@ function buildBondSpecsScene(
         colorHex: atomA.colorHex,
         fromInstanceKey: atomA.instanceKey,
         toInstanceKey: atomB.instanceKey,
+        fromAtomId: atomA.atomId,
+        toAtomId: atomB.atomId,
         bondLength: bond.distance,
         style: bond.spec.style,
         specId: bond.spec.id,
@@ -771,6 +802,8 @@ function buildBondSpecsScene(
         colorHex: atomB.colorHex,
         fromInstanceKey: atomB.instanceKey,
         toInstanceKey: atomA.instanceKey,
+        fromAtomId: atomB.atomId,
+        toAtomId: atomA.atomId,
         bondLength: bond.distance,
         style: bond.spec.style,
         specId: bond.spec.id,
@@ -881,13 +914,18 @@ export function buildRenderScene(
   vectorFieldData?: VectorFieldData | null,
   globalElementColors?: Readonly<Record<string, string>>,
 ): RenderSceneData {
+  const hiddenSet: ReadonlySet<string> =
+    settings.hiddenAtomIds && settings.hiddenAtomIds.length > 0
+      ? new Set(settings.hiddenAtomIds)
+      : EMPTY_HIDDEN_SET;
+
   const prototypes = buildAtomVisualPrototypes(
     state,
     settings,
     selectedAtomIds,
     globalElementColors,
   );
-  const primaryAtoms = expandPrimaryAtomInstances(state, settings, prototypes);
+  const primaryAtoms = expandPrimaryAtomInstances(state, settings, prototypes, hiddenSet);
 
   let fullAtoms: RenderAtomInstance[];
   let fullBondHalves: RenderBondHalf[];
@@ -899,15 +937,16 @@ export function buildRenderScene(
       prototypes,
       settings,
       settings.bondSpecs,
+      hiddenSet,
     );
     fullAtoms = built.atoms;
     fullBondHalves = built.bondHalves;
   } else {
     fullAtoms = primaryAtoms;
-    fullBondHalves = buildLegacyBondHalves(primaryAtoms, settings);
+    fullBondHalves = buildLegacyBondHalves(primaryAtoms, settings, hiddenSet);
   }
 
-  const polyhedra = buildPolyhedra(state, primaryAtoms, settings);
+  const polyhedra = buildPolyhedra(state, primaryAtoms, settings, hiddenSet);
   const latticePlanes = buildLatticePlanes(state.lattice, settings.latticePlanes);
   const vectorField = buildVectorField(fullAtoms, vectorFieldData, settings.vectorOverlay);
   const { vertices, edges, axes } = buildUnitCellGeometry(state.lattice);
