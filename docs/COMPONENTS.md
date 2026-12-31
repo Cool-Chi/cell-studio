@@ -13,8 +13,8 @@
 | 頂部浮動橫幅與拖放層 | `src/components/WorkspaceBannerStack.tsx` | 垂直堆疊更新提示, 磁碟異動條, 警示橫幅與全窗拖放提示, 脫離文件流 | ADR-042, ADR-046 |
 | 延遲載入對話框宿主 | `src/components/WorkspaceModalsHost.tsx` | 以 React.lazy 按需載入專業對話框, 並內建未存檔與髒更新等輕量確認框 | ADR-064, ADR-066, ADR-070 |
 | 頂部導覽列 | `src/components/AppHeader.tsx` | 四級漸進外顯且 Zen 下保留, 主視圖切換 < wide 純圖示附雙語提示, 雙視圖右側零位移, 3D Export 展開結構與截圖選單 | ADR-045, ADR-051, ADR-057, ADR-081 |
-| 雙視圖工作區分頁列 | `src/components/WorkspaceTabBar.tsx` | 雙視圖共用分頁列, 支援群組收合保留畫布, 鍵盤導覽與零重渲染拖曳排序 | ADR-015, ADR-030, ADR-073, ADR-074 |
-| 分頁情境與群組氣泡 | `src/components/WorkspaceTabGroupMenus.tsx` | 以 body Portal 渲染於頂層, 提供分頁複製, 分組改名選色與觸控熱區保護 | ADR-051, ADR-074 |
+| 雙視圖工作區分頁列 | `src/components/WorkspaceTabBar.tsx` | 雙視圖共用分頁列, 支援群組收合, 鍵盤導覽, 零重渲染拖曳排序與電子頁籤 `+` 能力偵測分流選單 (零 accept, 行動端直落多檔選取) | ADR-002, ADR-015, ADR-030, ADR-063, ADR-073, ADR-074, ADR-088 |
+| 分頁情境與群組氣泡 | `src/components/WorkspaceTabGroupMenus.tsx` | 以 body Portal 渲染於頂層, 提供分頁複製, 分組改名選色, 電子 `+` 選擇檔案/資料夾分流選單與 >= 36px 觸控熱區保護 | ADR-051, ADR-074, ADR-088 |
 | 專案檔案樹面板 | `src/components/ProjectTreeSidebar.tsx` | 依裝置切換 docked 或左滑抽屜, 承載雙軌樹視圖, 單擊結構一律開固定分頁 | ADR-030, ADR-050, ADR-064, ADR-071 |
 | 多專案切換與連線列 | `src/components/project/ProjectConnectionBar.tsx` | 提供多專案切換, 快取配額與清除, 本機句柄重連與真實掃描同步進度條 | ADR-042, ADR-055, ADR-070 |
 | 專案總覽階層樹視圖 | `src/components/project/ProjectOverviewTreeView.tsx` | 渲染階段壓縮總覽樹, 支援搜尋, 視圖感知點擊, 基準釘選與多選批次分析 | ADR-031, ADR-040, ADR-071 |
@@ -25,7 +25,7 @@
 | 3D 晶體視口 | `src/components/ViewportCanvas.tsx` | 掛載單一 Three.js 視口, AxisGizmo, 零重渲染 2D 框選疊層與量測標籤疊層, 同步自訂高亮標註並以 CSS 隱藏保留掛載 | ADR-001, ADR-012, ADR-038, ADR-068, ADR-084, ADR-085, ADR-087 |
 | 2D 量測標籤疊層 | `src/components/MeasurementOverlayLayer.tsx` | 以 React.memo 與 DOM ref 零重渲染同步多筆量測標籤座標, 附防穿透單筆關閉鈕 (Zen 模式隱藏) | ADR-015, ADR-084, Guard design/min-font-size-13px |
 | 能帶與態密度互動畫布 | `src/components/electronic/ElectronicPlotCanvas.tsx` | 編排電子圖表佈局, SVG 舞台, 圖例零重渲染拖曳, 十字游標 HUD, 行動抽屜 FLIP 與放大鏡 | ADR-035, ADR-052, ADR-064, ADR-082 |
-| 電子圖表佈局與拖放 Hook | `src/components/electronic/useElectronicPlotLayout.ts` | 封裝尺寸量測, 幾何快取, 單源佈局計算, 游標命中評估與雙軌散檔拖放 | ADR-035, ADR-077, ADR-082 |
+| 電子圖表佈局與拖放 Hook | `src/components/electronic/useElectronicPlotLayout.ts` | 封裝尺寸量測, 幾何快取, 單源佈局計算, 游標命中評估, 雙軌散檔與桌面目錄句柄/entries 拖放 | ADR-035, ADR-043, ADR-077, ADR-082, ADR-088 |
 | 電子圖表 SVG 舞台 | `src/components/electronic/layers/PlotSvgStage.tsx` | 組合能帶, DOS, 圖例與游標圖層, 以獨立前綴讓主畫布與放大鏡共用場景 | ADR-035 |
 | 能帶 SVG 圖層 | `src/components/electronic/layers/PlotBandSvgLayer.tsx` | 記憶化渲染能帶框線, 高對稱線, 費米線, 投影曲線, 向量反折疊散點與能隙 | ADR-035, ADR-077, ADR-082, Guard design/svg-min-font-size-13 |
 | 態密度 SVG 圖層 | `src/components/electronic/layers/PlotDosSvgLayer.tsx` | 記憶化渲染總態密度與投影態密度填充曲線 (含雙自旋鏡像) 與費米基準線 | ADR-035, ADR-082, Guard design/svg-min-font-size-13 |

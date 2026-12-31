@@ -104,3 +104,4 @@
 | **ADR-085** | 選取: 3D 畫布 2D 框選與無重渲染選取框 | 獨立框選模式 (B/Esc) 鎖 OrbitControls 並由 DOM ref 零重渲染繪選取框, 支援取代/Shift 聯集/Alt 差集; 禁拖曳 setState, 漏鎖控制或命中隱藏原子. | ADR-085.md |
 | **ADR-086** | 顯隱: 非破壞單原子隱藏與端點鍵追蹤 | `ViewerSettings.hiddenAtomIds` 非破壞顯隱 (H/Shift+H) 同步濾鍵結/多面體並於 `RenderBondHalf` 留端點鍵; 禁污染 StructureState/isDirty 或誤選隱藏原子. | ADR-086.md |
 | **ADR-087** | 標註: 簡報級高亮圖層與截圖同步 | `highlightAnnotations` 走 Tier-2 更新, 單一 bondMesh 原地加粗變色, 4.5 多色 BackSide 描邊與 9 鍵角扇形, 整合 PNG 出圖與 finally 復原; 禁破單一 bondMesh 或引入 Bloom. | ADR-087.md |
+| **ADR-088** | 電子資料夾: 拆頁懶載與分流選單 | 暫態記憶體 `ProjectIndex` 自動拆頁隔離 3D 專案樹, 僅首頁即刻解析餘為冷分頁按需入 4 槽熱池, `+` 依能力分流並零 `accept`; 禁同步全解析, 寫入 3D 專案樹或掃描期讀 WAVECAR. | ADR-088.md |

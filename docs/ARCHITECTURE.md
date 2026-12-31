@@ -95,6 +95,7 @@ CellStudio 為純前端 VASP 晶體結構編輯與電子結構分析 PWA. `src/A
 - 四區 `ErrorBoundary` 容錯; 電子群組留 `groupOverrides`, 色盤, 偏好與能隙記憶經 `src/platform/` 持久化 (ADR-023, ADR-040, ADR-047, ADR-048, ADR-061, ADR-082)
 - 側欄分 Overview/Files 留批次分析, 單擊開固定頁且頂列右側 0px 位移 (3D 截圖併入下載選單) (ADR-030, ADR-031, ADR-057, ADR-071, ADR-074, ADR-081)
 - 進度於電子頂列原地替換, 保留收合淨空, DOS 軸設定與多面體樣式自動啟收意圖 (ADR-054, ADR-058, ADR-059)
+- 電子視圖資料夾批次匯入與拖放由 `src/hooks/electronic/electronicFolderBatch.ts` 建立暫態記憶體 `ProjectIndex` 拆頁 (`primary` 優先, `vasprun.xml` 友善提示), 完全隔離 3D 專案樹與 IDB 專案庫, 僅即刻解析第 1 頁, 其餘以冷分頁按需入 4 槽熱池並於關閉時釋放參照, 維持 WAVECAR 掃描期 0 次 `getFile()` 與 OUTCAR 256KB 尾讀 (ADR-037, ADR-043, ADR-073, ADR-075, ADR-088)
 
 為何如此: 大檔串流與句柄懶載防行動端 OOM, 寫穿與世代守衛阻慢速非同步污染切換後工作區; 單視口與四區容錯確保異常不波及未存檔編輯.
 
