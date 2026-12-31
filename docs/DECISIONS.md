@@ -101,3 +101,6 @@
 | **ADR-082** | 電子圖: 動態邊距圖例拖曳與記憶 | 能量軸 E_VBM 下標與動態邊距, 純能帶/投影圖例補齊, 圖例 (rx,ry) 零重渲染拖曳與 64 筆能隙 LRU 記憶; 禁止脫離單源或拖曳 setState. | ADR-082.md |
 | **ADR-083** | 投影: 全開關分組色盤與配色鎖定 | 依元素摺疊全開關分組 (LORBIT=11 次展開), 單一切換器, 12 色 body Portal 色盤與跨頁鎖色; 禁止恢復增刪列, 移出 Portal 或污染 3D. | ADR-083.md |
 | **ADR-084** | 量測: 多筆可關閉 2D 疊層與 Alt+點擊重疊選單 | 多筆量測 ref 零重渲染可關閉 2D 標籤, 預設直選最上層且僅 Alt+點擊開重疊選單 (1-9 快選), 左上角全模式清空與 3D M/Esc; 禁旋轉 setState 或穿透拾取. | ADR-084.md |
+| **ADR-085** | 選取: 3D 畫布 2D 框選與無重渲染選取框 | 獨立框選模式 (B/Esc) 鎖 OrbitControls 並由 DOM ref 零重渲染繪選取框, 支援取代/Shift 聯集/Alt 差集; 禁拖曳 setState, 漏鎖控制或命中隱藏原子. | ADR-085.md |
+| **ADR-086** | 顯隱: 非破壞單原子隱藏與端點鍵追蹤 | `ViewerSettings.hiddenAtomIds` 非破壞顯隱 (H/Shift+H) 同步濾鍵結/多面體並於 `RenderBondHalf` 留端點鍵; 禁污染 StructureState/isDirty 或誤選隱藏原子. | ADR-086.md |
+| **ADR-087** | 標註: 簡報級高亮圖層與截圖同步 | `highlightAnnotations` 走 Tier-2 更新, 單一 bondMesh 原地加粗變色, 4.5 多色 BackSide 描邊與 9 鍵角扇形, 整合 PNG 出圖與 finally 復原; 禁破單一 bondMesh 或引入 Bloom. | ADR-087.md |

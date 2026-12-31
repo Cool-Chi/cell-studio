@@ -75,7 +75,7 @@ CellStudio 為純前端 VASP 晶體結構編輯與電子結構分析 PWA. `src/A
 
 ## 4. 宿主與效能
 
-- 視口分三層 `useMemo` 隔離幾何/晶面/向量投影, 嚴禁改著色, 描邊, 霧效或透明度重跑 `buildRenderScene` 或重切晶面 (ADR-078)
+- 視口分三層 `useMemo` 隔離幾何/晶面/向量投影, 嚴禁改著色, 描邊, 霧效, 透明度或自訂高亮標註重跑 `buildRenderScene` 或重切晶面 (ADR-078, ADR-087)
 - `useEditorSession` 採 `editorRef` 防連續編輯閉包過期, 並以 `pendingCameraStateRef` 防 `resetView` 覆寫載入視角 (ADR-079)
 - `useSymmetryState` 維雙鍵快取, 僅原子數低於上限 (見 ARCH §2) 時防抖自動分析並比對狀態丟棄過期結果 (ADR-080)
 - 多晶體與電子分頁共用單一常駐 WebGL Context 與分頁列 (見 ARCH §2), 切視圖採 CSS 隱藏嚴禁卸載重建 (ADR-012, ADR-030, ADR-038, ADR-073)
@@ -89,8 +89,9 @@ CellStudio 為純前端 VASP 晶體結構編輯與電子結構分析 PWA. `src/A
 - 反折疊採 ES Worker 零複製回傳與降級執行; 共用出圖比例與解析度解耦矩陣 (ADR-076, ADR-077, ADR-081)
 - 繪圖與出版匯出採單源無頭 SVG (動態邊距, `E_VBM` 下標與圖例零重渲染拖曳) (ADR-035, ADR-039, ADR-082, Guard design/svg-min-font-size-13)
 - 雙軸 `deviceProfile` 代固定斷點, 桌機窄窗與平板不入 bottom-sheet, 覆蓋抽屜互斥並區分 mouse/pen/touch 互動 (ADR-049, ADR-050, ADR-051, ADR-052, ADR-053)
-- PWA 採 prompt 更新並攔截未存檔頁與單次 unload 放行; 快捷鍵分視圖隔離 (`M` 循環量測, 量測 `Esc` 清待選點與 `Shift+S` 截圖限 3D), 錯誤常駐, 資訊提示首載淡出 (ADR-045, ADR-046, ADR-060, ADR-062, ADR-066, ADR-081, ADR-084)
-- 3D 拾取於多候選重疊時預設直選最上層原子且僅 `Alt+點擊` 開啟重疊選單 (支援 `1-9` 快選); 多筆量測 2D 標籤委由 `MeasurementOverlayLayer` 以 DOM `ref` 零重渲染更新座標並阻斷關閉鈕事件穿透, 清空鈕置於左上角維持頂列右側 0px 位移 (ADR-014, ADR-015, ADR-026, ADR-053, ADR-057, ADR-084)
+- PWA 採 prompt 更新並攔截未存檔頁與單次 unload 放行; 快捷鍵分視圖隔離 (`B` 框選, `H`/`Shift+H` 非破壞顯隱, `M` 循環量測, 量測 `Esc` 清待選點與 `Shift+S` 截圖限 3D), 錯誤常駐, 資訊提示首載淡出 (ADR-045, ADR-046, ADR-060, ADR-062, ADR-066, ADR-081, ADR-084, ADR-085, ADR-086)
+- 3D 拾取於多候選重疊時預設直選最上層原子且僅 `Alt+點擊` 開啟重疊選單 (支援 `1-9` 快選), 2D 框選由 DOM `ref` 零重渲染繪框並鎖定相機; 多筆量測 2D 標籤委由 `MeasurementOverlayLayer` 以 DOM `ref` 零重渲染更新座標並阻斷關閉鈕事件穿透, 清空鈕置於左上角維持頂列右側 0px 位移 (ADR-014, ADR-015, ADR-026, ADR-053, ADR-057, ADR-084, ADR-085)
+- 非破壞單原子顯隱 (`ViewerSettings.hiddenAtomIds`) 與自訂高亮標註 (`ViewerSettings.highlightAnnotations`) 皆隨分頁與 `.cellstudio.json` 保存且不污染 `StructureState`/Undo; `RenderBondHalf` 追蹤實體端點鍵供單一 `bondMesh` 原地加粗變色, 截圖依 `includeHighlights` 同步輸出並於 `finally` 復原 (ADR-034, ADR-065, ADR-086, ADR-087)
 - 四區 `ErrorBoundary` 容錯; 電子群組留 `groupOverrides`, 色盤, 偏好與能隙記憶經 `src/platform/` 持久化 (ADR-023, ADR-040, ADR-047, ADR-048, ADR-061, ADR-082)
 - 側欄分 Overview/Files 留批次分析, 單擊開固定頁且頂列右側 0px 位移 (3D 截圖併入下載選單) (ADR-030, ADR-031, ADR-057, ADR-071, ADR-074, ADR-081)
 - 進度於電子頂列原地替換, 保留收合淨空, DOS 軸設定與多面體樣式自動啟收意圖 (ADR-054, ADR-058, ADR-059)
@@ -103,10 +104,10 @@ CellStudio 為純前端 VASP 晶體結構編輯與電子結構分析 PWA. `src/A
 | :--- | :--- |
 | 多面體 | `src/renderer/PolyhedraLayer.ts#backMesh` |
 | 軸/SD | `src/renderer/ViewportSceneVisuals.ts#axisLines` |
-| 高光 | `src/renderer/ViewportSceneMeshes.ts#renderOrder` |
+| 選取/自訂高亮描邊 | `src/renderer/ViewportSceneMeshes.ts#annotationHighlightMesh` |
 | 晶面 | `src/renderer/LatticePlaneLayer.ts#faceMesh` |
-| 虛線 | `src/renderer/ViewportMeasurementOverlay.ts#measurementLine` |
+| 量測虛線與高亮鍵角扇形 | `src/renderer/ViewportMeasurementOverlay.ts#highlightAngleGroup` |
 
-- `renderOrder` 守主體<多面體/軸/SD<選取/晶面<量測/框<虛線, 值以實碼為準 (ADR-001, ADR-025, ADR-034)
+- `renderOrder` 守主體<多面體/軸/SD<選取(4)/自訂高亮(4.5)/量測(5)/晶面<量測虛線與高亮鍵角扇形(9), 值以實碼為準 (ADR-001, ADR-025, ADR-034, ADR-087)
 - `polyhedraLayer` 先於 `ViewportRenderLoop`, 零 GC 且清 `fenceSync` (ADR-069)
-- WebGL `alpha: true` 禁常駐 `preserveDrawingBuffer`, 截圖去霧留 PMREM (ADR-004, ADR-016, ADR-024)
+- WebGL `alpha: true` 禁常駐 `preserveDrawingBuffer`, 截圖去霧留 PMREM 並於 `finally` 復原高亮與離屏畫布 (ADR-004, ADR-016, ADR-024, ADR-065, ADR-087)

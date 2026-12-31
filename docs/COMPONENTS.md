@@ -21,8 +21,8 @@
 | 專案原始目錄檔案樹 | `src/components/project/ProjectTreeFileView.tsx` | 渲染原始未收斂 VASP 目錄階層, 支援搜尋, 開啟 3D/電子分頁與檢視純文字 | ADR-051, ADR-071, ADR-072 |
 | 專案唯讀檔案內容引擎 | `src/components/project/ProjectFileViewerContent.tsx` | 固定行高虛擬捲動, 行內搜尋跳轉, 大檔 Head/Tail 切換與一鍵複製 | ADR-072 |
 | 相機控制條 | `src/components/CameraControlBar.tsx` | 提供正交/透視切換, 晶軸對齊與視角重設, 下方縱向承載量測子模式條與全模式一鍵清空鈕並避讓 Axes 展開抽屜 | ADR-051, ADR-084 |
-| 浮動編輯工具塢 | `src/components/EditorToolbar.tsx` | 提供歷史/選取/建模工具, 選取原子原地切換動作列, 隱藏捲軸採滾輪橫滑 | ADR-017, ADR-051 |
-| 3D 晶體視口 | `src/components/ViewportCanvas.tsx` | 掛載單一 Three.js 視口, AxisGizmo 與零重渲染 2D 量測疊層, 切電子視圖以 CSS 隱藏保留掛載 | ADR-001, ADR-012, ADR-038, ADR-068, ADR-084 |
+| 浮動編輯工具塢 | `src/components/EditorToolbar.tsx` | 提供歷史/選取(含框選模式)/建模工具, 選取原子原地切換動作列(含隱藏), 隱藏捲軸採滾輪橫滑 | ADR-017, ADR-051, ADR-085, ADR-086 |
+| 3D 晶體視口 | `src/components/ViewportCanvas.tsx` | 掛載單一 Three.js 視口, AxisGizmo, 零重渲染 2D 框選疊層與量測標籤疊層, 同步自訂高亮標註並以 CSS 隱藏保留掛載 | ADR-001, ADR-012, ADR-038, ADR-068, ADR-084, ADR-085, ADR-087 |
 | 2D 量測標籤疊層 | `src/components/MeasurementOverlayLayer.tsx` | 以 React.memo 與 DOM ref 零重渲染同步多筆量測標籤座標, 附防穿透單筆關閉鈕 (Zen 模式隱藏) | ADR-015, ADR-084, Guard design/min-font-size-13px |
 | 能帶與態密度互動畫布 | `src/components/electronic/ElectronicPlotCanvas.tsx` | 編排電子圖表佈局, SVG 舞台, 圖例零重渲染拖曳, 十字游標 HUD, 行動抽屜 FLIP 與放大鏡 | ADR-035, ADR-052, ADR-064, ADR-082 |
 | 電子圖表佈局與拖放 Hook | `src/components/electronic/useElectronicPlotLayout.ts` | 封裝尺寸量測, 幾何快取, 單源佈局計算, 游標命中評估與雙軌散檔拖放 | ADR-035, ADR-077, ADR-082 |
@@ -43,9 +43,10 @@
 
 | 正式名稱 | 程式碼路徑 | 一句話行為契約 | 相關 ADR 或 Guard |
 | :--- | :--- | :--- | :--- |
-| 檢視側欄 | `src/components/InspectorPanel.tsx` | 承載 Inspect (含多筆量測清單與個別刪除)/Display/Analysis/Symmetry 四分頁液態切換與手機極簡底列 (最新量測與總筆數) | ADR-026, ADR-064, ADR-084 |
-| 原子編輯器 | `src/components/AtomEditSection.tsx` | 提供單顆與多選原子的元素置換, 分數/笛卡兒座標編輯, 位移與動力學旗標 | ADR-006 |
-| 顯示控制面板 | `src/components/ControlPanel.tsx` | 以 7 個折疊區組織著色, 配色, 模式, 鍵結與圖層, 並持久化手動折疊態 | ADR-026, ADR-047, ADR-059 |
+| 檢視側欄 | `src/components/InspectorPanel.tsx` | 承載 Inspect (含多筆量測一鍵標註, 自訂高亮標註與原子編輯)/Display/Analysis/Symmetry 四分頁液態切換與手機極簡底列 | ADR-026, ADR-064, ADR-084, ADR-087 |
+| 自訂高亮標註區段 | `src/components/HighlightAnnotationSection.tsx` | 管理簡報級原子/鍵結/鍵角高亮標註, 提供核准 8 色盤, 鍵結加粗倍率, 選取一鍵加入, 鍵角扇形開關與個別/全部清除 | ADR-025, ADR-034, ADR-078, ADR-087 |
+| 原子編輯器 | `src/components/AtomEditSection.tsx` | 提供單顆與多選原子的元素置換, 分數/笛卡兒座標編輯, 位移, 動力學旗標與已隱藏原子還原清單 | ADR-006, ADR-086 |
+| 顯示控制面板 | `src/components/ControlPanel.tsx` | 以 7 個折疊區組織著色, 配色, 模式(含隱藏原子還原), 鍵結與圖層, 並持久化手動折疊態 | ADR-026, ADR-047, ADR-059, ADR-086 |
 | 元素配色控制 | `src/components/ElementColorSection.tsx` | 提供三套基礎色盤, 全域預設同步開關, 元素原生色票選取器與作用域重設 | ADR-023, ADR-051, ADR-061 |
 | 化學鍵規則 | `src/components/BondRulesSection.tsx` | 控制邊界配體補齊, 三層自動偵測重算, 元素對鍵長驗證與實虛線鍵切換 | ADR-032, ADR-033, ADR-034 |
 | 配位多面體設定 | `src/components/PolyhedraSection.tsx` | 控制多面體顯示, 透明度, 稜線與配體規則, 自動同步化學鍵截斷與邊界 | ADR-023, ADR-034, ADR-059 |
@@ -74,16 +75,16 @@
 | :--- | :--- | :--- | :--- |
 | 匯入結構或專案 | `src/components/ImportModal.tsx` | 支援單檔/拖放/貼上與原生目錄/.zip 句柄匯入, 檔案輸入維持零副檔名限制 | ADR-002, ADR-043, Guard design/no-file-accept |
 | 匯出結構與專案 | `src/components/ExportModal.tsx` | 提供 POSCAR/CIF/XYZ/專案四格式預覽, POTCAR 檢查與 platform LF 匯出 | ADR-005, ADR-063 |
-| 匯出高解析截圖 | `src/components/SnapshotModal.tsx` | 比例與解析度解耦 (預設 1:1 低解析度 800x800 PNG), 維持 <= 1280px 防抖自動預覽與釋放 | ADR-004, ADR-007, ADR-063, ADR-081 |
+| 匯出高解析截圖 | `src/components/SnapshotModal.tsx` | 比例與解析度解耦 (預設 1:1 低解析度 800x800 PNG), 維持 <= 1280px 防抖自動預覽, 支援 `includeHighlights` 疊層開關與釋放 | ADR-004, ADR-007, ADR-063, ADR-081, ADR-087 |
 | 匯出能帶與 DOS 圖 | `src/components/electronic/ElectronicExportModal.tsx` | 比例與解析度解耦 (預設 16:9 低解析度 960x540 PNG), 單源幾何匯出 PNG/SVG 並預設期刊白底 | ADR-035, ADR-039, ADR-077, ADR-081 |
 | 建構超胞 | `src/components/SupercellModal.tsx` | 支援倍數或 3x3 矩陣擴胞, 大結構自動降載並可攜帶矩陣跳轉反折疊產生器 | ADR-008, ADR-077 |
 | 反折疊 KPOINTS 產生器 | `src/components/UnfoldingKpointsModal.tsx` | 推演超胞矩陣與 Bravais 路徑, 合併 IBZKPT 權重保留並匯出帶註解 KPOINTS | ADR-076, ADR-077 |
 | 表面切層建模器 | `src/components/SlabBuilderModal.tsx` | 依 (hkl), 層數, 真空層與正交化建構表面模型, 支援固定底層原子 | ADR-006, ADR-008 |
 | 新增原子 | `src/components/AddAtomModal.tsx` | 驗證元素符號, 換算分數/笛卡兒座標並於過近距離時提示重疊警示 | 無 |
-| 批次選取原子 | `src/components/BatchSelectModal.tsx` | 依元素, 分數切層或 MIC 球半徑篩選原子, 支援取代/聯集/差集與反選 | 無 |
+| 批次選取原子 | `src/components/BatchSelectModal.tsx` | 依元素, 分數切層或 MIC 球半徑篩選可見原子 (自動排除已隱藏原子), 支援取代/聯集/差集與反選 | ADR-086 |
 | 批次基準總表 | `src/components/BatchAnalysisModal.tsx` | 支援已開分頁或勾選節點批次解析, 自動納基準並經 platform 匯出報表 | ADR-031, ADR-055, ADR-063 |
 | 專案唯讀文字檢視器 | `src/components/ProjectFileViewerModal.tsx` | 唯讀檢視純文字與大檔 Head/Tail 切片, 支援中止與重連且零寫入 IDB | ADR-072 |
-| 快捷鍵與手勢速查 | `src/components/ShortcutsModal.tsx` | 單頁彙整全域/3D (含 M 循環量測, Alt+點擊, 1-9 快選與 Shift+S 截圖)/專案樹/電子圖快捷操作, 並附版本與六態 PWA 更新檢查 | ADR-060, ADR-066, ADR-081, ADR-084 |
+| 快捷鍵與手勢速查 | `src/components/ShortcutsModal.tsx` | 單頁彙整全域/3D (含 B 框選, H/Shift+H 顯隱, M 循環量測, Alt+點擊, 1-9 快選與 Shift+S 截圖)/專案樹/電子圖快捷操作, 並附版本與六態 PWA 更新檢查 | ADR-060, ADR-066, ADR-081, ADR-084, ADR-085, ADR-086 |
 | 未存檔與髒更新確認框 | `src/components/WorkspaceModalsHost.tsx` | 覆蓋結構, 關閉未存檔頁, 髒頁套用 PWA 更新或移除髒專案前攔截確認 | ADR-066, ADR-070 |
 
 ## 4. UI 原語
