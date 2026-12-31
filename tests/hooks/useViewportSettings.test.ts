@@ -933,6 +933,149 @@ describe('multi-measurement state machine, pruning, and cross-tab snapshot persi
 
     await mounted.unmount();
   });
+
+  it('manages boxSelectMode transitions, keeps boxSelectMode active after commit (Q1), and applies Q2 selection modes', async () => {
+    const baseStructure = loadSampleStructure('cspbbr3'); // 5 atoms
+    const [a0, a1, a2, a3] = baseStructure.atoms.map((a) => a.id);
+    let currentEditor = createEditorState(baseStructure);
+    const setEditor = vi.fn((updater: typeof currentEditor | ((prev: typeof currentEditor) => typeof currentEditor)) => {
+      currentEditor = typeof updater === 'function' ? updater(currentEditor) : updater;
+    });
+    const onInfoNotice = vi.fn();
+    const viewportRef = { current: null };
+
+    const mounted = await renderHook(
+      ({ editor }) =>
+        useViewportSettings({
+          editor,
+          setEditor,
+          viewportRef,
+          onInfoNotice,
+        }),
+      { initialProps: { editor: currentEditor } },
+    );
+
+    expect(mounted.result.current.boxSelectMode).toBe(false);
+
+    // Entering measure mode then toggling boxSelectMode switches back to inspect automatically
+    await act(async () => {
+      mounted.result.current.handleToggleMode('measure');
+    });
+    expect(mounted.result.current.interactionMode).toBe('measure');
+
+    await act(async () => {
+      mounted.result.current.handleToggleBoxSelectMode();
+    });
+    expect(mounted.result.current.interactionMode).toBe('inspect');
+    expect(mounted.result.current.boxSelectMode).toBe(true);
+
+    // Explicit box select with multiSelectMode=false replaces selection and keeps boxSelectMode=true (Q1)
+    await act(async () => {
+      mounted.result.current.handleViewportBoxSelect({
+        atomIds: [a0!, a1!],
+        shiftKey: false,
+        altKey: false,
+        ctrlKey: false,
+        metaKey: false,
+        triggeredByExplicitMode: true,
+      });
+    });
+    expect(Array.from(currentEditor.selectedAtomIds)).toEqual([a0, a1]);
+    expect(mounted.result.current.boxSelectMode).toBe(true);
+
+    // Sync editor with multiSelectMode=true -> explicit box select without modifiers adds (Q2)
+    currentEditor = { ...currentEditor, multiSelectMode: true };
+    await mounted.rerender({ editor: currentEditor });
+
+    await act(async () => {
+      mounted.result.current.handleViewportBoxSelect({
+        atomIds: [a2!],
+        shiftKey: false,
+        altKey: false,
+        ctrlKey: false,
+        metaKey: false,
+        triggeredByExplicitMode: true,
+      });
+    });
+    expect(Array.from(currentEditor.selectedAtomIds)).toEqual([a0, a1, a2]);
+    expect(mounted.result.current.boxSelectMode).toBe(true);
+
+    // Alt+Drag in explicit mode subtracts matched atoms
+    await act(async () => {
+      mounted.result.current.handleViewportBoxSelect({
+        atomIds: [a1!],
+        shiftKey: false,
+        altKey: true,
+        ctrlKey: false,
+        metaKey: false,
+        triggeredByExplicitMode: true,
+      });
+    });
+    expect(Array.from(currentEditor.selectedAtomIds)).toEqual([a0, a2]);
+
+    // Normal inspect Shift+Drag adds, Shift+Alt+Drag removes
+    currentEditor = { ...currentEditor, multiSelectMode: false };
+    await mounted.rerender({ editor: currentEditor });
+    await act(async () => {
+      mounted.result.current.setBoxSelectMode(false);
+    });
+    expect(mounted.result.current.boxSelectMode).toBe(false);
+
+    await act(async () => {
+      mounted.result.current.handleViewportBoxSelect({
+        atomIds: [a3!],
+        shiftKey: true,
+        altKey: false,
+        ctrlKey: false,
+        metaKey: false,
+        triggeredByExplicitMode: false,
+      });
+    });
+    expect(Array.from(currentEditor.selectedAtomIds)).toEqual([a0, a2, a3]);
+
+    await act(async () => {
+      mounted.result.current.handleViewportBoxSelect({
+        atomIds: [a0!, a3!],
+        shiftKey: true,
+        altKey: true,
+        ctrlKey: false,
+        metaKey: false,
+        triggeredByExplicitMode: false,
+      });
+    });
+    expect(Array.from(currentEditor.selectedAtomIds)).toEqual([a2]);
+
+    // Switching to measure mode or cycling measurement mode auto-disables boxSelectMode
+    await act(async () => {
+      mounted.result.current.setBoxSelectMode(true);
+    });
+    expect(mounted.result.current.boxSelectMode).toBe(true);
+
+    await act(async () => {
+      mounted.result.current.handleCycleMeasurementMode();
+    });
+    expect(mounted.result.current.interactionMode).toBe('measure');
+    expect(mounted.result.current.boxSelectMode).toBe(false);
+
+    // hydrateViewportSession resets boxSelectMode to false
+    await act(async () => {
+      mounted.result.current.setBoxSelectMode(true);
+    });
+    expect(mounted.result.current.boxSelectMode).toBe(true);
+    await act(async () => {
+      mounted.result.current.hydrateViewportSession({
+        structure: baseStructure,
+        settings: DEFAULT_VIEWER_SETTINGS,
+        vectorField: null,
+        interactionMode: 'inspect',
+        measurementKeys: [],
+        activeAxisPreset: null,
+      });
+    });
+    expect(mounted.result.current.boxSelectMode).toBe(false);
+
+    await mounted.unmount();
+  });
 });
 
 

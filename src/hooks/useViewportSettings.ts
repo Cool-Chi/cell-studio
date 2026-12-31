@@ -122,6 +122,7 @@ export function useViewportSettings({
 
   const [vectorField, setVectorField] = useState<VectorFieldData | null>(null);
   const [interactionMode, setInteractionMode] = useState<InteractionMode>('inspect');
+  const [boxSelectMode, setBoxSelectModeState] = useState<boolean>(false);
   const [lastPickedAtom, setLastPickedAtom] = useState<RenderAtomInstance | null>(null);
   const [measurementMode, setMeasurementModeState] = useState<MeasurementMode>('distance');
   const [measurements, setMeasurementsState] = useState<readonly MeasurementRecord[]>(
@@ -135,6 +136,7 @@ export function useViewportSettings({
 
   const vectorFieldRef = useLatestRef(vectorField);
   const interactionModeRef = useLatestRef(interactionMode);
+  const boxSelectModeRef = useLatestRef(boxSelectMode);
   const measurementModeRef = useLatestRef(measurementMode);
   const measurementsRef = useLatestRef(measurements);
   const pendingMeasurementKeysRef = useLatestRef(pendingMeasurementKeys);
@@ -327,6 +329,7 @@ export function useViewportSettings({
         applyElementColorGloballyRef,
         vectorFieldRef,
         interactionModeRef,
+        boxSelectModeRef,
         measurementModeRef,
         measurementsRef,
         pendingMeasurementKeysRef,
@@ -346,6 +349,7 @@ export function useViewportSettings({
         setApplyElementColorGloballyState,
         setVectorField,
         setInteractionMode,
+        setBoxSelectModeState,
         setLastPickedAtom,
         setMeasurementModeState,
         setMeasurementsState,
@@ -371,6 +375,7 @@ export function useViewportSettings({
       setVectorField,
       interactionMode,
       setInteractionMode,
+      boxSelectMode,
       lastPickedAtom,
       setLastPickedAtom,
       measurementMode,
@@ -402,6 +407,7 @@ export function useViewportSettings({
       resolveEffectiveElementColor,
       vectorField,
       interactionMode,
+      boxSelectMode,
       lastPickedAtom,
       measurementMode,
       measurements,

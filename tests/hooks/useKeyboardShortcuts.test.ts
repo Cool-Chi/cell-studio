@@ -45,6 +45,8 @@ function createShortcutSpies() {
     onDismissDisambiguation: vi.fn(),
     onClearPendingMeasurement: vi.fn(),
     onCycleMeasurementMode: vi.fn(),
+    onToggleBoxSelectMode: vi.fn(),
+    onExitBoxSelectMode: vi.fn(),
     onClearSelection: vi.fn(),
     onExitZenMode: vi.fn(),
     onToggleZenMode: vi.fn(),
@@ -90,12 +92,14 @@ describe('useKeyboardShortcuts dual-view isolation and input guards', () => {
     const backspace = dispatchKeyDown(dom, { key: 'Backspace' });
     const shiftS = dispatchKeyDown(dom, { key: 'S', shiftKey: true });
     const mKey = dispatchKeyDown(dom, { key: 'm' });
+    const bKey = dispatchKeyDown(dom, { key: 'b' });
 
     expect(spies.onUndo).not.toHaveBeenCalled();
     expect(spies.onRedo).not.toHaveBeenCalled();
     expect(spies.onDeleteSelected).not.toHaveBeenCalled();
     expect(spies.onOpenSnapshot).not.toHaveBeenCalled();
     expect(spies.onCycleMeasurementMode).not.toHaveBeenCalled();
+    expect(spies.onToggleBoxSelectMode).not.toHaveBeenCalled();
     expect(ctrlZ.defaultPrevented).toBe(false);
     expect(metaZ.defaultPrevented).toBe(false);
     expect(ctrlY.defaultPrevented).toBe(false);
@@ -104,6 +108,7 @@ describe('useKeyboardShortcuts dual-view isolation and input guards', () => {
     expect(backspace.defaultPrevented).toBe(false);
     expect(shiftS.defaultPrevented).toBe(false);
     expect(mKey.defaultPrevented).toBe(false);
+    expect(bKey.defaultPrevented).toBe(false);
 
     // Cross-view safe shortcuts remain active in electronic view: Escape (exit Zen), f, ?
     const escZen = dispatchKeyDown(dom, { key: 'Escape' });
@@ -246,6 +251,39 @@ describe('useKeyboardShortcuts dual-view isolation and input guards', () => {
     expect(dispatchKeyDown(dom, { key: 'Escape' }).defaultPrevented).toBe(false);
     expect(spies.onClearPendingMeasurement).toHaveBeenCalledTimes(1);
     expect(spies.onClearSelection).toHaveBeenCalledTimes(1);
+
+    // B toggles box-select mode only without modifiers in 3D view
+    expect(dispatchKeyDown(dom, { key: 'b' }).defaultPrevented).toBe(true);
+    expect(dispatchKeyDown(dom, { key: 'B' }).defaultPrevented).toBe(true);
+    expect(spies.onToggleBoxSelectMode).toHaveBeenCalledTimes(2);
+
+    expect(dispatchKeyDown(dom, { key: 'b', ctrlKey: true }).defaultPrevented).toBe(false);
+    expect(dispatchKeyDown(dom, { key: 'b', metaKey: true }).defaultPrevented).toBe(false);
+    expect(dispatchKeyDown(dom, { key: 'b', altKey: true }).defaultPrevented).toBe(false);
+    expect(dispatchKeyDown(dom, { key: 'B', shiftKey: true }).defaultPrevented).toBe(false);
+    expect(spies.onToggleBoxSelectMode).toHaveBeenCalledTimes(2);
+
+    // 2-step Escape priority in inspect mode: exits boxSelectMode first, then clears selection on second Escape
+    await mounted.rerender({
+      ...baseProps,
+      interactionMode: 'inspect',
+      boxSelectMode: true,
+      hasDisambiguation: false,
+      selectedCount: 3,
+    });
+    expect(dispatchKeyDown(dom, { key: 'Escape' }).defaultPrevented).toBe(true);
+    expect(spies.onExitBoxSelectMode).toHaveBeenCalledTimes(1);
+    expect(spies.onClearSelection).toHaveBeenCalledTimes(1); // unchanged from earlier
+
+    await mounted.rerender({
+      ...baseProps,
+      interactionMode: 'inspect',
+      boxSelectMode: false,
+      hasDisambiguation: false,
+      selectedCount: 3,
+    });
+    dispatchKeyDown(dom, { key: 'Escape' });
+    expect(spies.onClearSelection).toHaveBeenCalledTimes(2);
 
     await mounted.unmount();
   });

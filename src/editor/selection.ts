@@ -10,7 +10,12 @@ import {
   wrapFrac,
   type StructureState,
 } from '../core';
-import type { RadiusFilterParams, SelectionApplyMode, SliceFilterParams } from './types';
+import type {
+  BoxSelectionModeOptions,
+  RadiusFilterParams,
+  SelectionApplyMode,
+  SliceFilterParams,
+} from './types';
 
 /**
  * Resolve a set of physical `AtomSite.id` values into ascending 0-based atom indices
@@ -128,6 +133,22 @@ export function invertSelection(
     }
   }
   return inverted;
+}
+
+/**
+ * Resolve how a 2D viewport box selection combines with the existing selection:
+ * - `Alt` held (`Alt+Drag` in explicit box mode or `Shift+Alt+Drag` in inspect mode) -> `'remove'`.
+ * - `Shift` held (`Shift+Drag` in either mode) -> `'add'`.
+ * - Explicit box mode with `multiSelectMode` active -> `'add'`.
+ * - Explicit box mode default -> `'replace'`.
+ */
+export function resolveBoxSelectionApplyMode(
+  options: BoxSelectionModeOptions,
+): SelectionApplyMode {
+  if (options.altKey) return 'remove';
+  if (options.shiftKey) return 'add';
+  if (options.triggeredByExplicitMode && options.multiSelectMode) return 'add';
+  return 'replace';
 }
 
 /**

@@ -2,9 +2,11 @@ import * as THREE from 'three';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Mat3 } from '../../src/core';
 import { ViewportCameraController } from '../../src/renderer/ViewportCameraController';
+import { collectAtomsInScreenRect } from '../../src/renderer/ViewportPicking';
 import {
   orthoHalfHeightFromPerspective,
   perspectiveDistanceFromOrtho,
+  type RenderAtomInstance,
 } from '../../src/viewer';
 
 function createCameraHarness(options?: {
@@ -273,6 +275,98 @@ describe('ViewportCameraController', () => {
       expect(persp.aspect).toBe(1);
       expect(ortho.projectionMatrix.elements.every(Number.isFinite)).toBe(true);
       expect(persp.projectionMatrix.elements.every(Number.isFinite)).toBe(true);
+
+      controller.dispose();
+    });
+
+    it('toggles OrbitControls enabled state cleanly via setControlsEnabled and isControlsEnabled', () => {
+      const { controller } = createCameraHarness({ width: 800, height: 600 });
+
+      expect(controller.isControlsEnabled()).toBe(true);
+      controller.setControlsEnabled(false);
+      expect(controller.isControlsEnabled()).toBe(false);
+      controller.setControlsEnabled(true);
+      expect(controller.isControlsEnabled()).toBe(true);
+
+      controller.dispose();
+    });
+
+    it('preserves collectAtomsInScreenRect accuracy under mobile setViewportBottomInset for both ortho and perspective cameras', () => {
+      // Canvas 400x800 with 300px bottom sheet inset => visible area is top 400x500.
+      // Camera setViewOffset(fullWidth=400, fullHeight=500, x=0, y=0, width=400, height=800)
+      // maps camera center (0,0,0) to screen y = 500 / 2 = 250px (NOT 800 / 2 = 400px).
+      const { controller } = createCameraHarness({ width: 400, height: 800 });
+      controller.setCameraState({
+        position: [0, 0, 20],
+        target: [0, 0, 0],
+        up: [0, 1, 0],
+        projection: 'orthographic',
+        orthoHalfHeight: 5,
+        fov: 40,
+      });
+      controller.setViewportBottomInset(300);
+
+      const centerAtom: RenderAtomInstance = {
+        instanceKey: '0:0,0,0',
+        atomIndex: 0,
+        atomId: 'center-atom',
+        element: 'Pb',
+        rawLabel: 'Pb',
+        cart: [0, 0, 0],
+        frac: [0, 0, 0],
+        imageShift: [0, 0, 0],
+        radius: 0.5,
+        colorHex: '#575961',
+        isBoundaryImage: false,
+        isSelected: false,
+        isFixed: false,
+      };
+      const scratch = new THREE.Vector3();
+
+      // Orthographic camera: hits shifted center around (200, 250), misses unshifted center (200, 400)
+      expect(
+        collectAtomsInScreenRect(
+          [centerAtom],
+          { minX: 180, minY: 230, maxX: 220, maxY: 270 },
+          400,
+          800,
+          controller.getActiveCamera(),
+          scratch,
+        ),
+      ).toEqual(['center-atom']);
+      expect(
+        collectAtomsInScreenRect(
+          [centerAtom],
+          { minX: 180, minY: 380, maxX: 220, maxY: 420 },
+          400,
+          800,
+          controller.getActiveCamera(),
+          scratch,
+        ),
+      ).toEqual([]);
+
+      // Perspective camera with same 300px bottom sheet inset: also projects (0,0,0) to (200, 250)
+      controller.setProjection('perspective');
+      expect(
+        collectAtomsInScreenRect(
+          [centerAtom],
+          { minX: 180, minY: 230, maxX: 220, maxY: 270 },
+          400,
+          800,
+          controller.getActiveCamera(),
+          scratch,
+        ),
+      ).toEqual(['center-atom']);
+      expect(
+        collectAtomsInScreenRect(
+          [centerAtom],
+          { minX: 180, minY: 380, maxX: 220, maxY: 420 },
+          400,
+          800,
+          controller.getActiveCamera(),
+          scratch,
+        ),
+      ).toEqual([]);
 
       controller.dispose();
     });

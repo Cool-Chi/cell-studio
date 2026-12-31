@@ -17,6 +17,7 @@ export interface UseKeyboardShortcutsParams {
   readonly zenMode: boolean;
   readonly anyModalOpen: boolean;
   readonly interactionMode: InteractionMode;
+  readonly boxSelectMode?: boolean;
   readonly selectedCount: number;
   readonly hasDisambiguation: boolean;
   readonly hasPendingMeasurement?: boolean;
@@ -27,6 +28,8 @@ export interface UseKeyboardShortcutsParams {
   readonly onClearSelection: () => void;
   readonly onClearPendingMeasurement?: () => void;
   readonly onCycleMeasurementMode?: () => void;
+  readonly onToggleBoxSelectMode?: () => void;
+  readonly onExitBoxSelectMode?: () => void;
   readonly onExitZenMode: () => void;
   readonly onToggleZenMode: () => void;
   readonly onOpenShortcuts?: () => void;
@@ -38,6 +41,7 @@ export function useKeyboardShortcuts({
   zenMode,
   anyModalOpen,
   interactionMode,
+  boxSelectMode = false,
   selectedCount,
   hasDisambiguation,
   hasPendingMeasurement = false,
@@ -48,6 +52,8 @@ export function useKeyboardShortcuts({
   onClearSelection,
   onClearPendingMeasurement,
   onCycleMeasurementMode,
+  onToggleBoxSelectMode,
+  onExitBoxSelectMode,
   onExitZenMode,
   onToggleZenMode,
   onOpenShortcuts,
@@ -75,6 +81,9 @@ export function useKeyboardShortcuts({
               event.preventDefault();
               onClearPendingMeasurement();
             }
+          } else if (boxSelectMode && onExitBoxSelectMode) {
+            event.preventDefault();
+            onExitBoxSelectMode();
           } else if (selectedCount > 0) {
             onClearSelection();
           }
@@ -96,6 +105,12 @@ export function useKeyboardShortcuts({
 
       // 3D-only structure editing & viewport shortcuts (strictly isolated from Band & DOS view)
       if (mainView !== '3d') return;
+
+      if (!mod && !event.altKey && !event.shiftKey && key === 'b' && onToggleBoxSelectMode) {
+        event.preventDefault();
+        onToggleBoxSelectMode();
+        return;
+      }
 
       if (!mod && !event.altKey && !event.shiftKey && key === 'm' && onCycleMeasurementMode) {
         event.preventDefault();
@@ -138,6 +153,7 @@ export function useKeyboardShortcuts({
     zenMode,
     anyModalOpen,
     interactionMode,
+    boxSelectMode,
     selectedCount,
     hasDisambiguation,
     hasPendingMeasurement,
@@ -148,6 +164,8 @@ export function useKeyboardShortcuts({
     onClearSelection,
     onClearPendingMeasurement,
     onCycleMeasurementMode,
+    onToggleBoxSelectMode,
+    onExitBoxSelectMode,
     onExitZenMode,
     onToggleZenMode,
     onOpenShortcuts,

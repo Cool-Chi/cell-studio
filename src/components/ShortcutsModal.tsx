@@ -47,6 +47,11 @@ export function ShortcutsModal({
       title: t('shortcutsModal.groupEditing'),
       rows: [
         { label: t('shortcutsModal.cycleMeasureMode'), keyCap: 'M' },
+        { label: t('shortcutsModal.toggleBoxSelect'), keyCap: 'B' },
+        {
+          label: t('shortcutsModal.quickBoxSelect'),
+          keyCap: t('shortcutsModal.keyShiftDrag'),
+        },
         {
           label: t('shortcutsModal.altPickOverlap'),
           keyCap: t('shortcutsModal.keyAltClick'),

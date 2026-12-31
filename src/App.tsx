@@ -92,6 +92,7 @@ interface SessionBridgeHandlers {
   clearPendingMeasurement: () => void;
   clearAllMeasurements: () => void;
   setDisambiguation: Dispatch<SetStateAction<DisambiguationState | null>>;
+  setBoxSelectMode: (enabled: boolean) => void;
   setActiveAxisPreset: Dispatch<SetStateAction<AxisPreset | null>>;
   resetSymmetryState: (nextSymprec?: number) => void;
   markBondSpecsHydrated: (targetStructure: StructureState) => void;
@@ -155,6 +156,7 @@ export function App() {
     clearPendingMeasurement: NOOP,
     clearAllMeasurements: NOOP,
     setDisambiguation: NOOP,
+    setBoxSelectMode: NOOP,
     setActiveAxisPreset: NOOP,
     resetSymmetryState: NOOP,
     markBondSpecsHydrated: NOOP,
@@ -180,6 +182,7 @@ export function App() {
   const handleNewStructureViewportReset = useCallback(
     (isLarge: boolean, nextStructure?: StructureState) => {
       sessionBridgeRef.current.clearAllMeasurements();
+      sessionBridgeRef.current.setBoxSelectMode(false);
       sessionBridgeRef.current.setVectorField(null);
       sessionBridgeRef.current.setPolyhedraAutoEnabled(false);
       if (nextStructure) {
@@ -211,6 +214,7 @@ export function App() {
     const globalPalette = sessionBridgeRef.current.getGlobalColorPalette();
     const archivePalette = archive.viewerSettings.colorPalette;
     sessionBridgeRef.current.clearAllMeasurements();
+    sessionBridgeRef.current.setBoxSelectMode(false);
     sessionBridgeRef.current.setPolyhedraAutoEnabled(false);
     sessionBridgeRef.current.setHasCustomColorPalette(
       archivePalette !== undefined && archivePalette !== globalPalette,
@@ -303,6 +307,7 @@ export function App() {
     clearPendingMeasurement,
     clearAllMeasurements,
     setDisambiguation,
+    setBoxSelectMode,
     handleUpdateSettings,
     handleSetColorPalette,
   } = viewportState;
@@ -569,6 +574,7 @@ export function App() {
     clearPendingMeasurement,
     clearAllMeasurements,
     setDisambiguation,
+    setBoxSelectMode,
     setActiveAxisPreset,
     resetSymmetryState: symmetryState.resetSymmetryState,
     markBondSpecsHydrated: viewportState.markBondSpecsHydrated,
@@ -692,6 +698,10 @@ export function App() {
     () => setDisambiguation(null),
     [setDisambiguation],
   );
+  const handleExitBoxSelectMode = useCallback(
+    () => setBoxSelectMode(false),
+    [setBoxSelectMode],
+  );
   const handleClearSelection = useCallback(() => {
     setEditor((prev) => clearSelection(prev));
     setLastPickedAtom(null);
@@ -715,6 +725,7 @@ export function App() {
     zenMode: chrome.zenMode,
     anyModalOpen,
     interactionMode: viewportState.interactionMode,
+    boxSelectMode: viewportState.boxSelectMode,
     selectedCount: editorSession.editor.selectedAtomIds.size,
     hasDisambiguation: viewportState.disambiguation !== null,
     hasPendingMeasurement: viewportState.pendingMeasurementKeys.length > 0,
@@ -724,6 +735,8 @@ export function App() {
     onDismissDisambiguation: handleDismissDisambiguation,
     onClearPendingMeasurement: clearPendingMeasurement,
     onCycleMeasurementMode: viewportState.handleCycleMeasurementMode,
+    onToggleBoxSelectMode: viewportState.handleToggleBoxSelectMode,
+    onExitBoxSelectMode: handleExitBoxSelectMode,
     onClearSelection: handleClearSelection,
     onExitZenMode: chrome.handleExitZenMode,
     onToggleZenMode: chrome.handleToggleZenMode,
@@ -1026,12 +1039,15 @@ export function App() {
                   resolvedMeasurements={viewportState.resolvedMeasurements}
                   pendingMeasurementAtoms={viewportState.pendingMeasurementAtoms}
                   interactionMode={viewportState.interactionMode}
+                  boxSelectMode={viewportState.boxSelectMode}
+                  multiSelectMode={editorSession.editor.multiSelectMode}
                   zenMode={chrome.zenMode}
                   mobileSheetSnap={chrome.mobileSheetSnap}
                   isBottomSheetMode={chrome.isBottomSheetMode}
                   isCompactLandscape={chrome.isCompactLandscapeMode}
                   hasMobileBottomBar={hasMobileSelectionBar}
                   onPick={viewportState.handleViewportPick}
+                  onBoxSelectCommit={viewportState.handleViewportBoxSelect}
                   onRemoveMeasurement={viewportState.removeMeasurement}
                   consumePendingCameraState={editorSession.consumePendingCameraState}
                   getInitialBottomInset={chrome.getInitialViewportBottomInset}
@@ -1073,10 +1089,12 @@ export function App() {
                 lastUndoLabel={editorSession.lastUndoLabel}
                 lastRedoLabel={editorSession.lastRedoLabel}
                 multiSelectMode={editorSession.editor.multiSelectMode}
+                boxSelectMode={viewportState.boxSelectMode}
                 onUndo={editorSession.handleUndo}
                 onRedo={editorSession.handleRedo}
                 onResetToBase={editorSession.handleResetToBase}
                 onToggleMultiSelect={handleToggleMultiSelect}
+                onToggleBoxSelectMode={viewportState.handleToggleBoxSelectMode}
                 onOpenBatchSelect={modals.openBatchSelect}
                 onOpenSupercell={modals.openSupercell}
                 onOpenSlab={modals.openSlab}

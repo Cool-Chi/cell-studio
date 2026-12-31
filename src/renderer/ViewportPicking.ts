@@ -8,6 +8,11 @@
  * - Zero React or GPU resource ownership.
  */
 import * as THREE from 'three';
+import {
+  resolveBoxSelectionApplyMode,
+  type InteractionMode,
+  type SelectionApplyMode,
+} from '../editor';
 import type { HitCandidate, RenderAtomInstance } from '../viewer';
 import { buildHitCandidateFromAtom } from './renderingMath';
 
@@ -22,9 +27,39 @@ export interface PickScreenPoint {
   readonly altKey?: boolean;
 }
 
+export interface ScreenSelectionRect {
+  readonly minX: number;
+  readonly minY: number;
+  readonly maxX: number;
+  readonly maxY: number;
+}
+
+export interface BoxSelectPreviewRect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly applyMode: SelectionApplyMode;
+}
+
+export interface BoxSelectCommitPayload {
+  readonly atomIds: readonly string[];
+  readonly shiftKey: boolean;
+  readonly altKey: boolean;
+  readonly ctrlKey: boolean;
+  readonly metaKey: boolean;
+  readonly triggeredByExplicitMode: boolean;
+}
+
 export const MOUSE_TAP_THRESHOLD_PX = 6;
 export const TOUCH_TAP_THRESHOLD_PX = 12;
 export const TOUCH_HIT_ASSIST_PX = 10;
+
+function clampScalar(value: number, min: number, max: number): number {
+  if (value < min) return min;
+  if (value > max) return max;
+  return value;
+}
 
 export function reconcilePrimaryPointerDown(
   activePointerIds: Set<number>,
@@ -36,6 +71,56 @@ export function reconcilePrimaryPointerDown(
     return true;
   }
   return false;
+}
+
+/**
+ * Zero-GC 2D screen-space box projection for both orthographic and perspective
+ * cameras (including `setViewOffset` mobile bottom-sheet projection shifts).
+ * Projects each atom center using caller-supplied `scratchVec`, clips to NDC
+ * `z in [-1, 1]`, and returns deduplicated physical `atomId[]`.
+ */
+export function collectAtomsInScreenRect(
+  atoms: readonly RenderAtomInstance[],
+  rect: ScreenSelectionRect,
+  viewportW: number,
+  viewportH: number,
+  activeCamera: THREE.PerspectiveCamera | THREE.OrthographicCamera,
+  scratchVec: THREE.Vector3,
+): string[] {
+  if (viewportW <= 0 || viewportH <= 0 || atoms.length === 0) return [];
+
+  const minX = Math.min(rect.minX, rect.maxX);
+  const maxX = Math.max(rect.minX, rect.maxX);
+  const minY = Math.min(rect.minY, rect.maxY);
+  const maxY = Math.max(rect.minY, rect.maxY);
+
+  const seenAtomIds = new Set<string>();
+  const matched: string[] = [];
+
+  for (let i = 0; i < atoms.length; i += 1) {
+    const atom = atoms[i];
+    if (!atom || seenAtomIds.has(atom.atomId)) continue;
+
+    scratchVec.set(atom.cart[0], atom.cart[1], atom.cart[2]).project(activeCamera);
+    if (
+      !Number.isFinite(scratchVec.x) ||
+      !Number.isFinite(scratchVec.y) ||
+      !Number.isFinite(scratchVec.z) ||
+      scratchVec.z < -1 ||
+      scratchVec.z > 1
+    ) {
+      continue;
+    }
+
+    const sx = (scratchVec.x * 0.5 + 0.5) * viewportW;
+    const sy = (-scratchVec.y * 0.5 + 0.5) * viewportH;
+    if (sx >= minX && sx <= maxX && sy >= minY && sy <= maxY) {
+      seenAtomIds.add(atom.atomId);
+      matched.push(atom.atomId);
+    }
+  }
+
+  return matched;
 }
 
 export interface TouchAssistCandidateParams {
@@ -168,7 +253,28 @@ export interface ViewportPointerControllerHost {
   readonly getPerspCamera: () => THREE.PerspectiveCamera;
   readonly getOrthoCamera: () => THREE.OrthographicCamera;
   readonly getEffectiveVisibleHeight: (totalHeight: number) => number;
+  readonly getInteractionMode?: () => InteractionMode;
+  readonly isBoxSelectMode?: () => boolean;
+  readonly isMultiSelectMode?: () => boolean;
+  readonly setControlsEnabled?: (enabled: boolean) => void;
   readonly onPick: (candidates: readonly HitCandidate[], point: PickScreenPoint) => void;
+  readonly onBoxSelectPreview?: (rect: BoxSelectPreviewRect | null) => void;
+  readonly onBoxSelectCommit?: (payload: BoxSelectCommitPayload) => void;
+}
+
+interface ActiveBoxDragState {
+  readonly pointerId: number;
+  readonly pointerType: string;
+  readonly startClientX: number;
+  readonly startClientY: number;
+  readonly triggeredByExplicitMode: boolean;
+  currentClientX: number;
+  currentClientY: number;
+  shiftKey: boolean;
+  altKey: boolean;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  exceededThreshold: boolean;
 }
 
 export class ViewportPointerController {
@@ -182,10 +288,16 @@ export class ViewportPointerController {
   private readonly activePointerIds = new Set<number>();
   private gestureHadMultiTouch = false;
 
+  private boxDrag: ActiveBoxDragState | null = null;
+  private controlsLockedForBoxSelect = false;
+  private capturedPointerId: number | null = null;
+  private boxListenersTarget: EventTarget | null = null;
+
   constructor(host: ViewportPointerControllerHost) {
     this.host = host;
     const dom = host.domElement;
-    dom.addEventListener('pointerdown', this.handlePointerDown);
+    // Capture phase intercepts Shift+Drag & explicit box-select BEFORE OrbitControls bubble listener.
+    dom.addEventListener('pointerdown', this.handlePointerDown, { capture: true });
     dom.addEventListener('pointerup', this.handlePointerUp);
     dom.addEventListener('pointercancel', this.handlePointerCancel);
     if (typeof window !== 'undefined') {
@@ -193,21 +305,112 @@ export class ViewportPointerController {
     }
   }
 
+  public abortBoxSelect(): void {
+    this.teardownBoxDrag();
+  }
+
   public clearPointerState(): void {
+    this.teardownBoxDrag();
     this.activePointerIds.clear();
     this.gestureHadMultiTouch = false;
     this.pointerDownPos = null;
   }
 
   public dispose(): void {
+    this.clearPointerState();
     const dom = this.host.domElement;
-    dom.removeEventListener('pointerdown', this.handlePointerDown);
+    dom.removeEventListener('pointerdown', this.handlePointerDown, { capture: true });
     dom.removeEventListener('pointerup', this.handlePointerUp);
     dom.removeEventListener('pointercancel', this.handlePointerCancel);
     if (typeof window !== 'undefined') {
       window.removeEventListener('blur', this.handleWindowBlur);
     }
-    this.clearPointerState();
+  }
+
+  private setControlsLocked(locked: boolean): void {
+    if (this.controlsLockedForBoxSelect === locked) return;
+    this.controlsLockedForBoxSelect = locked;
+    this.host.setControlsEnabled?.(!locked);
+  }
+
+  private attachBoxDragListeners(): void {
+    if (this.boxListenersTarget !== null) return;
+    const target: EventTarget =
+      typeof window !== 'undefined' ? window : this.host.domElement;
+    this.boxListenersTarget = target;
+    target.addEventListener('pointermove', this.handleWindowBoxPointerMove as EventListener, {
+      capture: true,
+    });
+    target.addEventListener('pointerup', this.handleWindowBoxPointerUp as EventListener, {
+      capture: true,
+    });
+    target.addEventListener('pointercancel', this.handleWindowBoxPointerCancel as EventListener, {
+      capture: true,
+    });
+  }
+
+  private detachBoxDragListeners(): void {
+    const target = this.boxListenersTarget;
+    if (!target) return;
+    this.boxListenersTarget = null;
+    target.removeEventListener('pointermove', this.handleWindowBoxPointerMove as EventListener, {
+      capture: true,
+    });
+    target.removeEventListener('pointerup', this.handleWindowBoxPointerUp as EventListener, {
+      capture: true,
+    });
+    target.removeEventListener('pointercancel', this.handleWindowBoxPointerCancel as EventListener, {
+      capture: true,
+    });
+  }
+
+  private releaseMousePenCapture(): void {
+    if (this.capturedPointerId === null) return;
+    const pointerId = this.capturedPointerId;
+    this.capturedPointerId = null;
+    const dom = this.host.domElement;
+    if (typeof dom.releasePointerCapture !== 'function') return;
+    try {
+      if (typeof dom.hasPointerCapture !== 'function' || dom.hasPointerCapture(pointerId)) {
+        dom.releasePointerCapture(pointerId);
+      }
+    } catch {
+      // Ignore already-released synthetic/real pointer.
+    }
+  }
+
+  private teardownBoxDrag(): void {
+    const hadDrag = this.boxDrag !== null;
+    this.boxDrag = null;
+    this.detachBoxDragListeners();
+    this.releaseMousePenCapture();
+    if (hadDrag) {
+      this.host.onBoxSelectPreview?.(null);
+    }
+    this.setControlsLocked(false);
+  }
+
+  private computeClampedRect(drag: ActiveBoxDragState): {
+    readonly rect: ScreenSelectionRect;
+    readonly viewportW: number;
+    readonly viewportH: number;
+  } | null {
+    const bounds = this.host.domElement.getBoundingClientRect();
+    if (bounds.width <= 0 || bounds.height <= 0) return null;
+    const x0 = clampScalar(drag.startClientX - bounds.left, 0, bounds.width);
+    const y0 = clampScalar(drag.startClientY - bounds.top, 0, bounds.height);
+    const x1 = clampScalar(drag.currentClientX - bounds.left, 0, bounds.width);
+    const y1 = clampScalar(drag.currentClientY - bounds.top, 0, bounds.height);
+    return {
+      rect: {
+        minX: Math.min(x0, x1),
+        minY: Math.min(y0, y1),
+        maxX: Math.max(x0, x1),
+        maxY: Math.max(y0, y1),
+      },
+      viewportW: bounds.width,
+      viewportH: bounds.height,
+    };
   }
 
   private readonly handleWindowBlur = (): void => {
@@ -219,12 +422,15 @@ export class ViewportPointerController {
 
     if (reconcilePrimaryPointerDown(this.activePointerIds, event.pointerId, event.isPrimary)) {
       this.gestureHadMultiTouch = false;
+      this.teardownBoxDrag();
     }
 
     this.activePointerIds.add(event.pointerId);
     if (this.activePointerIds.size >= 2) {
       this.gestureHadMultiTouch = true;
       this.pointerDownPos = null;
+      // 2-finger touch interrupt immediately aborts active box-select and hands back OrbitControls.
+      this.teardownBoxDrag();
       return;
     }
 
@@ -238,9 +444,172 @@ export class ViewportPointerController {
       y: event.clientY,
       pointerId: event.pointerId,
     };
+
+    const interactionMode = this.host.getInteractionMode?.() ?? 'inspect';
+    if (interactionMode !== 'inspect') return;
+
+    const explicitBoxMode = this.host.isBoxSelectMode?.() ?? false;
+    const isDesktopShiftDrag =
+      !explicitBoxMode && event.pointerType !== 'touch' && event.shiftKey;
+
+    if (!explicitBoxMode && !isDesktopShiftDrag) return;
+
+    this.setControlsLocked(true);
+    this.boxDrag = {
+      pointerId: event.pointerId,
+      pointerType: event.pointerType,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      currentClientX: event.clientX,
+      currentClientY: event.clientY,
+      triggeredByExplicitMode: explicitBoxMode,
+      shiftKey: event.shiftKey,
+      altKey: event.altKey,
+      ctrlKey: event.ctrlKey,
+      metaKey: event.metaKey,
+      exceededThreshold: false,
+    };
+
+    // ADR-052: NEVER call setPointerCapture on touch pointers; rely on window capture listeners.
+    if (
+      event.pointerType !== 'touch' &&
+      typeof this.host.domElement.setPointerCapture === 'function'
+    ) {
+      try {
+        this.host.domElement.setPointerCapture(event.pointerId);
+        this.capturedPointerId = event.pointerId;
+      } catch {
+        // Ignore synthetic/non-capturable pointers.
+      }
+    }
+
+    this.attachBoxDragListeners();
+  };
+
+  private readonly handleWindowBoxPointerMove = (event: PointerEvent): void => {
+    const drag = this.boxDrag;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+
+    drag.currentClientX = event.clientX;
+    drag.currentClientY = event.clientY;
+    drag.altKey = event.altKey;
+    drag.ctrlKey = event.ctrlKey;
+    drag.metaKey = event.metaKey;
+    drag.shiftKey = drag.triggeredByExplicitMode
+      ? event.shiftKey
+      : drag.shiftKey || event.shiftKey;
+
+    const threshold =
+      drag.pointerType === 'touch' ? TOUCH_TAP_THRESHOLD_PX : MOUSE_TAP_THRESHOLD_PX;
+    if (!drag.exceededThreshold) {
+      const travel = Math.hypot(
+        drag.currentClientX - drag.startClientX,
+        drag.currentClientY - drag.startClientY,
+      );
+      if (travel <= threshold) return;
+      drag.exceededThreshold = true;
+      // Suppress upcoming pointerup single-point raycast pick once drag threshold is crossed.
+      this.pointerDownPos = null;
+    }
+
+    const clamped = this.computeClampedRect(drag);
+    if (!clamped) return;
+
+    const applyMode = resolveBoxSelectionApplyMode({
+      triggeredByExplicitMode: drag.triggeredByExplicitMode,
+      shiftKey: drag.shiftKey,
+      altKey: drag.altKey,
+      multiSelectMode: this.host.isMultiSelectMode?.() ?? false,
+    });
+
+    this.host.onBoxSelectPreview?.({
+      x: clamped.rect.minX,
+      y: clamped.rect.minY,
+      width: clamped.rect.maxX - clamped.rect.minX,
+      height: clamped.rect.maxY - clamped.rect.minY,
+      applyMode,
+    });
+  };
+
+  private readonly handleWindowBoxPointerUp = (event: PointerEvent): void => {
+    const drag = this.boxDrag;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+
+    drag.currentClientX = event.clientX;
+    drag.currentClientY = event.clientY;
+    drag.altKey = event.altKey;
+    drag.ctrlKey = event.ctrlKey;
+    drag.metaKey = event.metaKey;
+    drag.shiftKey = drag.triggeredByExplicitMode
+      ? event.shiftKey
+      : drag.shiftKey || event.shiftKey;
+
+    const threshold =
+      drag.pointerType === 'touch' ? TOUCH_TAP_THRESHOLD_PX : MOUSE_TAP_THRESHOLD_PX;
+    if (!drag.exceededThreshold) {
+      const travel = Math.hypot(
+        drag.currentClientX - drag.startClientX,
+        drag.currentClientY - drag.startClientY,
+      );
+      if (travel > threshold) {
+        drag.exceededThreshold = true;
+        this.pointerDownPos = null;
+      }
+    }
+
+    const hadMultiTouch = this.gestureHadMultiTouch;
+    const shouldCommit = drag.exceededThreshold && !hadMultiTouch;
+    this.teardownBoxDrag();
+
+    if (!shouldCommit) {
+      // Tap did not exceed threshold: allow domElement pointerup to run normal single-point pick.
+      return;
+    }
+
+    this.activePointerIds.delete(event.pointerId);
+    if (this.activePointerIds.size === 0) {
+      this.gestureHadMultiTouch = false;
+    }
+
+    const clamped = this.computeClampedRect(drag);
+    const atoms = this.host.getAtoms();
+    const atomIds =
+      clamped && atoms
+        ? collectAtomsInScreenRect(
+            atoms,
+            clamped.rect,
+            clamped.viewportW,
+            clamped.viewportH,
+            this.host.getActiveCamera(),
+            this.scratchVecA,
+          )
+        : [];
+
+    this.host.onBoxSelectCommit?.({
+      atomIds,
+      shiftKey: drag.shiftKey,
+      altKey: drag.altKey,
+      ctrlKey: drag.ctrlKey,
+      metaKey: drag.metaKey,
+      triggeredByExplicitMode: drag.triggeredByExplicitMode,
+    });
+  };
+
+  private readonly handleWindowBoxPointerCancel = (event: PointerEvent): void => {
+    const drag = this.boxDrag;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    this.teardownBoxDrag();
+    this.activePointerIds.delete(event.pointerId);
+    if (this.activePointerIds.size === 0) {
+      this.gestureHadMultiTouch = false;
+    }
+    this.pointerDownPos = null;
   };
 
   private readonly handlePointerCancel = (event: PointerEvent): void => {
+    if (this.boxDrag && this.boxDrag.pointerId === event.pointerId) {
+      this.teardownBoxDrag();
+    }
     this.activePointerIds.delete(event.pointerId);
     if (this.activePointerIds.size === 0) {
       this.gestureHadMultiTouch = false;

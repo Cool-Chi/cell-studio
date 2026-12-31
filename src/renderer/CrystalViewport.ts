@@ -10,6 +10,7 @@
  */
 import * as THREE from 'three';
 import type { Mat3 } from '../core';
+import type { InteractionMode } from '../editor';
 import type { CameraSnapshotState } from '../io';
 import type {
   AxisPreset,
@@ -39,7 +40,10 @@ import {
 import {
   reconcilePrimaryPointerDown,
   ViewportPointerController,
+  type BoxSelectCommitPayload,
+  type BoxSelectPreviewRect,
   type PickScreenPoint,
+  type ScreenSelectionRect,
 } from './ViewportPicking';
 import { ViewportRenderLoop } from './ViewportRenderLoop';
 import { ViewportSceneMeshes } from './ViewportSceneMeshes';
@@ -50,9 +54,12 @@ import {
 } from './ViewportSnapshotExporter';
 
 export type {
+  BoxSelectCommitPayload,
+  BoxSelectPreviewRect,
   MeasurementOverlayItem,
   PickScreenPoint,
   PolyhedraStyleUpdate,
+  ScreenSelectionRect,
   SnapshotBackground,
   SnapshotOptions,
   VectorLayerStyle,
@@ -73,6 +80,8 @@ export interface ViewportCanvasHandle {
 
 export interface CrystalViewportCallbacks {
   readonly onPick: (candidates: readonly HitCandidate[], point: PickScreenPoint) => void;
+  readonly onBoxSelectPreview?: (rect: BoxSelectPreviewRect | null) => void;
+  readonly onBoxSelectCommit?: (payload: BoxSelectCommitPayload) => void;
   readonly onCameraQuaternionChange?: (quaternion: THREE.Quaternion) => void;
   readonly onOverlaysChange?: (overlays: readonly MeasurementOverlayItem[]) => void;
   readonly onContextLostChange?: (lost: boolean) => void;
@@ -108,6 +117,10 @@ export class CrystalViewport {
     headRadius: 0.18,
     headLengthRatio: 0.28,
   };
+
+  private interactionMode: InteractionMode = 'inspect';
+  private boxSelectMode = false;
+  private multiSelectMode = false;
 
   private readonly scratchSnapshotVec = new THREE.Vector3();
   private readonly resizeObserver: ResizeObserver;
@@ -175,7 +188,13 @@ export class CrystalViewport {
       getOrthoCamera: () => this.cameraController.getOrthoCamera(),
       getEffectiveVisibleHeight: (totalHeight) =>
         this.cameraController.getEffectiveVisibleHeight(totalHeight),
+      getInteractionMode: () => this.interactionMode,
+      isBoxSelectMode: () => this.boxSelectMode,
+      isMultiSelectMode: () => this.multiSelectMode,
+      setControlsEnabled: (enabled) => this.cameraController.setControlsEnabled(enabled),
       onPick: callbacks.onPick,
+      onBoxSelectPreview: callbacks.onBoxSelectPreview,
+      onBoxSelectCommit: callbacks.onBoxSelectCommit,
     });
 
     // 4. Lighting rig, PMREM environment, visibility/context lifecycle, and on-demand loop
@@ -252,6 +271,26 @@ export class CrystalViewport {
   public setShowSelectiveDynamics(show: boolean): void {
     this.sceneMeshes.setShowSelectiveDynamics(show);
     this.requestRender();
+  }
+
+  public setInteractionMode(mode: InteractionMode): void {
+    if (this.interactionMode === mode) return;
+    this.interactionMode = mode;
+    if (mode !== 'inspect') {
+      this.pointerController.abortBoxSelect();
+    }
+  }
+
+  public setBoxSelectMode(enabled: boolean): void {
+    if (this.boxSelectMode === enabled) return;
+    this.boxSelectMode = enabled;
+    if (!enabled) {
+      this.pointerController.abortBoxSelect();
+    }
+  }
+
+  public setMultiSelectMode(enabled: boolean): void {
+    this.multiSelectMode = enabled;
   }
 
   public setPolyhedraStyle(style: PolyhedraStyleUpdate): void {

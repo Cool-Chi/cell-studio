@@ -109,6 +109,14 @@ export class ViewportCameraController {
     return this.controls.update();
   }
 
+  public setControlsEnabled(enabled: boolean): void {
+    this.controls.enabled = enabled;
+  }
+
+  public isControlsEnabled(): boolean {
+    return this.controls.enabled;
+  }
+
   /**
    * Smoothly offsets and scales both cameras to frame the visible region above a bottom
    * mobile sheet without resizing the WebGL drawing buffer (zero buffer reallocation/flash).

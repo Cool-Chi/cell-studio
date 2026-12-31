@@ -1,6 +1,6 @@
 import type { StructureState } from '../../core';
 import type { EditorState, InteractionMode } from '../../editor';
-import type { PickScreenPoint, ViewportCanvasHandle } from '../../renderer';
+import type { BoxSelectCommitPayload, PickScreenPoint, ViewportCanvasHandle } from '../../renderer';
 import type {
   AxisPreset,
   BondSpec,
@@ -110,6 +110,9 @@ export interface UseViewportSettingsReturn {
   readonly setVectorField: ViewportStateSetter<VectorFieldData | null>;
   readonly interactionMode: InteractionMode;
   readonly setInteractionMode: ViewportStateSetter<InteractionMode>;
+  readonly boxSelectMode: boolean;
+  readonly setBoxSelectMode: (enabled: boolean) => void;
+  readonly handleToggleBoxSelectMode: () => void;
   readonly lastPickedAtom: RenderAtomInstance | null;
   readonly setLastPickedAtom: ViewportStateSetter<RenderAtomInstance | null>;
   readonly measurementMode: MeasurementMode;
@@ -150,6 +153,7 @@ export interface UseViewportSettingsReturn {
     candidates: readonly HitCandidate[],
     point: PickScreenPoint,
   ) => void;
+  readonly handleViewportBoxSelect: (payload: BoxSelectCommitPayload) => void;
   readonly handleDisambiguationSelect: (candidate: HitCandidate) => void;
   readonly handleAxisClick: (axis: BaseAxis) => void;
   readonly handleResetView: () => void;
@@ -171,6 +175,7 @@ export interface ViewportRuntimeContext {
     readonly applyElementColorGloballyRef: ViewportMutableBox<boolean>;
     readonly vectorFieldRef: ViewportMutableBox<VectorFieldData | null>;
     readonly interactionModeRef: ViewportMutableBox<InteractionMode>;
+    readonly boxSelectModeRef: ViewportMutableBox<boolean>;
     readonly measurementModeRef: ViewportMutableBox<MeasurementMode>;
     readonly measurementsRef: ViewportMutableBox<readonly MeasurementRecord[]>;
     readonly pendingMeasurementKeysRef: ViewportMutableBox<readonly string[]>;
@@ -190,6 +195,7 @@ export interface ViewportRuntimeContext {
     readonly setApplyElementColorGloballyState: ViewportStateSetter<boolean>;
     readonly setVectorField: ViewportStateSetter<VectorFieldData | null>;
     readonly setInteractionMode: ViewportStateSetter<InteractionMode>;
+    readonly setBoxSelectModeState: ViewportStateSetter<boolean>;
     readonly setLastPickedAtom: ViewportStateSetter<RenderAtomInstance | null>;
     readonly setMeasurementModeState: ViewportStateSetter<MeasurementMode>;
     readonly setMeasurementsState: ViewportStateSetter<readonly MeasurementRecord[]>;
@@ -220,7 +226,10 @@ export interface ViewportActionsController {
   readonly handleRemoveBondSpec: UseViewportSettingsReturn['handleRemoveBondSpec'];
   readonly handleSetBondSpecs: UseViewportSettingsReturn['handleSetBondSpecs'];
   readonly resetBondSpecsAuto: UseViewportSettingsReturn['resetBondSpecsAuto'];
+  readonly setBoxSelectMode: UseViewportSettingsReturn['setBoxSelectMode'];
+  readonly handleToggleBoxSelectMode: UseViewportSettingsReturn['handleToggleBoxSelectMode'];
   readonly handleViewportPick: UseViewportSettingsReturn['handleViewportPick'];
+  readonly handleViewportBoxSelect: UseViewportSettingsReturn['handleViewportBoxSelect'];
   readonly handleDisambiguationSelect: UseViewportSettingsReturn['handleDisambiguationSelect'];
   readonly handleAxisClick: UseViewportSettingsReturn['handleAxisClick'];
   readonly handleResetView: UseViewportSettingsReturn['handleResetView'];

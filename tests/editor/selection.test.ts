@@ -10,6 +10,7 @@ import {
   createEditorState,
   idsToIndices,
   invertSelection,
+  resolveBoxSelectionApplyMode,
   selectAllAtoms,
   selectByElements,
   selectByRadius,
@@ -184,5 +185,75 @@ describe('editor/selection — ID mapping and batch filters', () => {
     const resolvedIndices = idsToIndices(editor.current, editor.selectedAtomIds);
     expect(resolvedIndices).toEqual([1]);
     expect(editor.current.atoms[resolvedIndices[0]!]!.id).toBe('a4');
+  });
+
+  it('resolveBoxSelectionApplyMode resolves complete Q2 modifier and multiSelectMode truth table', () => {
+    // Normal inspect mode (Shift+Drag shortcut, triggeredByExplicitMode = false)
+    expect(
+      resolveBoxSelectionApplyMode({
+        triggeredByExplicitMode: false,
+        shiftKey: true,
+        altKey: false,
+        multiSelectMode: false,
+      }),
+    ).toBe('add');
+    expect(
+      resolveBoxSelectionApplyMode({
+        triggeredByExplicitMode: false,
+        shiftKey: true,
+        altKey: true,
+        multiSelectMode: false,
+      }),
+    ).toBe('remove');
+    expect(
+      resolveBoxSelectionApplyMode({
+        triggeredByExplicitMode: false,
+        shiftKey: true,
+        altKey: true,
+        multiSelectMode: true,
+      }),
+    ).toBe('remove');
+
+    // Explicit boxSelectMode (triggeredByExplicitMode = true)
+    expect(
+      resolveBoxSelectionApplyMode({
+        triggeredByExplicitMode: true,
+        shiftKey: false,
+        altKey: false,
+        multiSelectMode: false,
+      }),
+    ).toBe('replace');
+    expect(
+      resolveBoxSelectionApplyMode({
+        triggeredByExplicitMode: true,
+        shiftKey: false,
+        altKey: false,
+        multiSelectMode: true,
+      }),
+    ).toBe('add');
+    expect(
+      resolveBoxSelectionApplyMode({
+        triggeredByExplicitMode: true,
+        shiftKey: true,
+        altKey: false,
+        multiSelectMode: false,
+      }),
+    ).toBe('add');
+    expect(
+      resolveBoxSelectionApplyMode({
+        triggeredByExplicitMode: true,
+        shiftKey: false,
+        altKey: true,
+        multiSelectMode: false,
+      }),
+    ).toBe('remove');
+    expect(
+      resolveBoxSelectionApplyMode({
+        triggeredByExplicitMode: true,
+        shiftKey: true,
+        altKey: true,
+        multiSelectMode: true,
+      }),
+    ).toBe('remove');
   });
 });

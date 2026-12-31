@@ -2,9 +2,12 @@ import * as THREE from 'three';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   collectAtomRaycastCandidates,
+  collectAtomsInScreenRect,
   findTouchAssistCandidate,
   TOUCH_HIT_ASSIST_PX,
   ViewportPointerController,
+  type BoxSelectCommitPayload,
+  type BoxSelectPreviewRect,
 } from '../../src/renderer/ViewportPicking';
 import type { RenderAtomInstance } from '../../src/viewer';
 
@@ -57,6 +60,7 @@ function createFakePointerEvent(
     clientX: number;
     clientY: number;
     shiftKey: boolean;
+    altKey: boolean;
     ctrlKey: boolean;
     metaKey: boolean;
   }> = {},
@@ -69,6 +73,7 @@ function createFakePointerEvent(
     clientX: overrides.clientX ?? 400,
     clientY: overrides.clientY ?? 300,
     shiftKey: overrides.shiftKey ?? false,
+    altKey: overrides.altKey ?? false,
     ctrlKey: overrides.ctrlKey ?? false,
     metaKey: overrides.metaKey ?? false,
   } as unknown as PointerEvent;
@@ -303,6 +308,306 @@ describe('ViewportPicking', () => {
     expect(domDisp.count('pointerdown')).toBe(0);
     expect(domDisp.count('pointerup')).toBe(0);
     expect(domDisp.count('pointercancel')).toBe(0);
+    expect(winDisp.count('blur')).toBe(0);
+
+    atomMesh.geometry.dispose();
+    (atomMesh.material as THREE.Material).dispose();
+    atomMesh.dispose();
+  });
+
+  it('collectAtomsInScreenRect matches analytic ortho/perspective projection, clips NDC z, deduplicates atomIds, and handles reversed rects', () => {
+    const scratch = new THREE.Vector3();
+
+    // Orthographic camera: left=-10, right=10, top=5, bottom=-5, viewport 800x400
+    // Analytic mapping: sx = ((x + 10) / 20) * 800 = 40 * (x + 10); sy = ((5 - y) / 10) * 400 = 40 * (5 - y)
+    const ortho = new THREE.OrthographicCamera(-10, 10, 5, -5, 1, 50);
+    ortho.position.set(0, 0, 20);
+    ortho.lookAt(0, 0, 0);
+    ortho.updateMatrixWorld();
+
+    const orthoAtoms: RenderAtomInstance[] = [
+      // Inside box [200..600] x [100..300] -> x in [-5..5], y in [-2.5..2.5]
+      makeAtom({ instanceKey: '0:0,0,0', atomId: 'a1', cart: [0, 0, 0] }), // (400, 200)
+      makeAtom({ instanceKey: '0:1,0,0', atomId: 'a1', cart: [2.5, 1, 0], isBoundaryImage: true }), // (500, 160), duplicate atomId
+      makeAtom({ instanceKey: '1:0,0,0', atomId: 'a2', cart: [-4, -2, 5] }), // (240, 280), zDepth=15 in [1, 50]
+      // Outside box in screen X
+      makeAtom({ instanceKey: '2:0,0,0', atomId: 'a3', cart: [6, 0, 0] }), // (640, 200)
+      // Behind near plane (zDepth = -5 < 1 -> NDC z < -1)
+      makeAtom({ instanceKey: '3:0,0,0', atomId: 'a4', cart: [0, 0, 25] }),
+      // Beyond far plane (zDepth = 60 > 50 -> NDC z > 1)
+      makeAtom({ instanceKey: '4:0,0,0', atomId: 'a5', cart: [0, 0, -40] }),
+    ];
+
+    // Reversed rect (minX > maxX, minY > maxY) must normalize cleanly and deduplicate a1
+    const orthoMatched = collectAtomsInScreenRect(
+      orthoAtoms,
+      { minX: 600, minY: 300, maxX: 200, maxY: 100 },
+      800,
+      400,
+      ortho,
+      scratch,
+    );
+    expect(orthoMatched).toEqual(['a1', 'a2']);
+
+    // Zero viewport dimension returns empty safely
+    expect(
+      collectAtomsInScreenRect(
+        orthoAtoms,
+        { minX: 0, minY: 0, maxX: 800, maxY: 400 },
+        0,
+        400,
+        ortho,
+        scratch,
+      ),
+    ).toEqual([]);
+
+    // Perspective camera: fov=90 deg (tan(45 deg)=1), aspect=2 (800x400), near=1, far=50, camera at (0,0,10)
+    // For world point (x, y, z) with depth d = 10 - z:
+    // x_ndc = x / (2 * d), y_ndc = y / d
+    // sx = (x_ndc * 0.5 + 0.5) * 800, sy = (-y_ndc * 0.5 + 0.5) * 400
+    const persp = new THREE.PerspectiveCamera(90, 2, 1, 50);
+    persp.position.set(0, 0, 10);
+    persp.lookAt(0, 0, 0);
+    persp.updateMatrixWorld();
+
+    // Point P1 = (5, 2.5, 0): d=10 -> x_ndc=0.25 -> sx=500; y_ndc=0.25 -> sy=150
+    // Point P2 = (-2, -1, 6): d=4  -> x_ndc=-0.25 -> sx=300; y_ndc=-0.25 -> sy=250
+    // Point P3 = (0, 0, 12): behind camera (d=-2) -> excluded
+    const perspAtoms: RenderAtomInstance[] = [
+      makeAtom({ instanceKey: 'p1', atomId: 'p1', cart: [5, 2.5, 0] }),
+      makeAtom({ instanceKey: 'p2', atomId: 'p2', cart: [-2, -1, 6] }),
+      makeAtom({ instanceKey: 'p3', atomId: 'p3', cart: [0, 0, 12] }),
+    ];
+
+    expect(
+      collectAtomsInScreenRect(
+        perspAtoms,
+        { minX: 450, minY: 100, maxX: 550, maxY: 200 },
+        800,
+        400,
+        persp,
+        scratch,
+      ),
+    ).toEqual(['p1']);
+    expect(
+      collectAtomsInScreenRect(
+        perspAtoms,
+        { minX: 250, minY: 100, maxX: 550, maxY: 300 },
+        800,
+        400,
+        persp,
+        scratch,
+      ),
+    ).toEqual(['p1', 'p2']);
+  });
+
+  it('isolates Shift+Drag and explicit boxSelectMode gestures, enforces ADR-052 touch safety, and restores OrbitControls on all exit paths', () => {
+    const domListeners = new Map<string, Set<(e: unknown) => void>>();
+    const winListeners = new Map<string, Set<(e: unknown) => void>>();
+
+    const makeDispatcher = (map: Map<string, Set<(e: unknown) => void>>) => ({
+      addEventListener: vi.fn((type: string, cb: (e: unknown) => void) => {
+        let set = map.get(type);
+        if (!set) {
+          set = new Set();
+          map.set(type, set);
+        }
+        set.add(cb);
+      }),
+      removeEventListener: vi.fn((type: string, cb: (e: unknown) => void) => {
+        map.get(type)?.delete(cb);
+      }),
+      emit: (type: string, ev: unknown = {}) => {
+        for (const cb of Array.from(map.get(type) ?? [])) {
+          cb(ev);
+        }
+      },
+      count: (type: string) => map.get(type)?.size ?? 0,
+    });
+
+    const domDisp = makeDispatcher(domListeners);
+    const winDisp = makeDispatcher(winListeners);
+
+    Object.defineProperty(globalThis, 'window', {
+      value: {
+        addEventListener: winDisp.addEventListener,
+        removeEventListener: winDisp.removeEventListener,
+      },
+      configurable: true,
+      writable: true,
+    });
+
+    const setPointerCapture = vi.fn();
+    const releasePointerCapture = vi.fn();
+    const domElement = {
+      addEventListener: domDisp.addEventListener,
+      removeEventListener: domDisp.removeEventListener,
+      setPointerCapture,
+      releasePointerCapture,
+      hasPointerCapture: () => true,
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }),
+    } as unknown as HTMLElement;
+
+    const atoms: RenderAtomInstance[] = [
+      makeAtom({ instanceKey: '0:0,0,0', atomId: 'a-center', atomIndex: 0, cart: [0, 0, 0], radius: 0.4 }),
+      makeAtom({ instanceKey: '1:0,0,0', atomId: 'a-right', atomIndex: 1, cart: [5, 0, 0], radius: 0.4 }),
+    ];
+    const atomMesh = buildInstancedAtomMesh(atoms);
+    const ortho = new THREE.OrthographicCamera(-10, 10, 10, -10, -100, 100);
+    ortho.position.set(0, 0, 20);
+    ortho.lookAt(0, 0, 0);
+    ortho.updateMatrixWorld();
+    const persp = new THREE.PerspectiveCamera(40, 800 / 600, 0.1, 100);
+
+    let interactionMode: 'inspect' | 'measure' = 'inspect';
+    let boxSelectMode = false;
+    let multiSelectMode = false;
+    let controlsEnabled = true;
+
+    const setControlsEnabled = vi.fn((enabled: boolean) => {
+      controlsEnabled = enabled;
+    });
+    const onPick = vi.fn();
+    const previews: Array<BoxSelectPreviewRect | null> = [];
+    const commits: BoxSelectCommitPayload[] = [];
+
+    const controller = new ViewportPointerController({
+      domElement,
+      getAtomMesh: () => atomMesh,
+      getAtoms: () => atoms,
+      getActiveCamera: () => ortho,
+      getPerspCamera: () => persp,
+      getOrthoCamera: () => ortho,
+      getEffectiveVisibleHeight: (h) => h,
+      getInteractionMode: () => interactionMode,
+      isBoxSelectMode: () => boxSelectMode,
+      isMultiSelectMode: () => multiSelectMode,
+      setControlsEnabled,
+      onPick,
+      onBoxSelectPreview: (rect) => previews.push(rect),
+      onBoxSelectCommit: (payload) => commits.push(payload),
+    });
+
+    // Verify pointerdown registered with capture: true to preempt OrbitControls
+    expect(domDisp.addEventListener).toHaveBeenCalledWith(
+      'pointerdown',
+      expect.any(Function),
+      { capture: true },
+    );
+
+    // 1. Desktop Shift+LeftDrag in inspect mode locks OrbitControls, emits preview, suppresses onPick, commits atomIds, and unlocks
+    domDisp.emit(
+      'pointerdown',
+      createFakePointerEvent({ pointerId: 1, pointerType: 'mouse', shiftKey: true, clientX: 350, clientY: 250 }),
+    );
+    expect(controlsEnabled).toBe(false);
+    expect(setPointerCapture).toHaveBeenCalledWith(1);
+
+    winDisp.emit(
+      'pointermove',
+      createFakePointerEvent({ pointerId: 1, pointerType: 'mouse', shiftKey: true, clientX: 450, clientY: 350 }),
+    );
+    expect(previews.at(-1)).toEqual({ x: 350, y: 250, width: 100, height: 100, applyMode: 'add' });
+
+    winDisp.emit(
+      'pointerup',
+      createFakePointerEvent({ pointerId: 1, pointerType: 'mouse', shiftKey: true, clientX: 450, clientY: 350 }),
+    );
+    domDisp.emit(
+      'pointerup',
+      createFakePointerEvent({ pointerId: 1, pointerType: 'mouse', shiftKey: true, clientX: 450, clientY: 350 }),
+    );
+    expect(controlsEnabled).toBe(true);
+    expect(previews.at(-1)).toBeNull();
+    expect(onPick).not.toHaveBeenCalled();
+    expect(commits).toHaveLength(1);
+    expect(commits[0]).toMatchObject({
+      atomIds: ['a-center'],
+      shiftKey: true,
+      altKey: false,
+      triggeredByExplicitMode: false,
+    });
+    expect(winDisp.count('pointermove')).toBe(0);
+
+    // 2. Explicit boxSelectMode with touch pointer MUST NEVER call setPointerCapture (ADR-052)
+    setPointerCapture.mockClear();
+    boxSelectMode = true;
+    domDisp.emit(
+      'pointerdown',
+      createFakePointerEvent({ pointerId: 2, pointerType: 'touch', isPrimary: true, clientX: 350, clientY: 250 }),
+    );
+    expect(controlsEnabled).toBe(false);
+    expect(setPointerCapture).not.toHaveBeenCalled();
+
+    // 2-finger touch interrupt immediately aborts box-select, hides preview, unlocks controls, and suppresses commit/pick (ADR-014/053)
+    winDisp.emit(
+      'pointermove',
+      createFakePointerEvent({ pointerId: 2, pointerType: 'touch', isPrimary: true, clientX: 460, clientY: 360 }),
+    );
+    expect(previews.at(-1)?.width).toBe(110);
+
+    domDisp.emit(
+      'pointerdown',
+      createFakePointerEvent({ pointerId: 3, pointerType: 'touch', isPrimary: false, clientX: 500, clientY: 300 }),
+    );
+    expect(controlsEnabled).toBe(true);
+    expect(previews.at(-1)).toBeNull();
+    expect(winDisp.count('pointermove')).toBe(0);
+
+    domDisp.emit('pointerup', createFakePointerEvent({ pointerId: 2, pointerType: 'touch', isPrimary: true, clientX: 460, clientY: 360 }));
+    domDisp.emit('pointerup', createFakePointerEvent({ pointerId: 3, pointerType: 'touch', isPrimary: false, clientX: 500, clientY: 300 }));
+    expect(commits).toHaveLength(1);
+    expect(onPick).not.toHaveBeenCalled();
+
+    // 3. Explicit boxSelectMode short tap (<= threshold) unlocks controls and falls through to single-point onPick
+    domDisp.emit(
+      'pointerdown',
+      createFakePointerEvent({ pointerId: 4, pointerType: 'touch', isPrimary: true, clientX: 400, clientY: 300 }),
+    );
+    expect(controlsEnabled).toBe(false);
+    expect(setPointerCapture).not.toHaveBeenCalled();
+    winDisp.emit(
+      'pointerup',
+      createFakePointerEvent({ pointerId: 4, pointerType: 'touch', isPrimary: true, clientX: 403, clientY: 302 }),
+    );
+    domDisp.emit(
+      'pointerup',
+      createFakePointerEvent({ pointerId: 4, pointerType: 'touch', isPrimary: true, clientX: 403, clientY: 302 }),
+    );
+    expect(controlsEnabled).toBe(true);
+    expect(commits).toHaveLength(1);
+    expect(onPick).toHaveBeenCalledTimes(1);
+
+    // 4. pointercancel, window.blur, abortBoxSelect, and clearPointerState all restore controlsEnabled = true
+    domDisp.emit('pointerdown', createFakePointerEvent({ pointerId: 5, pointerType: 'mouse', clientX: 300, clientY: 200 }));
+    expect(controlsEnabled).toBe(false);
+    winDisp.emit('pointercancel', createFakePointerEvent({ pointerId: 5, pointerType: 'mouse' }));
+    expect(controlsEnabled).toBe(true);
+    expect(winDisp.count('pointermove')).toBe(0);
+
+    domDisp.emit('pointerdown', createFakePointerEvent({ pointerId: 6, pointerType: 'mouse', clientX: 300, clientY: 200 }));
+    expect(controlsEnabled).toBe(false);
+    winDisp.emit('blur');
+    expect(controlsEnabled).toBe(true);
+
+    domDisp.emit('pointerdown', createFakePointerEvent({ pointerId: 7, pointerType: 'mouse', clientX: 300, clientY: 200 }));
+    expect(controlsEnabled).toBe(false);
+    controller.abortBoxSelect();
+    expect(controlsEnabled).toBe(true);
+
+    // 5. Measure mode ignores both Shift+Drag and boxSelectMode without locking OrbitControls
+    interactionMode = 'measure';
+    multiSelectMode = true;
+    domDisp.emit(
+      'pointerdown',
+      createFakePointerEvent({ pointerId: 8, pointerType: 'mouse', shiftKey: true, clientX: 350, clientY: 250 }),
+    );
+    expect(controlsEnabled).toBe(true);
+    expect(winDisp.count('pointermove')).toBe(0);
+
+    controller.dispose();
+    expect(controlsEnabled).toBe(true);
+    expect(domDisp.count('pointerdown')).toBe(0);
     expect(winDisp.count('blur')).toBe(0);
 
     atomMesh.geometry.dispose();

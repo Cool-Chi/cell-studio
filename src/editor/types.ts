@@ -51,3 +51,10 @@ export interface RadiusFilterParams {
 }
 
 export type SelectionApplyMode = 'replace' | 'add' | 'remove';
+
+export interface BoxSelectionModeOptions {
+  readonly triggeredByExplicitMode: boolean;
+  readonly shiftKey: boolean;
+  readonly altKey: boolean;
+  readonly multiSelectMode: boolean;
+}

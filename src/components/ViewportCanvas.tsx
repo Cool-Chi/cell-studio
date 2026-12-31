@@ -27,6 +27,8 @@ import type {
 import {
   AxisGizmo,
   CrystalViewport,
+  type BoxSelectCommitPayload,
+  type BoxSelectPreviewRect,
   type PickScreenPoint,
   type SnapshotOptions,
   type ViewportCanvasHandle,
@@ -62,12 +64,15 @@ export interface ViewportCanvasProps {
   readonly resolvedMeasurements?: readonly ResolvedMeasurement[];
   readonly pendingMeasurementAtoms?: readonly RenderAtomInstance[];
   readonly interactionMode: InteractionMode;
+  readonly boxSelectMode?: boolean;
+  readonly multiSelectMode?: boolean;
   readonly zenMode?: boolean;
   readonly mobileSheetSnap?: MobileSheetSnap;
   readonly isBottomSheetMode?: boolean;
   readonly isCompactLandscape?: boolean;
   readonly hasMobileBottomBar?: boolean;
   readonly onPick: (candidates: readonly HitCandidate[], point: PickScreenPoint) => void;
+  readonly onBoxSelectCommit?: (payload: BoxSelectCommitPayload) => void;
   readonly onRemoveMeasurement?: (id: string) => void;
   readonly consumePendingCameraState?: () => CameraSnapshotState | null;
   readonly getInitialBottomInset?: () => number;
@@ -98,12 +103,15 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
       resolvedMeasurements,
       pendingMeasurementAtoms,
       interactionMode,
+      boxSelectMode = false,
+      multiSelectMode = false,
       zenMode = false,
       mobileSheetSnap = 'collapsed',
       isBottomSheetMode = false,
       isCompactLandscape = false,
       hasMobileBottomBar = false,
       onPick,
+      onBoxSelectCommit,
       onRemoveMeasurement,
       consumePendingCameraState,
       getInitialBottomInset,
@@ -111,6 +119,7 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
     ref,
   ) {
     const mountRef = useRef<HTMLDivElement | null>(null);
+    const selectionBoxRef = useRef<HTMLDivElement | null>(null);
     const gizmoCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const overlayLayerRef = useRef<MeasurementOverlayLayerHandle | null>(null);
     const viewportRef = useRef<CrystalViewport | null>(null);
@@ -122,7 +131,11 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
     } | null>(null);
     const latticeRef = useRef<Mat3>(lattice);
     const projectionRef = useRef<ProjectionMode>(projection);
+    const interactionModeRef = useRef<InteractionMode>(interactionMode);
+    const boxSelectModeRef = useRef<boolean>(boxSelectMode);
+    const multiSelectModeRef = useRef<boolean>(multiSelectMode);
     const onPickRef = useRef(onPick);
+    const onBoxSelectCommitRef = useRef(onBoxSelectCommit);
     const consumePendingCameraStateRef = useRef(consumePendingCameraState);
     const getInitialBottomInsetRef = useRef(getInitialBottomInset);
 
@@ -131,7 +144,11 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
 
     latticeRef.current = lattice;
     projectionRef.current = projection;
+    interactionModeRef.current = interactionMode;
+    boxSelectModeRef.current = boxSelectMode;
+    multiSelectModeRef.current = multiSelectMode;
     onPickRef.current = onPick;
+    onBoxSelectCommitRef.current = onBoxSelectCommit;
     consumePendingCameraStateRef.current = consumePendingCameraState;
     getInitialBottomInsetRef.current = getInitialBottomInset;
 
@@ -187,6 +204,26 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
         onPick: (candidates, point) => {
           onPickRef.current(candidates, point);
         },
+        onBoxSelectPreview: (rect: BoxSelectPreviewRect | null) => {
+          const el = selectionBoxRef.current;
+          if (!el) return;
+          if (!rect) {
+            el.hidden = true;
+            el.style.transform = 'translate3d(0px, 0px, 0)';
+            el.style.width = '0px';
+            el.style.height = '0px';
+            delete el.dataset.applyMode;
+            return;
+          }
+          el.hidden = false;
+          el.style.transform = `translate3d(${rect.x}px, ${rect.y}px, 0)`;
+          el.style.width = `${rect.width}px`;
+          el.style.height = `${rect.height}px`;
+          el.dataset.applyMode = rect.applyMode;
+        },
+        onBoxSelectCommit: (payload) => {
+          onBoxSelectCommitRef.current?.(payload);
+        },
         onCameraQuaternionChange: (quaternion) => {
           gizmo.render(quaternion);
         },
@@ -198,6 +235,9 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
         },
       });
       viewportRef.current = viewport;
+      viewport.setInteractionMode(interactionModeRef.current);
+      viewport.setBoxSelectMode(boxSelectModeRef.current);
+      viewport.setMultiSelectMode(multiSelectModeRef.current);
 
       const initialInset = getInitialBottomInsetRef.current?.() ?? 0;
       if (initialInset > 0) {
@@ -329,6 +369,18 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
       viewport.setMeasurementAtoms(measurementAtoms);
     }, [measurementAtoms, resolvedMeasurements, pendingMeasurementAtoms]);
 
+    useEffect(() => {
+      viewportRef.current?.setInteractionMode(interactionMode);
+    }, [interactionMode]);
+
+    useEffect(() => {
+      viewportRef.current?.setBoxSelectMode(boxSelectMode);
+    }, [boxSelectMode]);
+
+    useEffect(() => {
+      viewportRef.current?.setMultiSelectMode(multiSelectMode);
+    }, [multiSelectMode]);
+
     return (
       <div
         data-testid="crystal-viewport"
@@ -338,14 +390,26 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
         data-planes-count={latticePlanesData.planes.length}
         data-vectors-count={vectorFieldData.vectors.length}
         data-mode={interactionMode}
+        data-box-select={boxSelectMode ? 'true' : 'false'}
         className={`relative h-full w-full overflow-hidden touch-none select-none overscroll-none ${
-          interactionMode === 'measure' ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'
+          interactionMode === 'measure' || (interactionMode === 'inspect' && boxSelectMode)
+            ? 'cursor-crosshair'
+            : 'cursor-grab active:cursor-grabbing'
         }`}
       >
         {/* Dedicated empty container for Three.js WebGL canvas */}
         <div
           ref={mountRef}
           className="h-full w-full touch-none select-none overscroll-none"
+        />
+
+        {/* Zero-rerender 2D box-select rectangle overlay updated directly via DOM ref (ADR-015) */}
+        <div
+          ref={selectionBoxRef}
+          hidden
+          aria-hidden="true"
+          data-testid="viewport-box-select-overlay"
+          className="pointer-events-none absolute left-0 top-0 z-10 rounded-xs border border-[var(--color-accent)] bg-[var(--color-accent)]/14 data-[apply-mode=remove]:border-dashed data-[apply-mode=remove]:border-[var(--color-danger)] data-[apply-mode=remove]:bg-[var(--color-danger)]/14"
         />
 
         {/* 2D HTML measurement distance/angle/point overlays projected from 3D world space */}

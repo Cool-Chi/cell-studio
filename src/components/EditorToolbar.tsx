@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
+  BoxSelect,
   CheckSquare,
   ChevronLeft,
   ChevronRight,
@@ -72,10 +73,12 @@ export interface EditorToolbarProps {
   readonly lastUndoLabel: string | null;
   readonly lastRedoLabel: string | null;
   readonly multiSelectMode: boolean;
+  readonly boxSelectMode?: boolean;
   readonly onUndo: () => void;
   readonly onRedo: () => void;
   readonly onResetToBase: () => void;
   readonly onToggleMultiSelect: () => void;
+  readonly onToggleBoxSelectMode?: () => void;
   readonly onOpenBatchSelect: () => void;
   readonly onOpenSupercell: () => void;
   readonly onOpenSlab: () => void;
@@ -117,6 +120,7 @@ export function ViewportEditorBars({
   lastUndoLabel,
   lastRedoLabel,
   multiSelectMode,
+  boxSelectMode = false,
   interactionMode,
   selectedAtomIds,
   mobileSheetSnap = 'collapsed',
@@ -129,6 +133,7 @@ export function ViewportEditorBars({
   onRedo,
   onResetToBase,
   onToggleMultiSelect,
+  onToggleBoxSelectMode,
   onOpenBatchSelect,
   onOpenSupercell,
   onOpenSlab,
@@ -319,6 +324,26 @@ export function ViewportEditorBars({
               <X className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>{t('selection.done')}</span>
             </Button>
+
+            {onToggleBoxSelectMode && (
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-pressed={boxSelectMode}
+                onClick={onToggleBoxSelectMode}
+                title={t('toolbar.boxSelectTitle')}
+                aria-label={t('toolbar.boxSelectAria')}
+                data-testid="selection-bar-box-select-btn"
+                className={`${dockBtnMinH} gap-1! px-1.5! ${
+                  boxSelectMode
+                    ? 'bg-[var(--color-accent-subtle)] text-[var(--color-text)] ring-1 ring-[var(--color-accent)]/45 hover:bg-[var(--color-accent-subtle)]'
+                    : 'text-[var(--color-text)]'
+                }`}
+              >
+                <BoxSelect className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">{t('toolbar.boxSelectShort')}</span>
+              </Button>
+            )}
 
             <span
               aria-hidden="true"
@@ -515,6 +540,27 @@ export function ViewportEditorBars({
               <span className="hidden md:inline">{t('toolbar.multiSelect')}</span>
               <span className="md:hidden">{t('toolbar.multiSelectShort')}</span>
             </Button>
+
+            {onToggleBoxSelectMode && (
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-pressed={boxSelectMode}
+                onClick={onToggleBoxSelectMode}
+                title={t('toolbar.boxSelectTitle')}
+                aria-label={t('toolbar.boxSelectAria')}
+                data-testid="toolbar-box-select-btn"
+                className={`${dockBtnMinH} gap-1! px-1.5! 2xl:px-2! ${
+                  boxSelectMode
+                    ? 'bg-[var(--color-accent-subtle)] text-[var(--color-text)] ring-1 ring-[var(--color-accent)]/45 hover:bg-[var(--color-accent-subtle)]'
+                    : 'text-[var(--color-text)]'
+                }`}
+              >
+                <BoxSelect className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="hidden md:inline">{t('toolbar.boxSelect')}</span>
+                <span className="md:hidden">{t('toolbar.boxSelectShort')}</span>
+              </Button>
+            )}
 
             <Button
               variant="ghost"

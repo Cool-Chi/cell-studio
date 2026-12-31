@@ -1,11 +1,13 @@
 import type { StructureState } from '../../core';
 import {
+  applySelectionMode,
   clearSelection,
+  resolveBoxSelectionApplyMode,
   setSelectedAtomIds,
   toggleAtomSelection,
   type InteractionMode,
 } from '../../editor';
-import type { PickScreenPoint } from '../../renderer';
+import type { BoxSelectCommitPayload, PickScreenPoint } from '../../renderer';
 import {
   detectBondSpecs,
   type AxisPreset,
@@ -71,6 +73,23 @@ export function createViewportActionsController(
   const setHasCustomColorPalette = (custom: boolean): void => {
     refs.hasCustomColorPaletteRef.current = custom;
     setters.setHasCustomColorPaletteState(custom);
+  };
+
+  const setBoxSelectMode = (enabled: boolean): void => {
+    refs.boxSelectModeRef.current = enabled;
+    setters.setBoxSelectModeState(enabled);
+    if (enabled) {
+      if (refs.interactionModeRef.current !== 'inspect') {
+        refs.interactionModeRef.current = 'inspect';
+        setters.setInteractionMode('inspect');
+      }
+      refs.disambiguationRef.current = null;
+      setters.setDisambiguation(null);
+    }
+  };
+
+  const handleToggleBoxSelectMode = (): void => {
+    setBoxSelectMode(!refs.boxSelectModeRef.current);
   };
 
   const resolveCandidateAtomId = (candidate: HitCandidate): string | null => {
@@ -187,6 +206,22 @@ export function createViewportActionsController(
       y: point.clientY,
       isToggleMode,
     });
+  };
+
+  const handleViewportBoxSelect = (payload: BoxSelectCommitPayload): void => {
+    const applyMode = resolveBoxSelectionApplyMode({
+      triggeredByExplicitMode: payload.triggeredByExplicitMode,
+      shiftKey: payload.shiftKey,
+      altKey: payload.altKey,
+      multiSelectMode: refs.multiSelectModeRef.current,
+    });
+    const boxIds = new Set(payload.atomIds);
+    refs.setEditorRef.current((prev) =>
+      setSelectedAtomIds(prev, applySelectionMode(prev.selectedAtomIds, boxIds, applyMode)),
+    );
+    refs.disambiguationRef.current = null;
+    setters.setDisambiguation(null);
+    setters.setLastPickedAtom(null);
   };
 
   const handleDisambiguationSelect = (candidate: HitCandidate): void => {
@@ -309,6 +344,8 @@ export function createViewportActionsController(
     setters.setVectorField(snapshot.vectorField);
     refs.interactionModeRef.current = snapshot.interactionMode;
     setters.setInteractionMode(snapshot.interactionMode);
+    refs.boxSelectModeRef.current = false;
+    setters.setBoxSelectModeState(false);
 
     const nextMode: MeasurementMode = snapshot.measurementMode ?? 'distance';
     const nextMeasurements = snapshot.measurements
@@ -472,6 +509,10 @@ export function createViewportActionsController(
   const handleToggleMode = (mode: InteractionMode): void => {
     refs.interactionModeRef.current = mode;
     setters.setInteractionMode(mode);
+    if (mode !== 'inspect') {
+      refs.boxSelectModeRef.current = false;
+      setters.setBoxSelectModeState(false);
+    }
     refs.disambiguationRef.current = null;
     setters.setDisambiguation(null);
   };
@@ -483,6 +524,10 @@ export function createViewportActionsController(
     );
     refs.interactionModeRef.current = next.interactionMode;
     setters.setInteractionMode(next.interactionMode);
+    if (next.interactionMode !== 'inspect') {
+      refs.boxSelectModeRef.current = false;
+      setters.setBoxSelectModeState(false);
+    }
     refs.measurementModeRef.current = next.measurementMode;
     setters.setMeasurementModeState(next.measurementMode);
     if (refs.pendingMeasurementKeysRef.current.length > 0) {
@@ -496,6 +541,8 @@ export function createViewportActionsController(
   return {
     setPolyhedraAutoEnabled,
     setHasCustomColorPalette,
+    setBoxSelectMode,
+    handleToggleBoxSelectMode,
     setMeasurementMode,
     setMeasurementKeys,
     removeMeasurement,
@@ -515,6 +562,7 @@ export function createViewportActionsController(
     handleSetBondSpecs,
     resetBondSpecsAuto,
     handleViewportPick,
+    handleViewportBoxSelect,
     handleDisambiguationSelect,
     handleAxisClick,
     handleResetView,

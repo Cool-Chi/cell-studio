@@ -61,4 +61,18 @@ describe('CrystalViewport pointer resilience and dynamic DPR helpers', () => {
       expect(resolveClampedPixelRatio(Number.POSITIVE_INFINITY, false)).toBe(1);
     });
   });
+
+  describe('stale primary pointer self-healing with active box-select (ADR-053)', () => {
+    it('heals leaked multi-touch pointer IDs cleanly before a subsequent single-finger box drag begins', () => {
+      const activeIds = new Set<number>([10, 11]);
+      // OS drops pointerup for secondary finger 11; new primary pointer 20 arrives
+      const healed = reconcilePrimaryPointerDown(activeIds, 20, true);
+      expect(healed).toBe(true);
+      expect(activeIds.size).toBe(0);
+
+      // Adding new primary pointer yields single-finger state (size === 1) eligible for box-select
+      activeIds.add(20);
+      expect(activeIds.size).toBe(1);
+    });
+  });
 });
