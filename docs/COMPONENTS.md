@@ -7,12 +7,12 @@
 
 | 正式名稱 | 程式碼路徑 | 一句話行為契約 | 相關 ADR 或 Guard |
 | :--- | :--- | :--- | :--- |
-| CellStudio 工作區 | `src/App.tsx` | 輕量根殼層, 串接核心 Hooks, 延遲子視圖, 四分區容錯邊界與對話框宿主 | ADR-064, ADR-068 |
+| CellStudio 工作區 | `src/App.tsx` | 輕量根殼層, 串接核心 Hooks, 延遲子視圖, 四分區容錯邊界與對話框宿主, 並於根容器暴露 `data-built-in-demo-status` | ADR-064, ADR-068, ADR-091, ADR-092 |
 | 面板切片組裝 Hook | `src/components/useWorkspacePanelSlices.ts` | 記憶化組裝左右側欄 Props Slices, 避免無關狀態異動觸發多餘重繪 | ADR-064 |
 | 右側四態面板骨架 | `src/components/RightPanelShell.tsx` | 統一承載右側面板四態容器 (docked/drawer/compact-landscape/bottom-sheet) | ADR-013, ADR-049, ADR-050, ADR-054 |
 | 頂部浮動橫幅與拖放層 | `src/components/WorkspaceBannerStack.tsx` | 垂直堆疊更新提示, 磁碟異動條, 警示橫幅與全窗拖放提示, 脫離文件流 | ADR-042, ADR-046 |
-| 延遲載入對話框宿主 | `src/components/WorkspaceModalsHost.tsx` | 以 React.lazy 按需載入專業對話框, 並內建未存檔與髒更新等輕量確認框 | ADR-064, ADR-066, ADR-070 |
-| 頂部導覽列 | `src/components/AppHeader.tsx` | 四級漸進外顯且 Zen 下保留, 主視圖切換 < wide 純圖示附雙語提示, 雙視圖右側零位移, 3D Export 展開結構與截圖選單 | ADR-045, ADR-051, ADR-057, ADR-081 |
+| 延遲載入對話框宿主 | `src/components/WorkspaceModalsHost.tsx` | 以 React.lazy 按需載入專業對話框 (含內建 VASP 專案範本載入接線), 並內建未存檔與髒更新等輕量確認框 | ADR-064, ADR-066, ADR-070, ADR-091 |
+| 頂部導覽列 | `src/components/AppHeader.tsx` | 四級漸進外顯且 Zen 下保留, 主視圖切換 (< wide 純圖示附雙語提示並綁定唯一 `main-view-3d`/`main-view-electronic`), 雙視圖右側零位移, 3D Export 展開結構與截圖選單 | ADR-045, ADR-051, ADR-057, ADR-081, ADR-092 |
 | 雙視圖工作區分頁列 | `src/components/WorkspaceTabBar.tsx` | 雙視圖共用分頁列, 支援群組收合, 鍵盤導覽, 零重渲染拖曳排序與電子頁籤 `+` 能力偵測分流選單 (零 accept, 行動端直落多檔選取) | ADR-002, ADR-015, ADR-030, ADR-063, ADR-073, ADR-074, ADR-088 |
 | 分頁情境與群組氣泡 | `src/components/WorkspaceTabGroupMenus.tsx` | 以 body Portal 渲染於頂層, 提供分頁複製, 分組改名選色, 電子 `+` 選擇檔案/資料夾分流選單與 >= 36px 觸控熱區保護 | ADR-051, ADR-074, ADR-088 |
 | 專案檔案樹面板 | `src/components/ProjectTreeSidebar.tsx` | 依裝置切換 docked 或左滑抽屜, 承載雙軌樹視圖, 單擊結構一律開固定分頁 | ADR-030, ADR-050, ADR-064, ADR-071 |
@@ -22,10 +22,10 @@
 | 專案唯讀檔案內容引擎 | `src/components/project/ProjectFileViewerContent.tsx` | 固定行高虛擬捲動, 行內搜尋跳轉, 大檔 Head/Tail 切換與一鍵複製 | ADR-072 |
 | 相機控制條 | `src/components/CameraControlBar.tsx` | 提供正交/透視切換, 晶軸對齊與視角重設, 下方縱向承載量測子模式條與全模式一鍵清空鈕並避讓 Axes 展開抽屜 | ADR-051, ADR-084 |
 | 浮動編輯工具塢 | `src/components/EditorToolbar.tsx` | 提供歷史/選取(含框選模式)/建模工具, 選取原子原地切換動作列(含隱藏), 隱藏捲軸採滾輪橫滑 | ADR-017, ADR-051, ADR-085, ADR-086 |
-| 3D 晶體視口 | `src/components/ViewportCanvas.tsx` | 掛載單一 Three.js 視口, AxisGizmo (含懸浮視角面板觸發與零重渲染同步), 2D 框選疊層與量測標籤疊層, 同步自訂高亮標註並以 CSS 隱藏保留掛載 | ADR-001, ADR-012, ADR-038, ADR-068, ADR-084, ADR-085, ADR-087, ADR-089 |
+| 3D 晶體視口 | `src/components/ViewportCanvas.tsx` | 掛載單一 Three.js 視口, AxisGizmo (含懸浮視角面板觸發與零重渲染同步), 2D 框選疊層與量測標籤疊層, 同步自訂高亮標註, 以 DOM ref 零重渲染暴露 `data-webgl-ready`/`data-render-frame`/`data-software-gl` 並以 CSS 隱藏保留掛載 | ADR-001, ADR-012, ADR-015, ADR-038, ADR-068, ADR-084, ADR-085, ADR-087, ADR-089, ADR-092 |
 | AxisGizmo 懸浮視角面板 | `src/components/AxisGizmoPopover.tsx` | 懸浮呈現歐拉角 X/Y/Z (DOM ref 零重渲染同步), Yaw/Pitch/Roll 步進微調, 負向晶軸/180° 翻轉, 視角剪貼簿複製貼上 (含手動降級), 3 組記憶體書籤與套用全部 3D 分頁 | ADR-015, ADR-018, ADR-063, ADR-089 |
 | 2D 量測標籤疊層 | `src/components/MeasurementOverlayLayer.tsx` | 以 React.memo 與 DOM ref 零重渲染同步多筆量測標籤座標, 附防穿透單筆關閉鈕 (Zen 模式隱藏) | ADR-015, ADR-084, Guard design/min-font-size-13px |
-| 能帶與態密度互動畫布 | `src/components/electronic/ElectronicPlotCanvas.tsx` | 編排電子圖表佈局, SVG 舞台, 圖例零重渲染拖曳, 十字游標 HUD, 行動抽屜 FLIP 與放大鏡 | ADR-035, ADR-052, ADR-064, ADR-082 |
+| 能帶與態密度互動畫布 | `src/components/electronic/ElectronicPlotCanvas.tsx` | 編排電子圖表佈局, SVG 舞台, 圖例零重渲染拖曳, 十字游標 HUD, 行動抽屜 FLIP, 放大鏡, 並暴露 `data-electronic-status` 與 `data-plot-ready` | ADR-035, ADR-052, ADR-064, ADR-082, ADR-092 |
 | 電子圖表佈局與拖放 Hook | `src/components/electronic/useElectronicPlotLayout.ts` | 封裝尺寸量測, 幾何快取, 單源佈局計算, 游標命中評估, 雙軌散檔與桌面目錄句柄/entries 拖放 | ADR-035, ADR-043, ADR-077, ADR-082, ADR-088 |
 | 電子圖表 SVG 舞台 | `src/components/electronic/layers/PlotSvgStage.tsx` | 組合能帶, DOS, 圖例與游標圖層, 以獨立前綴讓主畫布與放大鏡共用場景 | ADR-035 |
 | 能帶 SVG 圖層 | `src/components/electronic/layers/PlotBandSvgLayer.tsx` | 記憶化渲染能帶框線, 高對稱線, 費米線, 投影曲線, 向量反折疊散點與能隙 | ADR-035, ADR-077, ADR-082, Guard design/svg-min-font-size-13 |
@@ -74,7 +74,7 @@
 
 | 正式名稱 | 程式碼路徑 | 一句話行為契約 | 相關 ADR 或 Guard |
 | :--- | :--- | :--- | :--- |
-| 匯入結構或專案 | `src/components/ImportModal.tsx` | 支援單檔/拖放/貼上與原生目錄/.zip 句柄匯入, 檔案輸入維持零副檔名限制 | ADR-002, ADR-043, Guard design/no-file-accept |
+| 匯入結構或專案 | `src/components/ImportModal.tsx` | 支援單檔/拖放/貼上/3 組同步示範結構, 原生目錄與 .zip 句柄匯入, 以及 `'project'` 分頁單層平鋪內建 VASP 專案範本清單 (`import-builtin-project-demo-btn`), 所有檔案輸入維持零副檔名限制 | ADR-002, ADR-043, ADR-091, ADR-092, Guard design/no-file-accept |
 | 匯出結構與專案 | `src/components/ExportModal.tsx` | 採 `size="wide"` 桌機左右雙欄零外層捲動佈局, 提供 POSCAR (含精簡 POTCAR 檢查條)/CIF/XYZ/專案 (2x3 摘要) 四格式按需預覽與 platform LF 匯出 | ADR-005, ADR-063, ADR-090 |
 | 匯出高解析截圖 | `src/components/SnapshotModal.tsx` | 採 `size="wide"` 桌機左右雙欄零外層捲動佈局, 預設 `1:1` 低解析度 (800x800 PNG) 與 `includeGizmo: false`, 維持 <= 1280px 防抖自動預覽, 2x2 疊層開關與釋放 | ADR-004, ADR-007, ADR-063, ADR-081, ADR-087, ADR-090 |
 | 匯出能帶與 DOS 圖 | `src/components/electronic/ElectronicExportModal.tsx` | 比例與解析度解耦 (預設 16:9 低解析度 960x540 PNG), 單源幾何匯出 PNG/SVG 並預設期刊白底 | ADR-035, ADR-039, ADR-077, ADR-081 |
