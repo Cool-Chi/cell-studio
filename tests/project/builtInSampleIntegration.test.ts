@@ -20,6 +20,8 @@ import {
 import { collectFilesFromList } from '../../src/hooks/project/projectWorkspaceHelpers';
 import {
   buildElectronicGroups,
+  buildProjectOverviewTree,
+  collectOverviewMaterials,
   resolveElectronicBundleForGroup,
   scanProjectFiles,
 } from '../../src/project';
@@ -235,7 +237,7 @@ describe('project/builtInSampleIntegration end-to-end VASP demo pipeline', () =>
         makeDemoFile(manifest.id, relPath, bytesByRelPath.get(relPath)!),
       );
       const collected = collectFilesFromList(files);
-      const scanned = scanProjectFiles(
+      const rawScanned = scanProjectFiles(
         collected.map((item) => ({ path: item.sourcePath, size: item.file.size })),
         {
           projectId: `builtin-demo-${manifest.id}`,
@@ -243,8 +245,16 @@ describe('project/builtInSampleIntegration end-to-end VASP demo pipeline', () =>
           sourceType: 'folder',
         },
       );
+      const scanned = {
+        ...rawScanned,
+        name: manifest.name,
+        ...(manifest.overviewName || manifest.defaultElectronicGroupHint
+          ? { rootMaterialName: manifest.overviewName ?? manifest.defaultElectronicGroupHint }
+          : {}),
+      };
 
-      // 1. Default structure target resolves cleanly
+      // 1. Folder name vs Overview material name separation
+      expect(scanned.name).toBe('CsPbBr3 Perovskite Demo');
       const structureTarget = resolveBuiltInDemoStructureTarget(
         scanned,
         manifest.defaultStructurePath,
@@ -258,6 +268,11 @@ describe('project/builtInSampleIntegration end-to-end VASP demo pipeline', () =>
       expect(primaryGroups.length).toBeGreaterThanOrEqual(1);
 
       const demoGroup = primaryGroups[0]!;
+      expect(demoGroup.displayName).toBe('CsPbBr3');
+      const overviewTree = buildProjectOverviewTree(scanned, groups);
+      const overviewMaterials = collectOverviewMaterials(overviewTree);
+      expect(overviewMaterials.length).toBeGreaterThanOrEqual(1);
+      expect(overviewMaterials[0]!.name).toBe('CsPbBr3');
       const bundle = resolveElectronicBundleForGroup(scanned, demoGroup);
       expect(bundle).not.toBeNull();
       expect(bundle!.hasBand).toBe(true);

@@ -515,9 +515,14 @@ export function createProjectImportController(
         ...(options?.projectId ? { projectId: options.projectId } : {}),
       });
       const trimmedHint = projectNameHint?.trim();
+      const trimmedRootMaterial = isBuiltInDemo ? options?.rootMaterialName?.trim() : undefined;
       const scannedIndex: ProjectIndex =
-        isBuiltInDemo && trimmedHint && rawScannedIndex.name !== trimmedHint
-          ? { ...rawScannedIndex, name: trimmedHint }
+        isBuiltInDemo && (trimmedHint || trimmedRootMaterial)
+          ? {
+              ...rawScannedIndex,
+              ...(trimmedHint ? { name: trimmedHint } : {}),
+              ...(trimmedRootMaterial ? { rootMaterialName: trimmedRootMaterial } : {}),
+            }
           : rawScannedIndex;
 
       const fileBySourcePath = new Map<string, File>();

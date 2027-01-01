@@ -1,8 +1,10 @@
 {
   "id": "cspbbr3-demo",
   "name": "CsPbBr3 Perovskite Demo",
+  "overviewName": "CsPbBr3",
   "description": "Built-in VASP band structure (LORBIT=11 PROCAR orbital projection) and DOS calculation for cubic CsPbBr3.",
   "defaultStructurePath": "band/POSCAR",
+  "defaultElectronicGroupHint": "CsPbBr3",
   "files": [
     "band/POSCAR",
     "band/KPOINTS",

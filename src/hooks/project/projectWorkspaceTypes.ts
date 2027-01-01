@@ -96,6 +96,8 @@ export interface ImportProjectFolderOptions {
   readonly suppressMobileDrawerReveal?: boolean;
   /** Optional explicit deterministic project ID (used by built-in demos). */
   readonly projectId?: string;
+  /** Optional root-level material display name for Overview / Band & DOS (keeps folder `name` intact). */
+  readonly rootMaterialName?: string;
   /** When `true`, avoids surfacing import progress error states on failure (silent cold-start degradation). */
   readonly silentProgress?: boolean;
 }

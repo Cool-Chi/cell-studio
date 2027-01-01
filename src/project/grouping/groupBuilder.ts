@@ -198,13 +198,14 @@ export function buildElectronicGroups(projectIndex: ProjectIndex): ElectronicGro
   const claimedPrimaryNodeIds = new Set<string>();
   const primaryGroups: OrderedElectronicGroup[] = [];
   const auxiliaryGroups: OrderedElectronicGroup[] = [];
+  const rootMaterialName = projectIndex.rootMaterialName?.trim() || projectIndex.name;
 
   // Pass 1 (Rule A): Material-first containers (including synthetic unwrapped project root)
   processMaterialContainer({
     containerNode: null,
     containerMeta: null,
     directChildNodes: projectIndex.rootNodes,
-    projectName: projectIndex.name,
+    projectName: rootMaterialName,
     byId,
     claimedPrimaryNodeIds,
     primaryGroups,
@@ -216,7 +217,7 @@ export function buildElectronicGroups(projectIndex: ProjectIndex): ElectronicGro
       containerNode: entry.node,
       containerMeta: entry,
       directChildNodes: entry.node.children,
-      projectName: projectIndex.name,
+      projectName: rootMaterialName,
       byId,
       claimedPrimaryNodeIds,
       primaryGroups,
@@ -269,7 +270,7 @@ export function buildElectronicGroups(projectIndex: ProjectIndex): ElectronicGro
     const displayName =
       entry.pathSegments.length > 0
         ? entry.pathSegments.join(' / ')
-        : projectIndex.name;
+        : rootMaterialName;
 
     const group = createGroupFromNodes({
       id: node.id,
@@ -305,7 +306,7 @@ export function buildElectronicGroups(projectIndex: ProjectIndex): ElectronicGro
     const displayName =
       entry.pathSegments.length > 0
         ? entry.pathSegments.join(' / ')
-        : projectIndex.name;
+        : rootMaterialName;
 
     const group = createGroupFromNodes({
       id: `aux::${node.id}`,

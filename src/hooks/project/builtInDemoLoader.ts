@@ -26,6 +26,7 @@ export const BUILT_IN_PROJECT_DEMOS: readonly BuiltInProjectDemoDescriptor[] = [
 export interface BuiltInProjectDemoManifest {
   readonly id: string;
   readonly name: string;
+  readonly overviewName?: string;
   readonly description: string;
   readonly defaultStructurePath: string;
   readonly defaultElectronicGroupHint?: string;
@@ -221,6 +222,19 @@ export function parseBuiltInDemoManifest(
   }
 
   const name = readNonEmptyString(raw, 'name');
+  let overviewName: string | undefined;
+  if (raw.overviewName !== undefined) {
+    if (
+      typeof raw.overviewName !== 'string' ||
+      raw.overviewName.trim().length === 0
+    ) {
+      throw new BuiltInDemoLoadError(
+        'invalid-manifest',
+        'Built-in demo manifest "overviewName" must be a non-empty string when provided.',
+      );
+    }
+    overviewName = raw.overviewName.trim();
+  }
   const description = readNonEmptyString(raw, 'description');
 
   const rawDefaultPath = readNonEmptyString(raw, 'defaultStructurePath');
@@ -289,6 +303,7 @@ export function parseBuiltInDemoManifest(
   return {
     id: normalizedId,
     name,
+    ...(overviewName !== undefined ? { overviewName } : {}),
     description,
     defaultStructurePath,
     ...(defaultElectronicGroupHint !== undefined ? { defaultElectronicGroupHint } : {}),

@@ -441,6 +441,8 @@ export function useProjectElectronicBridge({
             isBuiltInDemo: true,
             suppressMobileDrawerReveal: silent,
             projectId: deterministicProjectId,
+            rootMaterialName:
+              fetched.manifest.overviewName ?? fetched.manifest.defaultElectronicGroupHint,
             silentProgress: silent,
           },
         );

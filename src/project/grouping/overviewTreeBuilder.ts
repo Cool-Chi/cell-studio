@@ -366,6 +366,7 @@ export function buildProjectOverviewTree(
   electronicGroups?: readonly ElectronicGroup[],
 ): ProjectOverviewTree {
   const groups = electronicGroups ?? buildElectronicGroups(projectIndex);
+  const rootMaterialName = projectIndex.rootMaterialName?.trim() || projectIndex.name;
   const { allNodes, byId } = indexProjectTree(projectIndex.rootNodes);
   const claimedNodeIds = new Set<string>();
   const placedMaterials: PlacedMaterial[] = [];
@@ -389,7 +390,7 @@ export function buildProjectOverviewTree(
   for (const group of groups) {
     const primaryStructNode = findPrimaryStructureNodeForElectronicGroup(group, projectIndex);
     const structMeta = extractStructureMeta(primaryStructNode);
-    const placement = resolveGroupPlacement(group, projectIndex.name);
+    const placement = resolveGroupPlacement(group, rootMaterialName);
     const collectedMembers: string[] = [];
 
     const directIds = dedupeIds([
@@ -571,9 +572,9 @@ export function buildProjectOverviewTree(
     const isRootContainer = containerNode === null || containerNode.id === '.';
     const pathSegments = containerMeta ? containerMeta.pathSegments : [];
     const relativePath = isRootContainer ? '' : containerNode.id;
-    const name = isRootContainer ? projectIndex.name : containerNode.name;
+    const name = isRootContainer ? rootMaterialName : containerNode.name;
     const displayName =
-      pathSegments.length > 0 ? pathSegments.join(' / ') : projectIndex.name;
+      pathSegments.length > 0 ? pathSegments.join(' / ') : rootMaterialName;
     const parentFolderSegments =
       pathSegments.length > 1 ? pathSegments.slice(0, -1) : [];
     const isAuxiliary = Boolean(containerMeta?.inConvSubtree || containerMeta?.inBulkSubtree);
@@ -632,11 +633,11 @@ export function buildProjectOverviewTree(
     const structMeta = extractStructureMeta(structNode);
     const isRootNode = node.id === '.';
     const relativePath = isRootNode ? '' : node.id;
-    const name = isRootNode ? projectIndex.name : node.name;
+    const name = isRootNode ? rootMaterialName : node.name;
     const displayName =
       entry.pathSegments.length > 0
         ? entry.pathSegments.join(' / ')
-        : projectIndex.name;
+        : rootMaterialName;
     const parentFolderSegments =
       entry.pathSegments.length > 1 ? entry.pathSegments.slice(0, -1) : [];
     const isAuxiliary = entry.inConvSubtree || entry.inBulkSubtree;

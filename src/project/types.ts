@@ -178,6 +178,8 @@ export interface CommonSubfolderSummary {
 export interface ProjectIndex {
   readonly id: string;
   readonly name: string;
+  /** Optional display name for a root-level material in Overview / Band & DOS (defaults to `name`). */
+  readonly rootMaterialName?: string;
   readonly sourceType: ProjectSourceType;
   readonly importedAt: number;
   readonly rootNodes: readonly ProjectTreeNode[];
