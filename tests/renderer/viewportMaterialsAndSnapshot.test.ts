@@ -1109,7 +1109,7 @@ describe('SnapshotModal decoupled aspect/resolution presets and live auto-previe
       width: 800,
       height: 800,
       background: 'transparent',
-      includeGizmo: true,
+      includeGizmo: false,
       includeSelection: false,
       includeMeasurements: true,
       includeHighlights: true,
@@ -1230,7 +1230,7 @@ describe('SnapshotModal decoupled aspect/resolution presets and live auto-previe
       width: 800,
       height: 800,
       background: 'transparent',
-      includeGizmo: true,
+      includeGizmo: false,
       includeSelection: false,
       includeMeasurements: true,
       includeHighlights: true,
@@ -1287,7 +1287,7 @@ describe('SnapshotModal decoupled aspect/resolution presets and live auto-previe
       width: 1280,
       height: 960,
       background: 'white',
-      includeGizmo: true,
+      includeGizmo: false,
       includeSelection: false,
       includeMeasurements: true,
       includeHighlights: true,
@@ -1388,6 +1388,63 @@ describe('SnapshotModal decoupled aspect/resolution presets and live auto-previe
       await flushMicrotasks(8);
     });
     expect(capturedOptions[capturedOptions.length - 1]?.includeHighlights).toBe(false);
+
+    await mounted.unmount();
+  });
+
+  it('defaults includeGizmo switch to false and propagates includeGizmo: true when toggled on (ADR-090)', async () => {
+    const capturedOptions: SnapshotOptions[] = [];
+    const onCapture = vi.fn(async (options: SnapshotOptions) => {
+      capturedOptions.push(options);
+      return new Blob(['png'], { type: 'image/png' });
+    });
+
+    const mounted = await renderReactTree(
+      createElement(SnapshotModal, {
+        open: true,
+        sourceLabel: 'CsPbBr3.poscar',
+        viewportSize: { width: 1200, height: 800 },
+        maxRenderSize: 4096,
+        hasSelection: false,
+        hasMeasurements: false,
+        hasHighlights: false,
+        onCapture,
+        onClose: vi.fn(),
+      }),
+      'en',
+    );
+    await act(async () => {
+      await flushMicrotasks(8);
+    });
+
+    expect(capturedOptions[0]?.includeGizmo).toBe(false);
+    const switches = collectElements(
+      mounted.container,
+      (node, props) => node.tagName === 'BUTTON' && props?.role === 'switch',
+    );
+    // 1st switch in Overlays is Include axis gizmo
+    const gizmoSwitch = switches[0]!;
+    expect(gizmoSwitch.props?.['aria-checked']).toBe(false);
+
+    await act(async () => {
+      (gizmoSwitch.props?.onClick as () => void)();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(PREVIEW_DEBOUNCE_MS);
+      await flushMicrotasks(8);
+    });
+    expect(getReactProps(gizmoSwitch.node)?.['aria-checked']).toBe(true);
+    expect(capturedOptions[capturedOptions.length - 1]?.includeGizmo).toBe(true);
+
+    const downloadBtn = collectElements(
+      mounted.container,
+      (node) => node.tagName === 'BUTTON' && readAllText(node).includes('Download PNG'),
+    )[0]!;
+    await act(async () => {
+      (downloadBtn.props?.onClick as () => void)();
+      await flushMicrotasks(8);
+    });
+    expect(capturedOptions[capturedOptions.length - 1]?.includeGizmo).toBe(true);
 
     await mounted.unmount();
   });

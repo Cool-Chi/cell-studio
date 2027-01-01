@@ -478,13 +478,95 @@ describe('ExportModal on-demand serialization behavior', () => {
       }),
     );
 
-    const text = readAllText(mounted.container);
-    expect(text).toContain('POTCAR');
-    expect(text).toContain('Order changed');
+    const statusRegions = collectElements(
+      mounted.container,
+      (_node, props) => props?.role === 'status',
+    );
+    expect(statusRegions.length).toBe(1);
+    const statusText = readAllText(statusRegions[0]!.node);
+    expect(statusText).toContain('POTCAR');
+    expect(statusText).toContain('Order changed');
+    expect(statusText).toContain('Br Pb Cs');
+    expect(statusText).toContain('3 1 1');
     expect(writePoscarSpy).toHaveBeenCalledTimes(1);
     expect(writeCifSpy).toHaveBeenCalledTimes(0);
     expect(writeXyzSpy).toHaveBeenCalledTimes(0);
     expect(serializeProjectArchiveSpy).toHaveBeenCalledTimes(0);
+
+    await mounted.unmount();
+  });
+
+  it('preserves semantic controls, live <pre> preview, and Project <dl> summary across all 4 tabs (ADR-005, ADR-090)', async () => {
+    const structure = loadSampleStructure('cspbbr3');
+    const mounted = await renderReactTree(
+      createElement(ExportModal, {
+        open: true,
+        structure,
+        baseStructure: structure,
+        viewerSettings: DEFAULT_VIEWER_SETTINGS,
+        vectorField: null,
+        symprec: 1e-3,
+        sourceLabel: 'CsPbBr3.vasp',
+        getCameraState: () => createSampleCameraSnapshot(),
+        onExportSuccess: vi.fn(),
+        onClose: vi.fn(),
+      }),
+    );
+
+    // 1. POSCAR tab: role="status" POTCAR check + 2 switches + <pre> preview
+    expect(
+      collectElements(mounted.container, (_node, props) => props?.role === 'status').length,
+    ).toBe(1);
+    expect(
+      collectElements(
+        mounted.container,
+        (node, props) => node.tagName === 'BUTTON' && props?.role === 'switch',
+      ).length,
+    ).toBe(2);
+    const poscarPre = collectElements(mounted.container, (node) => node.tagName === 'PRE');
+    expect(poscarPre.length).toBe(1);
+    expect(readAllText(poscarPre[0]!.node)).toContain('Direct');
+
+    const switchToTab = async (labelSubstring: string) => {
+      const btn = collectElements(
+        mounted.container,
+        (node, props) =>
+          node.tagName === 'BUTTON' &&
+          props?.role === 'radio' &&
+          readAllText(node).includes(labelSubstring),
+      )[0]!;
+      await act(async () => {
+        (btn.props?.onClick as () => void)();
+      });
+    };
+
+    // 2. CIF tab: <pre> preview with CIF header
+    await switchToTab('CIF');
+    const cifPre = collectElements(mounted.container, (node) => node.tagName === 'PRE');
+    expect(cifPre.length).toBe(1);
+    expect(readAllText(cifPre[0]!.node)).toContain('data_cellstudio_structure');
+
+    // 3. XYZ tab: 1 Extended XYZ switch + <pre> preview with Lattice
+    await switchToTab('XYZ');
+    expect(
+      collectElements(
+        mounted.container,
+        (node, props) => node.tagName === 'BUTTON' && props?.role === 'switch',
+      ).length,
+    ).toBe(1);
+    const xyzPre = collectElements(mounted.container, (node) => node.tagName === 'PRE');
+    expect(xyzPre.length).toBe(1);
+    expect(readAllText(xyzPre[0]!.node)).toContain('Lattice=');
+
+    // 4. Project tab: <dl> with 5 <dt>/<dd> summary entries + <pre> preview with JSON archive
+    await switchToTab('Project');
+    const dls = collectElements(mounted.container, (node) => node.tagName === 'DL');
+    expect(dls.length).toBe(1);
+    expect(collectElements(dls[0]!.node, (node) => node.tagName === 'DT').length).toBe(5);
+    expect(collectElements(dls[0]!.node, (node) => node.tagName === 'DD').length).toBe(5);
+    const projectPre = collectElements(mounted.container, (node) => node.tagName === 'PRE');
+    expect(projectPre.length).toBe(1);
+    expect(readAllText(projectPre[0]!.node)).toContain('"schemaVersion": 1');
 
     await mounted.unmount();
   });

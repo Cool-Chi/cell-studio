@@ -218,7 +218,7 @@ export function serializeActiveExportFormat(
 }
 
 const FIELD_INPUT_CLASS =
-  'h-9 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 text-[length:var(--text-body)] leading-[1.5] text-[var(--color-text)] tabular-nums transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]';
+  'h-8 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text)] tabular-nums transition-[border-color,box-shadow] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]';
 
 export function ExportModal({
   open = true,
@@ -479,7 +479,7 @@ export function ExportModal({
       onClose={onClose}
       title={t('exportModal.title')}
       subtitle={headerSubtitle}
-      size="lg"
+      size="wide"
       closeLabel={t('exportModal.closeLabel')}
       subHeader={
         <SegmentedControl
@@ -534,134 +534,201 @@ export function ExportModal({
           <span>{t('exportModal.downloadFile')}</span>
         </Button>
       }
-      bodyClassName="space-y-4"
     >
-      {/* POSCAR Tab Controls */}
-      {activeTab === 'poscar' && (
-        <>
-          {poscarOutput && poscarOutput.ok && poscarOutput.format === 'poscar' ? (
-            <div
-              role="status"
-              className={`space-y-2.5 rounded-lg border p-3.5 ${
-                poscarOutput.poscarResult.speciesOrderChanged
-                  ? 'border-[var(--color-warning)]/50 bg-[var(--color-warning-subtle)] text-[var(--color-text)]'
-                  : 'border-[var(--color-success)]/45 bg-[var(--color-success-subtle)] text-[var(--color-text)]'
-              }`}
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="flex items-center gap-1.5 text-[length:var(--text-body)] font-semibold leading-[1.4]">
-                  {poscarOutput.poscarResult.speciesOrderChanged ? (
-                    <AlertTriangle
-                      className="h-4 w-4 shrink-0 text-[var(--color-warning)]"
-                      aria-hidden="true"
-                    />
-                  ) : (
-                    <CheckCircle2
-                      className="h-4 w-4 shrink-0 text-[var(--color-success)]"
-                      aria-hidden="true"
-                    />
-                  )}
-                  <span>{t('exportModal.potcarTitle')}</span>
-                </span>
-                <span
-                  className={`text-[length:var(--text-sm)] font-semibold leading-[1.4] ${
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)] lg:items-stretch">
+        {/* Left Column: Format-Specific Settings */}
+        <div className="flex min-w-0 flex-col gap-3">
+          {/* POSCAR Tab Controls */}
+          {activeTab === 'poscar' && (
+            <>
+              {poscarOutput && poscarOutput.ok && poscarOutput.format === 'poscar' ? (
+                <div
+                  role="status"
+                  className={`space-y-1.5 rounded-lg border px-3 py-2 ${
                     poscarOutput.poscarResult.speciesOrderChanged
-                      ? 'text-[var(--color-warning)]'
-                      : 'text-[var(--color-success)]'
+                      ? 'border-[var(--color-warning)]/50 bg-[var(--color-warning-subtle)] text-[var(--color-text)]'
+                      : 'border-[var(--color-success)]/45 bg-[var(--color-success-subtle)] text-[var(--color-text)]'
                   }`}
                 >
-                  {poscarOutput.poscarResult.speciesOrderChanged
-                    ? t('exportModal.potcarChanged')
-                    : t('exportModal.potcarMatches')}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5 text-[length:var(--text-sm)] font-semibold leading-[1.4]">
+                      {poscarOutput.poscarResult.speciesOrderChanged ? (
+                        <AlertTriangle
+                          className="h-4 w-4 shrink-0 text-[var(--color-warning)]"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <CheckCircle2
+                          className="h-4 w-4 shrink-0 text-[var(--color-success)]"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span>{t('exportModal.potcarTitle')}</span>
+                    </span>
+                    <span
+                      className={`text-[length:var(--text-sm)] font-semibold leading-[1.4] ${
+                        poscarOutput.poscarResult.speciesOrderChanged
+                          ? 'text-[var(--color-warning)]'
+                          : 'text-[var(--color-success)]'
+                      }`}
+                    >
+                      {poscarOutput.poscarResult.speciesOrderChanged
+                        ? t('exportModal.potcarChanged')
+                        : t('exportModal.potcarMatches')}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 border-t border-[var(--color-border)]/70 pt-1.5 text-[length:var(--text-sm)] leading-[1.4] tabular-nums">
+                    <div className="min-w-0">
+                      <span className="text-[var(--color-text-muted)]">
+                        {t('exportModal.speciesOrder')}:{' '}
+                      </span>
+                      <span className="font-semibold text-[var(--color-text)]">
+                        {poscarOutput.poscarResult.speciesOrder.join(' ')}
+                      </span>
+                    </div>
+                    <div className="min-w-0">
+                      <span className="text-[var(--color-text-muted)]">
+                        {t('exportModal.speciesCounts')}:{' '}
+                      </span>
+                      <span className="font-semibold text-[var(--color-text)]">
+                        {poscarOutput.poscarResult.speciesCounts.join(' ')}
+                      </span>
+                    </div>
+                  </div>
+
+                  {poscarOutput.poscarResult.speciesOrderChanged && (
+                    <p className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)]">
+                      {t('exportModal.potcarWarning')}
+                    </p>
+                  )}
+                </div>
+              ) : poscarOutput && !poscarOutput.ok ? (
+                <div
+                  role="alert"
+                  className="rounded-lg border border-[var(--color-danger)]/40 bg-[var(--color-danger-subtle)] px-3 py-2 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-danger)]"
+                >
+                  {poscarOutput.error}
+                </div>
+              ) : null}
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <label className="space-y-1">
+                  <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
+                    {t('exportModal.filename')}
+                  </span>
+                  <input
+                    type="text"
+                    value={poscarFilename}
+                    onChange={(e) => setPoscarFilename(e.target.value)}
+                    className={FIELD_INPUT_CLASS}
+                  />
+                </label>
+
+                <label className="space-y-1">
+                  <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
+                    {t('exportModal.commentLine1')}
+                  </span>
+                  <input
+                    type="text"
+                    value={poscarComment}
+                    onChange={(e) => setPoscarComment(e.target.value)}
+                    className={FIELD_INPUT_CLASS}
+                  />
+                </label>
+
+                <div className="space-y-1">
+                  <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
+                    {t('exportModal.coordMode')}
+                  </span>
+                  <SegmentedControl
+                    options={coordModeOptions}
+                    value={coordMode}
+                    onChange={setCoordMode}
+                    ariaLabel={t('exportModal.poscarCoordAria')}
+                    size="sm"
+                    fullWidth
+                    className="[&>button]:px-1.5!"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <label className="space-y-1">
+                    <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
+                      {t('exportModal.speciesLabel')}
+                    </span>
+                    <select
+                      value={speciesLabel}
+                      onChange={(e) => setSpeciesLabel(e.target.value as 'rawLabel' | 'element')}
+                      className={FIELD_INPUT_CLASS}
+                    >
+                      <option value="rawLabel">{t('exportModal.labelRaw')}</option>
+                      <option value="element">{t('exportModal.labelElement')}</option>
+                    </select>
+                  </label>
+
+                  <label className="space-y-1">
+                    <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
+                      {t('exportModal.precision')}
+                    </span>
+                    <select
+                      value={poscarPrecision}
+                      onChange={(e) => setPoscarPrecision(Number(e.target.value))}
+                      className={FIELD_INPUT_CLASS}
+                    >
+                      <option value={10}>{t('exportModal.digitsCount', { count: 10 })}</option>
+                      <option value={12}>{t('exportModal.digitsCount', { count: 12 })}</option>
+                      <option value={16}>{t('exportModal.digitsCount', { count: 16 })}</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-x-3 gap-y-1.5 border-y border-[var(--color-border)] py-2 sm:grid-cols-2">
+                <Switch
+                  size="sm"
+                  label={t('exportModal.mergeSpecies')}
+                  checked={mergeSpecies}
+                  onChange={setMergeSpecies}
+                  className="gap-2!"
+                />
+                <Switch
+                  size="sm"
+                  label={t('exportModal.includeSd')}
+                  checked={includeSelectiveDynamics}
+                  onChange={setIncludeSelectiveDynamics}
+                  className="gap-2!"
+                />
+              </div>
+            </>
+          )}
+
+          {/* CIF (P1) Tab Controls */}
+          {activeTab === 'cif' && (
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <label className="space-y-1 sm:col-span-2">
+                <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
+                  {t('exportModal.filename')}
                 </span>
-              </div>
+                <input
+                  type="text"
+                  value={cifFilename}
+                  onChange={(e) => setCifFilename(e.target.value)}
+                  className={FIELD_INPUT_CLASS}
+                />
+              </label>
 
-              <div className="grid grid-cols-2 gap-3 border-t border-[var(--color-border)]/70 pt-2.5 text-[length:var(--text-sm)] leading-[1.4] tabular-nums">
-                <div>
-                  <span className="block text-[var(--color-text-muted)]">
-                    {t('exportModal.speciesOrder')}
-                  </span>
-                  <div className="font-semibold text-[var(--color-text)]">
-                    {poscarOutput.poscarResult.speciesOrder.join('  ')}
-                  </div>
-                </div>
-                <div>
-                  <span className="block text-[var(--color-text-muted)]">
-                    {t('exportModal.speciesCounts')}
-                  </span>
-                  <div className="font-semibold text-[var(--color-text)]">
-                    {poscarOutput.poscarResult.speciesCounts.join('  ')}
-                  </div>
-                </div>
-              </div>
-
-              {poscarOutput.poscarResult.speciesOrderChanged && (
-                <p className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)]">
-                  {t('exportModal.potcarWarning')}
-                </p>
-              )}
-            </div>
-          ) : poscarOutput && !poscarOutput.ok ? (
-            <div
-              role="alert"
-              className="rounded-lg border border-[var(--color-danger)]/40 bg-[var(--color-danger-subtle)] px-3.5 py-2.5 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-danger)]"
-            >
-              {poscarOutput.error}
-            </div>
-          ) : null}
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="space-y-1">
-              <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-                {t('exportModal.filename')}
-              </span>
-              <input
-                type="text"
-                value={poscarFilename}
-                onChange={(e) => setPoscarFilename(e.target.value)}
-                className={FIELD_INPUT_CLASS}
-              />
-            </label>
-
-            <label className="space-y-1">
-              <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-                {t('exportModal.commentLine1')}
-              </span>
-              <input
-                type="text"
-                value={poscarComment}
-                onChange={(e) => setPoscarComment(e.target.value)}
-                className={FIELD_INPUT_CLASS}
-              />
-            </label>
-
-            <div className="space-y-1">
-              <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-                {t('exportModal.coordMode')}
-              </span>
-              <SegmentedControl
-                options={coordModeOptions}
-                value={coordMode}
-                onChange={setCoordMode}
-                ariaLabel={t('exportModal.poscarCoordAria')}
-                size="md"
-                fullWidth
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
               <label className="space-y-1">
                 <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-                  {t('exportModal.speciesLabel')}
+                  {t('exportModal.cifBlockName')}
                 </span>
-                <select
-                  value={speciesLabel}
-                  onChange={(e) => setSpeciesLabel(e.target.value as 'rawLabel' | 'element')}
+                <input
+                  type="text"
+                  value={cifBlockName}
+                  onChange={(e) => setCifBlockName(e.target.value)}
+                  placeholder="cellstudio_structure"
                   className={FIELD_INPUT_CLASS}
-                >
-                  <option value="rawLabel">{t('exportModal.labelRaw')}</option>
-                  <option value="element">{t('exportModal.labelElement')}</option>
-                </select>
+                />
               </label>
 
               <label className="space-y-1">
@@ -669,273 +736,212 @@ export function ExportModal({
                   {t('exportModal.precision')}
                 </span>
                 <select
-                  value={poscarPrecision}
-                  onChange={(e) => setPoscarPrecision(Number(e.target.value))}
+                  value={cifPrecision}
+                  onChange={(e) => setCifPrecision(Number(e.target.value))}
                   className={FIELD_INPUT_CLASS}
                 >
+                  <option value={6}>{t('exportModal.digitsCount', { count: 6 })}</option>
+                  <option value={8}>{t('exportModal.digitsCount', { count: 8 })}</option>
                   <option value={10}>{t('exportModal.digitsCount', { count: 10 })}</option>
                   <option value={12}>{t('exportModal.digitsCount', { count: 12 })}</option>
-                  <option value={16}>{t('exportModal.digitsCount', { count: 16 })}</option>
                 </select>
               </label>
             </div>
-          </div>
+          )}
 
-          <div className="divide-y divide-[var(--color-border)] border-t border-[var(--color-border)]">
-            <div className="py-2">
-              <Switch
-                size="sm"
-                label={t('exportModal.mergeSpecies')}
-                checked={mergeSpecies}
-                onChange={setMergeSpecies}
-              />
-            </div>
-            <div className="py-2">
-              <Switch
-                size="sm"
-                label={t('exportModal.includeSd')}
-                checked={includeSelectiveDynamics}
-                onChange={setIncludeSelectiveDynamics}
-              />
-            </div>
-          </div>
-        </>
-      )}
+          {/* XYZ Tab Controls */}
+          {activeTab === 'xyz' && (
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <label className="space-y-1 sm:col-span-2">
+                  <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
+                    {t('exportModal.filename')}
+                  </span>
+                  <input
+                    type="text"
+                    value={xyzFilename}
+                    onChange={(e) => setXyzFilename(e.target.value)}
+                    className={FIELD_INPUT_CLASS}
+                  />
+                </label>
 
-      {/* CIF (P1) Tab Controls */}
-      {activeTab === 'cif' && (
-        <div className="grid gap-3 sm:grid-cols-3">
-          <label className="space-y-1">
-            <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-              {t('exportModal.filename')}
-            </span>
-            <input
-              type="text"
-              value={cifFilename}
-              onChange={(e) => setCifFilename(e.target.value)}
-              className={FIELD_INPUT_CLASS}
-            />
-          </label>
+                <label className="space-y-1">
+                  <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
+                    {t('exportModal.comment')}
+                  </span>
+                  <input
+                    type="text"
+                    value={xyzComment}
+                    onChange={(e) => setXyzComment(e.target.value)}
+                    className={FIELD_INPUT_CLASS}
+                  />
+                </label>
 
-          <label className="space-y-1">
-            <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-              {t('exportModal.cifBlockName')}
-            </span>
-            <input
-              type="text"
-              value={cifBlockName}
-              onChange={(e) => setCifBlockName(e.target.value)}
-              placeholder="cellstudio_structure"
-              className={FIELD_INPUT_CLASS}
-            />
-          </label>
-
-          <label className="space-y-1">
-            <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-              {t('exportModal.precision')}
-            </span>
-            <select
-              value={cifPrecision}
-              onChange={(e) => setCifPrecision(Number(e.target.value))}
-              className={FIELD_INPUT_CLASS}
-            >
-              <option value={6}>{t('exportModal.digitsCount', { count: 6 })}</option>
-              <option value={8}>{t('exportModal.digitsCount', { count: 8 })}</option>
-              <option value={10}>{t('exportModal.digitsCount', { count: 10 })}</option>
-              <option value={12}>{t('exportModal.digitsCount', { count: 12 })}</option>
-            </select>
-          </label>
-        </div>
-      )}
-
-      {/* XYZ Tab Controls */}
-      {activeTab === 'xyz' && (
-        <div className="space-y-3">
-          <div className="grid gap-3 sm:grid-cols-3">
-            <label className="space-y-1">
-              <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-                {t('exportModal.filename')}
-              </span>
-              <input
-                type="text"
-                value={xyzFilename}
-                onChange={(e) => setXyzFilename(e.target.value)}
-                className={FIELD_INPUT_CLASS}
-              />
-            </label>
-
-            <label className="space-y-1">
-              <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-                {t('exportModal.comment')}
-              </span>
-              <input
-                type="text"
-                value={xyzComment}
-                onChange={(e) => setXyzComment(e.target.value)}
-                className={FIELD_INPUT_CLASS}
-              />
-            </label>
-
-            <label className="space-y-1">
-              <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-                {t('exportModal.precision')}
-              </span>
-              <select
-                value={xyzPrecision}
-                onChange={(e) => setXyzPrecision(Number(e.target.value))}
-                className={FIELD_INPUT_CLASS}
-              >
-                <option value={6}>{t('exportModal.digitsCount', { count: 6 })}</option>
-                <option value={8}>{t('exportModal.digitsCount', { count: 8 })}</option>
-                <option value={10}>{t('exportModal.digitsCount', { count: 10 })}</option>
-                <option value={12}>{t('exportModal.digitsCount', { count: 12 })}</option>
-              </select>
-            </label>
-          </div>
-
-          <div className="border-y border-[var(--color-border)] py-2">
-            <Switch
-              size="sm"
-              label={t('exportModal.xyzExtended')}
-              checked={xyzExtended}
-              onChange={setXyzExtended}
-            />
-          </div>
-        </div>
-      )}
-
-      {/* Project (.cellstudio.json) Tab Controls & Hairline Summary */}
-      {activeTab === 'project' && (
-        <div className="space-y-4">
-          <label className="block space-y-1">
-            <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
-              {t('exportModal.archiveFilename')}
-            </span>
-            <input
-              type="text"
-              value={projectFilename}
-              onChange={(e) => setProjectFilename(e.target.value)}
-              className={FIELD_INPUT_CLASS}
-            />
-          </label>
-
-          <div className="space-y-2.5">
-            <SectionHeader
-              divider={false}
-              title={t('exportModal.snapshotTitle')}
-              action={
-                <span className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
-                  {t('exportModal.schemaVersion')}
-                </span>
-              }
-            />
-            <dl className="divide-y divide-[var(--color-border)] border-y border-[var(--color-border)]">
-              <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 py-2">
-                <dt className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
-                  {t('exportModal.projStructures')}
-                </dt>
-                <dd className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)] tabular-nums">
-                  {t('exportModal.projStructuresValue', {
-                    baseCount: baseStructure.atoms.length,
-                    currentCount: structure.atoms.length,
-                  })}
-                </dd>
+                <label className="space-y-1">
+                  <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
+                    {t('exportModal.precision')}
+                  </span>
+                  <select
+                    value={xyzPrecision}
+                    onChange={(e) => setXyzPrecision(Number(e.target.value))}
+                    className={FIELD_INPUT_CLASS}
+                  >
+                    <option value={6}>{t('exportModal.digitsCount', { count: 6 })}</option>
+                    <option value={8}>{t('exportModal.digitsCount', { count: 8 })}</option>
+                    <option value={10}>{t('exportModal.digitsCount', { count: 10 })}</option>
+                    <option value={12}>{t('exportModal.digitsCount', { count: 12 })}</option>
+                  </select>
+                </label>
               </div>
-              <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 py-2">
-                <dt className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
-                  {t('exportModal.projViewerRules')}
-                </dt>
-                <dd className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)] tabular-nums">
-                  {polyRuleCount === 1
-                    ? t('exportModal.polyRulesSingle', {
-                        style: localizedViewerStyle,
-                        count: polyRuleCount,
-                      })
-                    : t('exportModal.polyRulesPlural', {
-                        style: localizedViewerStyle,
-                        count: polyRuleCount,
-                      })}
-                </dd>
-              </div>
-              <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 py-2">
-                <dt className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
-                  {t('exportModal.projBondRules')}
-                </dt>
-                <dd className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)] tabular-nums">
-                  {t('exportModal.bondRulesSummary', {
-                    enabled: bondSpecEnabledCount,
-                    total: bondSpecTotalCount,
-                    boundary: boundaryCompleteLabel,
-                  })}
-                </dd>
-              </div>
-              <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 py-2">
-                <dt className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
-                  {t('exportModal.projCameraSymmetry')}
-                </dt>
-                <dd className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)] tabular-nums">
-                  {t('exportModal.projCameraValue', {
-                    pose: localizedCameraPose,
-                    symprec: symprec.toExponential(0),
-                  })}
-                </dd>
-              </div>
-              <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 py-2">
-                <dt className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
-                  {t('exportModal.projPlanesVectors')}
-                </dt>
-                <dd className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)] tabular-nums">
-                  {planeSummaryText} · {vectorSummaryText}
-                </dd>
-              </div>
-            </dl>
-          </div>
-        </div>
-      )}
 
-      {/* Active Format Error (non-POSCAR tabs) */}
-      {activeTab !== 'poscar' && activeOutput && !activeOutput.ok && (
-        <div
-          role="alert"
-          className="rounded-lg border border-[var(--color-danger)]/40 bg-[var(--color-danger-subtle)] px-3.5 py-2.5 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-danger)]"
-        >
-          {activeOutput.error}
-        </div>
-      )}
-
-      {/* Read-only Live Output Preview (sole --font-mono block) */}
-      {activeOutput?.ok && (
-        <div className="space-y-2">
-          <SectionHeader
-            title={t('exportModal.previewTitle', { count: previewInfo.totalLines })}
-            action={
-              previewInfo.isLong ? (
-                <Button
-                  variant="ghost"
+              <div className="border-y border-[var(--color-border)] py-2">
+                <Switch
                   size="sm"
-                  onClick={() => setExpandedPreview((prev) => !prev)}
-                  className="min-h-7! px-2!"
-                >
-                  {expandedPreview ? (
-                    <>
-                      <ChevronUp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      <span>{t('exportModal.collapsePreview')}</span>
-                    </>
-                  ) : (
-                    <>
-                      <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      <span>{t('exportModal.expandPreview', { count: previewInfo.totalLines })}</span>
-                    </>
-                  )}
-                </Button>
-              ) : undefined
-            }
-          />
-          <pre className="max-h-60 overflow-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3 font-mono text-[length:var(--text-sm)] leading-[1.5] text-[var(--color-text)]">
-            {previewInfo.text}
-          </pre>
+                  label={t('exportModal.xyzExtended')}
+                  checked={xyzExtended}
+                  onChange={setXyzExtended}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Project (.cellstudio.json) Tab Controls & Compact 2x3 Hairline Summary */}
+          {activeTab === 'project' && (
+            <div className="space-y-3">
+              <label className="block space-y-1">
+                <span className="block text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text-muted)]">
+                  {t('exportModal.archiveFilename')}
+                </span>
+                <input
+                  type="text"
+                  value={projectFilename}
+                  onChange={(e) => setProjectFilename(e.target.value)}
+                  className={FIELD_INPUT_CLASS}
+                />
+              </label>
+
+              <div className="space-y-1.5">
+                <SectionHeader
+                  divider={false}
+                  title={t('exportModal.snapshotTitle')}
+                  action={
+                    <span className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums">
+                      {t('exportModal.schemaVersion')}
+                    </span>
+                  }
+                />
+                <dl className="grid grid-cols-1 gap-x-3 gap-y-2 border-y border-[var(--color-border)] py-2.5 sm:grid-cols-2">
+                  <div className="min-w-0 space-y-0.5">
+                    <dt className="text-[length:var(--text-sm)] leading-[1.35] text-[var(--color-text-muted)]">
+                      {t('exportModal.projStructures')}
+                    </dt>
+                    <dd className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)] tabular-nums">
+                      {t('exportModal.projStructuresValue', {
+                        baseCount: baseStructure.atoms.length,
+                        currentCount: structure.atoms.length,
+                      })}
+                    </dd>
+                  </div>
+                  <div className="min-w-0 space-y-0.5">
+                    <dt className="text-[length:var(--text-sm)] leading-[1.35] text-[var(--color-text-muted)]">
+                      {t('exportModal.projViewerRules')}
+                    </dt>
+                    <dd className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)] tabular-nums">
+                      {polyRuleCount === 1
+                        ? t('exportModal.polyRulesSingle', {
+                            style: localizedViewerStyle,
+                            count: polyRuleCount,
+                          })
+                        : t('exportModal.polyRulesPlural', {
+                            style: localizedViewerStyle,
+                            count: polyRuleCount,
+                          })}
+                    </dd>
+                  </div>
+                  <div className="min-w-0 space-y-0.5">
+                    <dt className="text-[length:var(--text-sm)] leading-[1.35] text-[var(--color-text-muted)]">
+                      {t('exportModal.projBondRules')}
+                    </dt>
+                    <dd className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)] tabular-nums">
+                      {t('exportModal.bondRulesSummary', {
+                        enabled: bondSpecEnabledCount,
+                        total: bondSpecTotalCount,
+                        boundary: boundaryCompleteLabel,
+                      })}
+                    </dd>
+                  </div>
+                  <div className="min-w-0 space-y-0.5">
+                    <dt className="text-[length:var(--text-sm)] leading-[1.35] text-[var(--color-text-muted)]">
+                      {t('exportModal.projCameraSymmetry')}
+                    </dt>
+                    <dd className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)] tabular-nums">
+                      {t('exportModal.projCameraValue', {
+                        pose: localizedCameraPose,
+                        symprec: symprec.toExponential(0),
+                      })}
+                    </dd>
+                  </div>
+                  <div className="min-w-0 space-y-0.5 sm:col-span-2">
+                    <dt className="text-[length:var(--text-sm)] leading-[1.35] text-[var(--color-text-muted)]">
+                      {t('exportModal.projPlanesVectors')}
+                    </dt>
+                    <dd className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-text)] tabular-nums">
+                      {planeSummaryText} · {vectorSummaryText}
+                    </dd>
+                  </div>
+                </dl>
+              </div>
+            </div>
+          )}
+
+          {/* Active Format Error (non-POSCAR tabs) */}
+          {activeTab !== 'poscar' && activeOutput && !activeOutput.ok && (
+            <div
+              role="alert"
+              className="rounded-lg border border-[var(--color-danger)]/40 bg-[var(--color-danger-subtle)] px-3 py-2 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-danger)]"
+            >
+              {activeOutput.error}
+            </div>
+          )}
         </div>
-      )}
+
+        {/* Right Column: Read-only Live Output Preview (sole --font-mono block) */}
+        <section className="flex min-h-0 flex-col gap-2">
+          {activeOutput?.ok ? (
+            <>
+              <SectionHeader
+                divider={false}
+                title={t('exportModal.previewTitle', { count: previewInfo.totalLines })}
+                action={
+                  previewInfo.isLong ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setExpandedPreview((prev) => !prev)}
+                      className="min-h-7! px-2!"
+                    >
+                      {expandedPreview ? (
+                        <>
+                          <ChevronUp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>{t('exportModal.collapsePreview')}</span>
+                        </>
+                      ) : (
+                        <>
+                          <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>{t('exportModal.expandPreview', { count: previewInfo.totalLines })}</span>
+                        </>
+                      )}
+                    </Button>
+                  ) : undefined
+                }
+              />
+              <pre className="min-h-[200px] flex-1 max-h-[min(46dvh,440px)] overflow-auto rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-subtle)] p-3 font-mono text-[length:var(--text-sm)] leading-[1.5] text-[var(--color-text)]">
+                {previewInfo.text}
+              </pre>
+            </>
+          ) : null}
+        </section>
+      </div>
     </ModalShell>
   );
 }

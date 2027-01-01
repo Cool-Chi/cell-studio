@@ -133,7 +133,7 @@ export function SnapshotModal({
     String(IMAGE_EXPORT_RESOLUTION_MATRIX['1:1'].low.height),
   );
   const [background, setBackground] = useState<SnapshotBackground>('transparent');
-  const [includeGizmo, setIncludeGizmo] = useState<boolean>(true);
+  const [includeGizmo, setIncludeGizmo] = useState<boolean>(false);
   const [includeSelection, setIncludeSelection] = useState<boolean>(false);
   const [includeMeasurements, setIncludeMeasurements] = useState<boolean>(true);
   const [includeHighlights, setIncludeHighlights] = useState<boolean>(true);
@@ -330,7 +330,7 @@ export function SnapshotModal({
       open={open}
       onClose={onClose}
       title={t('snapshotModal.title')}
-      size="lg"
+      size="wide"
       closeLabel={t('snapshotModal.closeLabel')}
       footerLeading={
         <span className="block truncate tabular-nums" title={outputFilename}>
@@ -359,153 +359,155 @@ export function SnapshotModal({
           </span>
         </Button>
       }
-      bodyClassName="space-y-4"
     >
-      {/* Decoupled Output Aspect Ratio */}
-      <section className="space-y-2">
-        <SectionHeader
-          divider={false}
-          title={t('imageExport.aspectRatioTitle')}
-          action={
-            aspectRatio === 'custom' ? (
-              <span
-                data-testid="snapshot-output-dims"
-                className="font-mono text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums"
-              >
-                {targetDims.clamped
-                  ? t('snapshotModal.outputDimsClamped', {
-                      width: targetDims.width,
-                      height: targetDims.height,
-                      max: maxRenderSize,
-                    })
-                  : t('snapshotModal.outputDims', {
-                      width: targetDims.width,
-                      height: targetDims.height,
-                    })}
-              </span>
-            ) : undefined
-          }
-        />
-        <SegmentedControl
-          options={aspectRatioOptions}
-          value={aspectRatio}
-          onChange={handleAspectRatioChange}
-          ariaLabel={t('imageExport.aspectRatioAria')}
-          size="sm"
-          fullWidth
-        />
-      </section>
-
-      {/* Decoupled Resolution Tier */}
-      {aspectRatio !== 'custom' && (
-        <section className="space-y-2">
-          <SectionHeader
-            divider={false}
-            title={t('imageExport.resolutionTitle')}
-            action={
-              <span
-                data-testid="snapshot-output-dims"
-                className="font-mono text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums"
-              >
-                {targetDims.clamped
-                  ? t('snapshotModal.outputDimsClamped', {
-                      width: targetDims.width,
-                      height: targetDims.height,
-                      max: maxRenderSize,
-                    })
-                  : t('snapshotModal.outputDims', {
-                      width: targetDims.width,
-                      height: targetDims.height,
-                    })}
-              </span>
-            }
-          />
-          <SegmentedControl
-            options={resolutionTierOptions}
-            value={resolutionTier}
-            onChange={handleResolutionTierChange}
-            ariaLabel={t('imageExport.resolutionAria')}
-            size="sm"
-            fullWidth
-          />
-        </section>
-      )}
-
-      {/* Custom Pixel Inputs (Width x Height) */}
-      {showCustomDimensionInputs && (
-        <div data-testid="snapshot-custom-dims" className="grid grid-cols-2 gap-3">
-          <div className="space-y-1">
-            <label
-              htmlFor="snapshot-custom-width"
-              className="block text-[length:var(--text-sm)] font-medium text-[var(--color-text-muted)]"
-            >
-              {t('imageExport.customWidthLabel')}
-            </label>
-            <input
-              id="snapshot-custom-width"
-              type="number"
-              inputMode="numeric"
-              min={MIN_CUSTOM_EXPORT_DIMENSION}
-              max={MAX_CUSTOM_EXPORT_DIMENSION}
-              step={1}
-              value={customWidthDraft}
-              onChange={(e) => setCustomWidthDraft(e.target.value)}
-              aria-label={t('imageExport.customWidthAria')}
-              data-testid="snapshot-custom-width"
-              className="h-8 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 font-mono text-[length:var(--text-sm)] text-[var(--color-text)] tabular-nums focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,380px)_minmax(0,1fr)] lg:items-stretch">
+        {/* Left Column: Compact Export Controls */}
+        <div className="flex min-w-0 flex-col gap-3">
+          {/* Decoupled Output Aspect Ratio */}
+          <section className="space-y-1.5">
+            <SectionHeader
+              divider={false}
+              title={t('imageExport.aspectRatioTitle')}
+              action={
+                aspectRatio === 'custom' ? (
+                  <span
+                    data-testid="snapshot-output-dims"
+                    className="font-mono text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums"
+                  >
+                    {targetDims.clamped
+                      ? t('snapshotModal.outputDimsClamped', {
+                          width: targetDims.width,
+                          height: targetDims.height,
+                          max: maxRenderSize,
+                        })
+                      : t('snapshotModal.outputDims', {
+                          width: targetDims.width,
+                          height: targetDims.height,
+                        })}
+                  </span>
+                ) : undefined
+              }
             />
-          </div>
-          <div className="space-y-1">
-            <label
-              htmlFor="snapshot-custom-height"
-              className="block text-[length:var(--text-sm)] font-medium text-[var(--color-text-muted)]"
-            >
-              {t('imageExport.customHeightLabel')}
-            </label>
-            <input
-              id="snapshot-custom-height"
-              type="number"
-              inputMode="numeric"
-              min={MIN_CUSTOM_EXPORT_DIMENSION}
-              max={MAX_CUSTOM_EXPORT_DIMENSION}
-              step={1}
-              value={customHeightDraft}
-              onChange={(e) => setCustomHeightDraft(e.target.value)}
-              aria-label={t('imageExport.customHeightAria')}
-              data-testid="snapshot-custom-height"
-              className="h-8 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 font-mono text-[length:var(--text-sm)] text-[var(--color-text)] tabular-nums focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
+            <SegmentedControl
+              options={aspectRatioOptions}
+              value={aspectRatio}
+              onChange={handleAspectRatioChange}
+              ariaLabel={t('imageExport.aspectRatioAria')}
+              size="sm"
+              fullWidth
+              className="[&>button]:px-1.5! sm:[&>button]:px-2!"
             />
-          </div>
-        </div>
-      )}
+          </section>
 
-      {/* Background & Overlays */}
-      <div className="grid grid-cols-1 gap-5 sm:grid-cols-[1.18fr_1fr]">
-        <section className="space-y-2.5">
-          <SectionHeader divider={false} title={t('snapshotModal.background')} />
-          <SegmentedControl
-            options={backgroundOptions}
-            value={background}
-            onChange={setBackground}
-            ariaLabel={t('snapshotModal.backgroundAria')}
-            size="sm"
-            fullWidth
-            className="[&>button]:px-2! [&>button:nth-child(1)]:flex-[1.15] [&>button:nth-child(2)]:flex-[0.75] [&>button:nth-child(3)]:flex-[1.25]"
-          />
-        </section>
+          {/* Decoupled Resolution Tier */}
+          {aspectRatio !== 'custom' && (
+            <section className="space-y-1.5">
+              <SectionHeader
+                divider={false}
+                title={t('imageExport.resolutionTitle')}
+                action={
+                  <span
+                    data-testid="snapshot-output-dims"
+                    className="font-mono text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums"
+                  >
+                    {targetDims.clamped
+                      ? t('snapshotModal.outputDimsClamped', {
+                          width: targetDims.width,
+                          height: targetDims.height,
+                          max: maxRenderSize,
+                        })
+                      : t('snapshotModal.outputDims', {
+                          width: targetDims.width,
+                          height: targetDims.height,
+                        })}
+                  </span>
+                }
+              />
+              <SegmentedControl
+                options={resolutionTierOptions}
+                value={resolutionTier}
+                onChange={handleResolutionTierChange}
+                ariaLabel={t('imageExport.resolutionAria')}
+                size="sm"
+                fullWidth
+                className="[&>button]:px-1.5! sm:[&>button]:px-2!"
+              />
+            </section>
+          )}
 
-        <section className="space-y-2">
-          <SectionHeader divider={false} title={t('snapshotModal.overlays')} />
-          <div className="divide-y divide-[var(--color-border)] border-y border-[var(--color-border)]">
-            <div className="py-1.5">
+          {/* Custom Pixel Inputs (Width x Height) */}
+          {showCustomDimensionInputs && (
+            <div data-testid="snapshot-custom-dims" className="grid grid-cols-2 gap-2.5">
+              <div className="space-y-1">
+                <label
+                  htmlFor="snapshot-custom-width"
+                  className="block text-[length:var(--text-sm)] font-medium text-[var(--color-text-muted)]"
+                >
+                  {t('imageExport.customWidthLabel')}
+                </label>
+                <input
+                  id="snapshot-custom-width"
+                  type="number"
+                  inputMode="numeric"
+                  min={MIN_CUSTOM_EXPORT_DIMENSION}
+                  max={MAX_CUSTOM_EXPORT_DIMENSION}
+                  step={1}
+                  value={customWidthDraft}
+                  onChange={(e) => setCustomWidthDraft(e.target.value)}
+                  aria-label={t('imageExport.customWidthAria')}
+                  data-testid="snapshot-custom-width"
+                  className="h-8 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 font-mono text-[length:var(--text-sm)] text-[var(--color-text)] tabular-nums focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
+                />
+              </div>
+              <div className="space-y-1">
+                <label
+                  htmlFor="snapshot-custom-height"
+                  className="block text-[length:var(--text-sm)] font-medium text-[var(--color-text-muted)]"
+                >
+                  {t('imageExport.customHeightLabel')}
+                </label>
+                <input
+                  id="snapshot-custom-height"
+                  type="number"
+                  inputMode="numeric"
+                  min={MIN_CUSTOM_EXPORT_DIMENSION}
+                  max={MAX_CUSTOM_EXPORT_DIMENSION}
+                  step={1}
+                  value={customHeightDraft}
+                  onChange={(e) => setCustomHeightDraft(e.target.value)}
+                  aria-label={t('imageExport.customHeightAria')}
+                  data-testid="snapshot-custom-height"
+                  className="h-8 w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface-subtle)] px-2.5 font-mono text-[length:var(--text-sm)] text-[var(--color-text)] tabular-nums focus:border-[var(--color-accent)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent)]"
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Background */}
+          <section className="space-y-1.5">
+            <SectionHeader divider={false} title={t('snapshotModal.background')} />
+            <SegmentedControl
+              options={backgroundOptions}
+              value={background}
+              onChange={setBackground}
+              ariaLabel={t('snapshotModal.backgroundAria')}
+              size="sm"
+              fullWidth
+              className="[&>button]:px-2! [&>button:nth-child(1)]:flex-[1.15] [&>button:nth-child(2)]:flex-[0.75] [&>button:nth-child(3)]:flex-[1.25]"
+            />
+          </section>
+
+          {/* Overlays (2x2 Compact Switch Grid) */}
+          <section className="space-y-1.5">
+            <SectionHeader divider={false} title={t('snapshotModal.overlays')} />
+            <div className="grid grid-cols-1 gap-x-3 gap-y-1.5 border-y border-[var(--color-border)] py-2 sm:grid-cols-2">
               <Switch
                 size="sm"
                 label={t('snapshotModal.includeGizmo')}
                 checked={includeGizmo}
                 onChange={setIncludeGizmo}
+                className="gap-2!"
               />
-            </div>
-            <div className="py-1.5">
               <Switch
                 size="sm"
                 label={
@@ -515,9 +517,8 @@ export function SnapshotModal({
                 }
                 checked={includeSelection}
                 onChange={setIncludeSelection}
+                className="gap-2!"
               />
-            </div>
-            <div className="py-1.5">
               <Switch
                 size="sm"
                 label={
@@ -527,9 +528,8 @@ export function SnapshotModal({
                 }
                 checked={includeMeasurements}
                 onChange={setIncludeMeasurements}
+                className="gap-2!"
               />
-            </div>
-            <div className="py-1.5">
               <Switch
                 size="sm"
                 label={
@@ -539,84 +539,86 @@ export function SnapshotModal({
                 }
                 checked={includeHighlights}
                 onChange={setIncludeHighlights}
+                className="gap-2!"
               />
             </div>
-          </div>
-        </section>
-      </div>
+          </section>
 
-      {/* Error Notice */}
-      {displayedError && (
-        <div
-          role="alert"
-          className="flex items-start gap-2 rounded-lg border border-[var(--color-danger)]/40 bg-[var(--color-danger-subtle)] px-3.5 py-2.5 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-danger)]"
-        >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>{displayedError}</span>
-        </div>
-      )}
-
-      {/* Live Preview (<= 1280px) */}
-      <section className="space-y-2.5">
-        <SectionHeader
-          title={t('snapshotModal.previewTitle')}
-          action={
-            isGeneratingPreview ? (
-              <span
-                data-testid="snapshot-preview-loading"
-                role="status"
-                aria-live="polite"
-                className="inline-flex items-center gap-1.5 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]"
-              >
-                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
-                <span>{t('snapshotModal.updatingPreview')}</span>
-              </span>
-            ) : previewDims ? (
-              <span
-                data-testid="snapshot-preview-size"
-                className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums"
-              >
-                {t('snapshotModal.previewSize', {
-                  width: previewDims.width,
-                  height: previewDims.height,
-                })}
-              </span>
-            ) : null
-          }
-        />
-
-        <div
-          className={`flex min-h-[210px] items-center justify-center overflow-hidden rounded-lg border border-[var(--color-border)] p-3 ${
-            previewWasTransparent && previewUrl
-              ? 'bg-[repeating-conic-gradient(var(--color-border)_0%_25%,var(--color-surface)_0%_50%)] bg-[length:16px_16px]'
-              : 'bg-[var(--color-surface-subtle)]'
-          }`}
-        >
-          {previewUrl ? (
-            <img
-              data-testid="snapshot-preview-img"
-              src={previewUrl}
-              alt={t('snapshotModal.previewImgAlt')}
-              className={`max-h-64 w-auto max-w-full rounded object-contain shadow-sm transition-[opacity] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] ${
-                isGeneratingPreview ? 'opacity-60' : 'opacity-100'
-              }`}
-            />
-          ) : (
-            <div className="max-w-sm space-y-1.5 text-center text-[var(--color-text-muted)]">
-              {isGeneratingPreview ? (
-                <>
-                  <Loader2 className="mx-auto h-5 w-5 animate-spin opacity-80" aria-hidden="true" />
-                  <p className="text-[length:var(--text-sm)] leading-[1.4]">
-                    {t('snapshotModal.updatingPreview')}
-                  </p>
-                </>
-              ) : (
-                <Camera className="mx-auto h-6 w-6 opacity-60" aria-hidden="true" />
-              )}
+          {/* Error Notice */}
+          {displayedError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-lg border border-[var(--color-danger)]/40 bg-[var(--color-danger-subtle)] px-3 py-2 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-danger)]"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{displayedError}</span>
             </div>
           )}
         </div>
-      </section>
+
+        {/* Right Column: Live Preview (<= 1280px) */}
+        <section className="flex min-h-0 flex-col gap-2">
+          <SectionHeader
+            divider={false}
+            title={t('snapshotModal.previewTitle')}
+            action={
+              isGeneratingPreview ? (
+                <span
+                  data-testid="snapshot-preview-loading"
+                  role="status"
+                  aria-live="polite"
+                  className="inline-flex items-center gap-1.5 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]"
+                >
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
+                  <span>{t('snapshotModal.updatingPreview')}</span>
+                </span>
+              ) : previewDims ? (
+                <span
+                  data-testid="snapshot-preview-size"
+                  className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)] tabular-nums"
+                >
+                  {t('snapshotModal.previewSize', {
+                    width: previewDims.width,
+                    height: previewDims.height,
+                  })}
+                </span>
+              ) : null
+            }
+          />
+
+          <div
+            className={`flex min-h-[220px] flex-1 items-center justify-center overflow-hidden rounded-lg border border-[var(--color-border)] p-3 ${
+              previewWasTransparent && previewUrl
+                ? 'bg-[repeating-conic-gradient(var(--color-border)_0%_25%,var(--color-surface)_0%_50%)] bg-[length:16px_16px]'
+                : 'bg-[var(--color-surface-subtle)]'
+            }`}
+          >
+            {previewUrl ? (
+              <img
+                data-testid="snapshot-preview-img"
+                src={previewUrl}
+                alt={t('snapshotModal.previewImgAlt')}
+                className={`max-h-[min(46dvh,420px)] w-auto max-w-full rounded object-contain shadow-sm transition-[opacity] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] ${
+                  isGeneratingPreview ? 'opacity-60' : 'opacity-100'
+                }`}
+              />
+            ) : (
+              <div className="max-w-sm space-y-1.5 text-center text-[var(--color-text-muted)]">
+                {isGeneratingPreview ? (
+                  <>
+                    <Loader2 className="mx-auto h-5 w-5 animate-spin opacity-80" aria-hidden="true" />
+                    <p className="text-[length:var(--text-sm)] leading-[1.4]">
+                      {t('snapshotModal.updatingPreview')}
+                    </p>
+                  </>
+                ) : (
+                  <Camera className="mx-auto h-6 w-6 opacity-60" aria-hidden="true" />
+                )}
+              </div>
+            )}
+          </div>
+        </section>
+      </div>
     </ModalShell>
   );
 }
