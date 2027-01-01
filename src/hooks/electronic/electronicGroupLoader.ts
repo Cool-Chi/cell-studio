@@ -671,22 +671,28 @@ export function createElectronicGroupLoaderController(
       ? { ...refs.electronicCacheOptionsRef.current, projectId: activeProjectId }
       : refs.electronicCacheOptionsRef.current;
 
-    writeThroughGuardedElectronicCache({
-      cacheKey: binaryCacheWriteKey,
-      promptPartialUncached,
-      cacheSourcePaths: groupTransition.cacheSourcePaths ?? [],
-      cacheWriteStartEpoch: groupTransition.cacheWriteStartEpoch ?? 0,
-      guard:
-        activeProjectId === STANDALONE_ELECTRONIC_CACHE_PROJECT_ID
-          ? undefined
-          : refs.electronicCacheGuardRef.current,
-      cacheOptions: scopedCacheOptions,
-      band: nextBand,
-      projected: nextProjected,
-      dos: nextDos,
-      rawFermiInputs: nextRawFermiInputs,
-      structureFormula: resolvedFormula,
-    });
+    const skipPersistentCacheWrite =
+      refs.disablePersistentElectronicCacheRef?.current === true &&
+      activeProjectId !== STANDALONE_ELECTRONIC_CACHE_PROJECT_ID;
+
+    if (!skipPersistentCacheWrite) {
+      writeThroughGuardedElectronicCache({
+        cacheKey: binaryCacheWriteKey,
+        promptPartialUncached,
+        cacheSourcePaths: groupTransition.cacheSourcePaths ?? [],
+        cacheWriteStartEpoch: groupTransition.cacheWriteStartEpoch ?? 0,
+        guard:
+          activeProjectId === STANDALONE_ELECTRONIC_CACHE_PROJECT_ID
+            ? undefined
+            : refs.electronicCacheGuardRef.current,
+        cacheOptions: scopedCacheOptions,
+        band: nextBand,
+        projected: nextProjected,
+        dos: nextDos,
+        rawFermiInputs: nextRawFermiInputs,
+        structureFormula: resolvedFormula,
+      });
+    }
 
     return true;
   };
@@ -768,9 +774,12 @@ export function createElectronicGroupLoaderController(
       ? { ...refs.electronicCacheOptionsRef.current, projectId: currentProjectId }
       : refs.electronicCacheOptionsRef.current;
 
+    const effectiveBypassCache =
+      bypassCache || refs.disablePersistentElectronicCacheRef?.current === true;
+
     const cacheResult = await tryReadGuardedElectronicCache({
       cacheKey,
-      bypassCache,
+      bypassCache: effectiveBypassCache,
       cacheSourcePaths,
       guard: refs.electronicCacheGuardRef.current,
       cacheOptions: scopedReadCacheOptions,
@@ -807,7 +816,7 @@ export function createElectronicGroupLoaderController(
         ? refs.tabsStateRef.current.tabs.find((t) => t.id === targetTabId) ?? null
         : null;
       const unfoldedCacheKey = existingTargetTab?.unfoldingConfig?.unfoldedCacheKey ?? null;
-      if (unfoldedCacheKey && !bypassCache) {
+      if (unfoldedCacheKey && !effectiveBypassCache) {
         const unfoldingPaths = collectUnfoldingSourcePaths(
           bundle,
           existingTargetTab?.unfoldingConfig?.wavecarPath,

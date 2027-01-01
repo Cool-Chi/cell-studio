@@ -466,6 +466,7 @@ export function App() {
     electronicGroups: projectWorkspace.electronicGroups,
     groupOverrides: projectWorkspace.groupOverrides,
     electronicCacheGuard: projectWorkspace.electronicCacheGuard,
+    disablePersistentElectronicCache: projectWorkspace.isEphemeralProject,
     isHandleMounted: projectWorkspace.isHandleMounted,
     mountedHandleKind: projectWorkspace.mountedHandleKind,
     handlePermission: projectWorkspace.handlePermission,

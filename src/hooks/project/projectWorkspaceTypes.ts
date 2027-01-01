@@ -85,6 +85,26 @@ export type FolderImportInput =
   | readonly File[]
   | readonly FileSystemEntryLike[];
 
+export type BuiltInDemoStatus = 'idle' | 'loading' | 'ready' | 'skipped' | 'error';
+
+export interface ImportProjectFolderOptions {
+  /** When `false`, skips IndexedDB persistence (`projects`/`meta`/`files`) and mounts in memory only. */
+  readonly persistToStorage?: boolean;
+  /** Marks the imported project as a built-in demo session (preserves display name & deterministic ID). */
+  readonly isBuiltInDemo?: boolean;
+  /** Advisory flag indicating cold-start mobile drawer reveal should stay suppressed. */
+  readonly suppressMobileDrawerReveal?: boolean;
+  /** Optional explicit deterministic project ID (used by built-in demos). */
+  readonly projectId?: string;
+  /** When `true`, avoids surfacing import progress error states on failure (silent cold-start degradation). */
+  readonly silentProgress?: boolean;
+}
+
+export interface LoadBuiltInDemoOptions {
+  /** When `true`, suppresses error banners and info notices on failure/success (cold-start auto-load). */
+  readonly silent?: boolean;
+}
+
 export type LoadNodeStructureErrorCode =
   | 'no-project'
   | 'node-not-found'
@@ -284,6 +304,10 @@ export interface UseProjectWorkspaceReturn {
   ) => void;
   readonly resetGroupOverride: (groupId: string) => void;
   readonly isHydrating: boolean;
+  readonly isEphemeralProject: boolean;
+  readonly builtInDemoStatus: BuiltInDemoStatus;
+  readonly setBuiltInDemoStatus: (status: BuiltInDemoStatus) => void;
+  readonly getImportSeq: () => number;
   readonly importProgress: ProjectImportProgress;
   readonly storageMode: ProjectStorageMode;
   readonly storageWarnings: readonly ProjectCacheWarningCode[];
@@ -325,6 +349,7 @@ export interface UseProjectWorkspaceReturn {
   readonly importProjectFromFolder: (
     input: FolderImportInput,
     projectNameHint?: string,
+    options?: ImportProjectFolderOptions,
   ) => Promise<ProjectIndex | null>;
   readonly importProjectFromZip: (file: File) => Promise<ProjectIndex | null>;
   readonly importProjectFromDirectoryHandle: (
@@ -410,6 +435,7 @@ export interface ProjectWorkspaceRefs {
   readonly overviewExpandedFolderIdsRef: MutableBox<ReadonlySet<string>>;
   readonly overviewExpandedByProjectRef: MutableBox<Map<string, ReadonlySet<string>>>;
   readonly isMountedRef: MutableBox<boolean>;
+  readonly isEphemeralProjectRef?: MutableBox<boolean>;
   readonly memoryTextCacheRef: MutableBox<Map<string, string>>;
   readonly folderFilesBySourcePathRef: MutableBox<Map<string, File>>;
   readonly activeZipSessionRef: MutableBox<ActiveZipSession | null>;
@@ -438,6 +464,7 @@ export interface ProjectWorkspaceSetters {
     Readonly<Record<string, ElectronicGroupOverride>>
   >;
   readonly setIsHydrating: StateSetter<boolean>;
+  readonly setIsEphemeralProject?: StateSetter<boolean>;
   readonly setImportProgress: StateSetter<ProjectImportProgress>;
   readonly setStorageMode: StateSetter<ProjectStorageMode>;
   readonly setStorageWarnings: StateSetter<readonly ProjectCacheWarningCode[]>;

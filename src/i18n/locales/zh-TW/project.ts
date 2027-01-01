@@ -59,6 +59,8 @@ export const zhTWProject = {
   'projectTree.switchStructureAria': '從 {node} 載入 {file}',
   'projectTree.loadErrorNotice': '無法開啟 {name}：{reason}',
   'projectTree.importedNotice': '已載入專案「{name}」，共 {count} 組計算資料夾。',
+  'projectTree.demoLoadedNotice': '已於記憶體載入內建範本專案「{name}」。',
+  'projectTree.demoLoadErrorNotice': '無法載入內建範本「{name}」：{reason}',
   'projectTree.open3dAria': '開啟 {name} 的 3D 結構',
   'projectTree.open3dTitle': '開啟 3D 結構',
   'projectTree.plotElectronicAria': '繪製 {name} 的能帶與 DOS',

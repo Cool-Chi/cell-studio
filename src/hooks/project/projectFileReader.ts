@@ -589,11 +589,13 @@ export function createProjectFileReaderController(
       }
     }
 
-    // 5. Read-only IndexedDB persistent file cache lookup (STRICTLY zero writes)
-    const fromDb = await loadCachedProjectFile(
-      fileEntry.relativePath,
-      getScopedStorageOptions(),
-    );
+    // 5. Read-only IndexedDB persistent file cache lookup (STRICTLY zero writes; skipped for ephemeral sessions)
+    const fromDb = refs.isEphemeralProjectRef?.current
+      ? null
+      : await loadCachedProjectFile(
+          fileEntry.relativePath,
+          getScopedStorageOptions(),
+        );
     if (isCancelled()) return { status: 'aborted' };
 
     if (fromDb !== null) {

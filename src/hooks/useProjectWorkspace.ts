@@ -50,6 +50,7 @@ import {
   EMPTY_CACHE_QUOTA_SUMMARY,
   IDLE_PROGRESS,
   type ActiveZipSession,
+  type BuiltInDemoStatus,
   type ElectronicCacheGuard,
   type ProjectImportProgress,
   type ProjectUiPersistPatch,
@@ -60,6 +61,32 @@ import {
 } from './project/projectWorkspaceTypes';
 
 export { markNodeEmptyContcarFallback };
+export {
+  BUILT_IN_PROJECT_DEMOS,
+  BUILT_IN_PROJECT_DEMO_ID_PREFIX,
+  BuiltInDemoLoadError,
+  DEFAULT_BUILT_IN_DEMO_FETCH_TIMEOUT_MS,
+  DEFAULT_BUILT_IN_PROJECT_DEMO_ID,
+  buildBuiltInDemoAssetUrl,
+  evaluateColdStartDemoGuard,
+  fetchBuiltInProjectDemoFiles,
+  getBuiltInDemoProjectId,
+  getBuiltInProjectDemoDescriptor,
+  normalizeDemoBaseUrl,
+  normalizeManifestRelativePath,
+  parseBuiltInDemoManifest,
+  resolveBuiltInDemoElectronicGroup,
+  resolveBuiltInDemoStructureTarget,
+  type BuiltInDemoLoadErrorCode,
+  type BuiltInProjectDemoDescriptor,
+  type BuiltInProjectDemoId,
+  type BuiltInProjectDemoManifest,
+  type ColdStartDemoGuardInput,
+  type ColdStartDemoGuardRejectReason,
+  type ColdStartDemoGuardResult,
+  type FetchBuiltInDemoOptions,
+  type FetchedBuiltInProjectDemo,
+} from './project/builtInDemoLoader';
 export {
   FILE_VIEWER_FULL_LIMIT_BYTES,
   FILE_VIEWER_HEAD_BYTES,
@@ -74,9 +101,12 @@ export {
   type ReadProjectFilePreviewOptions,
 } from './project/projectFileReader';
 export type {
+  BuiltInDemoStatus,
   ElectronicCacheGuard,
   FileSystemEntryLike,
   FolderImportInput,
+  ImportProjectFolderOptions,
+  LoadBuiltInDemoOptions,
   LoadNodeStructureErrorCode,
   LoadNodeStructureResult,
   OpenProjectBinarySourceFailureReason,
@@ -172,6 +202,8 @@ export function useProjectWorkspace(
     Readonly<Record<string, ElectronicGroupOverride>>
   >({});
   const [isHydrating, setIsHydrating] = useState<boolean>(true);
+  const [isEphemeralProject, setIsEphemeralProject] = useState<boolean>(false);
+  const [builtInDemoStatus, setBuiltInDemoStatus] = useState<BuiltInDemoStatus>('idle');
   const [importProgress, setImportProgress] =
     useState<ProjectImportProgress>(IDLE_PROGRESS);
   const [storageMode, setStorageMode] = useState<ProjectStorageMode>('indexeddb');
@@ -228,6 +260,7 @@ export function useProjectWorkspace(
     new Map(),
   );
   const isMountedRef = useRef<boolean>(true);
+  const isEphemeralProjectRef = useRef<boolean>(false);
 
   const memoryTextCacheRef = useRef<Map<string, string>>(new Map());
   const folderFilesBySourcePathRef = useRef<Map<string, File>>(new Map());
@@ -245,6 +278,8 @@ export function useProjectWorkspace(
   const pathMutationEpochMapRef = useRef<Map<string, number>>(new Map());
   const dirtyInvalidatedPathsRef = useRef<Set<string>>(new Set());
 
+  const getImportSeq = useCallback(() => importSeqRef.current, []);
+
   const resetElectronicCacheGuard = useCallback(() => {
     cacheMutationEpochRef.current += 1;
     pathMutationEpochMapRef.current.clear();
@@ -252,6 +287,7 @@ export function useProjectWorkspace(
   }, []);
 
   const persistUiPatch = useCallback((patch: ProjectUiPersistPatch) => {
+    if (isEphemeralProjectRef.current) return;
     const activeProject = projectIndexRef.current;
     if (!activeProject) return;
     const projectId = activeProjectIdRef.current ?? activeProject.id;
@@ -310,6 +346,7 @@ export function useProjectWorkspace(
         overviewExpandedFolderIdsRef,
         overviewExpandedByProjectRef,
         isMountedRef,
+        isEphemeralProjectRef,
         memoryTextCacheRef,
         folderFilesBySourcePathRef,
         activeZipSessionRef,
@@ -332,6 +369,7 @@ export function useProjectWorkspace(
         setCacheQuotaSummary,
         setGroupOverridesState,
         setIsHydrating,
+        setIsEphemeralProject,
         setImportProgress,
         setStorageMode,
         setStorageWarnings,
@@ -416,6 +454,10 @@ export function useProjectWorkspace(
       setGroupOverride: controllers.uiActions.setGroupOverride,
       resetGroupOverride: controllers.uiActions.resetGroupOverride,
       isHydrating,
+      isEphemeralProject,
+      builtInDemoStatus,
+      setBuiltInDemoStatus,
+      getImportSeq,
       importProgress,
       storageMode,
       storageWarnings,
@@ -484,6 +526,9 @@ export function useProjectWorkspace(
       electronicCacheGuard,
       groupOverrides,
       isHydrating,
+      isEphemeralProject,
+      builtInDemoStatus,
+      getImportSeq,
       importProgress,
       storageMode,
       storageWarnings,

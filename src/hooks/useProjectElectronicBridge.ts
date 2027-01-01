@@ -40,11 +40,27 @@ import {
 } from './project/projectWorkspaceSessions';
 import type { PendingLoadAction } from './useEditorSession';
 import type { UseElectronicWorkspaceReturn } from './useElectronicWorkspace';
-import type { FolderImportInput, UseProjectWorkspaceReturn } from './useProjectWorkspace';
+import {
+  DEFAULT_BUILT_IN_PROJECT_DEMO_ID,
+  evaluateColdStartDemoGuard,
+  fetchBuiltInProjectDemoFiles,
+  getBuiltInDemoProjectId,
+  getBuiltInProjectDemoDescriptor,
+  resolveBuiltInDemoElectronicGroup,
+  resolveBuiltInDemoStructureTarget,
+  type BuiltInDemoStatus,
+  type BuiltInProjectDemoId,
+  type FolderImportInput,
+  type LoadBuiltInDemoOptions,
+  type UseProjectWorkspaceReturn,
+} from './useProjectWorkspace';
 import type { OpenProjectTabPayload, WorkspaceTabDisplayItem } from './useWorkspaceTabs';
-import type { WorkspaceTabsState } from './workspaceTabs';
+import {
+  isUntouchedDefaultSampleTab,
+  type WorkspaceTabsState,
+} from './workspaceTabs';
 
-export type { WorkspaceMainView };
+export type { BuiltInDemoStatus, LoadBuiltInDemoOptions, WorkspaceMainView };
 
 export interface UseProjectElectronicBridgeOptions {
   readonly mainView: WorkspaceMainView;
@@ -77,10 +93,18 @@ export interface UseProjectElectronicBridgeOptions {
   readonly dismissInfoWarnings: () => void;
   readonly onCloseImportModal: () => void;
   readonly onCloseFileViewer?: () => void;
-  readonly revealProjectTreePanel: () => void;
+  readonly revealProjectTreePanel: (options?: { readonly dockedOnly?: boolean }) => void;
   readonly closeProjectTreePanels: () => void;
   readonly onOperationError: Dispatch<SetStateAction<string | null>>;
   readonly onInfoNotice: Dispatch<SetStateAction<string | null>>;
+  /** Optional base URL override for built-in demo assets (defaults to `import.meta.env.BASE_URL`). */
+  readonly builtInDemoBaseUrl?: string;
+  /** Optional fetch implementation override for deterministic testing. */
+  readonly builtInDemoFetchImpl?: typeof fetch;
+  /** Optional fetch timeout override for deterministic testing. */
+  readonly builtInDemoTimeoutMs?: number;
+  /** When `true`, skips automatic cold-start loading of the default built-in demo. */
+  readonly disableColdStartBuiltInDemo?: boolean;
 }
 
 export function useProjectElectronicBridge({
@@ -112,6 +136,10 @@ export function useProjectElectronicBridge({
   closeProjectTreePanels,
   onOperationError,
   onInfoNotice,
+  builtInDemoBaseUrl,
+  builtInDemoFetchImpl,
+  builtInDemoTimeoutMs,
+  disableColdStartBuiltInDemo = false,
 }: UseProjectElectronicBridgeOptions) {
   const { t } = useI18n();
 
@@ -133,6 +161,9 @@ export function useProjectElectronicBridge({
     loadNodeStructure: loadProjectNodeStructure,
     clearProject,
     setActiveNodeId: setProjectActiveNodeId,
+    builtInDemoStatus,
+    setBuiltInDemoStatus,
+    getImportSeq,
   } = projectWorkspace;
 
   const {
@@ -150,6 +181,13 @@ export function useProjectElectronicBridge({
   const reloadStaleSeqRef = useRef<number>(0);
   const openNodeSeqRef = useRef<number>(0);
   const projectSwitchSeqRef = useRef<number>(0);
+  const builtInDemoSeqRef = useRef<number>(0);
+  const builtInDemoAbortRef = useRef<AbortController | null>(null);
+  const coldStartEvaluatedRef = useRef<boolean>(false);
+  const builtInDemoElectronicGroupHintRef = useRef<{
+    readonly projectId: string;
+    readonly hint: string;
+  } | null>(null);
 
   const activeTabIdRef = useRef<string | null>(activeWorkspaceTabItem?.id ?? null);
   activeTabIdRef.current = activeWorkspaceTabItem?.id ?? null;
@@ -172,16 +210,48 @@ export function useProjectElectronicBridge({
   const pendingRemoveProjectRef = useRef<PendingRemoveProjectInfo | null>(pendingRemoveProject);
   pendingRemoveProjectRef.current = pendingRemoveProject;
 
+  const isHydratingRef = useRef<boolean>(projectWorkspace.isHydrating);
+  isHydratingRef.current = projectWorkspace.isHydrating;
+
+  const projectIndexRef = useRef<ProjectIndex | null>(projectWorkspace.projectIndex);
+  projectIndexRef.current = projectWorkspace.projectIndex;
+
+  const registeredProjectsRef = useRef(projectWorkspace.registeredProjects ?? []);
+  registeredProjectsRef.current = projectWorkspace.registeredProjects ?? [];
+
+  const safeGetImportSeq = useCallback(
+    () => (typeof getImportSeq === 'function' ? getImportSeq() : 0),
+    [getImportSeq],
+  );
+
+  const safeSetBuiltInDemoStatus = useCallback(
+    (status: BuiltInDemoStatus) => {
+      setBuiltInDemoStatus?.(status);
+    },
+    [setBuiltInDemoStatus],
+  );
+
+  const resolvedBuiltInDemoStatus: BuiltInDemoStatus = builtInDemoStatus ?? 'idle';
+
   /** Per-project in-memory workspace snapshots (keyed by projectId or '__standalone__'). */
   const sessionsMapRef = useRef<Map<string, ProjectWorkspaceSession>>(new Map());
   const activeSessionKeyRef = useRef<string>(STANDALONE_PROJECT_SESSION_KEY);
   const [sessionRevision, setSessionRevision] = useState<number>(0);
+
+  const abortInFlightBuiltInDemo = useCallback(() => {
+    builtInDemoSeqRef.current += 1;
+    builtInDemoAbortRef.current?.abort();
+    builtInDemoAbortRef.current = null;
+  }, []);
 
   useEffect(() => {
     return () => {
       reloadStaleSeqRef.current += 1;
       openNodeSeqRef.current += 1;
       projectSwitchSeqRef.current += 1;
+      builtInDemoSeqRef.current += 1;
+      builtInDemoAbortRef.current?.abort();
+      builtInDemoAbortRef.current = null;
     };
   }, []);
 
@@ -265,18 +335,28 @@ export function useProjectElectronicBridge({
   }, []);
 
   const finalizeProjectImport = useCallback(
-    (index: ProjectIndex | null): boolean => {
+    (
+      index: ProjectIndex | null,
+      options?: {
+        readonly notice?: string | null;
+        readonly dockedOnlyReveal?: boolean;
+      },
+    ): boolean => {
       if (!index) return false;
       onCloseImportModal();
-      revealProjectTreePanel();
+      revealProjectTreePanel(
+        options?.dockedOnlyReveal ? { dockedOnly: true } : undefined,
+      );
 
       const importNotice =
-        index.calculationCount > 0
-          ? t('projectTree.importedNotice', {
-              name: index.name,
-              count: index.calculationCount,
-            })
-          : t('importModal.projectNoCalculations');
+        options?.notice !== undefined
+          ? options.notice
+          : index.calculationCount > 0
+            ? t('projectTree.importedNotice', {
+                name: index.name,
+                count: index.calculationCount,
+              })
+            : t('importModal.projectNoCalculations');
 
       const outgoingKey = activeSessionKeyRef.current;
       const nextKey = resolveProjectSessionKey(index.id);
@@ -285,7 +365,7 @@ export function useProjectElectronicBridge({
         const outgoingSnapshot = captureActiveSession(outgoingKey);
         sessionsMapRef.current = saveProjectSession(sessionsMapRef.current, outgoingSnapshot);
         activateSessionForKey(nextKey, { infoNotice: importNotice });
-      } else {
+      } else if (importNotice) {
         onInfoNotice(importNotice);
       }
       return true;
@@ -301,53 +381,311 @@ export function useProjectElectronicBridge({
     ],
   );
 
+  const loadBuiltInProjectDemo = useCallback(
+    async (
+      demoId: BuiltInProjectDemoId | string = DEFAULT_BUILT_IN_PROJECT_DEMO_ID,
+      options?: LoadBuiltInDemoOptions,
+    ): Promise<boolean> => {
+      const silent = Boolean(options?.silent);
+      const seq = ++builtInDemoSeqRef.current;
+      builtInDemoAbortRef.current?.abort();
+      const controller = new AbortController();
+      builtInDemoAbortRef.current = controller;
+
+      const startImportSeq = safeGetImportSeq();
+      if (!silent) {
+        onOperationError(null);
+      }
+      safeSetBuiltInDemoStatus('loading');
+
+      const resolvedBaseUrl =
+        builtInDemoBaseUrl ?? (import.meta.env.BASE_URL || '/');
+
+      try {
+        const fetched = await fetchBuiltInProjectDemoFiles(demoId, resolvedBaseUrl, {
+          signal: controller.signal,
+          fetchImpl: builtInDemoFetchImpl,
+          timeoutMs: builtInDemoTimeoutMs,
+        });
+
+        if (seq !== builtInDemoSeqRef.current || controller.signal.aborted) {
+          return false;
+        }
+
+        if (silent) {
+          const liveTabsState = captureWorkspaceTabsState();
+          const isSingleUntouched =
+            liveTabsState.tabs.length === 1 &&
+            isUntouchedDefaultSampleTab(liveTabsState.tabs[0]!);
+          const guard = evaluateColdStartDemoGuard({
+            isHydrating: isHydratingRef.current,
+            hasActiveProject: projectIndexRef.current !== null,
+            registeredProjectCount: registeredProjectsRef.current.length,
+            importSeqUnchanged: safeGetImportSeq() === startImportSeq,
+            isSingleUntouchedDefaultTab: isSingleUntouched,
+            liveActive3DDirty: liveActive3DDirtyRef.current,
+          });
+          if (!guard.allowed) {
+            safeSetBuiltInDemoStatus('skipped');
+            return false;
+          }
+        }
+
+        const deterministicProjectId = getBuiltInDemoProjectId(fetched.manifest.id);
+        const expectedCommitImportSeq = safeGetImportSeq() + 1;
+        const index = await importProjectFromFolder(
+          fetched.files,
+          fetched.manifest.name,
+          {
+            persistToStorage: false,
+            isBuiltInDemo: true,
+            suppressMobileDrawerReveal: silent,
+            projectId: deterministicProjectId,
+            silentProgress: silent,
+          },
+        );
+
+        if (seq !== builtInDemoSeqRef.current || controller.signal.aborted) {
+          return false;
+        }
+
+        if (!index) {
+          if (silent) {
+            safeSetBuiltInDemoStatus(
+              safeGetImportSeq() !== expectedCommitImportSeq ? 'skipped' : 'error',
+            );
+          } else {
+            safeSetBuiltInDemoStatus('error');
+            onOperationError(
+              t('projectTree.demoLoadErrorNotice', {
+                name: fetched.manifest.name,
+                reason: t('runtime.projectImportFolderFailed'),
+              }),
+            );
+          }
+          return false;
+        }
+
+        builtInDemoElectronicGroupHintRef.current = fetched.manifest.defaultElectronicGroupHint
+          ? {
+              projectId: index.id,
+              hint: fetched.manifest.defaultElectronicGroupHint,
+            }
+          : null;
+
+        if (silent) {
+          activeSessionKeyRef.current = resolveProjectSessionKey(index.id);
+          revealProjectTreePanel({ dockedOnly: true });
+        } else {
+          finalizeProjectImport(index, { notice: null });
+        }
+
+        const target = resolveBuiltInDemoStructureTarget(
+          index,
+          fetched.manifest.defaultStructurePath,
+        );
+        if (target) {
+          const loaded = await loadProjectNodeStructure(target.nodeId, target.filePath);
+          if (seq !== builtInDemoSeqRef.current || controller.signal.aborted) {
+            return false;
+          }
+          if (loaded.ok) {
+            let canOpenTab = true;
+            if (silent) {
+              const liveTabsState = captureWorkspaceTabsState();
+              const isSingleUntouched =
+                liveTabsState.tabs.length === 1 &&
+                isUntouchedDefaultSampleTab(liveTabsState.tabs[0]!);
+              canOpenTab = isSingleUntouched && !liveActive3DDirtyRef.current;
+            }
+            if (canOpenTab) {
+              const opened = handleOpenProjectPinnedTab({
+                structure: loaded.structure,
+                sourceLabel: loaded.fileEntry.relativePath,
+                projectNodeId: loaded.node.id,
+                projectFilePath: loaded.fileEntry.relativePath,
+                ioWarnings: loaded.ioWarnings,
+              });
+              if (opened) {
+                setProjectActiveNodeId(loaded.node.id);
+                if (!silent) {
+                  setMainView('3d');
+                }
+              }
+            }
+          }
+        }
+
+        if (!silent) {
+          onInfoNotice(t('projectTree.demoLoadedNotice', { name: index.name }));
+        }
+        safeSetBuiltInDemoStatus('ready');
+        return true;
+      } catch (err) {
+        if (seq !== builtInDemoSeqRef.current || controller.signal.aborted) {
+          return false;
+        }
+        safeSetBuiltInDemoStatus('error');
+        if (!silent) {
+          const fallbackName =
+            getBuiltInProjectDemoDescriptor(demoId)?.fallbackName ?? demoId;
+          const reason = err instanceof Error ? err.message : String(err);
+          onOperationError(
+            t('projectTree.demoLoadErrorNotice', {
+              name: fallbackName,
+              reason,
+            }),
+          );
+        }
+        return false;
+      } finally {
+        if (builtInDemoAbortRef.current === controller) {
+          builtInDemoAbortRef.current = null;
+        }
+      }
+    },
+    [
+      safeGetImportSeq,
+      onOperationError,
+      safeSetBuiltInDemoStatus,
+      builtInDemoBaseUrl,
+      builtInDemoFetchImpl,
+      builtInDemoTimeoutMs,
+      captureWorkspaceTabsState,
+      importProjectFromFolder,
+      t,
+      revealProjectTreePanel,
+      finalizeProjectImport,
+      loadProjectNodeStructure,
+      handleOpenProjectPinnedTab,
+      setProjectActiveNodeId,
+      setMainView,
+      onInfoNotice,
+    ],
+  );
+
+  // Cold-start 4-layer anti-overwrite guard: auto-load default built-in VASP demo
+  // only when hydration finishes with zero registered/active projects and an untouched default tab.
+  useEffect(() => {
+    if (disableColdStartBuiltInDemo) return;
+    if (projectWorkspace.isHydrating) return;
+    if (coldStartEvaluatedRef.current) return;
+    coldStartEvaluatedRef.current = true;
+
+    const liveTabsState = captureWorkspaceTabsState();
+    const isSingleUntouched =
+      liveTabsState.tabs.length === 1 &&
+      isUntouchedDefaultSampleTab(liveTabsState.tabs[0]!);
+    const guard = evaluateColdStartDemoGuard({
+      isHydrating: false,
+      hasActiveProject: projectWorkspace.projectIndex !== null,
+      registeredProjectCount: (projectWorkspace.registeredProjects ?? []).length,
+      importSeqUnchanged: true,
+      isSingleUntouchedDefaultTab: isSingleUntouched,
+      liveActive3DDirty: liveActive3DDirtyRef.current,
+    });
+
+    if (!guard.allowed) {
+      safeSetBuiltInDemoStatus('skipped');
+      return;
+    }
+
+    const startSeq = builtInDemoSeqRef.current;
+    void loadBuiltInProjectDemo(DEFAULT_BUILT_IN_PROJECT_DEMO_ID, { silent: true });
+
+    return () => {
+      if (
+        builtInDemoSeqRef.current === startSeq + 1 &&
+        builtInDemoAbortRef.current !== null
+      ) {
+        builtInDemoAbortRef.current.abort();
+        builtInDemoAbortRef.current = null;
+        coldStartEvaluatedRef.current = false;
+      }
+    };
+  }, [
+    disableColdStartBuiltInDemo,
+    projectWorkspace.isHydrating,
+    projectWorkspace.projectIndex,
+    projectWorkspace.registeredProjects,
+    captureWorkspaceTabsState,
+    safeSetBuiltInDemoStatus,
+    loadBuiltInProjectDemo,
+  ]);
+
   const handleImportProjectZip = useCallback(
     async (file: File): Promise<boolean> => {
+      abortInFlightBuiltInDemo();
       onOperationError(null);
       const index = await importProjectFromZip(file);
       return finalizeProjectImport(index);
     },
-    [onOperationError, importProjectFromZip, finalizeProjectImport],
+    [abortInFlightBuiltInDemo, onOperationError, importProjectFromZip, finalizeProjectImport],
   );
 
   const handleImportProjectFolder = useCallback(
     async (input: FolderImportInput): Promise<boolean> => {
+      abortInFlightBuiltInDemo();
       onOperationError(null);
       const index = await importProjectFromFolder(input);
       return finalizeProjectImport(index);
     },
-    [onOperationError, importProjectFromFolder, finalizeProjectImport],
+    [abortInFlightBuiltInDemo, onOperationError, importProjectFromFolder, finalizeProjectImport],
   );
 
   const handleImportProjectDirectoryHandle = useCallback(
     async (dirHandle: FileSystemDirectoryHandleLike): Promise<boolean> => {
+      abortInFlightBuiltInDemo();
       onOperationError(null);
       const index = await importProjectFromDirectoryHandle(dirHandle);
       return finalizeProjectImport(index);
     },
-    [onOperationError, importProjectFromDirectoryHandle, finalizeProjectImport],
+    [
+      abortInFlightBuiltInDemo,
+      onOperationError,
+      importProjectFromDirectoryHandle,
+      finalizeProjectImport,
+    ],
   );
 
   const handleImportProjectZipHandle = useCallback(
     async (fileHandle: FileSystemFileHandleLike): Promise<boolean> => {
+      abortInFlightBuiltInDemo();
       onOperationError(null);
       const index = await importProjectFromZipHandle(fileHandle);
       return finalizeProjectImport(index);
     },
-    [onOperationError, importProjectFromZipHandle, finalizeProjectImport],
+    [
+      abortInFlightBuiltInDemo,
+      onOperationError,
+      importProjectFromZipHandle,
+      finalizeProjectImport,
+    ],
   );
 
   const handlePickProjectDirectoryHandle = useCallback(async (): Promise<boolean> => {
+    abortInFlightBuiltInDemo();
     onOperationError(null);
     const index = await pickAndImportDirectoryHandle();
     return finalizeProjectImport(index);
-  }, [onOperationError, pickAndImportDirectoryHandle, finalizeProjectImport]);
+  }, [
+    abortInFlightBuiltInDemo,
+    onOperationError,
+    pickAndImportDirectoryHandle,
+    finalizeProjectImport,
+  ]);
 
   const handlePickProjectZipHandle = useCallback(async (): Promise<boolean> => {
+    abortInFlightBuiltInDemo();
     onOperationError(null);
     const index = await pickAndImportZipHandle();
     return finalizeProjectImport(index);
-  }, [onOperationError, pickAndImportZipHandle, finalizeProjectImport]);
+  }, [
+    abortInFlightBuiltInDemo,
+    onOperationError,
+    pickAndImportZipHandle,
+    finalizeProjectImport,
+  ]);
 
   const projectName = projectWorkspace.projectIndex?.name ?? '';
 
@@ -876,11 +1214,23 @@ export function useProjectElectronicBridge({
           void ensureActiveTabHydrated();
           return;
         }
-        const matchedGroup = findElectronicGroupForStructureNode(
+        const directMatchedGroup = findElectronicGroupForStructureNode(
           projectWorkspace.electronicGroups,
           index,
           activeTreeNodeId,
         );
+        const hintForProject =
+          builtInDemoElectronicGroupHintRef.current?.projectId === index.id
+            ? builtInDemoElectronicGroupHintRef.current.hint
+            : null;
+        const matchedGroup =
+          directMatchedGroup ??
+          (projectWorkspace.isEphemeralProject || hintForProject !== null
+            ? resolveBuiltInDemoElectronicGroup(
+                projectWorkspace.electronicGroups,
+                hintForProject,
+              )
+            : null);
         if (!matchedGroup) {
           void ensureActiveTabHydrated();
           return;
@@ -934,6 +1284,7 @@ export function useProjectElectronicBridge({
       setMainView,
       projectWorkspace.projectIndex,
       projectWorkspace.electronicGroups,
+      projectWorkspace.isEphemeralProject,
       clearStaleActiveResourceForTarget,
       activeTreeNodeId,
       electronicWorkspace.electronicTabs,
@@ -951,6 +1302,8 @@ export function useProjectElectronicBridge({
 
   return useMemo(
     () => ({
+      builtInDemoStatus: resolvedBuiltInDemoStatus,
+      loadBuiltInProjectDemo,
       electronicGapSummary,
       activeElectronicNodeIds,
       syncThemeAcrossSessions,
@@ -982,6 +1335,8 @@ export function useProjectElectronicBridge({
       handleChangeMainView,
     }),
     [
+      resolvedBuiltInDemoStatus,
+      loadBuiltInProjectDemo,
       electronicGapSummary,
       activeElectronicNodeIds,
       syncThemeAcrossSessions,

@@ -93,17 +93,21 @@ export function useWorkspaceChromeLayout({
     }
   }, [isProjectHydrating, hasActiveProject, projectTreeMode]);
 
-  const revealProjectTreePanel = useCallback(() => {
-    if (isProjectTreeOverlay) {
-      setOverlayInspectorOpen(false);
-      if (isBottomSheetMode && mobileSheetSnap !== 'collapsed') {
-        mobileSheetAnimateToRef.current?.('collapsed');
+  const revealProjectTreePanel = useCallback(
+    (options?: { readonly dockedOnly?: boolean }) => {
+      if (isProjectTreeOverlay) {
+        if (options?.dockedOnly) return;
+        setOverlayInspectorOpen(false);
+        if (isBottomSheetMode && mobileSheetSnap !== 'collapsed') {
+          mobileSheetAnimateToRef.current?.('collapsed');
+        }
+        setOverlayProjectTreeOpen(true);
+      } else {
+        setDockedProjectTreeOpen(true);
       }
-      setOverlayProjectTreeOpen(true);
-    } else {
-      setDockedProjectTreeOpen(true);
-    }
-  }, [isProjectTreeOverlay, isBottomSheetMode, mobileSheetSnap]);
+    },
+    [isProjectTreeOverlay, isBottomSheetMode, mobileSheetSnap],
+  );
 
   const closeProjectTreePanels = useCallback(() => {
     setDockedProjectTreeOpen(false);

@@ -57,6 +57,8 @@ export const enProject = {
   'projectTree.switchStructureAria': 'Load {file} from {node}',
   'projectTree.loadErrorNotice': 'Could not open {name}: {reason}',
   'projectTree.importedNotice': 'Loaded project "{name}" with {count} calculation folder(s).',
+  'projectTree.demoLoadedNotice': 'Loaded built-in demo project "{name}" in memory.',
+  'projectTree.demoLoadErrorNotice': 'Could not load built-in demo "{name}": {reason}',
   'projectTree.open3dAria': 'Open 3D structure for {name}',
   'projectTree.open3dTitle': 'Open 3D structure',
   'projectTree.plotElectronicAria': 'Plot Band & DOS for {name}',

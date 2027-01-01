@@ -408,6 +408,26 @@ export function useWorkspaceTabs({
         colorPalette: effectivePalette,
         projection: tab.cameraState?.projection ?? tab.settings.projection,
       };
+      liveRef.current = {
+        ...liveRef.current,
+        editor: tab.editor,
+        formula: formatChemicalFormula(tab.editor.current),
+        sourceLabel: tab.sourceLabel,
+        activeSampleId: tab.activeSampleId,
+        ioWarnings: tab.ioWarnings,
+        settings: effectiveSettings,
+        polyhedraAutoEnabled: tab.polyhedraAutoEnabled ?? false,
+        hasCustomColorPalette: tabHasCustomPalette,
+        vectorField: tab.vectorField,
+        interactionMode: tab.interactionMode,
+        measurementKeys: tab.measurementKeys,
+        measurementMode: tab.measurementMode ?? 'distance',
+        measurements: tab.measurements ?? [],
+        pendingMeasurementKeys: tab.pendingMeasurementKeys ?? [],
+        activeAxisPreset: tab.activeAxisPreset,
+        symprec: tab.symprec,
+        symmetryAnalysis: tab.symmetryAnalysis,
+      };
       hydrateEditorSession({
         editor: tab.editor,
         sourceLabel: tab.sourceLabel,

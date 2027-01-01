@@ -222,11 +222,13 @@ export function createProjectLifecycleController(
   const resetToEmptyWorkspaceState = (): void => {
     resetTransientActiveSessionState();
     const emptyExpanded = new Set<string>();
+    if (refs.isEphemeralProjectRef) refs.isEphemeralProjectRef.current = false;
     refs.projectIndexRef.current = null;
     refs.activeProjectIdRef.current = null;
     refs.groupOverridesRef.current = {};
     refs.expandedNodeIdsRef.current = emptyExpanded;
     refs.overviewExpandedFolderIdsRef.current = emptyExpanded;
+    setters.setIsEphemeralProject?.(false);
     setters.setProjectIndex(null);
     setters.setActiveProjectIdState(null);
     setters.setGroupOverridesState({});
@@ -256,11 +258,13 @@ export function createProjectLifecycleController(
         nextOverviewExpanded,
       );
     }
+    if (refs.isEphemeralProjectRef) refs.isEphemeralProjectRef.current = false;
     refs.projectIndexRef.current = state.index;
     refs.activeProjectIdRef.current = state.index.id;
     refs.expandedNodeIdsRef.current = hydratedExpanded;
     refs.overviewExpandedFolderIdsRef.current = nextOverviewExpanded;
     refs.groupOverridesRef.current = hydratedOverrides;
+    setters.setIsEphemeralProject?.(false);
     setters.setProjectIndex(state.index);
     setters.setActiveProjectIdState(state.index.id);
     setters.setProjectReferenceNodeIdState(state.referenceNodeId);
@@ -593,11 +597,27 @@ export function createProjectLifecycleController(
 
   const clearProjectCache = async (targetProjectId: string): Promise<boolean> => {
     if (!targetProjectId) return false;
-    const result = await clearProjectCacheData(targetProjectId, refs.storageOptionsRef.current);
-
     const isActiveTarget =
       refs.activeProjectIdRef.current === targetProjectId ||
       refs.projectIndexRef.current?.id === targetProjectId;
+
+    if (isActiveTarget && refs.isEphemeralProjectRef?.current) {
+      refs.memoryTextCacheRef.current = new Map();
+      resetElectronicCacheGuard();
+      const currentIdx = refs.projectIndexRef.current;
+      if (currentIdx) {
+        const uncachedIdx = applyCachedFlagsToProjectIndex(currentIdx, new Set());
+        if (uncachedIdx !== currentIdx) {
+          refs.projectIndexRef.current = uncachedIdx;
+          setters.setProjectIndex(uncachedIdx);
+        }
+      }
+      refs.onProjectCacheClearedRef.current?.(targetProjectId);
+      return true;
+    }
+
+    const result = await clearProjectCacheData(targetProjectId, refs.storageOptionsRef.current);
+
     if (isActiveTarget) {
       refs.memoryTextCacheRef.current = new Map();
       resetElectronicCacheGuard();
@@ -623,6 +643,24 @@ export function createProjectLifecycleController(
     const isRemovingActive =
       refs.activeProjectIdRef.current === targetProjectId ||
       refs.projectIndexRef.current?.id === targetProjectId;
+
+    if (isRemovingActive && refs.isEphemeralProjectRef?.current) {
+      const removeSeq = ++refs.importSeqRef.current;
+      const isStale = () => !refs.isMountedRef.current || refs.importSeqRef.current !== removeSeq;
+
+      liveSync.stopActiveWatcher();
+      resetToEmptyWorkspaceState();
+      refs.onProjectCacheClearedRef.current?.(targetProjectId);
+      if (isStale()) return false;
+
+      const fallbackRegisteredId = refs.registeredProjectsRef.current.find(
+        (entry) => entry.projectId !== targetProjectId,
+      )?.projectId;
+      if (fallbackRegisteredId) {
+        await switchProject(fallbackRegisteredId);
+      }
+      return true;
+    }
 
     if (!isRemovingActive) {
       const result = await removePersistedProject(targetProjectId, refs.storageOptionsRef.current);

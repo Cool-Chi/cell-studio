@@ -328,11 +328,13 @@ export function createProjectFileAccessController(
       return { ok: true, text, node, fileEntry: resolveObservedEntryStat(fileEntry, size, lastModified, false) };
     }
 
-    // 3. IndexedDB persistent cache hit
-    const fromDb = await loadCachedProjectFile(fileEntry.relativePath, getScopedStorageOptions());
-    if (fromDb !== null) {
-      refs.memoryTextCacheRef.current.set(fileEntry.relativePath, fromDb);
-      return { ok: true, text: fromDb, node, fileEntry };
+    // 3. IndexedDB persistent cache hit (skipped for ephemeral memory-only sessions)
+    if (!refs.isEphemeralProjectRef?.current) {
+      const fromDb = await loadCachedProjectFile(fileEntry.relativePath, getScopedStorageOptions());
+      if (fromDb !== null) {
+        refs.memoryTextCacheRef.current.set(fileEntry.relativePath, fromDb);
+        return { ok: true, text: fromDb, node, fileEntry };
+      }
     }
 
     // 4. On-demand read from current session folder File handle
@@ -413,9 +415,11 @@ export function createProjectFileAccessController(
       }
     }
 
-    // 5. Fallback to IndexedDB cache if present
-    const fromDb = await loadCachedProjectFile(fileEntry.relativePath, getScopedStorageOptions());
-    if (fromDb !== null) return { ok: true, text: sliceTailText(fromDb, tailBytes), node, fileEntry };
+    // 5. Fallback to IndexedDB cache if present (skipped for ephemeral memory-only sessions)
+    if (!refs.isEphemeralProjectRef?.current) {
+      const fromDb = await loadCachedProjectFile(fileEntry.relativePath, getScopedStorageOptions());
+      if (fromDb !== null) return { ok: true, text: sliceTailText(fromDb, tailBytes), node, fileEntry };
+    }
 
     return makeUncachedFailure(refs, fileEntry.relativePath, true);
   };
@@ -484,10 +488,12 @@ export function createProjectFileAccessController(
       };
     }
 
-    // 4. Cached text fallback (in-memory or IndexedDB)
+    // 4. Cached text fallback (in-memory or IndexedDB for persisted projects)
     const cachedText =
       refs.memoryTextCacheRef.current.get(fileEntry.relativePath) ??
-      (await loadCachedProjectFile(fileEntry.relativePath, getScopedStorageOptions()));
+      (refs.isEphemeralProjectRef?.current
+        ? null
+        : await loadCachedProjectFile(fileEntry.relativePath, getScopedStorageOptions()));
     if (cachedText !== null) {
       const encoded = new TextEncoder().encode(cachedText);
       const singleChunkStream: AsyncIterable<Uint8Array> = (async function* () {
@@ -705,10 +711,12 @@ export function createProjectFileAccessController(
               refs.projectIndexRef.current = patchedIndex;
               setters.setProjectIndex(patchedIndex);
               refs.watcherRef.current?.updateBaseline(patchedIndex);
-              void updatePersistedProjectUiState(
-                { index: patchedIndex },
-                getScopedStorageOptions(),
-              ).catch(() => {});
+              if (!refs.isEphemeralProjectRef?.current) {
+                void updatePersistedProjectUiState(
+                  { index: patchedIndex },
+                  getScopedStorageOptions(),
+                ).catch(() => {});
+              }
               const patchedNode = findProjectNodeById(patchedIndex.rootNodes, nodeId);
               if (patchedNode) activeRead = { ...fallbackRead, node: patchedNode };
             }

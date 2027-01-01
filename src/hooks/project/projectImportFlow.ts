@@ -1,6 +1,7 @@
 import type { TranslationKey } from '../../i18n';
 import {
   ZipReaderError,
+  applyCachedFlagsToProjectIndex,
   extractZipEntryText,
   findMatchingPersistedHandleProjectId,
   persistActiveProjectHandle,
@@ -44,6 +45,7 @@ import {
 import {
   CACHE_EXTRACTION_BATCH_SIZE,
   type FolderImportInput,
+  type ImportProjectFolderOptions,
   type ProjectLiveSyncController,
   type ProjectWorkspaceRuntimeContext,
 } from './projectWorkspaceTypes';
@@ -52,6 +54,7 @@ export interface ProjectImportController {
   readonly importProjectFromFolder: (
     input: FolderImportInput,
     projectNameHint?: string,
+    options?: ImportProjectFolderOptions,
   ) => Promise<ProjectIndex | null>;
   readonly importProjectFromZip: (file: File) => Promise<ProjectIndex | null>;
   readonly importProjectFromDirectoryHandle: (
@@ -129,9 +132,59 @@ export function createProjectImportController(
       readonly extraWarning?: ProjectCacheWarningCode | null;
       readonly sourceKind?: ProjectSourceKind;
       readonly rootPathLabel?: string;
+      readonly persistToStorage?: boolean;
     },
   ): Promise<ProjectIndex | null> => {
     const defaultExpanded = collectDefaultExpandedIds(scannedIndex.rootNodes);
+
+    if (saveExtraOptions?.persistToStorage === false) {
+      if (importSeq !== refs.importSeqRef.current) return null;
+
+      const memoryIndex = applyCachedFlagsToProjectIndex(
+        scannedIndex,
+        new Set(extractedTexts.keys()),
+      );
+      const nextExpanded = new Set(defaultExpanded);
+      const defaultOverviewExpanded = new Set(
+        collectDefaultOverviewExpandedIds(memoryIndex),
+      );
+
+      resetElectronicCacheGuard();
+      if (refs.isEphemeralProjectRef) refs.isEphemeralProjectRef.current = true;
+      refs.memoryTextCacheRef.current = new Map(extractedTexts);
+      refs.projectIndexRef.current = memoryIndex;
+      refs.activeProjectIdRef.current = memoryIndex.id;
+      refs.groupOverridesRef.current = {};
+      refs.expandedNodeIdsRef.current = nextExpanded;
+      refs.overviewExpandedByProjectRef.current.set(
+        memoryIndex.id,
+        defaultOverviewExpanded,
+      );
+      refs.overviewExpandedFolderIdsRef.current = defaultOverviewExpanded;
+      setters.setIsEphemeralProject?.(true);
+      setters.setProjectIndex(memoryIndex);
+      setters.setActiveProjectIdState(memoryIndex.id);
+      setters.setGroupOverridesState({});
+      setters.setStaleActiveResource(null);
+      setters.setProjectReferenceNodeIdState(null);
+      setters.setActiveNodeIdState(null);
+      setters.setSelectedNodeIdsState(new Set());
+      setters.setExpandedNodeIds(nextExpanded);
+      setters.setOverviewExpandedFolderIdsState(defaultOverviewExpanded);
+      setters.setSearchQuery('');
+      setters.setFilterMode('all');
+      setters.setStorageMode('memory');
+      setters.setStorageWarnings([]);
+      setters.setImportProgress({
+        status: 'ready',
+        processedFiles: extractedTexts.size,
+        totalFiles: extractedTexts.size,
+        errorMessage: null,
+        warnings: [],
+      });
+      return memoryIndex;
+    }
+
     const initialState: PersistedProjectState = {
       index: scannedIndex,
       referenceNodeId: null,
@@ -164,6 +217,7 @@ export function createProjectImportController(
     );
 
     resetElectronicCacheGuard();
+    if (refs.isEphemeralProjectRef) refs.isEphemeralProjectRef.current = false;
     refs.memoryTextCacheRef.current = new Map(extractedTexts);
     refs.projectIndexRef.current = saved.state.index;
     refs.activeProjectIdRef.current = saved.state.index.id;
@@ -174,6 +228,7 @@ export function createProjectImportController(
       defaultOverviewExpanded,
     );
     refs.overviewExpandedFolderIdsRef.current = defaultOverviewExpanded;
+    setters.setIsEphemeralProject?.(false);
     setters.setProjectIndex(saved.state.index);
     setters.setActiveProjectIdState(saved.state.index.id);
     setters.setGroupOverridesState({});
@@ -264,15 +319,18 @@ export function createProjectImportController(
     extractOne: (
       item: TItem,
     ) => Promise<{ readonly path: string; readonly text: string } | null>,
+    silentProgress = false,
   ): Promise<Map<string, string> | null> => {
     const totalToCache = items.length;
-    setters.setImportProgress({
-      status: 'caching',
-      processedFiles: 0,
-      totalFiles: totalToCache,
-      errorMessage: null,
-      warnings: [],
-    });
+    if (!silentProgress) {
+      setters.setImportProgress({
+        status: 'caching',
+        processedFiles: 0,
+        totalFiles: totalToCache,
+        errorMessage: null,
+        warnings: [],
+      });
+    }
 
     const extractedTexts = new Map<string, string>();
     for (let i = 0; i < totalToCache; i += CACHE_EXTRACTION_BATCH_SIZE) {
@@ -285,13 +343,15 @@ export function createProjectImportController(
       }
 
       const processed = Math.min(i + batch.length, totalToCache);
-      setters.setImportProgress({
-        status: 'caching',
-        processedFiles: processed,
-        totalFiles: totalToCache,
-        errorMessage: null,
-        warnings: [],
-      });
+      if (!silentProgress) {
+        setters.setImportProgress({
+          status: 'caching',
+          processedFiles: processed,
+          totalFiles: totalToCache,
+          errorMessage: null,
+          warnings: [],
+        });
+      }
       if (processed < totalToCache) await yieldToEventLoop();
     }
 
@@ -425,10 +485,16 @@ export function createProjectImportController(
   const importProjectFromFolder = async (
     input: FolderImportInput,
     projectNameHint?: string,
+    options?: ImportProjectFolderOptions,
   ): Promise<ProjectIndex | null> => {
+    const persistToStorage = options?.persistToStorage !== false;
+    const isBuiltInDemo = Boolean(options?.isBuiltInDemo);
+    const silentProgress = Boolean(options?.silentProgress);
     const importSeq = ++refs.importSeqRef.current;
     liveSync.stopActiveWatcher();
-    setters.setImportProgress(createScanningImportProgress());
+    if (!silentProgress) {
+      setters.setImportProgress(createScanningImportProgress());
+    }
 
     try {
       const collected = isFileSystemEntryArray(input)
@@ -443,10 +509,16 @@ export function createProjectImportController(
           ? { lastModified: item.file.lastModified }
           : {}),
       }));
-      const scannedIndex = scanProjectFiles(rawInputs, {
+      const rawScannedIndex = scanProjectFiles(rawInputs, {
         projectName: deriveFolderProjectName(collected, projectNameHint),
         sourceType: 'folder',
+        ...(options?.projectId ? { projectId: options.projectId } : {}),
       });
+      const trimmedHint = projectNameHint?.trim();
+      const scannedIndex: ProjectIndex =
+        isBuiltInDemo && trimmedHint && rawScannedIndex.name !== trimmedHint
+          ? { ...rawScannedIndex, name: trimmedHint }
+          : rawScannedIndex;
 
       const fileBySourcePath = new Map<string, File>();
       for (const item of collected) fileBySourcePath.set(item.sourcePath, item.file);
@@ -467,6 +539,7 @@ export function createProjectImportController(
             return null;
           }
         },
+        silentProgress,
       );
       if (!extractedTexts) return null;
 
@@ -476,9 +549,11 @@ export function createProjectImportController(
       return await finalizeImportedProject(importSeq, scannedIndex, extractedTexts, {
         sourceKind: 'folder-upload',
         rootPathLabel: scannedIndex.name,
+        persistToStorage,
       });
     } catch (err) {
       if (importSeq !== refs.importSeqRef.current) return null;
+      if (silentProgress) return null;
       return reportImportError(err, 'runtime.projectImportFolderFailed');
     }
   };

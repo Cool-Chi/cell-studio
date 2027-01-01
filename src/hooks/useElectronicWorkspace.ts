@@ -224,6 +224,7 @@ export function useElectronicWorkspace(
     mountedHandleKind = null,
     handlePermission = 'none',
     electronicCacheOptions,
+    disablePersistentElectronicCache = false,
     plotPrefsStorage,
     unfoldingWorkerFactory,
     forceUnfoldingFallback = false,
@@ -245,6 +246,9 @@ export function useElectronicWorkspace(
   const handlePermissionRef = useLatestRef(handlePermission);
   const electronicCacheOptionsRef = useLatestRef(electronicCacheOptions);
   const electronicCacheGuardRef = useLatestRef(electronicCacheGuard);
+  const disablePersistentElectronicCacheRef = useLatestRef(
+    disablePersistentElectronicCache,
+  );
   const groupOverridesRef = useLatestRef(groupOverrides);
 
   const effectiveGroups = useMemo(
@@ -548,6 +552,7 @@ export function useElectronicWorkspace(
         handlePermissionRef,
         electronicCacheOptionsRef,
         electronicCacheGuardRef,
+        disablePersistentElectronicCacheRef,
         groupOverridesRef,
         effectiveGroupsRef,
         plotSettingsRef,

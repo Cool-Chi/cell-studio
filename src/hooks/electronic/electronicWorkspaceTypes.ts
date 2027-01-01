@@ -425,6 +425,8 @@ export interface UseElectronicWorkspaceOptions {
   readonly handlePermission?: HandlePermissionState;
   /** Optional IndexedDB binary cache options (primarily for deterministic testing). */
   readonly electronicCacheOptions?: ElectronicCacheOptions;
+  /** When `true` (e.g. ephemeral built-in demo), bypasses IndexedDB `electronic_cache` reads and writes while keeping RAM hot cache. */
+  readonly disablePersistentElectronicCache?: boolean;
   /** Optional storage override for persisted plot style preferences (primarily for testing). */
   readonly plotPrefsStorage?: StorageLike | null;
   /** Optional Web Worker factory override for band unfolding (primarily for deterministic tests). */
@@ -688,6 +690,7 @@ export interface ElectronicWorkspaceRefs {
   readonly handlePermissionRef: MutableBox<HandlePermissionState>;
   readonly electronicCacheOptionsRef: MutableBox<ElectronicCacheOptions | undefined>;
   readonly electronicCacheGuardRef: MutableBox<ElectronicCacheGuard | undefined>;
+  readonly disablePersistentElectronicCacheRef?: MutableBox<boolean>;
   readonly groupOverridesRef: MutableBox<
     Readonly<Record<string, ElectronicGroupOverride>> | undefined
   >;
