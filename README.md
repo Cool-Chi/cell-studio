@@ -20,7 +20,7 @@
 
 <p>
   <a href="https://github.com/Cool-Chi/cell-studio/actions/workflows/deploy.yml"><img src="https://img.shields.io/github/actions/workflow/status/Cool-Chi/cell-studio/deploy.yml?style=flat-square&label=Deploy%20PWA&logo=githubactions&logoColor=white" alt="Deploy PWA Status" /></a>
-  <img src="https://img.shields.io/badge/Version-v1.3.3-1D4ED8?style=flat-square" alt="Version v1.3.3" />
+  <img src="https://img.shields.io/badge/Version-v1.3.8-1D4ED8?style=flat-square" alt="Version v1.3.8" />
   <img src="https://img.shields.io/badge/TypeScript-5.7-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript 5.7" />
   <img src="https://img.shields.io/badge/React-19-149ECA?style=flat-square&logo=react&logoColor=white" alt="React 19" />
   <img src="https://img.shields.io/badge/Three.js-0.172-000000?style=flat-square&logo=threedotjs&logoColor=white" alt="Three.js 0.172" />
@@ -70,13 +70,25 @@ CellStudio 是執行於瀏覽器的 VASP 結構檢視、晶體編輯、能帶／
 
 <div align="center">
   <p>
-    <img src="docs/images/preview-3d.jpeg" alt="CellStudio 3D 結構檢視與編輯" width="920" /><br />
-    <sub>3D 結構檢視與編輯</sub>
+    <img src="docs/images/preview-desktop-3d.png" alt="CellStudio 桌面版 3D 晶體結構檢視與編輯" width="920" /><br />
+    <sub>桌面版: 3D 晶體結構檢視與專案樹 (CsPbBr3)</sub>
   </p>
   <p>
-    <img src="docs/images/preview-band-dos.jpeg" alt="CellStudio 能帶結構與 DOS" width="920" /><br />
-    <sub>能帶結構與 DOS</sub>
+    <img src="docs/images/preview-desktop-electronic.png" alt="CellStudio 桌面版能帶結構與態密度 (DOS)" width="920" /><br />
+    <sub>桌面版: 能帶結構, LORBIT=11 軌域投影與態密度 (DOS)</sub>
   </p>
+  <table>
+    <tr>
+      <td align="center">
+        <img src="docs/images/preview-mobile-3d.png" alt="CellStudio 行動版 3D 晶體結構檢視" width="300" /><br />
+        <sub>行動版: 3D 晶體結構檢視</sub>
+      </td>
+      <td align="center">
+        <img src="docs/images/preview-mobile-electronic.png" alt="CellStudio 行動版能帶結構與態密度 (DOS)" width="300" /><br />
+        <sub>行動版: 能帶結構與態密度 (DOS)</sub>
+      </td>
+    </tr>
+  </table>
 </div>
 
 ---
@@ -85,6 +97,7 @@ CellStudio 是執行於瀏覽器的 VASP 結構檢視、晶體編輯、能帶／
 
 ### 核心功能
 
+- **內建 CsPbBr3 VASP 專案範本**: 首次開啟且尚無本機專案時自動以純記憶體會話載入完整立方鈣鈦礦 `CsPbBr3` 範例 (含弛豫結構, `band/` `LORBIT=11` `PROCAR` 軌域投影與 `dos/` 態密度, 零 IndexedDB 寫入且離線靜默降級), 亦可隨時於匯入彈窗一鍵重新載入.
 - **VASP 與多格式讀寫**：支援 VASP 4/5（含各種縮放因子、非連續重複元素、Fortran `D` 記號與 `Selective dynamics`）、CIF 1.1、XYZ 與 `.cellstudio.json` 工作區快照。檔案選擇器不設 `accept` 副檔名過濾，方便行動裝置開啟無副檔名的 `POSCAR`／`CONTCAR`；匯出時會檢查元素順序是否異動並提示核對 `POTCAR`。
 - **多專案管理、雙軌側欄與唯讀檢視器**：直接掛載本機計算資料夾句柄或惰性解壓 `.zip`（掃描期不讀取 `WAVECAR`／`CHGCAR` 本體，其中 `WAVECAR` 僅保留路徑索引供反折疊按需切片），支援頂部多專案即時切換與 IndexedDB v3 動態快取配額；側欄提供 `Overview`（融合電子群組與純 3D 容器、Compact Folders）與 `Files`（原始目錄瀏覽，含 `INCAR`／`KPOINTS`／`OSZICAR`／`OUTCAR` 與腳本檔）雙軌視圖，內建零依賴唯讀文字檔檢視器與雙引擎資料夾同步。
 - **能帶結構與 DOS 多分頁繪圖**：以單一 `[3D | 能帶與 DOS]` 按鈕切換視圖（共用同一個 WebGL Context，不重新載入畫面），雙視圖共用分頁列支援最多 16 張電子結構分頁、4 槽位 RAM LRU 熱快取與每專案獨立工作區快照。原生 SVG 繪圖引擎支援 `PROCAR` 串流投影（Colorline／Fatband）、`ISPIN=2` 鏡像 DOS、跨目錄自洽 $E_F$ 對齊、帶隙 $E_g$ 標註、`2.5×` 放大鏡，以及 `.svg` 與 300／600 DPI `.png` 匯出。
@@ -180,7 +193,7 @@ npm run dev
 | 文件 | 說明 |
 |---|---|
 | [`AGENTS.md`](AGENTS.md) | 專案治理憲法、路由表、開發鐵律與發版邊界 |
-| [`PROJECT_STATE.md`](PROJECT_STATE.md) | 目前版本（`v1.3.3`）、實測基準（檔數、測試數與各項統計單一來源）、里程碑紀錄與 `src/` / `tests/` 檔案結構 |
+| [`PROJECT_STATE.md`](PROJECT_STATE.md) | 目前版本, 實測基準 (檔數, 測試數與各項統計單一來源), 里程碑紀錄與 `src/` / `tests/` 檔案結構 |
 | [`CHANGELOG.md`](CHANGELOG.md) | 繁體中文版本更新歷史與 Keep a Changelog 發版紀錄 |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | 單向資料流、無頭與渲染分層隔離矩陣、座標／`renderOrder` 慣例與 `manualChunks` 分包策略 |
 | [`docs/COMPONENTS.md`](docs/COMPONENTS.md) | UI 元件索引與切片邊界（`RightPanelShell`、`InspectorPanel`、`ProjectTreeSidebar`、繪圖圖層與彈窗） |
@@ -232,13 +245,25 @@ CellStudio is a browser-based VASP crystal structure viewer, editor, band/DOS pl
 
 <div align="center">
   <p>
-    <img src="docs/images/preview-3d.jpeg" alt="CellStudio 3D Structure Viewer & Editor" width="920" /><br />
-    <sub>3D Structure Viewer &amp; Editor</sub>
+    <img src="docs/images/preview-desktop-3d.png" alt="CellStudio Desktop 3D Crystal Structure Viewer &amp; Editor" width="920" /><br />
+    <sub>Desktop: 3D Crystal Structure Viewer &amp; Project Tree (CsPbBr3)</sub>
   </p>
   <p>
-    <img src="docs/images/preview-band-dos.jpeg" alt="CellStudio Band Structure & DOS" width="920" /><br />
-    <sub>Band Structure &amp; DOS</sub>
+    <img src="docs/images/preview-desktop-electronic.png" alt="CellStudio Desktop Band Structure &amp; DOS" width="920" /><br />
+    <sub>Desktop: Band Structure, LORBIT=11 Orbital Projections &amp; DOS</sub>
   </p>
+  <table>
+    <tr>
+      <td align="center">
+        <img src="docs/images/preview-mobile-3d.png" alt="CellStudio Mobile 3D Crystal Structure Viewer" width="300" /><br />
+        <sub>Mobile: 3D Crystal Structure Viewer</sub>
+      </td>
+      <td align="center">
+        <img src="docs/images/preview-mobile-electronic.png" alt="CellStudio Mobile Band Structure &amp; DOS" width="300" /><br />
+        <sub>Mobile: Band Structure &amp; DOS</sub>
+      </td>
+    </tr>
+  </table>
 </div>
 
 ---
@@ -247,6 +272,7 @@ CellStudio is a browser-based VASP crystal structure viewer, editor, band/DOS pl
 
 ### Core Features
 
+- **Built-in CsPbBr3 VASP Project Demo**: On first visit with no local projects, automatically mounts a complete cubic `CsPbBr3` VASP project in a pure-memory zero-IDB session (relaxed structure, `band/` with `LORBIT=11` `PROCAR` orbital projections, and `dos/` density of states, with silent offline fallback), and can be reloaded anytime from the Import modal.
 - **VASP & Multi-Format I/O**: Parses VASP 4/5 (including all scale-factor conventions, non-contiguous species, Fortran `D` exponents, and `Selective dynamics`), CIF 1.1, XYZ, and `.cellstudio.json` workspace snapshots. File pickers impose zero `accept` filters for extensionless `POSCAR`/`CONTCAR` files, and exports warn on `POTCAR` species-order changes.
 - **Multi-Project Tree, Dual-Track Sidebar & File Viewer**: Mounts local directories via File System Access handles or lazy `.zip` archives (zero `getFile()` on `WAVECAR`/`CHGCAR` during scan; `WAVECAR` retains path metadata for on-demand unfolding slices), supports instant multi-project switching with IndexedDB v3 dynamic cache quotas, pairs an `Overview` (merged electronic groups & 3D containers, Compact Folders) / `Files` (raw directory browsing for `INCAR`/`KPOINTS`/`OSZICAR`/`OUTCAR`/scripts) dual-track sidebar, and includes a zero-dependency read-only text viewer alongside dual-engine live sync.
 - **Multi-Tab Band Structure & DOS Plotting**: Single `[3D | Band & DOS]` toggle over one persistent WebGL context (`0px` shift), sharing a unified tab bar with up to 16 electronic tabs, a 4-slot RAM LRU hot cache, and per-project workspace snapshots. Native SVG rendering supports streaming `PROCAR` projections (Colorline/Fatband), `ISPIN=2` spin polarization, cross-directory SCF Fermi alignment, $E_g$ callouts, `2.5×` loupe, and `.svg` / 300–600 DPI `.png` export.
@@ -342,7 +368,7 @@ Available scripts in `package.json`:
 | Document | Description |
 |---|---|
 | [`AGENTS.md`](AGENTS.md) | Governance constitution, context routing table, architectural invariants, and release boundaries |
-| [`PROJECT_STATE.md`](PROJECT_STATE.md) | Current release status (`v1.3.3`), live metrics (single source of truth for counts), milestone roadmap, and full `src/` / `tests/` tree |
+| [`PROJECT_STATE.md`](PROJECT_STATE.md) | Current release status, live metrics (single source of truth for counts), milestone roadmap, and full `src/` / `tests/` tree |
 | [`CHANGELOG.md`](CHANGELOG.md) | Release history (Traditional Chinese, Keep a Changelog format) |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Unidirectional data flow, headless/renderer isolation matrix, coordinate/`renderOrder` math, and `manualChunks` splitting |
 | [`docs/COMPONENTS.md`](docs/COMPONENTS.md) | UI component inventory and slice boundaries (`RightPanelShell`, `InspectorPanel`, `ProjectTreeSidebar`, plot layers, lazy modals) |
