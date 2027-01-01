@@ -109,7 +109,7 @@
 - **Mode A 雲端可驗證 (Web / PWA)**: AI Studio 完整執行 `VERIFY_CMD` 全綠後交付. 本機對「經中繼且已通過雲端驗證」之一般 Phase 預設**沿用快取** (明標「沿用快取」, 判定機制見 SOP 7.4 `PHASE_CLOSEOUT_SCRIPT`), 不重跑測試與建置; 僅「本機改動 `src/` / `tests/` / `scripts/` / 根組態 (`package.json`, `vite.config.ts`, `tsconfig.json`, `index.html`) / 版號」, 「純本地改碼」, 「使用者明確要求」或「正式發版前」才實跑 `LOCAL_VERIFY_CMD` (明標「實跑」).
 - **基準與腳本慣例**: 實測基準與易變統計數統一見 `PROJECT_STATE.md`; Windows PowerShell 腳本一律以 `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ...` 呼叫, 逾 60 秒之長腳本須內建逾時.
 - **自檢與測試防復發紀律**: (1) **Red-before-Green**: 修 bug 或新增守門前必先見失敗再修綠; (2) **禁止自比常數**: 測試不得拿實作匯出常數與自己比對; (3) **假物件必配真實邊界驗證**: mock / fake 須搭配對應整合或真實邊界測試; (4) **PowerShell 讀檔防純量陷阱**: 腳本讀檔一律以 `@(Get-Content ...)` 強制陣列化, 避免單行檔退化為純量字串 (專案延伸規則見 §4.3).
-- **無頭瀏覽器驗證**: 本機無頭瀏覽器驗證頁面 (尤指 WebGL / Canvas) 時優先啟用硬體 GPU 渲染, 避免誤用預設設定落回 CPU 軟體渲染; 無 GPU 之 CI 環境除外.
+- **無頭瀏覽器驗證**: 本機無頭瀏覽器驗證頁面 (尤指 WebGL / Canvas) 時優先啟用硬體 GPU 渲染, 避免誤用預設設定落回 CPU 軟體渲染 (無 GPU 之 CI 環境除外); 行動端驗證不可僅縮視口寬度, 須同步透過 CDP 模擬觸控與 `pointer: coarse` / `hover: none`; 自動截圖須維持零新增 `package.json` 依賴, 且最終構圖仍由使用者視覺拍板.
 - **發版與連續執行**: 發版, 建置與分發流程 (含升版前本機預設 `/` 完整實跑 1 次 `LOCAL_VERIFY_CMD` + 子路徑 `VITE_BASE_PATH='/cell-studio/'` 實跑 1 次 `npm.cmd run build` 並檢核 `dist/index.html`, 以及 `v*.*.*` Tag 觸發規則) 統一見 `docs/PLAYBOOKS.md` SOP 5 (優先呼叫 `RELEASE_SCRIPT`); `/goal` 連續執行, 雙軌熔斷, 卡住偵測與橋接細節見 `docs/PLAYBOOKS.md` SOP 7.
 
 ### 5.2 AI Studio 中繼與自動決策授權
@@ -117,12 +117,13 @@
 - **路徑與回報**: 派工提示詞中給 AI Studio 的檔案路徑一律加半形單引號 (如 `'docs/ARCHITECTURE.md'`), 避免路徑解析粘連; 每次回報 AI Studio 狀態 (Plan, 問答, 實作摘要) 必附執行時間 (`Ran for ...` / `Worked for ...`).
 - **計畫自主審核**: Plan 由本機 Agent 直接審核, 下列**全數符合**即直接核准並依任務複雜度於 `<Default Mode>` 或 `<Max Mode>` 擇一派發實作, 無須等待使用者: 未觸碰本機專屬檔與唯讀保護區; 無新增依賴; 預估異動檔數合理 (單 Phase 約 18 檔內); 含對應測試; 未違反 §4 紅線. 任一不符則退回修正. 計畫含「規格書未定案之重大 UI 版面 / 互動取捨」時, 改攔截並經 `/grill-me` 請使用者決策.
 - **提問分流**: 技術類且無重大歧異之問題 (架構, 型別, 效能, 演算法, 邊界容錯) 由本機 Agent 依工程專業直接答覆; 產品取捨, 視覺風格, 互動習慣或個人偏好才經 `/grill-me` (`ask_question`) 交使用者決策.
-- **視覺驗收歸屬**: 畫面效果, 版面美感與互動體感一律由使用者最終拍板, Agent 僅負責技術與結構驗證, 不得自行宣告視覺驗收通過.
+- **視覺驗收歸屬**: 畫面效果, 版面美感與互動體感一律由使用者最終拍板, Agent 僅負責技術與結構驗證, 不得自行宣告視覺驗收通過; 凡含 UI 或視覺異動之 `/goal` 推進, 預設於收尾 Phase 與 `PROJECT_STATE.md` 數據包更新後停止, 經使用者視覺驗收確認後再獨立執行發版與推送.
 - **對使用者溝通**: 向使用者回報或請示決策時, 若須使用冷門或抽象技術術語, 順帶一句白話解釋或比喻, 避免讓使用者反問「這是什麼意思」; 常見基礎開發詞彙免贅述.
 
 ### 5.3 雙端檔案寫入邊界與 Milestone 收尾
 - **本機專屬檔 (嚴禁 AI Studio 修改或回流覆蓋)**: 即 §0 `LOCAL_ONLY_FILES`, 必含 `AGENTS.md`, `PROJECT_STATE.md`, `CHANGELOG.md`, `docs/skills/`, `docs/archive/` (local-only, 已退出版控), `.local-plans/`, `.github/`, `.aistudio-relay.json`, 版號宣告檔 (`package.json`, `src/hooks/appVersionController.ts`), 根目錄組態 (`package-lock.json`, `vite.config.ts`, `tsconfig.json`, `CITATION.cff`) 與 `scripts/` (其中 `verify-guards.mjs` 與 `lib/versionRules.mjs` 維持公開版控; `goal-assert.ps1`, `goal-snapshot.ps1`, `phase-closeout.ps1`, `check-audit-refs.mjs`, `release.mjs`, `test-sensitive-words.ps1`, `sensitive-scan-whitelist.txt` 共 7 檔為 local-only 且已退出版控); 須同步寫入 `.aistudio-relay.json` `excludePaths` (腳本層雙重鎖).
 - **`.local-plans/`**: 僅放本機編排進度檔, 臨時草稿與稽核工具, 列入 `.gitignore` 與 `excludePaths`, 嚴禁 AI Studio 讀取; 版本更新大綱仍置於 `docs/*_SPEC.md`, 結案後移入本機歸檔 `docs/archive/` (local-only).
+- **唯讀盤點報告 (`docs/*_AUDIT_REPORT.md`)**: 屬暫時性本機產物, 嚴禁提交入庫, 實作開工前必移入 `docs/archive/` (`gitignored`).
 - **本機腳本與外部貢獻者分流**: 個人維護與發版腳本退出版控並於 §0 標註為 `local-only, gitignored`; 外部貢獻者略過本機腳本, 改走 CI workflow 完成驗證與發版.
 - **倉庫純淨度 (歸檔與第三方 Skill 分流)**: `docs/archive/` 區分版控保留項 (如 `CHANGELOG_ARCHIVE.md`) 與僅留本機 (`gitignored`) 之舊規格歸檔; 第三方或來源未確認之 Skill 退出版控僅留本機 (列入 `.gitignore`), 不入專案 Git.
 - **AI Studio 負責範圍**: `CODE_DIRS` (`src/` 排除上述版號檔), `TEST_DIRS` (`tests/`), 收尾 Phase 受影響之 `docs/` 基準分冊 (含 `docs/ARCHITECTURE.md`, `docs/COMPONENTS.md`, `docs/DECISIONS.md`, `docs/decisions/*`, `docs/DESIGN_SYSTEM.md`, `docs/PLAYBOOKS.md`; 排除 `docs/archive/`, `docs/skills/*`; 禁改版號字樣; 一般 Phase 決策以草稿附於回覆末段, 由本機於收尾 Phase 寫入); `READONLY_DIRS` (`src/core/`) 禁改.
@@ -146,3 +147,4 @@
 - **實作與發版提交分離**: 實作變更與發版準備提交嚴格分離; 單次發版僅允許 1 筆 `chore(release): prepare release vX.Y.Z` (僅異動版號宣告檔, `PROJECT_STATE.md`, `CHANGELOG.md`, 禁夾帶程式碼或無關文件), Git Annotated Tag `vX.Y.Z` 必須指向該筆發版提交.
 - **`CHANGELOG.md` 撰寫契約**: 平時累積 `[Unreleased]` (小修可單行), 版段採 `## [vX.Y.Z] - YYYY-MM-DD` 加 1 段 `> ...` 版本前言, 粗體主題父項配階層子條列 (不摻程式碼/內部符號/資源檔名/色碼/像素), 不附測試/守門規模數字 (統計單一家為 `PROJECT_STATE.md`), 台灣繁體半形純文字 (禁 LaTeX), 檔尾維護真實 Tag 之相鄰區段 GitHub Compare 連結 (詳見 `CHANGELOG.md` 標頭與 `docs/PLAYBOOKS.md` SOP 5).
 - **敏感字掃描**: 樣式僅定義於 `SENSITIVE_SCAN_SCRIPT` (搭配 `scripts/sensitive-scan-whitelist.txt`), 全域 Skill 樣式不適用.
+- **盤點報告發版防呆**: 發版前必檢核工作區與前版 Tag 至今之提交歷史零命中 `*_AUDIT_REPORT.md` (詳見 `docs/PLAYBOOKS.md` SOP 5).

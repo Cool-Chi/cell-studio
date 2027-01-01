@@ -44,6 +44,7 @@
 
 - [ ] **自動化優先與貢獻者分流 (自訂)**: 同步版號與 `CHANGELOG.md` 定版後, 優先執行 `node scripts/release.mjs` (`local-only, gitignored`, 預設 `--dry-run`, 確認才加 `--execute`, 絕不自動 `git push`, 可加 `--no-push`). 外部貢獻者略過本機腳本並改走 CI workflow. 永不推 `aistudio`.
 - [ ] **白名單回流與規格歸檔 (自訂)**: 依 `AGENTS.md` §5.3 白名單提取 `aistudio` 變更; 結案後將完成之 `docs/*_SPEC.md` 移入 `docs/archive/` (`local-only`), 並同步 `README.md` 與 `PROJECT_STATE.md`.
+- [ ] **盤點報告歸檔防呆檢查 (自訂)**: 確認 `docs/` 工作區與 `git log <prev-tag>..HEAD --name-only` 零命中 `*_AUDIT_REPORT.md`; `docs/*_AUDIT_REPORT.md` 屬暫時性本機產物, 嚴禁提交入庫, 實作開工前必移入 `docs/archive/` (`gitignored`).
 - [ ] **發版說明來源與 `CHANGELOG.md` 契約 (自訂)**: 自 `CHANGELOG.md` 當前 tag 區段擷取繁中發版說明 (歷史缺口不回補). 定版前核對: `## [vX.Y.Z] - YYYY-MM-DD` 下方含 1 段 `> ...` 版本前言; 採「**粗體主題父項 + 階層式子條列**」, 不摻程式碼, 內部符號, 資源檔名, 色碼或像素數值; 不附測試/守門規模數字 (統計單一家為 `PROJECT_STATE.md`); 台灣繁體與半形純文字 (禁全形標點與 LaTeX); 檔尾維護 `[Unreleased]` 與相鄰區段真實 Tag 之 GitHub Compare 連結.
 - [ ] **收尾驗證與打標 (自訂)**: 依 `AGENTS.md` §5.1 實跑 `LOCAL_VERIFY_CMD` 與 `SENSITIVE_SCAN_SCRIPT`, 依 SOP 4 完成原子提交與合併 (若為 Patch 直交 `main`, 先完成未推送提交整併評估並經 `/grill-me` 確認); 另以唯一 1 筆 `chore(release): prepare release vX.Y.Z` 定版, Git Annotated Tag `vX.Y.Z` 必指向該提交.
 - [ ] **全版次序列化 Draft Release (自訂)**: 所有 `v*.*.*` (含 Patch) 一律走正式發版流程; CI workflow 須設 `concurrency` (`cancel-in-progress: false`) 序列化防競態; `gh release create` 一律加 `--draft` 建 Draft Release, 經人工核對後發布.
@@ -92,6 +93,7 @@
 
 ### 7.3 分段上限與啟動方式
 - **分段上限 (唯一定義處)**: 單次 `/goal` 最多連續推進 **3 個 Phase**; 超過須拆批執行.
+- **UI / 視覺異動煞車線**: 凡含 UI 或視覺異動之 `/goal` 推進, 預設停在收尾 Phase 與 `PROJECT_STATE.md` 數據包更新之後, 發版與推送之前, 待使用者完成人工視覺驗收確認後再由 `scripts/release.mjs` 獨立執行發版.
 - **啟動指令**: `/goal` 與手動單 Phase 推進啟動模板依模板庫 PROMPT 模板 D 提供, 啟動句須引「`docs/PLAYBOOKS.md` SOP 7」; 手動單 Phase 只讀該 Phase 錨點.
 
 ### 7.4 本機配套腳本規格清單
@@ -111,3 +113,16 @@
 - **配套快照**: 模板內不得寫入他模板版號; 同步發布組合以模板庫領域 Git tag `<domain>/vX.Y.Z` 標記於 `snapshot:` 欄位 (過渡期相容 `tpl-YYYY.MM.x`).
 - **漂移檢查**: 以 `rg "tpl:" --glob "!docs/archive/**"` 取得標記比對模板庫; ADAPTIVE 區可自由偏離, FIXED 區偏離須於 `docs/DECISIONS.md` 記 ADR 並於標記末尾追加 `| adr: ADR-NNN`.
 - **升版流程**: 僅由使用者明確指示啟動, Agent 不得自行依模板覆寫; 依變更紀錄判定 MAJOR / MINOR 套用後更新標記並以單一 `docs:` 提交.
+
+## SOP 8: 無頭驗證與自動截圖作業細則
+
+- **零新增依賴邊界**: 自動截圖與無頭驗證不得在 `package.json` 新增 Playwright / Puppeteer 等第三方依賴; 僅透過本機既有瀏覽器與獨立/免安裝工具執行, 臨時驗證腳本不入庫.
+- **硬體 GPU 啟動旗標**: 本機無頭驗證 (尤指 WebGL / Three.js) 優先啟用硬體 GPU 渲染 (如 Windows 採 `--use-gl=angle --use-angle=d3d11`, 搭配 `--ignore-gpu-blocklist --enable-webgl`), 避免預設落回 CPU 軟體渲染; 僅無 GPU 之 CI 環境允許軟體回退, 並檢核 `data-software-gl` 屬性確認實際後端.
+- **手機端 CDP 模擬契約**: 行動端驗證不可僅縮小視口寬度, 須同步透過 CDP 呼叫:
+  - `Emulation.setDeviceMetricsOverride`: 設定 `mobile: true`, 目標裝置寬高與 DPR.
+  - `Emulation.setTouchEmulationEnabled`: 設定 `enabled: true` 與 `maxTouchPoints`.
+  - `Emulation.setEmulatedMedia`: 模擬 `pointer: coarse` / `hover: none` 媒體特性, 避免誤走桌機 hover/mouse 分支.
+- **零重渲染 DOM 就緒訊號 (`ADR-092`)**: 穩定等待條件一律採 DOM 屬性, 禁止寫死長 `setTimeout` 盲等:
+  - 3D 視口: 由 `ViewportCanvas` 透過 `ref.setAttribute` 直寫 `data-webgl-ready`, `data-render-frame`, `data-software-gl` (禁止寫為 JSX props 或每幀觸發 React `setState`).
+  - 電子圖表與示範專案: 等待 `data-electronic-status="ready"` 且 `data-plot-ready="true"`, 內建示範專案檢查 `data-built-in-demo-status`, 視圖切換鎖定唯一 `main-view-3d` / `main-view-electronic` `button[role="radio"]` `data-testid`.
+- **驗收歸屬**: 無頭截圖僅確認技術就緒, 無錯誤與結構完整; 最終構圖, 視覺美感與互動體感一律由使用者視覺拍板.
