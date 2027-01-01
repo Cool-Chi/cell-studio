@@ -22,7 +22,8 @@
 | 專案唯讀檔案內容引擎 | `src/components/project/ProjectFileViewerContent.tsx` | 固定行高虛擬捲動, 行內搜尋跳轉, 大檔 Head/Tail 切換與一鍵複製 | ADR-072 |
 | 相機控制條 | `src/components/CameraControlBar.tsx` | 提供正交/透視切換, 晶軸對齊與視角重設, 下方縱向承載量測子模式條與全模式一鍵清空鈕並避讓 Axes 展開抽屜 | ADR-051, ADR-084 |
 | 浮動編輯工具塢 | `src/components/EditorToolbar.tsx` | 提供歷史/選取(含框選模式)/建模工具, 選取原子原地切換動作列(含隱藏), 隱藏捲軸採滾輪橫滑 | ADR-017, ADR-051, ADR-085, ADR-086 |
-| 3D 晶體視口 | `src/components/ViewportCanvas.tsx` | 掛載單一 Three.js 視口, AxisGizmo, 零重渲染 2D 框選疊層與量測標籤疊層, 同步自訂高亮標註並以 CSS 隱藏保留掛載 | ADR-001, ADR-012, ADR-038, ADR-068, ADR-084, ADR-085, ADR-087 |
+| 3D 晶體視口 | `src/components/ViewportCanvas.tsx` | 掛載單一 Three.js 視口, AxisGizmo (含懸浮視角面板觸發與零重渲染同步), 2D 框選疊層與量測標籤疊層, 同步自訂高亮標註並以 CSS 隱藏保留掛載 | ADR-001, ADR-012, ADR-038, ADR-068, ADR-084, ADR-085, ADR-087, ADR-089 |
+| AxisGizmo 懸浮視角面板 | `src/components/AxisGizmoPopover.tsx` | 懸浮呈現歐拉角 X/Y/Z (DOM ref 零重渲染同步), Yaw/Pitch/Roll 步進微調, 負向晶軸/180° 翻轉, 視角剪貼簿複製貼上 (含手動降級), 3 組記憶體書籤與套用全部 3D 分頁 | ADR-015, ADR-018, ADR-063, ADR-089 |
 | 2D 量測標籤疊層 | `src/components/MeasurementOverlayLayer.tsx` | 以 React.memo 與 DOM ref 零重渲染同步多筆量測標籤座標, 附防穿透單筆關閉鈕 (Zen 模式隱藏) | ADR-015, ADR-084, Guard design/min-font-size-13px |
 | 能帶與態密度互動畫布 | `src/components/electronic/ElectronicPlotCanvas.tsx` | 編排電子圖表佈局, SVG 舞台, 圖例零重渲染拖曳, 十字游標 HUD, 行動抽屜 FLIP 與放大鏡 | ADR-035, ADR-052, ADR-064, ADR-082 |
 | 電子圖表佈局與拖放 Hook | `src/components/electronic/useElectronicPlotLayout.ts` | 封裝尺寸量測, 幾何快取, 單源佈局計算, 游標命中評估, 雙軌散檔與桌面目錄句柄/entries 拖放 | ADR-035, ADR-043, ADR-077, ADR-082, ADR-088 |
@@ -74,8 +75,8 @@
 | 正式名稱 | 程式碼路徑 | 一句話行為契約 | 相關 ADR 或 Guard |
 | :--- | :--- | :--- | :--- |
 | 匯入結構或專案 | `src/components/ImportModal.tsx` | 支援單檔/拖放/貼上與原生目錄/.zip 句柄匯入, 檔案輸入維持零副檔名限制 | ADR-002, ADR-043, Guard design/no-file-accept |
-| 匯出結構與專案 | `src/components/ExportModal.tsx` | 提供 POSCAR/CIF/XYZ/專案四格式預覽, POTCAR 檢查與 platform LF 匯出 | ADR-005, ADR-063 |
-| 匯出高解析截圖 | `src/components/SnapshotModal.tsx` | 比例與解析度解耦 (預設 1:1 低解析度 800x800 PNG), 維持 <= 1280px 防抖自動預覽, 支援 `includeHighlights` 疊層開關與釋放 | ADR-004, ADR-007, ADR-063, ADR-081, ADR-087 |
+| 匯出結構與專案 | `src/components/ExportModal.tsx` | 採 `size="wide"` 桌機左右雙欄零外層捲動佈局, 提供 POSCAR (含精簡 POTCAR 檢查條)/CIF/XYZ/專案 (2x3 摘要) 四格式按需預覽與 platform LF 匯出 | ADR-005, ADR-063, ADR-090 |
+| 匯出高解析截圖 | `src/components/SnapshotModal.tsx` | 採 `size="wide"` 桌機左右雙欄零外層捲動佈局, 預設 `1:1` 低解析度 (800x800 PNG) 與 `includeGizmo: false`, 維持 <= 1280px 防抖自動預覽, 2x2 疊層開關與釋放 | ADR-004, ADR-007, ADR-063, ADR-081, ADR-087, ADR-090 |
 | 匯出能帶與 DOS 圖 | `src/components/electronic/ElectronicExportModal.tsx` | 比例與解析度解耦 (預設 16:9 低解析度 960x540 PNG), 單源幾何匯出 PNG/SVG 並預設期刊白底 | ADR-035, ADR-039, ADR-077, ADR-081 |
 | 建構超胞 | `src/components/SupercellModal.tsx` | 支援倍數或 3x3 矩陣擴胞, 大結構自動降載並可攜帶矩陣跳轉反折疊產生器 | ADR-008, ADR-077 |
 | 反折疊 KPOINTS 產生器 | `src/components/UnfoldingKpointsModal.tsx` | 推演超胞矩陣與 Bravais 路徑, 合併 IBZKPT 權重保留並匯出帶註解 KPOINTS | ADR-076, ADR-077 |

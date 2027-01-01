@@ -105,3 +105,5 @@
 | **ADR-086** | 顯隱: 非破壞單原子隱藏與端點鍵追蹤 | `ViewerSettings.hiddenAtomIds` 非破壞顯隱 (H/Shift+H) 同步濾鍵結/多面體並於 `RenderBondHalf` 留端點鍵; 禁污染 StructureState/isDirty 或誤選隱藏原子. | ADR-086.md |
 | **ADR-087** | 標註: 簡報級高亮圖層與截圖同步 | `highlightAnnotations` 走 Tier-2 更新, 單一 bondMesh 原地加粗變色, 4.5 多色 BackSide 描邊與 9 鍵角扇形, 整合 PNG 出圖與 finally 復原; 禁破單一 bondMesh 或引入 Bloom. | ADR-087.md |
 | **ADR-088** | 電子資料夾: 拆頁懶載與分流選單 | 暫態記憶體 `ProjectIndex` 自動拆頁隔離 3D 專案樹, 僅首頁即刻解析餘為冷分頁按需入 4 槽熱池, `+` 依能力分流並零 `accept`; 禁同步全解析, 寫入 3D 專案樹或掃描期讀 WAVECAR. | ADR-088.md |
+| **ADR-089** | 視口: AxisGizmo懸浮視角面板與剪貼簿讀取 | AxisGizmo 懸浮面板以 DOM ref 零重渲染同步歐拉角, 支援步進微調/負軸/180°翻轉, 經 `PlatformClipboard.readText` 讀貼視角 (含手動降級) 與 3 組工作區書籤; 禁拖曳 `setState` 或繞過 `src/platform/` 讀剪貼簿. | ADR-089.md |
+| **ADR-090** | 匯出: 雙欄零捲動彈窗與Gizmo預設關閉 | `ModalShell` 新增 `wide` (`max-w-[960px]`), `SnapshotModal` 預設 `includeGizmo: false` 並與 `ExportModal` 全 4 分頁改採桌機左右雙欄零外層捲動佈局; 禁動既有機組寬度, 弱化 POTCAR 警示或破 1280px 預覽上限. | ADR-090.md |

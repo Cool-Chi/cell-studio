@@ -96,6 +96,8 @@ CellStudio 為純前端 VASP 晶體結構編輯與電子結構分析 PWA. `src/A
 - 側欄分 Overview/Files 留批次分析, 單擊開固定頁且頂列右側 0px 位移 (3D 截圖併入下載選單) (ADR-030, ADR-031, ADR-057, ADR-071, ADR-074, ADR-081)
 - 進度於電子頂列原地替換, 保留收合淨空, DOS 軸設定與多面體樣式自動啟收意圖 (ADR-054, ADR-058, ADR-059)
 - 電子視圖資料夾批次匯入與拖放由 `src/hooks/electronic/electronicFolderBatch.ts` 建立暫態記憶體 `ProjectIndex` 拆頁 (`primary` 優先, `vasprun.xml` 友善提示), 完全隔離 3D 專案樹與 IDB 專案庫, 僅即刻解析第 1 頁, 其餘以冷分頁按需入 4 槽熱池並於關閉時釋放參照, 維持 WAVECAR 掃描期 0 次 `getFile()` 與 OUTCAR 256KB 尾讀 (ADR-037, ADR-043, ADR-073, ADR-075, ADR-088)
+- `AxisGizmoPopover` 由左下角座標軸指示器觸發, 提供歐拉角 X/Y/Z (經 `liveSyncRef` 零重渲染同步), Yaw/Pitch/Roll 步進微調, 負向晶軸與 180° 翻轉, 經 `src/platform/` (`PlatformClipboard.readText` / `writeText`) 之完整視角複製貼上 (含權限不足手動貼上降級), 3 組工作區共用記憶體書籤與套用至所有 3D 分頁 (ADR-015, ADR-018, ADR-063, ADR-089)
+- `ModalShell` 提供 `wide` 寬幅檔位 (`sm:max-w-[960px]`) 且不影響既有 `sm`/`md`/`lg`/`xl`; `SnapshotModal` 預設關閉 `includeGizmo` (`false`), 與 `ExportModal` (全 4 分頁) 皆於桌機 (`>= lg`) 採左右雙欄零外層捲動佈局, 保留 `1280px` 預覽硬上限與 `POTCAR` 警示, 窄螢幕自動退回單欄堆疊 (ADR-005, ADR-007, ADR-081, ADR-090)
 
 為何如此: 大檔串流與句柄懶載防行動端 OOM, 寫穿與世代守衛阻慢速非同步污染切換後工作區; 單視口與四區容錯確保異常不波及未存檔編輯.
 
