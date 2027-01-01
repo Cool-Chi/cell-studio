@@ -1,0 +1,16 @@
+{
+  "id": "cspbbr3-demo",
+  "name": "CsPbBr3 Perovskite Demo",
+  "description": "Built-in VASP band structure (LORBIT=11 PROCAR orbital projection) and DOS calculation for cubic CsPbBr3.",
+  "defaultStructurePath": "band/POSCAR",
+  "files": [
+    "band/POSCAR",
+    "band/KPOINTS",
+    "band/EIGENVAL",
+    "band/PROCAR",
+    "band/OUTCAR",
+    "dos/POSCAR",
+    "dos/DOSCAR",
+    "dos/OUTCAR"
+  ]
+}

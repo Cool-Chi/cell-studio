@@ -76,6 +76,20 @@ export default defineConfig({
               },
             },
           },
+          {
+            urlPattern: /\/samples\/.+/,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'cellstudio-samples-cache',
+              cacheableResponse: {
+                statuses: [0, 200],
+              },
+              expiration: {
+                maxEntries: 32,
+                maxAgeSeconds: 30 * 24 * 3600,
+              },
+            },
+          },
         ],
       },
     }),
