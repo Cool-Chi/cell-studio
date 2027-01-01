@@ -6,10 +6,10 @@
 | 欄 | 值 |
 | :--- | :--- |
 | **專案名稱** | CellStudio (Repo: `cell-studio`) |
-| **目前版本** | `v1.3.6` |
-| **當前階段** | `v1.3.6` 行動端介面精修與電子結構工作區資料夾自動拆頁匯入 (Phase 1~2) 已完成並直交 `main` |
-| **現行實測基準** | 原始碼 291 TS/TSX + 1 CSS (`src/` 292 檔); 測試 98 測試檔 / 896 測試案例; `npm run guard` 0 違規 / 0 循環依賴; 主包 437.91 kB / gzip 98.24 kB (`< 500 kB`, 0 警告); ADR 88 筆 |
-| **最後更新** | 2026-12-31 |
+| **目前版本** | `v1.3.7` |
+| **當前階段** | `v1.3.7` 晶軸指示器視角面板與零捲動出圖/匯出重排 (Phase 1~2) 已完成並直交 `main` |
+| **現行實測基準** | 原始碼 292 TS/TSX + 1 CSS (`src/` 293 檔); 測試 98 測試檔 / 900 測試案例; `npm run guard` 0 違規 / 0 循環依賴; 主包 455.11 kB / gzip 101.88 kB (`< 500 kB`, 0 警告); ADR 90 筆 |
+| **最後更新** | 2027-01-01 |
 
 ---
 
@@ -44,6 +44,7 @@
 | **v1.3.4** | `v1.3.4` | 3D 量測工作流與拾取優化 (Phase 1, 2): 多筆常駐量測模型與鍵長/鍵角分流狀態機, 3D 多線/夾角圓弧與高解析 PNG 2D 縮放合成, 零重渲染可關閉 2D 標籤層, 預設直選最上層與 `Alt+點擊` 重疊選單 (1-9 快選), 左上角次級量測條/全模式清空鈕與 `M`/`Esc` 3D 快捷鍵 | 已完成 | `docs/archive/V1_3_4_3D_INTERACTION_AUDIT_REPORT.md` (local-only) |
 | **v1.3.5** | `v1.3.5` | 多原子框選, 單原子顯隱與簡報高亮出圖 (Phase 1~3): 零 GC 2D 矩形框選引擎與跨裝置手勢隔離 (`B` 鍵與 `Shift+拖曳`), 單原子非破壞顯隱與 Boundary Mode 2 / 多面體防復活聯動 (`H`/`Shift+H`), 原子/鍵結/鍵角自訂高亮標註圖層與簡報級 PNG 出圖同步 | 已完成 | `docs/archive/V1_3_4_3D_INTERACTION_AUDIT_REPORT.md` (local-only) |
 | **v1.3.6** | `v1.3.6` | 行動端介面精修與電子結構匯入重構 (Phase 1~2): 窄窗正交/透視純圖示與量測單行橫捲條, 行動端頂列外顯檢視/量測切換且維持右側零位移, 電子頂列移除重複能隙與上傳鈕, 電子頁籤列 `+` 能力偵測分流選單與多計算子目錄自動拆頁擷取 (暫態記憶體索引隔離, 冷分頁懶載與 4 槽 LRU) | 已完成 | `docs/V1_3_6_MOBILE_AND_ELECTRONIC_AUDIT_REPORT.md` |
+| **v1.3.7** | `v1.3.7` | 晶軸指示器視角面板與零捲動出圖/匯出重排 (Phase 1~2): 左下角可點擊 `AxisGizmo` 懸浮視角面板 (歐拉角編輯, 角度+縮放複製貼上與手動貼上降級, 一鍵套用全部 3D 分頁相對框景對齊, 步進微調, 反向晶軸與 180 度翻轉, 3 組視角書籤), 截圖預設關閉晶軸指示器, `ModalShell` 桌機寬幅檔位與 `SnapshotModal` / `ExportModal` 全 4 分頁左右雙欄零外層捲動佈局 | 已完成 | `docs/archive/V1_3_7_GIZMO_AND_EXPORT_UI_AUDIT_REPORT.md` (local-only) |
 
 ## 3. 檔案結構索引
 
@@ -69,5 +70,5 @@
 
 ## 4. 下一步
 
-1. **完成 `v1.3.6` 線上驗收與 Draft Release 發布**: 推送 `main` 與 `v1.3.6` Tag 後, 確認 GitHub Actions `deploy.yml` 完成 GitHub Pages 部署與繁中 Draft Release 建立, 經人工核對後正式發布.
+1. **完成 `v1.3.7` 線上驗收與 Draft Release 發布**: 推送 `main` 與 `v1.3.7` Tag 後, 確認 GitHub Actions `deploy.yml` 完成 GitHub Pages 部署與繁中 Draft Release 建立, 經人工核對後正式發布.
 2. **規劃下一里程碑**: 後續 Feature Phase 啟動前同步 AI Studio 副本並切出對應開發分支.
