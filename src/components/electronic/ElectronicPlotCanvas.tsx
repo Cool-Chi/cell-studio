@@ -319,6 +319,8 @@ export const ElectronicPlotCanvas = memo(function ElectronicPlotCanvas({
       aria-label={t('electronic.canvasAria')}
       data-testid="electronic-workspace-canvas"
       data-plot-pipeline={resolvedPlotPipeline}
+      data-electronic-status={workspace.status}
+      data-plot-ready={workspace.status === 'ready' && Boolean(layout) ? 'true' : 'false'}
       onDragEnter={handleDragEnter}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}

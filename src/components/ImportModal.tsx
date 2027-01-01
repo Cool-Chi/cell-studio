@@ -1,11 +1,18 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import { Archive, FileText, FolderOpen, Upload } from 'lucide-react';
 import { useI18n } from '../i18n';
-import type {
-  FileSystemEntryLike,
-  FolderImportInput,
-  ImportTarget,
-  ProjectImportProgress,
+import {
+  BUILT_IN_PROJECT_DEMOS,
+  DEFAULT_BUILT_IN_PROJECT_DEMO_ID,
+  getBuiltInDemoProjectId,
+  type BuiltInDemoStatus,
+  type BuiltInProjectDemoDescriptor,
+  type BuiltInProjectDemoId,
+  type FileSystemEntryLike,
+  type FolderImportInput,
+  type ImportTarget,
+  type LoadBuiltInDemoOptions,
+  type ProjectImportProgress,
 } from '../hooks';
 import {
   isZipSignature,
@@ -25,6 +32,8 @@ import type { ParseErrorState } from './WarningBanner';
 export interface ImportModalProps {
   readonly open: boolean;
   readonly activeSampleId: string | null;
+  readonly activeProjectId?: string | null;
+  readonly builtInDemoStatus?: BuiltInDemoStatus;
   readonly parseError: ParseErrorState | null;
   readonly xyzVacuumPadding: number;
   readonly importTarget: ImportTarget;
@@ -52,13 +61,18 @@ export interface ImportModalProps {
   readonly onImportProjectZipHandle?: (
     fileHandle: FileSystemFileHandleLike,
   ) => Promise<boolean>;
+  readonly onLoadBuiltInProjectDemo?: (
+    demoId?: BuiltInProjectDemoId | string,
+    options?: LoadBuiltInDemoOptions,
+  ) => Promise<boolean>;
 }
 
 type ImportModalMode = 'single' | 'project';
 type LocalImportErrorKey =
   | 'importModal.errReadFile'
   | 'importModal.errEmptyPaste'
-  | 'importModal.projectNoCalculations';
+  | 'importModal.projectNoCalculations'
+  | 'importModal.errLoadProjectDemo';
 
 function detectWebkitDirectorySupport(): boolean {
   if (typeof document === 'undefined') return false;
@@ -108,6 +122,8 @@ function extractDroppedEntries(dataTransfer: DataTransfer): FileSystemEntryLike[
 export function ImportModal({
   open,
   activeSampleId,
+  activeProjectId = null,
+  builtInDemoStatus = 'idle',
   parseError,
   xyzVacuumPadding,
   importTarget,
@@ -127,12 +143,14 @@ export function ImportModal({
   onPickProjectZipHandle,
   onImportProjectDirectoryHandle,
   onImportProjectZipHandle,
+  onLoadBuiltInProjectDemo,
 }: ImportModalProps) {
   const { t } = useI18n();
   const [mode, setMode] = useState<ImportModalMode>('single');
   const [pastedText, setPastedText] = useState('');
   const [dragOver, setDragOver] = useState(false);
   const [localErrorKey, setLocalErrorKey] = useState<LocalImportErrorKey | null>(null);
+  const [loadingDemoId, setLoadingDemoId] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const projectZipInputRef = useRef<HTMLInputElement | null>(null);
@@ -190,6 +208,7 @@ export function ImportModal({
       setDragOver(false);
     } else {
       actionSeqRef.current += 1;
+      setLoadingDemoId(null);
     }
   }, [open]);
 
@@ -197,6 +216,9 @@ export function ImportModal({
   const isProjectImporting =
     projectImportProgress?.status === 'scanning' ||
     projectImportProgress?.status === 'caching';
+  const isBuiltInDemoLoading =
+    loadingDemoId !== null || builtInDemoStatus === 'loading';
+  const isProjectBusy = isProjectImporting || isBuiltInDemoLoading;
   const projectError =
     mode === 'project' && projectImportProgress?.status === 'error'
       ? projectImportProgress.errorMessage
@@ -498,6 +520,46 @@ export function ImportModal({
     }
   };
 
+  const getProjectDemoCopy = (demo: BuiltInProjectDemoDescriptor) => {
+    if (demo.id === 'cspbbr3-demo') {
+      return {
+        name: t('importModal.projectDemo.cspbbr3.name'),
+        formula: 'CsPbBr3',
+        description: t('importModal.projectDemo.cspbbr3.desc'),
+      };
+    }
+    return {
+      name: demo.fallbackName,
+      formula: '',
+      description: demo.fallbackDescription,
+    };
+  };
+
+  const handleLoadBuiltInProjectDemo = async (demo: BuiltInProjectDemoDescriptor) => {
+    if (!onLoadBuiltInProjectDemo || isProjectBusy) return;
+    const seq = ++actionSeqRef.current;
+    setLocalErrorKey(null);
+    setLoadingDemoId(demo.id);
+    setMode('project');
+    try {
+      const ok = await onLoadBuiltInProjectDemo(demo.id, { silent: false });
+      if (!isActionCurrent(seq)) return;
+      if (ok) {
+        onClose();
+      } else {
+        setLocalErrorKey('importModal.errLoadProjectDemo');
+      }
+    } catch {
+      if (isActionCurrent(seq)) {
+        setLocalErrorKey('importModal.errLoadProjectDemo');
+      }
+    } finally {
+      if (mountedRef.current && actionSeqRef.current === seq) {
+        setLoadingDemoId(null);
+      }
+    }
+  };
+
   const projectProgressRatio =
     projectImportProgress?.status === 'caching' && projectImportProgress.totalFiles > 0
       ? Math.min(
@@ -538,7 +600,7 @@ export function ImportModal({
       bodyClassName="space-y-5"
     >
       {/* Top-Level Mode Switcher: Single structure vs Project (Folder / ZIP) */}
-      {(onImportProjectZip || onImportProjectFolder) && (
+      {(onImportProjectZip || onImportProjectFolder || onLoadBuiltInProjectDemo) && (
         <SegmentedControl
           options={modeOptions}
           value={mode}
@@ -617,7 +679,7 @@ export function ImportModal({
                 <Button
                   variant={supportsDirectoryHandle ? 'primary' : 'secondary'}
                   size="sm"
-                  disabled={isProjectImporting}
+                  disabled={isProjectBusy}
                   onClick={handleOpenProjectFolderButton}
                 >
                   <FolderOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -628,7 +690,7 @@ export function ImportModal({
                 <Button
                   variant={supportsDirectoryHandle ? 'secondary' : 'primary'}
                   size="sm"
-                  disabled={isProjectImporting}
+                  disabled={isProjectBusy}
                   onClick={handleOpenProjectZipButton}
                 >
                   <Archive className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -668,6 +730,72 @@ export function ImportModal({
               ? t('importModal.projectHandleHint')
               : t('importModal.projectHint')}
           </p>
+
+          {/* Built-in VASP Project Templates (single-layer flat list, zero nested rounded cards or pills) */}
+          {onLoadBuiltInProjectDemo && (
+            <section className="space-y-2.5">
+              <SectionHeader title={t('importModal.projectDemosTitle')} />
+              <div className="divide-y divide-[var(--color-border)] border border-[var(--color-border)]">
+                {BUILT_IN_PROJECT_DEMOS.map((demo) => {
+                  const demoProjectId = getBuiltInDemoProjectId(demo.id);
+                  const isActive = activeProjectId === demoProjectId;
+                  const isThisDemoLoading =
+                    loadingDemoId === demo.id ||
+                    (loadingDemoId === null &&
+                      builtInDemoStatus === 'loading' &&
+                      demo.id === DEFAULT_BUILT_IN_PROJECT_DEMO_ID);
+                  const copy = getProjectDemoCopy(demo);
+                  const testId =
+                    demo.id === DEFAULT_BUILT_IN_PROJECT_DEMO_ID
+                      ? 'import-builtin-project-demo-btn'
+                      : `import-builtin-project-demo-btn-${demo.id}`;
+
+                  return (
+                    <button
+                      key={demo.id}
+                      type="button"
+                      data-testid={testId}
+                      disabled={isProjectBusy}
+                      aria-busy={isThisDemoLoading || undefined}
+                      onClick={() => {
+                        void handleLoadBuiltInProjectDemo(demo);
+                      }}
+                      className={`flex w-full flex-col items-start gap-0.5 px-3 py-2.5 text-left transition-[background-color,color,opacity] [transition-duration:var(--duration-ui)] [transition-timing-function:var(--ease-instrument)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-accent)] disabled:pointer-events-none disabled:opacity-55 ${
+                        isActive
+                          ? 'bg-[var(--color-accent-subtle)]'
+                          : 'bg-transparent hover:bg-[var(--color-surface-hover)]'
+                      }`}
+                    >
+                      <div className="flex w-full items-baseline justify-between gap-3">
+                        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                          <span className="text-[length:var(--text-body)] font-semibold leading-[1.4] text-[var(--color-text)]">
+                            {copy.name}
+                          </span>
+                          {copy.formula && (
+                            <span className="text-[length:var(--text-sm)] font-medium leading-[1.4] text-[var(--color-accent)]">
+                              {copy.formula}
+                            </span>
+                          )}
+                        </div>
+                        {isThisDemoLoading ? (
+                          <span className="shrink-0 text-[length:var(--text-sm)] font-semibold leading-[1.4] text-[var(--color-accent)]">
+                            {t('importModal.projectDemoLoading')}
+                          </span>
+                        ) : isActive ? (
+                          <span className="shrink-0 text-[length:var(--text-sm)] font-semibold leading-[1.4] text-[var(--color-accent)]">
+                            {t('importModal.projectDemoActive')}
+                          </span>
+                        ) : null}
+                      </div>
+                      <span className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]">
+                        {copy.description}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
         </div>
       ) : (
         <>

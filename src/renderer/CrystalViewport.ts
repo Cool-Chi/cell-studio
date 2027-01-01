@@ -91,12 +91,14 @@ export interface CrystalViewportCallbacks {
   readonly onCameraControlsEnd?: () => void;
   readonly onOverlaysChange?: (overlays: readonly MeasurementOverlayItem[]) => void;
   readonly onContextLostChange?: (lost: boolean) => void;
+  readonly onFrameRendered?: (frameCount: number) => void;
 }
 
 export class CrystalViewport {
   private readonly container: HTMLElement;
   private readonly callbacks: CrystalViewportCallbacks;
   private readonly isSoftwareGl: boolean;
+  private renderFrameCount = 0;
 
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
@@ -136,6 +138,9 @@ export class CrystalViewport {
     this.container = container;
     this.callbacks = callbacks;
     this.isSoftwareGl = detectSoftwareGl();
+    this.container.setAttribute('data-software-gl', String(this.isSoftwareGl));
+    this.container.setAttribute('data-webgl-ready', 'false');
+    this.container.setAttribute('data-render-frame', '0');
 
     const width = Math.max(container.clientWidth, 1);
     const height = Math.max(container.clientHeight, 1);
@@ -225,11 +230,20 @@ export class CrystalViewport {
         this.callbacks.onCameraQuaternionChange?.(quat);
       },
       onFrameRendered: (quat) => {
+        this.renderFrameCount += 1;
+        this.container.setAttribute('data-render-frame', String(this.renderFrameCount));
+        this.container.setAttribute('data-webgl-ready', 'true');
+        this.callbacks.onFrameRendered?.(this.renderFrameCount);
         this.callbacks.onCameraQuaternionChange?.(quat);
         this.measurementOverlay.emitOverlays(this.cameraController.getActiveCamera(), false);
       },
       onDocumentHidden: () => this.pointerController.clearPointerState(),
-      onContextLostChange: callbacks.onContextLostChange,
+      onContextLostChange: (lost) => {
+        if (lost) {
+          this.container.setAttribute('data-webgl-ready', 'false');
+        }
+        callbacks.onContextLostChange?.(lost);
+      },
       onContextRestoredResources: () => this.rebuildResourcesForContextRestore(),
     });
 
@@ -333,6 +347,14 @@ export class CrystalViewport {
     const maxRb = Number(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE)) || 4096;
     const maxTex = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 4096;
     return Math.max(256, Math.min(4096, maxRb, maxTex));
+  }
+
+  public isUsingSoftwareGl(): boolean {
+    return this.isSoftwareGl;
+  }
+
+  public getRenderFrameCount(): number {
+    return this.renderFrameCount;
   }
 
   public getViewportSize(): { readonly width: number; readonly height: number } {
@@ -499,6 +521,7 @@ export class CrystalViewport {
     this.vectorFieldLayer.dispose();
 
     this.renderer.dispose();
+    this.container.setAttribute('data-webgl-ready', 'false');
     const dom = this.renderer.domElement;
     if (dom.parentNode === this.container) {
       this.container.removeChild(dom);

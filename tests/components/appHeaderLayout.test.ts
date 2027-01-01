@@ -480,6 +480,24 @@ describe('AppHeader rendered DOM contracts across all four headerTiers and dual 
         expect(radioElectronic!.props?.['aria-label']).toBe(localeCase.expectedElectronic);
         expect(radioElectronic!.props?.title).toBe(localeCase.expectedElectronic);
 
+        // Stable data-testid must bind uniquely to the interactive radio buttons (never duplicated on contrast overlay)
+        const view3dMatches = collectElements(
+          mounted.container,
+          (node, props) =>
+            props?.['data-testid'] === 'main-view-3d' ||
+            node.getAttribute?.('data-testid') === 'main-view-3d',
+        );
+        const viewElectronicMatches = collectElements(
+          mounted.container,
+          (node, props) =>
+            props?.['data-testid'] === 'main-view-electronic' ||
+            node.getAttribute?.('data-testid') === 'main-view-electronic',
+        );
+        expect(view3dMatches).toHaveLength(1);
+        expect(viewElectronicMatches).toHaveLength(1);
+        expect(view3dMatches[0]!.node).toBe(radio3d!.node);
+        expect(viewElectronicMatches[0]!.node).toBe(radioElectronic!.node);
+
         // Both options always render an icon SVG (Box / Activity)
         expect(collectElements(radio3d!.node, (n) => n.tagName === 'SVG')).toHaveLength(1);
         expect(collectElements(radioElectronic!.node, (n) => n.tagName === 'SVG')).toHaveLength(1);
@@ -503,6 +521,45 @@ describe('AppHeader rendered DOM contracts across all four headerTiers and dual 
         await mounted.unmount();
       }
     }
+
+    // Verify clicking main-view-electronic and main-view-3d triggers onChangeMainView
+    const onChangeMainView = vi.fn();
+    const mountedSwitch = await renderReactTree(
+      createElement(
+        AppHeader,
+        makeBaseHeaderProps({
+          headerTier: 'wide',
+          mainView: '3d',
+          onChangeMainView,
+        }),
+      ),
+    );
+    const electronicBtn = findByTestId(mountedSwitch.container, 'main-view-electronic');
+    expect(electronicBtn).not.toBeNull();
+    await act(async () => {
+      (electronicBtn!.props?.onClick as (e: unknown) => void)?.({});
+    });
+    expect(onChangeMainView).toHaveBeenCalledTimes(1);
+    expect(onChangeMainView.mock.calls[0]?.[0]).toBe('electronic');
+
+    await mountedSwitch.rerender(
+      createElement(
+        AppHeader,
+        makeBaseHeaderProps({
+          headerTier: 'wide',
+          mainView: 'electronic',
+          onChangeMainView,
+        }),
+      ),
+    );
+    const view3dBtn = findByTestId(mountedSwitch.container, 'main-view-3d');
+    expect(view3dBtn).not.toBeNull();
+    await act(async () => {
+      (view3dBtn!.props?.onClick as (e: unknown) => void)?.({});
+    });
+    expect(onChangeMainView).toHaveBeenCalledTimes(2);
+    expect(onChangeMainView.mock.calls[1]?.[0]).toBe('3d');
+    await mountedSwitch.unmount();
   });
 
   it('expands 3D export dropdown with Structure Export and 3D Snapshot actions, supports Escape/outside dismiss, and invokes direct export in electronic view', async () => {

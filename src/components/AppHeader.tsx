@@ -319,6 +319,7 @@ export function AppHeader({
   const viewOptions: readonly SegmentedControlOption<MainCanvasView>[] = [
     {
       value: '3d',
+      testId: 'main-view-3d',
       ariaLabel: t('header.view3d'),
       title: t('header.view3d'),
       icon: <Box aria-hidden="true" />,
@@ -326,6 +327,7 @@ export function AppHeader({
     },
     {
       value: 'electronic',
+      testId: 'main-view-electronic',
       ariaLabel: t('header.viewElectronic'),
       title: t('header.viewElectronic'),
       icon: <Activity aria-hidden="true" />,

@@ -1,5 +1,6 @@
 import {
   forwardRef,
+  useCallback,
   useEffect,
   useImperativeHandle,
   useRef,
@@ -131,8 +132,25 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
     },
     ref,
   ) {
+    const rootRef = useRef<HTMLDivElement | null>(null);
     const mountRef = useRef<HTMLDivElement | null>(null);
     const selectionBoxRef = useRef<HTMLDivElement | null>(null);
+
+    // Initialize readiness attributes strictly via DOM ref so React reconciler never clobbers imperative frame counters (ADR-015)
+    const handleRootRef = useCallback((node: HTMLDivElement | null) => {
+      rootRef.current = node;
+      if (node) {
+        if (!node.hasAttribute('data-webgl-ready')) {
+          node.setAttribute('data-webgl-ready', 'false');
+        }
+        if (!node.hasAttribute('data-render-frame')) {
+          node.setAttribute('data-render-frame', '0');
+        }
+        if (!node.hasAttribute('data-software-gl')) {
+          node.setAttribute('data-software-gl', 'false');
+        }
+      }
+    }, []);
     const gizmoCanvasRef = useRef<HTMLCanvasElement | null>(null);
     const overlayLayerRef = useRef<MeasurementOverlayLayerHandle | null>(null);
     const viewportRef = useRef<CrystalViewport | null>(null);
@@ -225,6 +243,12 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
       const gizmo = new AxisGizmo(gizmoCanvas);
       gizmoRef.current = gizmo;
 
+      const rootEl = rootRef.current;
+      if (rootEl) {
+        rootEl.setAttribute('data-webgl-ready', 'false');
+        rootEl.setAttribute('data-render-frame', '0');
+      }
+
       const viewport = new CrystalViewport(mountEl, {
         onPick: (candidates, point) => {
           onPickRef.current(candidates, point);
@@ -265,11 +289,25 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
         onOverlaysChange: (items) => {
           overlayLayerRef.current?.syncOverlays(items);
         },
+        onFrameRendered: (frameCount) => {
+          const currentRoot = rootRef.current;
+          if (!currentRoot) return;
+          currentRoot.setAttribute('data-render-frame', String(frameCount));
+          currentRoot.setAttribute('data-webgl-ready', 'true');
+        },
         onContextLostChange: (lost) => {
+          if (lost) {
+            rootRef.current?.setAttribute('data-webgl-ready', 'false');
+          }
           setContextLost(lost);
         },
       });
       viewportRef.current = viewport;
+      const isSoftwareGl =
+        typeof viewport.isUsingSoftwareGl === 'function'
+          ? viewport.isUsingSoftwareGl()
+          : false;
+      rootRef.current?.setAttribute('data-software-gl', String(isSoftwareGl));
       viewport.setInteractionMode(interactionModeRef.current);
       viewport.setBoxSelectMode(boxSelectModeRef.current);
       viewport.setMultiSelectMode(multiSelectModeRef.current);
@@ -282,6 +320,7 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
 
       return () => {
         viewport.dispose();
+        (rootRef.current ?? rootEl)?.setAttribute('data-webgl-ready', 'false');
         viewportRef.current = null;
         gizmoRef.current = null;
         lastCameraResetTokenRef.current = '';
@@ -424,6 +463,7 @@ export const ViewportCanvas = forwardRef<ViewportCanvasHandle, ViewportCanvasPro
 
     return (
       <div
+        ref={handleRootRef}
         data-testid="crystal-viewport"
         data-atoms-count={sceneData.atoms.length}
         data-bonds-count={sceneData.bondHalves.length}

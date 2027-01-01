@@ -56,6 +56,12 @@ export const zhTWModals = {
   'importModal.projectHint': '輕量結構檔會自動快取於瀏覽器 IndexedDB，重新整理頁面即可立即還原檔案樹。',
   'importModal.projectNoCalculations': '此專案中未偵測到可辨識的 VASP 或晶體計算資料夾。',
   'importModal.projectHandleHint': '原生目錄連結可直接串流讀取大型 PROCAR / DOSCAR 並支援即時同步，無須整包複製。',
+  'importModal.projectDemosTitle': '內建 VASP 專案範本',
+  'importModal.projectDemoLoading': '載入中...',
+  'importModal.projectDemoActive': '目前使用',
+  'importModal.errLoadProjectDemo': '無法載入內建專案範本, 請確認網路連線後再試一次.',
+  'importModal.projectDemo.cspbbr3.name': 'CsPbBr3 (立方鈣鈦礦 VASP 計算)',
+  'importModal.projectDemo.cspbbr3.desc': '包含弛豫結構, band/ (含 LORBIT=11 PROCAR 軌域投影) 與 dos/ 態密度計算.',
 
   // Export Modal
   'exportModal.title': '匯出結構與專案',

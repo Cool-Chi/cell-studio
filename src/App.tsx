@@ -984,7 +984,10 @@ export function App() {
   });
 
   return (
-    <div className="flex h-full w-full flex-col overflow-hidden bg-[var(--color-canvas)] text-[var(--color-text)]">
+    <div
+      data-built-in-demo-status={bridge.builtInDemoStatus}
+      className="flex h-full w-full flex-col overflow-hidden bg-[var(--color-canvas)] text-[var(--color-text)]"
+    >
       {/* Single-Row Top Header (always accessible, including Zen presentation mode) */}
       <AppHeader
         formula={editorSession.formula}

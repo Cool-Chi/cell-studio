@@ -20,6 +20,7 @@ export interface SegmentedControlOption<T extends string> {
   readonly disabled?: boolean;
   readonly ariaLabel?: string;
   readonly title?: string;
+  readonly testId?: string;
 }
 
 export interface SegmentedControlProps<T extends string> {
@@ -133,6 +134,7 @@ function SegmentButton<T extends string>({
       aria-checked={isSelected}
       aria-label={resolvedAriaLabel}
       title={resolvedTitle}
+      data-testid={option.testId}
       data-icon-only={isIconOnly ? 'true' : 'false'}
       disabled={isDisabled}
       tabIndex={tabIndex}

@@ -63,6 +63,8 @@ vi.mock('../../src/renderer', () => {
     captureSnapshot = vi.fn();
     getViewportSize = vi.fn(() => ({ width: 1280, height: 720 }));
     getMaxRenderSize = vi.fn(() => 4096);
+    isUsingSoftwareGl = vi.fn(() => false);
+    getRenderFrameCount = vi.fn(() => 0);
     dispose = vi.fn();
 
     constructor() {

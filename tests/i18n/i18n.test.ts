@@ -147,5 +147,19 @@ describe('i18n helpers', () => {
     expect(translate('zh-TW', 'camera.measureDistanceShort')).toBe('鍵長');
     expect(translate('en', 'camera.measureAngleShort')).toBe('Angle');
     expect(translate('zh-TW', 'camera.measureAngleShort')).toBe('鍵角');
+    expect(translate('en', 'importModal.projectDemosTitle')).toBe(
+      'Built-in VASP project templates',
+    );
+    expect(translate('zh-TW', 'importModal.projectDemosTitle')).toBe('內建 VASP 專案範本');
+    expect(translate('en', 'importModal.projectDemoLoading')).toBe('Loading...');
+    expect(translate('zh-TW', 'importModal.projectDemoLoading')).toBe('載入中...');
+    expect(translate('en', 'importModal.projectDemoActive')).toBe('Active');
+    expect(translate('zh-TW', 'importModal.projectDemoActive')).toBe('目前使用');
+    expect(translate('en', 'importModal.projectDemo.cspbbr3.name')).toContain('CsPbBr3');
+    expect(translate('zh-TW', 'importModal.projectDemo.cspbbr3.name')).toContain('CsPbBr3');
+    expect(translate('en', 'importModal.projectDemo.cspbbr3.desc')).toContain('LORBIT=11');
+    expect(translate('zh-TW', 'importModal.projectDemo.cspbbr3.desc')).toContain('LORBIT=11');
+    expect(translate('en', 'importModal.errLoadProjectDemo')).toContain('Failed to load');
+    expect(translate('zh-TW', 'importModal.errLoadProjectDemo')).toContain('無法載入');
   });
 });

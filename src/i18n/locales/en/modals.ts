@@ -54,6 +54,12 @@ export const enModals = {
   'importModal.projectHint': 'Lightweight structure files are cached locally in IndexedDB for instant restore after reload.',
   'importModal.projectNoCalculations': 'No VASP or crystal calculation folders were detected in this project.',
   'importModal.projectHandleHint': 'Native folder access streams large PROCAR and DOSCAR files directly from disk with live sync and zero full-project copying.',
+  'importModal.projectDemosTitle': 'Built-in VASP project templates',
+  'importModal.projectDemoLoading': 'Loading...',
+  'importModal.projectDemoActive': 'Active',
+  'importModal.errLoadProjectDemo': 'Failed to load the built-in project template. Check network access and try again.',
+  'importModal.projectDemo.cspbbr3.name': 'CsPbBr3 (Cubic Perovskite VASP)',
+  'importModal.projectDemo.cspbbr3.desc': 'Includes relaxed structure, band/ with LORBIT=11 PROCAR orbital projections, and dos/ density of states.',
 
   // Export Modal
   'exportModal.title': 'Export structure and project',

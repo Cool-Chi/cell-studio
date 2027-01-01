@@ -11,7 +11,9 @@ import type {
 } from '../project';
 import {
   MAX_WORKSPACE_TABS,
+  type BuiltInProjectDemoId,
   type FolderImportInput,
+  type LoadBuiltInDemoOptions,
   type PendingCloseTabInfo,
   type PendingLoadAction,
   type PendingRemoveProjectInfo,
@@ -96,6 +98,10 @@ export interface WorkspaceModalProjectHandlers {
   ) => Promise<boolean>;
   readonly handleConfirmRemoveProject: () => void;
   readonly handleCancelRemoveProject: () => void;
+  readonly loadBuiltInProjectDemo: (
+    demoId?: BuiltInProjectDemoId | string,
+    options?: LoadBuiltInDemoOptions,
+  ) => Promise<boolean>;
 }
 
 export interface WorkspaceModalsHostProps {
@@ -268,6 +274,8 @@ export const WorkspaceModalsHost = memo(function WorkspaceModalsHost({
           <ImportModal
             open={importOpen}
             activeSampleId={editorSession.activeSampleId}
+            activeProjectId={projectWorkspace.activeProjectId}
+            builtInDemoStatus={projectWorkspace.builtInDemoStatus}
             parseError={parseError}
             xyzVacuumPadding={editorSession.xyzVacuumPadding}
             importTarget={importTarget}
@@ -287,6 +295,7 @@ export const WorkspaceModalsHost = memo(function WorkspaceModalsHost({
             onPickProjectZipHandle={projectHandlers.handlePickProjectZipHandle}
             onImportProjectDirectoryHandle={projectHandlers.handleImportProjectDirectoryHandle}
             onImportProjectZipHandle={projectHandlers.handleImportProjectZipHandle}
+            onLoadBuiltInProjectDemo={projectHandlers.loadBuiltInProjectDemo}
           />
         </Suspense>
       )}
