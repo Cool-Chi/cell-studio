@@ -9,7 +9,7 @@ const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
 export default defineConfig({
   base,
   define: {
-    __APP_VERSION__: JSON.stringify('1.3.11'),
+    __APP_VERSION__: JSON.stringify('1.3.12'),
   },
   plugins: [
     react(),
