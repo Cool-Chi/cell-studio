@@ -4,5 +4,6 @@ export * from './eigenvalParser';
 export * from './doscarParser';
 export * from './procarParser';
 export * from './bandGap';
+export * from './bandEdgeAnalysis';
 export * from './plotLayout';
 export * from './unfolding';
