@@ -286,4 +286,87 @@ describe('doscarParser', () => {
     expect(dos3.partialTruncation).toEqual({ parsedIonCount: 1, expectedIonCount: 3 });
     expect(dos3.warnings?.length).toBe(1);
   });
+
+  it('disambiguates 16-column non-magnetic SOC DOSCAR via isNonCollinear hint and scans full grid when unhinted', () => {
+    // 16 partial data columns (17 total) with mx=my=mz=0 (non-magnetic SOC LORBIT=10+f: 4 orbitals * 4)
+    const buildNonMagSoc16Row = (e: number, totals: readonly [number, number, number, number]): string =>
+      [
+        e.toFixed(3),
+        totals[0].toFixed(4), '0.0000', '0.0000', '0.0000',
+        totals[1].toFixed(4), '0.0000', '0.0000', '0.0000',
+        totals[2].toFixed(4), '0.0000', '0.0000', '0.0000',
+        totals[3].toFixed(4), '0.0000', '0.0000', '0.0000',
+      ].join(' ');
+
+    const nonMagSocText = [
+      ' 1 1 1 0',
+      ' 1 1 1 1 1',
+      ' 1e-4',
+      ' CAR',
+      ' Non-magnetic SOC 16-col',
+      ' 2.0000-2.0000   2   0.7500   1.0000',
+      ' -2.000  1.5000  0.1234-105',
+      '  2.000  2.5000  4.0000',
+      ' 2.0000-2.0000   2   0.7500   1.0000',
+      buildNonMagSoc16Row(-2.0, [0.11, 0.22, 0.33, 0.44]),
+      buildNonMagSoc16Row(2.0, [0.55, 0.66, 0.77, 0.88]),
+    ].join('\n');
+
+    // Explicit options.isNonCollinear: true -> LORBIT=10+f (stride 4) even with mx=my=mz=0
+    const socDos = parseDoscar(nonMagSocText, { speciesPerIon: ['Bi'] }, { isNonCollinear: true });
+    expect(socDos.eFermi).toBeCloseTo(0.75, 6);
+    expect(socDos.hasPartial).toBe(true);
+    expect(socDos.orbitalLabels).toEqual(['s', 'p', 'd', 'f']);
+    expect(socDos.orbitalBasis?.lorbit).toBe(10);
+    expect(socDos.partialUp![getPartialDosIndex(0, 0, 0, 4, 2)]).toBeCloseTo(0.11, 5);
+    expect(socDos.partialUp![getPartialDosIndex(0, 1, 0, 4, 2)]).toBeCloseTo(0.22, 5);
+    expect(socDos.partialUp![getPartialDosIndex(0, 2, 1, 4, 2)]).toBeCloseTo(0.77, 5);
+    expect(socDos.partialUp![getPartialDosIndex(0, 3, 1, 4, 2)]).toBeCloseTo(0.88, 5);
+
+    // Context-level isNonCollinear: true yields identical result
+    const socDosViaCtx = parseDoscar(nonMagSocText, {
+      speciesPerIon: ['Bi'],
+      isNonCollinear: true,
+    });
+    expect(socDosViaCtx.orbitalLabels).toEqual(['s', 'p', 'd', 'f']);
+
+    // Without hint and all zeros: defaults to collinear LORBIT=11+f (16 orbitals)
+    const collinearDos = parseDoscar(nonMagSocText, { speciesPerIon: ['Bi'] });
+    expect(collinearDos.orbitalLabels).toHaveLength(16);
+    expect(collinearDos.orbitalBasis?.lorbit).toBe(11);
+
+    // Unhinted 90-grid file where negative mx only appears at grid index 80 (past old 64-row cap)
+    const nGrid = 90;
+    const totalRows: string[] = [];
+    const ionRows: string[] = [];
+    for (let g = 0; g < nGrid; g++) {
+      const e = -4 + (g / (nGrid - 1)) * 8;
+      totalRows.push(`${e.toFixed(4)} 1.0000 ${(g * 0.1).toFixed(4)}`);
+      const mx = g === 80 ? '-0.0250' : '0.0000';
+      ionRows.push(
+        [
+          e.toFixed(4),
+          '0.1000', mx, '0.0000', '0.0000',
+          '0.2000', '0.0000', '0.0000', '0.0000',
+          '0.3000', '0.0000', '0.0000', '0.0000',
+          '0.4000', '0.0000', '0.0000', '0.0000',
+        ].join(' '),
+      );
+    }
+    const deepNegText = [
+      ' 1 1 1 0',
+      ' 1 1 1 1 1',
+      ' 1e-4',
+      ' CAR',
+      ' Deep negative spin at row 80',
+      ` 4.0 -4.0 ${nGrid} 0.0 1.0`,
+      ...totalRows,
+      ` 4.0 -4.0 ${nGrid} 0.0 1.0`,
+      ...ionRows,
+    ].join('\n');
+
+    const detectedSoc = parseDoscar(deepNegText, { speciesPerIon: ['Eu'] });
+    expect(detectedSoc.orbitalLabels).toEqual(['s', 'p', 'd', 'f']);
+    expect(detectedSoc.partialUp![getPartialDosIndex(0, 3, 80, 4, nGrid)]).toBeCloseTo(0.4, 5);
+  });
 });

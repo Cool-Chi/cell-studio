@@ -9,6 +9,7 @@ import {
   buildKPathTicks,
   computeReciprocalKDistances,
   extractFloats,
+  findZeroWeightKpointIndices,
   resolveElectronicContext,
   stripBom,
 } from './fermiAndReciprocal';
@@ -64,6 +65,63 @@ function nextNonEmptyLineIndex(lines: readonly string[], startIndex: number): nu
   return -1;
 }
 
+const FIXED_HEADER_WIDTHS: readonly number[] = [5, 7, 6, 8];
+
+function trySliceFixedWidthInts(rawLine: string, expectedCount: number): string[] | null {
+  for (const width of FIXED_HEADER_WIDTHS) {
+    const minLen = expectedCount * width;
+    if (rawLine.length < minLen) continue;
+    if (rawLine.slice(minLen).trim() !== '') continue;
+    const slices: string[] = [];
+    let valid = true;
+    for (let i = 0; i < expectedCount; i++) {
+      const part = rawLine.slice(i * width, (i + 1) * width).trim();
+      if (!/^[+-]?\d+$/.test(part)) {
+        valid = false;
+        break;
+      }
+      slices.push(part);
+    }
+    if (valid) return slices;
+  }
+  return null;
+}
+
+/**
+ * Parse an EIGENVAL integer header line (Line 1: 4I5 or Line 6: 3I5), falling back
+ * to Fortran fixed-width slicing when large supercell counts glue adjacent fields.
+ */
+function parseHeaderIntegers(rawLine: string, expectedCount: number): string[] | null {
+  const tokens = rawLine.trim().split(/\s+/).filter((t) => t.length > 0);
+  if (tokens.length >= expectedCount) {
+    return tokens;
+  }
+
+  const fixedExact = trySliceFixedWidthInts(rawLine, expectedCount);
+  if (fixedExact) return fixedExact;
+
+  const trimmedStart = rawLine.trimStart();
+  if (trimmedStart !== rawLine) {
+    const fixedTrimmed = trySliceFixedWidthInts(trimmedStart, expectedCount);
+    if (fixedTrimmed) return fixedTrimmed;
+  }
+
+  // Handle Line 1 duplicated NIONS gluing even with non-standard trailing spacing (e.g. "1000010000 1 2")
+  if (expectedCount === 4 && tokens.length === 3) {
+    const first = tokens[0]!;
+    if (/^\d{10,}$/.test(first) && first.length % 2 === 0) {
+      const half = first.length / 2;
+      const left = first.slice(0, half);
+      const right = first.slice(half);
+      if (left === right) {
+        return [left, right, tokens[1]!, tokens[2]!];
+      }
+    }
+  }
+
+  return null;
+}
+
 /** Parse a VASP EIGENVAL text into an immutable BandStructureData object. */
 export function parseEigenval(
   text: string,
@@ -75,8 +133,8 @@ export function parseEigenval(
   }
 
   // Line 1: N_ions N_ions N_blocks ISPIN
-  const line1Tokens = (lines[0] ?? '').trim().split(/\s+/);
-  if (line1Tokens.length < 4) {
+  const line1Tokens = parseHeaderIntegers(lines[0] ?? '', 4);
+  if (!line1Tokens || line1Tokens.length < 4) {
     throw new ElectronicParseError('EIGENVAL header line 1 must contain 4 integers', 1);
   }
   const rawIspin = Number(line1Tokens[3]);
@@ -86,8 +144,8 @@ export function parseEigenval(
   let spinMode: SpinMode = rawIspin;
 
   // Line 6: N_electrons N_kpoints N_bands
-  const line6Tokens = (lines[5] ?? '').trim().split(/\s+/);
-  if (line6Tokens.length < 3) {
+  const line6Tokens = parseHeaderIntegers(lines[5] ?? '', 3);
+  if (!line6Tokens || line6Tokens.length < 3) {
     throw new ElectronicParseError(
       'EIGENVAL line 6 must contain N_electrons, N_kpoints, and N_bands',
       6,
@@ -128,6 +186,9 @@ export function parseEigenval(
 
   const nElectrons = Number.isFinite(nElectronsParsed) ? nElectronsParsed : null;
   const kPointsFrac = allocateFloat64Checked(nKpoints * 3, 6, 'k-points');
+  const kWeights = allocateFloat64Checked(nKpoints, 6, 'k-weights');
+  kWeights.fill(Number.NaN);
+  const seenKWeights = new Uint8Array(nKpoints);
   const energiesUp = allocateFloat64Checked(totalEntries, 6, 'energiesUp');
   let energiesDown: Float64Array | null =
     spinMode === 2 ? allocateFloat64Checked(totalEntries, 6, 'energiesDown') : null;
@@ -154,6 +215,10 @@ export function parseEigenval(
     kPointsFrac[kBase] = kFloats[0]!;
     kPointsFrac[kBase + 1] = kFloats[1]!;
     kPointsFrac[kBase + 2] = kFloats[2]!;
+    if (kFloats.length >= 4 && Number.isFinite(kFloats[3])) {
+      kWeights[k] = kFloats[3]!;
+      seenKWeights[k] = 1;
+    }
 
     cursor = kLineIdx + 1;
 
@@ -220,35 +285,88 @@ export function parseEigenval(
     }
   }
 
+  let finalNKpoints = nKpoints;
+  let finalKPointsFrac = kPointsFrac;
+  let finalEnergiesUp = energiesUp;
+  let finalEnergiesDown = energiesDown;
+  let finalOccupationsUp = occupationsUp;
+  let finalOccupationsDown = occupationsDown;
+  let filteredScfKpoints = 0;
+
+  // Hybrid-functional (e.g. HSE06) mixed-weight filtering: keep only zero-weight path k-points
+  const keptIndices = findZeroWeightKpointIndices(kWeights, seenKWeights);
+  if (keptIndices !== null) {
+    finalNKpoints = keptIndices.length;
+    filteredScfKpoints = nKpoints - finalNKpoints;
+    const keptEntries = finalNKpoints * nBands;
+    finalKPointsFrac = new Float64Array(finalNKpoints * 3);
+    finalEnergiesUp = new Float64Array(keptEntries);
+    finalEnergiesDown = energiesDown ? new Float64Array(keptEntries) : null;
+    finalOccupationsUp = occupationsUp ? new Float32Array(keptEntries) : null;
+    finalOccupationsDown = occupationsDown ? new Float32Array(keptEntries) : null;
+
+    for (let nk = 0; nk < finalNKpoints; nk++) {
+      const oldK = keptIndices[nk]!;
+      const oldKBase = oldK * 3;
+      const newKBase = nk * 3;
+      finalKPointsFrac[newKBase] = kPointsFrac[oldKBase]!;
+      finalKPointsFrac[newKBase + 1] = kPointsFrac[oldKBase + 1]!;
+      finalKPointsFrac[newKBase + 2] = kPointsFrac[oldKBase + 2]!;
+
+      const oldBandBase = oldK * nBands;
+      const newBandBase = nk * nBands;
+      finalEnergiesUp.set(energiesUp.subarray(oldBandBase, oldBandBase + nBands), newBandBase);
+      if (finalEnergiesDown && energiesDown) {
+        finalEnergiesDown.set(
+          energiesDown.subarray(oldBandBase, oldBandBase + nBands),
+          newBandBase,
+        );
+      }
+      if (finalOccupationsUp && occupationsUp) {
+        finalOccupationsUp.set(
+          occupationsUp.subarray(oldBandBase, oldBandBase + nBands),
+          newBandBase,
+        );
+      }
+      if (finalOccupationsDown && occupationsDown) {
+        finalOccupationsDown.set(
+          occupationsDown.subarray(oldBandBase, oldBandBase + nBands),
+          newBandBase,
+        );
+      }
+    }
+  }
+
   const resolved = resolveElectronicContext(context);
   const kpointsMatchesCount =
     resolved.kpoints !== null &&
-    resolved.kpoints.segments.length * resolved.kpoints.pointsPerSegment === nKpoints;
+    resolved.kpoints.segments.length * resolved.kpoints.pointsPerSegment === finalNKpoints;
   const segmentBreaks = kpointsMatchesCount ? resolved.kpoints!.segmentBreaks : [];
   const { kDistances, reciprocalCorrected } = computeReciprocalKDistances(
-    kPointsFrac,
+    finalKPointsFrac,
     resolved.lattice,
     segmentBreaks,
   );
   const ticks = buildKPathTicks(
     kDistances,
     kpointsMatchesCount ? resolved.kpoints : null,
-    kPointsFrac,
+    finalKPointsFrac,
   );
 
   return {
     spinMode,
-    nKpoints,
+    nKpoints: finalNKpoints,
     nBands,
     nElectrons,
-    kPointsFrac,
+    kPointsFrac: finalKPointsFrac,
     kDistances,
     segmentBreaks,
     ticks,
-    energiesUp,
-    energiesDown,
-    occupationsUp,
-    occupationsDown,
+    energiesUp: finalEnergiesUp,
+    energiesDown: finalEnergiesDown,
+    occupationsUp: finalOccupationsUp,
+    occupationsDown: finalOccupationsDown,
     reciprocalCorrected,
+    ...(filteredScfKpoints > 0 ? { filteredScfKpoints } : {}),
   };
 }

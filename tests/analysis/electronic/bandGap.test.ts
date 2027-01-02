@@ -5,6 +5,7 @@ import {
   computeBandGap,
   computeReciprocalKDistances,
   parseKpointsLineMode,
+  parseProcarText,
   type BandStructureData,
 } from '../../../src/analysis/electronic';
 
@@ -517,6 +518,78 @@ describe('bandGap', () => {
     expect(filtered.overall.isMetal).toBe(false);
     expect(filtered.overall.gapEv).toBeCloseTo(1.5, 6); // VBM=-0.3 (up, k=0), CBM=1.2 (down, k=1)
     expect(filtered.overall.isDirect).toBe(false);
+  });
+
+  it('normalizes collinear ISPIN=1 PROCAR [0,2] thermal occupations (0.7 -> 0.35) so computeBandGap identifies the true semiconducting gap while keeping SOC [0,1] unscaled', () => {
+    // Collinear ISPIN=1 PROCAR where band 2 has thermal occupation 0.70 on VASP [0,2] scale at k=0
+    // After normalization to [0,1], occ=0.35 < 0.5 -> conduction band at both k-points -> Eg = 0.80 eV
+    const collinearProcar = [
+      'PROCAR lm decomposed',
+      '# of k-points:    2         # of bands:   2         # of ions:   1',
+      ' k-point    1 :    0.00000000 0.00000000 0.00000000     weight = 0.50000000',
+      'band   1 # energy   -0.20000000 # occ.  2.00000000',
+      'ion      s      p      d    tot',
+      '  1  0.300  0.200  0.000  0.500',
+      'tot  0.300  0.200  0.000  0.500',
+      'band   2 # energy    0.60000000 # occ.  0.70000000',
+      'ion      s      p      d    tot',
+      '  1  0.100  0.400  0.000  0.500',
+      'tot  0.100  0.400  0.000  0.500',
+      ' k-point    2 :    0.50000000 0.00000000 0.00000000     weight = 0.50000000',
+      'band   1 # energy   -0.50000000 # occ.  2.00000000',
+      'ion      s      p      d    tot',
+      '  1  0.250  0.250  0.000  0.500',
+      'tot  0.250  0.250  0.000  0.500',
+      'band   2 # energy    1.00000000 # occ.  0.00000000',
+      'ion      s      p      d    tot',
+      '  1  0.050  0.450  0.000  0.500',
+      'tot  0.050  0.450  0.000  0.500',
+    ].join('\n');
+
+    const colParsed = parseProcarText(collinearProcar, {
+      lattice: CUBIC_CSPBBR3,
+      speciesPerIon: ['Pb'],
+    });
+    expect(colParsed.bandStructure.occupationsUp![0]).toBeCloseTo(1.0, 6);
+    expect(colParsed.bandStructure.occupationsUp![1]).toBeCloseTo(0.35, 6);
+    const colGap = computeBandGap(colParsed.bandStructure, 0.2);
+    expect(colGap.overall.isMetal).toBe(false);
+    expect(colGap.overall.isDirect).toBe(true);
+    expect(colGap.overall.gapEv).toBeCloseTo(0.8, 6);
+
+    // Non-collinear SOC PROCAR with occ=0.70 at k=0 and occ=0.00 at k=1 on [0,1] spinor scale
+    // Band 2 crosses 0.5 occupation -> metallic
+    const socProcar = [
+      'PROCAR lm decomposed',
+      '# of k-points:    2         # of bands:   2         # of ions:   1',
+      ' k-point    1 :    0.00000000 0.00000000 0.00000000     weight = 0.50000000',
+      'band   1 # energy   -0.20000000 # occ.  1.00000000',
+      'ion      s      p      d    tot',
+      '  1  0.300  0.200  0.000  0.500',
+      '  1  0.050 -0.050  0.000  0.000',
+      'band   2 # energy    0.10000000 # occ.  0.70000000',
+      'ion      s      p      d    tot',
+      '  1  0.100  0.400  0.000  0.500',
+      '  1 -0.020  0.040  0.000  0.020',
+      ' k-point    2 :    0.50000000 0.00000000 0.00000000     weight = 0.50000000',
+      'band   1 # energy   -0.50000000 # occ.  1.00000000',
+      'ion      s      p      d    tot',
+      '  1  0.250  0.250  0.000  0.500',
+      '  1  0.010  0.020  0.000  0.030',
+      'band   2 # energy    1.00000000 # occ.  0.00000000',
+      'ion      s      p      d    tot',
+      '  1  0.050  0.450  0.000  0.500',
+      '  1  0.000 -0.030  0.000 -0.030',
+    ].join('\n');
+
+    const socParsed = parseProcarText(socProcar, {
+      lattice: CUBIC_CSPBBR3,
+      speciesPerIon: ['Bi'],
+    });
+    expect(socParsed.bandStructure.occupationsUp![1]).toBeCloseTo(0.7, 6);
+    const socGap = computeBandGap(socParsed.bandStructure, 0.2);
+    expect(socGap.overall.isMetal).toBe(true);
+    expect(socGap.overall.gapEv).toBe(0);
   });
 });
 

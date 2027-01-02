@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dot3, latticeFromParameters } from '../../../src/core/math';
+import { dot3, latticeFromParameters, norm3, vecMat3 } from '../../../src/core/math';
 import type { Mat3 } from '../../../src/core/types';
 import {
   buildKPathTicks,
@@ -7,8 +7,11 @@ import {
   computeReciprocalLattice,
   extractFermiFromDoscarText,
   extractFermiFromOutcarText,
+  extractFloats,
+  findZeroWeightKpointIndices,
   normalizeKLabel,
   parseKpointsLineMode,
+  parseVaspFloat,
   resolveReferenceFermi,
 } from '../../../src/analysis/electronic';
 
@@ -205,5 +208,93 @@ describe('fermiAndReciprocal', () => {
     expect(resManual.source).toBe('manual');
     expect(resManual.eFermi).toBeCloseTo(1.75, 8);
     expect(resManual.nonScfWarning).toBe(false);
+  });
+
+  it('computes reciprocal lattice for asymmetric non-diagonal triclinic cell (A != A^T) with residual < 1e-12', () => {
+    const triclinic: Mat3 = [
+      [5.2, 0.7, -0.3],
+      [-1.1, 6.4, 0.9],
+      [0.4, -0.8, 7.5],
+    ];
+    // Explicitly verify non-symmetry (A != A^T) per AGENTS.md §4.3(1)
+    expect(triclinic[0]![1]).not.toBe(triclinic[1]![0]);
+    expect(triclinic[0]![2]).not.toBe(triclinic[2]![0]);
+    expect(triclinic[1]![2]).not.toBe(triclinic[2]![1]);
+
+    const B = computeReciprocalLattice(triclinic);
+    let maxResidual = 0;
+    for (let i = 0; i < 3; i++) {
+      for (let j = 0; j < 3; j++) {
+        const expected = i === j ? 2 * Math.PI : 0;
+        const residual = Math.abs(dot3(triclinic[i]!, B[j]!) - expected);
+        if (residual > maxResidual) maxResidual = residual;
+      }
+    }
+    expect(maxResidual).toBeLessThan(1e-12);
+
+    // Analytical non-orthogonal k-path step distance: |dk_frac * B|
+    const dk: [number, number, number] = [0.5, 0.25, -0.5];
+    const kPts = new Float64Array([0, 0, 0, dk[0], dk[1], dk[2]]);
+    const { kDistances, reciprocalCorrected } = computeReciprocalKDistances(kPts, triclinic);
+    expect(reciprocalCorrected).toBe(true);
+    const expectedDist = norm3(vecMat3(dk, B));
+    expect(Math.abs(kDistances[1]! - expectedDist)).toBeLessThan(1e-12);
+  });
+
+  it('parses Fortran omitted-E exponents without breaking glued signed numbers or glued DOSCAR line 6', () => {
+    expect(parseVaspFloat('0.1234-105')).toBeCloseTo(1.234e-106, 112);
+    expect(parseVaspFloat('-1.2345+102')).toBeCloseTo(-1.2345e102, -90);
+    expect(parseVaspFloat('.500-100')).toBeCloseTo(5e-101, 108);
+    expect(parseVaspFloat('1.2345D-04')).toBeCloseTo(1.2345e-4, 12);
+
+    // Glued signed floats must stay split into two floats, not merged into an exponent
+    expect(extractFloats('10.0000-10.0000  301  1.5000  1.0000')).toEqual([
+      10,
+      -10,
+      301,
+      1.5,
+      1,
+    ]);
+    // Omitted-E float immediately followed by glued negative float
+    const mixed = extractFloats('0.1234-105-0.2500  .500-100');
+    expect(mixed).toHaveLength(3);
+    expect(mixed[0]).toBeCloseTo(1.234e-106, 112);
+    expect(mixed[1]).toBeCloseTo(-0.25, 12);
+    expect(mixed[2]).toBeCloseTo(5e-101, 108);
+    // Integer immediately followed by negative float
+    expect(extractFloats('10000-10.5')).toEqual([10000, -10.5]);
+
+    // Glued E_max and E_min on DOSCAR line 6
+    const gluedDoscar = [
+      ' 5 5 1 0',
+      ' 0 0 0 0 0',
+      ' 1.0e-04',
+      ' CAR',
+      ' Glued line 6',
+      '  10.0000-10.0000  301  1.5000  1.0000',
+    ].join('\n');
+    expect(extractFermiFromDoscarText(gluedDoscar)).toBeCloseTo(1.5, 10);
+
+    const gluedNegFermi = [
+      ' 5 5 1 0',
+      ' 0 0 0 0 0',
+      ' 1.0e-04',
+      ' CAR',
+      ' Glued neg Fermi',
+      '  10.0000-10.0000  301 -0.8750  1.0000',
+    ].join('\n');
+    expect(extractFermiFromDoscarText(gluedNegFermi)).toBeCloseTo(-0.875, 10);
+  });
+
+  it('detects mixed-weight HSE06 k-points only when all weights are finite and both positive and zero weights coexist', () => {
+    expect(findZeroWeightKpointIndices(new Float64Array([0.5, 0.5, 0, 0, 0]))).toEqual([2, 3, 4]);
+    expect(findZeroWeightKpointIndices(new Float64Array([0.25, 0.25, 0.5]))).toBeNull();
+    expect(findZeroWeightKpointIndices(new Float64Array([0, 0, 0]))).toBeNull();
+
+    // Uninitialized NaN weights or incomplete seenMask must never trigger filtering
+    const sparse = new Float64Array([Number.NaN, 0.5, 0]);
+    expect(findZeroWeightKpointIndices(sparse)).toBeNull();
+    const partialMask = new Uint8Array([1, 0, 1]);
+    expect(findZeroWeightKpointIndices(new Float64Array([0.5, 0, 0]), partialMask)).toBeNull();
   });
 });

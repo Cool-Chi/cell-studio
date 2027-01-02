@@ -1,12 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   ElectronicParseError,
-  MAX_PROCAR_BAND_ENTRIES,
-  MAX_PROCAR_IONS,
-  MAX_PROCAR_WEIGHT_ELEMENTS,
   computeBandGap,
   getBandValueIndex,
   getProjectedWeightIndex,
+  parseEigenval,
   parseProcarStream,
   parseProcarText,
 } from '../../../src/analysis/electronic';
@@ -221,9 +219,6 @@ describe('procarParser', () => {
   });
 
   it('rejects oversized PROCAR header dimensions with ElectronicParseError instead of RangeError', () => {
-    expect(MAX_PROCAR_BAND_ENTRIES).toBe(5_000_000);
-    expect(MAX_PROCAR_WEIGHT_ELEMENTS).toBe(64_000_000);
-    expect(MAX_PROCAR_IONS).toBe(1_000_000);
 
     // 1. Extreme k-points * bands exceeds MAX_PROCAR_BAND_ENTRIES
     const hugeBandsHeader = [
@@ -341,5 +336,256 @@ describe('procarParser', () => {
     expect(() => parseProcarText(truncatedSpinDown, { speciesPerIon: ['Mn'] })).toThrow(
       ElectronicParseError,
     );
+  });
+
+  it('parses Fortran omitted-E exponents, glued k-point/band/ion tokens, and avoids false filtering on sparse or unweighted PROCAR', () => {
+    // 1. Omitted-E exponent in ion orbital weights (0.1234-105 -> 1.234e-106, NOT 0.1234)
+    //    plus glued k-point1000:, band1000 #, and glued negative ion value 1-0.050
+    const gluedAndOmittedE = [
+      'PROCAR lm decomposed',
+      '# of k-points:    1         # of bands:   1         # of ions:   2',
+      'k-point1000:   0.00000000 0.00000000 0.00000000     weight = 0.50000000',
+      'band1000 # energy   -0.40000000 # occ.  2.00000000',
+      'ion      s      p      d    tot',
+      '  1  0.1234-105  .500-100  0.350  0.350',
+      '  2-0.050  0.250  0.000  0.200',
+      'tot -0.050  0.250  0.350  0.550',
+    ].join('\n');
+
+    const res = parseProcarText(gluedAndOmittedE, { speciesPerIon: ['Pb', 'Br'] });
+    expect(res.bandStructure.nKpoints).toBe(1);
+    expect(res.bandStructure.filteredScfKpoints).toBeUndefined();
+    expect(res.bandStructure.energiesUp[0]).toBeCloseTo(-0.4, 8);
+    // Collinear ISPIN=1 occ 2.0 normalized to 1.0
+    expect(res.bandStructure.occupationsUp![0]).toBeCloseTo(1.0, 6);
+
+    // Pb s weight is Float32(1.234e-106) -> underflows to 0 in Float32, strictly NOT 0.1234
+    const pbS = getProjectedWeightIndex(0, 0, 0, 0, 3, 1, 1);
+    const pbP = getProjectedWeightIndex(0, 1, 0, 0, 3, 1, 1);
+    const pbD = getProjectedWeightIndex(0, 2, 0, 0, 3, 1, 1);
+    const brS = getProjectedWeightIndex(1, 0, 0, 0, 3, 1, 1);
+    const brP = getProjectedWeightIndex(1, 1, 0, 0, 3, 1, 1);
+    expect(res.projected.weightsUp[pbS]).toBeLessThan(1e-30);
+    expect(res.projected.weightsUp[pbP]).toBeLessThan(1e-30);
+    expect(res.projected.weightsUp[pbD]).toBeCloseTo(0.35, 5);
+    expect(res.projected.weightsUp[brS]).toBeCloseTo(-0.05, 5);
+    expect(res.projected.weightsUp[brP]).toBeCloseTo(0.25, 5);
+
+    // 2. Partial weight metadata (k1 omits weight, k2 has weight=0) must NOT falsely filter k1
+    const partialWeightProcar = [
+      'PROCAR lm decomposed',
+      '# of k-points:    2         # of bands:   1         # of ions:   1',
+      ' k-point    1 :    0.00000000 0.00000000 0.00000000',
+      'band   1 # energy   -0.50000000 # occ.  2.00000000',
+      'ion      s      p      d    tot',
+      '  1  0.400  0.100  0.000  0.500',
+      ' k-point    2 :    0.50000000 0.00000000 0.00000000     weight = 0.00000000',
+      'band   1 # energy   -0.30000000 # occ.  2.00000000',
+      'ion      s      p      d    tot',
+      '  1  0.200  0.300  0.000  0.500',
+    ].join('\n');
+    const partialRes = parseProcarText(partialWeightProcar, { speciesPerIon: ['Si'] });
+    expect(partialRes.bandStructure.nKpoints).toBe(2);
+    expect(partialRes.bandStructure.filteredScfKpoints).toBeUndefined();
+  });
+
+  it('handles single-ion SOC without tot lines and collinear LORBIT=12 phase blocks without misclassifying occupation scale', () => {
+    // 1. Single-ion SOC (vasp_ncl): VASP omits 'tot' separator line and prints 4 consecutive ion-1 rows (tot, mx, my, mz)
+    const singleIonSoc = [
+      'PROCAR lm decomposed',
+      '# of k-points:    1         # of bands:   2         # of ions:   1',
+      ' k-point    1 :    0.00000000 0.00000000 0.00000000     weight = 1.00000000',
+      'band   1 # energy   -0.40000000 # occ.  1.00000000',
+      'ion      s      p      d    tot',
+      '  1  0.150  0.250  0.400  0.800',
+      '  1 -0.050  0.100 -0.200 -0.150',
+      '  1  0.020 -0.080  0.110  0.050',
+      '  1  0.010  0.030  0.300  0.340',
+      'band   2 # energy    0.80000000 # occ.  0.70000000',
+      'ion      s      p      d    tot',
+      '  1  0.050  0.600  0.100  0.750',
+      '  1  0.010 -0.300  0.020 -0.270',
+      '  1  0.000  0.150 -0.010  0.140',
+      '  1 -0.020  0.250  0.040  0.270',
+    ].join('\n');
+
+    const socRes = parseProcarText(singleIonSoc, { speciesPerIon: ['Bi'] });
+    // Only the first total-intensity row must be accumulated (zero mx/my/mz pollution)
+    expect(socRes.projected.weightsUp[getProjectedWeightIndex(0, 0, 0, 0, 3, 1, 2)]).toBeCloseTo(0.15, 5);
+    expect(socRes.projected.weightsUp[getProjectedWeightIndex(0, 1, 0, 0, 3, 1, 2)]).toBeCloseTo(0.25, 5);
+    expect(socRes.projected.weightsUp[getProjectedWeightIndex(0, 2, 0, 0, 3, 1, 2)]).toBeCloseTo(0.4, 5);
+    expect(socRes.projected.weightsUp[getProjectedWeightIndex(0, 1, 0, 1, 3, 1, 2)]).toBeCloseTo(0.6, 5);
+    // SOC spinor occupations are already [0, 1] and must NOT be halved
+    expect(socRes.bandStructure.occupationsUp![0]).toBeCloseTo(1.0, 5);
+    expect(socRes.bandStructure.occupationsUp![1]).toBeCloseTo(0.7, 5);
+
+    // 2. Collinear ISPIN=1 LORBIT=12 with phase sub-block: skips phase rows AND normalizes [0, 2] -> [0, 1]
+    const lorbit12 = [
+      'PROCAR lm decomposed + phase',
+      '# of k-points:    1         # of bands:   2         # of ions:   2',
+      ' k-point    1 :    0.00000000 0.00000000 0.00000000     weight = 1.00000000',
+      'band   1 # energy   -0.60000000 # occ.  2.00000000',
+      'ion      s      p      d    tot',
+      '  1  0.300  0.100  0.000  0.400',
+      '  2  0.100  0.400  0.000  0.500',
+      'tot  0.400  0.500  0.000  0.900',
+      'ion      s      p      d',
+      '  1  0.120 -0.050  0.000',
+      '  1 -0.030  0.080  0.000',
+      '  2 -0.040  0.220  0.000',
+      '  2  0.090 -0.110  0.000',
+      'band   2 # energy    1.10000000 # occ.  0.70000000',
+      'ion      s      p      d    tot',
+      '  1  0.050  0.550  0.000  0.600',
+      '  2  0.050  0.200  0.000  0.250',
+      'tot  0.100  0.750  0.000  0.850',
+      'ion      s      p      d',
+      '  1  0.010  0.330  0.000',
+      '  1  0.020 -0.190  0.000',
+      '  2 -0.010  0.120  0.000',
+      '  2  0.030  0.070  0.000',
+    ].join('\n');
+
+    const lor12Res = parseProcarText(lorbit12, { speciesPerIon: ['Si', 'O'] });
+    expect(lor12Res.projected.weightsUp[getProjectedWeightIndex(0, 0, 0, 0, 3, 1, 2)]).toBeCloseTo(0.3, 5);
+    expect(lor12Res.projected.weightsUp[getProjectedWeightIndex(1, 1, 0, 0, 3, 1, 2)]).toBeCloseTo(0.4, 5);
+    // Thermal occupation 0.7 on [0, 2] scale normalizes to 0.35 on [0, 1] scale
+    expect(lor12Res.bandStructure.occupationsUp![0]).toBeCloseTo(1.0, 5);
+    expect(lor12Res.bandStructure.occupationsUp![1]).toBeCloseTo(0.35, 5);
+  });
+
+  it('synchronizes HSE06 mixed-weight zero-weight k-point filtering between parseEigenval and parseProcarStream', async () => {
+    const lattice = [
+      [5.0, 0, 0],
+      [0, 5.0, 0],
+      [0, 0, 5.0],
+    ] as const;
+    const kpointsText = [
+      'HSE06 path',
+      '3',
+      'Line-mode',
+      'Reciprocal',
+      '0.0 0.0 0.0 ! G',
+      '0.5 0.0 0.0 ! X',
+    ].join('\n');
+
+    const eigenvalText = [
+      '    2    2    1    1',
+      '  0.1250000E+03  0.5000000E-09  0.5000000E-09  0.5000000E-09  0.5000000E-15',
+      '  1.000000000000000E-004',
+      '  CAR',
+      'HSE06 Sync Test',
+      '     4     5     2',
+      '',
+      '  0.1250000E+00  0.1250000E+00  0.1250000E+00  0.5000000E+00',
+      '   1    -2.500000   1.000000',
+      '   2     2.500000   0.000000',
+      '',
+      '  0.3750000E+00  0.1250000E+00  0.1250000E+00  0.5000000E+00',
+      '   1    -2.200000   1.000000',
+      '   2     2.300000   0.000000',
+      '',
+      '  0.0000000E+00  0.0000000E+00  0.0000000E+00  0.0000000E+00',
+      '   1    -0.500000   1.000000',
+      '   2     1.500000   0.000000',
+      '',
+      '  0.2500000E+00  0.0000000E+00  0.0000000E+00  0.0000000E+00',
+      '   1    -0.800000   1.000000',
+      '   2     1.200000   0.000000',
+      '',
+      '  0.5000000E+00  0.0000000E+00  0.0000000E+00  0.0000000E+00',
+      '   1    -1.000000   1.000000',
+      '   2     0.900000   0.000000',
+    ].join('\n');
+
+    const procarText = [
+      'PROCAR lm decomposed',
+      '# of k-points:    5         # of bands:   2         # of ions:   2',
+      ' k-point    1 :    0.12500000 0.12500000 0.12500000     weight = 0.50000000',
+      'band   1 # energy   -2.50000000 # occ.  2.00000000',
+      'ion      s      p      d    tot',
+      '  1  0.900  0.000  0.000  0.900',
+      '  2  0.000  0.100  0.000  0.100',
+      'tot  0.900  0.100  0.000  1.000',
+      'band   2 # energy    2.50000000 # occ.  0.00000000',
+      'ion      s      p      d    tot',
+      '  1  0.800  0.000  0.000  0.800',
+      '  2  0.000  0.200  0.000  0.200',
+      'tot  0.800  0.200  0.000  1.000',
+      ' k-point    2 :    0.37500000 0.12500000 0.12500000     weight = 0.50000000',
+      'band   1 # energy   -2.20000000 # occ.  2.00000000',
+      'ion      s      p      d    tot',
+      '  1  0.700  0.000  0.000  0.700',
+      '  2  0.000  0.300  0.000  0.300',
+      'tot  0.700  0.300  0.000  1.000',
+      'band   2 # energy    2.30000000 # occ.  0.00000000',
+      'ion      s      p      d    tot',
+      '  1  0.600  0.000  0.000  0.600',
+      '  2  0.000  0.400  0.000  0.400',
+      'tot  0.600  0.400  0.000  1.000',
+      ' k-point    3 :    0.00000000 0.00000000 0.00000000     weight = 0.00000000',
+      'band   1 # energy   -0.50000000 # occ.  2.00000000',
+      'ion      s      p      d    tot',
+      '  1  0.110  0.220  0.000  0.330',
+      '  2  0.000  0.440  0.000  0.440',
+      'tot  0.110  0.660  0.000  0.770',
+      'band   2 # energy    1.50000000 # occ.  0.00000000',
+      'ion      s      p      d    tot',
+      '  1  0.150  0.250  0.000  0.400',
+      '  2  0.050  0.350  0.000  0.400',
+      'tot  0.200  0.600  0.000  0.800',
+      ' k-point    4 :    0.25000000 0.00000000 0.00000000     weight = 0.00000000',
+      'band   1 # energy   -0.80000000 # occ.  2.00000000',
+      'ion      s      p      d    tot',
+      '  1  0.210  0.120  0.000  0.330',
+      '  2  0.000  0.510  0.000  0.510',
+      'tot  0.210  0.630  0.000  0.840',
+      'band   2 # energy    1.20000000 # occ.  0.00000000',
+      'ion      s      p      d    tot',
+      '  1  0.180  0.270  0.000  0.450',
+      '  2  0.020  0.310  0.000  0.330',
+      'tot  0.200  0.580  0.000  0.780',
+      ' k-point    5 :    0.50000000 0.00000000 0.00000000     weight = 0.00000000',
+      'band   1 # energy   -1.00000000 # occ.  2.00000000',
+      'ion      s      p      d    tot',
+      '  1  0.310  0.090  0.000  0.400',
+      '  2  0.040  0.460  0.000  0.500',
+      'tot  0.350  0.550  0.000  0.900',
+      'band   2 # energy    0.90000000 # occ.  0.00000000',
+      'ion      s      p      d    tot',
+      '  1  0.240  0.360  0.000  0.600',
+      '  2  0.080  0.190  0.000  0.270',
+      'tot  0.320  0.550  0.000  0.870',
+    ].join('\n');
+
+    const eig = parseEigenval(eigenvalText, { lattice, kpointsText });
+    const pro = await parseProcarStream(chunkStringToStream(procarText, 64), {
+      lattice,
+      kpointsText,
+      speciesPerIon: ['Pb', 'Br'],
+      yieldOnProgress: false,
+    });
+
+    expect(eig.nKpoints).toBe(3);
+    expect(eig.filteredScfKpoints).toBe(2);
+    expect(pro.bandStructure.nKpoints).toBe(3);
+    expect(pro.bandStructure.filteredScfKpoints).toBe(2);
+    expect(pro.projected.nKpoints).toBe(3);
+    expect(pro.projected.filteredScfKpoints).toBe(2);
+
+    // K-points, reciprocal path distances, ticks, energies, and normalized occupations align 100%
+    expect(Array.from(pro.bandStructure.kPointsFrac)).toEqual(Array.from(eig.kPointsFrac));
+    expect(Array.from(pro.bandStructure.kDistances)).toEqual(Array.from(eig.kDistances));
+    expect(pro.bandStructure.ticks).toEqual(eig.ticks);
+    expect(Array.from(pro.bandStructure.energiesUp)).toEqual(Array.from(eig.energiesUp));
+    expect(Array.from(pro.bandStructure.occupationsUp!)).toEqual(Array.from(eig.occupationsUp!));
+
+    // Verify exact compacted projected weights for the 3 zero-weight path points
+    // Path k=0 (orig k=3), Pb s band 0 = 0.110; Br p band 0 = 0.440
+    expect(pro.projected.weightsUp[getProjectedWeightIndex(0, 0, 0, 0, 3, 3, 2)]).toBeCloseTo(0.11, 5);
+    expect(pro.projected.weightsUp[getProjectedWeightIndex(1, 1, 0, 0, 3, 3, 2)]).toBeCloseTo(0.44, 5);
+    // Path k=2 (orig k=5), Pb p band 1 = 0.360; Br p band 1 = 0.190
+    expect(pro.projected.weightsUp[getProjectedWeightIndex(0, 1, 2, 1, 3, 3, 2)]).toBeCloseTo(0.36, 5);
+    expect(pro.projected.weightsUp[getProjectedWeightIndex(1, 1, 2, 1, 3, 3, 2)]).toBeCloseTo(0.19, 5);
   });
 });

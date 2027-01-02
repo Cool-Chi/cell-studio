@@ -17,6 +17,7 @@ import {
   type ProjectedBandData,
 } from '../types';
 import type { UnfoldedBandData } from '../unfolding/types';
+import { buildPdosCacheKey, extractPdosSeries } from './dosGeometry';
 import { matchChannelsToDataset } from './paletteAndStyle';
 import {
   activeSpinsFor,
@@ -526,7 +527,9 @@ export function evaluatePlotCrosshair(
     );
 
     const topContributions: CrosshairOrbitalContribution[] = [];
-    if (data.dosData.hasPartial && data.dosData.partialUp) {
+    const includeUp = spinDisplay !== 'down';
+    const includeDown = data.dosData.partialDown !== null && spinDisplay !== 'up';
+    if (data.dosData.hasPartial && data.dosData.partialUp && (includeUp || includeDown)) {
       const matchers = matchChannelsToDataset(
         data.channels,
         data.dosData.speciesNames,
@@ -538,17 +541,61 @@ export function evaluatePlotCrosshair(
 
       for (const matcher of matchers) {
         let val = 0;
-        for (const orbIdx of matcher.orbitalIndices) {
-          const idx = getPartialDosIndex(
-            matcher.speciesIndex,
-            orbIdx,
-            gridIndex,
-            nOrb,
-            data.dosData.nGrid,
-          );
-          val += Math.abs(data.dosData.partialUp[idx] ?? 0);
-          if (data.dosData.partialDown && spinDisplay !== 'up') {
-            val += Math.abs(data.dosData.partialDown[idx] ?? 0);
+        const cacheKey = buildPdosCacheKey(
+          matcher.channel.species,
+          matcher.channel.orbital,
+        );
+        const cachedEntry = matchedCache
+          ? matchedCache.pdosByKey.get(cacheKey)
+          : undefined;
+
+        if (cachedEntry) {
+          if (includeUp) {
+            val += Math.abs(cachedEntry.up[gridIndex] ?? 0);
+          }
+          if (includeDown && cachedEntry.down) {
+            val += Math.abs(cachedEntry.down[gridIndex] ?? 0);
+          }
+        } else if (smearing > 0) {
+          if (includeUp) {
+            const rawUp = extractPdosSeries(
+              data.dosData.partialUp,
+              matcher,
+              nOrb,
+              data.dosData.nGrid,
+            );
+            const smearedUp = applyGaussianSmearing(rawUp, data.dosData.energies, smearing);
+            val += Math.abs(smearedUp[gridIndex] ?? 0);
+          }
+          if (includeDown && data.dosData.partialDown) {
+            const rawDown = extractPdosSeries(
+              data.dosData.partialDown,
+              matcher,
+              nOrb,
+              data.dosData.nGrid,
+            );
+            const smearedDown = applyGaussianSmearing(
+              rawDown,
+              data.dosData.energies,
+              smearing,
+            );
+            val += Math.abs(smearedDown[gridIndex] ?? 0);
+          }
+        } else {
+          for (const orbIdx of matcher.orbitalIndices) {
+            const idx = getPartialDosIndex(
+              matcher.speciesIndex,
+              orbIdx,
+              gridIndex,
+              nOrb,
+              data.dosData.nGrid,
+            );
+            if (includeUp) {
+              val += Math.abs(data.dosData.partialUp[idx] ?? 0);
+            }
+            if (includeDown && data.dosData.partialDown) {
+              val += Math.abs(data.dosData.partialDown[idx] ?? 0);
+            }
           }
         }
         if (val > 1e-6) {
@@ -562,7 +609,9 @@ export function evaluatePlotCrosshair(
       }
 
       entries.sort((a, b) => b.value - a.value);
-      const denom = Math.max(sumChannels, totalUp + (totalDown ?? 0), 1e-6);
+      const activeTotalDos =
+        (includeUp ? totalUp : 0) + (includeDown && totalDown !== null ? totalDown : 0);
+      const denom = Math.max(sumChannels, activeTotalDos, 1e-6);
       for (let i = 0; i < Math.min(3, entries.length); i++) {
         const entry = entries[i]!;
         topContributions.push({

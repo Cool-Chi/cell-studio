@@ -15,6 +15,8 @@ import {
   buildKPathTicks,
   buildSpeciesIndexMap,
   computeReciprocalKDistances,
+  extractFloats,
+  findZeroWeightKpointIndices,
   parseVaspFloat,
   resolveElectronicContext,
 } from './fermiAndReciprocal';
@@ -63,10 +65,11 @@ export const MAX_PROCAR_IONS = 1_000_000;
 
 const PROCAR_HEADER_RE =
   /#\s*of\s+k-points\s*:\s*(\d+).*?#\s*of\s+bands\s*:\s*(\d+).*?#\s*of\s+ions\s*:\s*(\d+)/i;
-const KPOINT_LINE_RE = /^k-point\s+(\d+)\s*:\s*(.*)$/i;
-const BAND_LINE_RE = /^band\s+(\d+)\s*#(.*)$/i;
-const ION_ROW_RE = /^(\d+)\s+(.*)$/;
-const DECIMAL_FLOAT_RE = /-?\d+\.\d+(?:[eEdD][+-]?\d+)?/g;
+const KPOINT_LINE_RE = /^k-point\s*(\d+)\s*:\s*(.*)$/i;
+const BAND_LINE_RE = /^band\s*(\d+)\s*#(.*)$/i;
+const ION_ROW_RE = /^(\d+)(?:\s+|(?=[+-]))(.*)$/;
+const DECIMAL_FLOAT_RE =
+  /[+-]?(?:\d+\.\d*|\.\d+)(?:[eEdD][+-]?\d+|[+-]\d{2,3}(?![\d.]))?/g;
 
 function extractDecimalFloats(segment: string): number[] {
   DECIMAL_FLOAT_RE.lastIndex = 0;
@@ -127,6 +130,8 @@ function createProcarStateMachine(options?: ProcarParseOptions): ProcarStateMach
   let orbitalLabels: readonly string[] = [];
 
   let kPointsFrac: Float64Array | null = null;
+  let kWeights: Float64Array | null = null;
+  let seenKWeights: Uint8Array | null = null;
   let energiesUp: Float64Array | null = null;
   let energiesDown: Float64Array | null = null;
   let occupationsUp: Float32Array | null = null;
@@ -147,6 +152,8 @@ function createProcarStateMachine(options?: ProcarParseOptions): ProcarStateMach
   let currentBandIndex = -1;
   let hasSeenIonHeaderForBand = false;
   let inFirstIonBlock = false;
+  let inPhaseBlock = false;
+  let detectedNonCollinear = false;
   let ionsReadInCurrentBand = 0;
   let lineNumber = 0;
 
@@ -241,6 +248,9 @@ function createProcarStateMachine(options?: ProcarParseOptions): ProcarStateMach
         }
 
         kPointsFrac = allocateProcarBuffer(Float64Array, nKpoints * 3, lineNumber, 'kPointsFrac');
+        kWeights = allocateProcarBuffer(Float64Array, nKpoints, lineNumber, 'kWeights');
+        kWeights.fill(Number.NaN);
+        seenKWeights = allocateProcarBuffer(Uint8Array, nKpoints, lineNumber, 'seenKWeights');
         energiesUp = allocateProcarBuffer(Float64Array, kbTotal, lineNumber, 'energiesUp');
         occupationsUp = allocateProcarBuffer(Float32Array, kbTotal, lineNumber, 'occupationsUp');
         seenKpointsUp = allocateProcarBuffer(Uint8Array, nKpoints, lineNumber, 'seenKpointsUp');
@@ -276,6 +286,7 @@ function createProcarStateMachine(options?: ProcarParseOptions): ProcarStateMach
       currentBandIndex = -1;
       hasSeenIonHeaderForBand = false;
       inFirstIonBlock = false;
+      inPhaseBlock = false;
       ionsReadInCurrentBand = 0;
       return;
     }
@@ -296,6 +307,7 @@ function createProcarStateMachine(options?: ProcarParseOptions): ProcarStateMach
         currentBandIndex = -1;
         hasSeenIonHeaderForBand = false;
         inFirstIonBlock = false;
+        inPhaseBlock = false;
         ionsReadInCurrentBand = 0;
 
         if (kIdx >= 0 && kIdx < nKpoints) {
@@ -314,6 +326,14 @@ function createProcarStateMachine(options?: ProcarParseOptions): ProcarStateMach
             kPointsFrac[kBase] = coords[0]!;
             kPointsFrac[kBase + 1] = coords[1]!;
             kPointsFrac[kBase + 2] = coords[2]!;
+            if (weightPos >= 0 && kWeights && seenKWeights) {
+              const weightSlice = rest.slice(weightPos + 6);
+              const weightNums = extractFloats(weightSlice);
+              if (weightNums.length >= 1 && Number.isFinite(weightNums[0])) {
+                kWeights[kIdx] = weightNums[0]!;
+                seenKWeights[kIdx] = 1;
+              }
+            }
             if (seenKpointsUp && seenKpointsUp[kIdx] === 0) {
               seenKpointsUp[kIdx] = 1;
               seenKpointsUpCount++;
@@ -339,6 +359,7 @@ function createProcarStateMachine(options?: ProcarParseOptions): ProcarStateMach
         currentBandIndex = bIdx;
         hasSeenIonHeaderForBand = false;
         inFirstIonBlock = false;
+        inPhaseBlock = false;
         ionsReadInCurrentBand = 0;
 
         if (
@@ -381,6 +402,7 @@ function createProcarStateMachine(options?: ProcarParseOptions): ProcarStateMach
         if (hasSeenIonHeaderForBand) {
           // Second ion header inside the same band belongs to LORBIT=12 phase sub-block: skip
           inFirstIonBlock = false;
+          inPhaseBlock = true;
           return;
         }
         const tokens = line.split(/\s+/).slice(1);
@@ -398,6 +420,7 @@ function createProcarStateMachine(options?: ProcarParseOptions): ProcarStateMach
         ensureWeightBuffers();
         hasSeenIonHeaderForBand = true;
         inFirstIonBlock = true;
+        inPhaseBlock = false;
         ionsReadInCurrentBand = 0;
         return;
       }
@@ -411,12 +434,27 @@ function createProcarStateMachine(options?: ProcarParseOptions): ProcarStateMach
       }
     }
 
-    // 6. Ion weight row inside the first sub-block only
-    if (!inFirstIonBlock || currentKIndex < 0 || currentBandIndex < 0) {
+    // 6. Ion weight row: accumulate inside the first sub-block; detect SOC mx/my/mz sub-blocks
+    if (currentKIndex < 0 || currentBandIndex < 0) {
       return;
     }
 
     if (firstChar >= 48 && firstChar <= 57 /* '0'..'9' */) {
+      if (!inFirstIonBlock) {
+        // Subsequent ion rows after the first block (and outside LORBIT=12 phase blocks)
+        // indicate non-collinear SOC mx/my/mz sub-blocks (including single-ion SOC without 'tot').
+        if (hasSeenIonHeaderForBand && !inPhaseBlock) {
+          const socMatch = ION_ROW_RE.exec(line);
+          if (socMatch) {
+            const socIon = Number(socMatch[1]);
+            if (Number.isSafeInteger(socIon) && socIon >= 1 && socIon <= nIons) {
+              detectedNonCollinear = true;
+            }
+          }
+        }
+        return;
+      }
+
       const rowMatch = ION_ROW_RE.exec(line);
       if (!rowMatch) return;
 
@@ -486,46 +524,142 @@ function createProcarStateMachine(options?: ProcarParseOptions): ProcarStateMach
       );
     }
 
+    // Normalize collinear ISPIN=1 PROCAR [0, 2] occupation scale to [0, 1] matching EIGENVAL
+    // (vasp_ncl SOC spinor states have max occupation 1.0 and must not be halved).
+    const isNonCollinear = options?.isNonCollinear ?? detectedNonCollinear;
+    if (spinMode === 1 && !isNonCollinear && occupationsUp) {
+      let maxOcc = 0;
+      for (let i = 0; i < occupationsUp.length; i++) {
+        const occ = occupationsUp[i] ?? 0;
+        if (occ > maxOcc) maxOcc = occ;
+      }
+      if (maxOcc > 1.05) {
+        for (let i = 0; i < occupationsUp.length; i++) {
+          occupationsUp[i] = (occupationsUp[i] ?? 0) * 0.5;
+        }
+      }
+    }
+
+    let finalNKpoints = nKpoints;
+    let finalKPointsFrac = kPointsFrac;
+    let finalEnergiesUp = energiesUp;
+    let finalEnergiesDown = energiesDown;
+    let finalOccupationsUp = occupationsUp;
+    let finalOccupationsDown = occupationsDown;
+    let finalWeightsUp = weightsUp;
+    let finalWeightsDown = weightsDown;
+    let filteredScfKpoints = 0;
+
+    // Hybrid-functional (e.g. HSE06) mixed-weight filtering: keep only zero-weight path k-points
+    const keptIndices =
+      kWeights && seenKWeights
+        ? findZeroWeightKpointIndices(kWeights, seenKWeights)
+        : null;
+    if (keptIndices !== null) {
+      finalNKpoints = keptIndices.length;
+      filteredScfKpoints = nKpoints - finalNKpoints;
+      const keptEntries = finalNKpoints * nBands;
+
+      finalKPointsFrac = new Float64Array(finalNKpoints * 3);
+      finalEnergiesUp = new Float64Array(keptEntries);
+      finalEnergiesDown = energiesDown ? new Float64Array(keptEntries) : null;
+      finalOccupationsUp = occupationsUp ? new Float32Array(keptEntries) : null;
+      finalOccupationsDown = occupationsDown ? new Float32Array(keptEntries) : null;
+
+      for (let nk = 0; nk < finalNKpoints; nk++) {
+        const oldK = keptIndices[nk]!;
+        const oldKBase = oldK * 3;
+        const newKBase = nk * 3;
+        finalKPointsFrac[newKBase] = kPointsFrac[oldKBase]!;
+        finalKPointsFrac[newKBase + 1] = kPointsFrac[oldKBase + 1]!;
+        finalKPointsFrac[newKBase + 2] = kPointsFrac[oldKBase + 2]!;
+
+        const oldBandBase = oldK * nBands;
+        const newBandBase = nk * nBands;
+        finalEnergiesUp.set(energiesUp.subarray(oldBandBase, oldBandBase + nBands), newBandBase);
+        if (finalEnergiesDown && energiesDown) {
+          finalEnergiesDown.set(
+            energiesDown.subarray(oldBandBase, oldBandBase + nBands),
+            newBandBase,
+          );
+        }
+        if (finalOccupationsUp && occupationsUp) {
+          finalOccupationsUp.set(
+            occupationsUp.subarray(oldBandBase, oldBandBase + nBands),
+            newBandBase,
+          );
+        }
+        if (finalOccupationsDown && occupationsDown) {
+          finalOccupationsDown.set(
+            occupationsDown.subarray(oldBandBase, oldBandBase + nBands),
+            newBandBase,
+          );
+        }
+      }
+
+      const compactProjected = (src: Float32Array): Float32Array => {
+        const dst = new Float32Array(nSpecies * nOrbitals * finalNKpoints * nBands);
+        for (let sp = 0; sp < nSpecies; sp++) {
+          for (let orb = 0; orb < nOrbitals; orb++) {
+            const srcOrbBase = (sp * nOrbitals + orb) * nKpoints * nBands;
+            const dstOrbBase = (sp * nOrbitals + orb) * finalNKpoints * nBands;
+            for (let nk = 0; nk < finalNKpoints; nk++) {
+              const oldK = keptIndices[nk]!;
+              const srcStart = srcOrbBase + oldK * nBands;
+              const dstStart = dstOrbBase + nk * nBands;
+              dst.set(src.subarray(srcStart, srcStart + nBands), dstStart);
+            }
+          }
+        }
+        return dst;
+      };
+
+      finalWeightsUp = compactProjected(weightsUp);
+      finalWeightsDown = weightsDown ? compactProjected(weightsDown) : null;
+    }
+
     const kpointsMatchesCount =
       resolved.kpoints !== null &&
-      resolved.kpoints.segments.length * resolved.kpoints.pointsPerSegment === nKpoints;
+      resolved.kpoints.segments.length * resolved.kpoints.pointsPerSegment === finalNKpoints;
     const segmentBreaks = kpointsMatchesCount ? resolved.kpoints!.segmentBreaks : [];
     const { kDistances, reciprocalCorrected } = computeReciprocalKDistances(
-      kPointsFrac,
+      finalKPointsFrac,
       resolved.lattice,
       segmentBreaks,
     );
     const ticks = buildKPathTicks(
       kDistances,
       kpointsMatchesCount ? resolved.kpoints : null,
-      kPointsFrac,
+      finalKPointsFrac,
     );
 
     const projected: ProjectedBandData = {
       spinMode,
-      nKpoints,
+      nKpoints: finalNKpoints,
       nBands,
       speciesNames,
       orbitalLabels,
       orbitalBasis: createOrbitalBasis(orbitalLabels),
-      weightsUp,
-      weightsDown,
+      weightsUp: finalWeightsUp,
+      weightsDown: finalWeightsDown,
+      ...(filteredScfKpoints > 0 ? { filteredScfKpoints } : {}),
     };
 
     const bandStructure: BandStructureData = {
       spinMode,
-      nKpoints,
+      nKpoints: finalNKpoints,
       nBands,
       nElectrons: null,
-      kPointsFrac,
+      kPointsFrac: finalKPointsFrac,
       kDistances,
       segmentBreaks,
       ticks,
-      energiesUp,
-      energiesDown,
-      occupationsUp,
-      occupationsDown,
+      energiesUp: finalEnergiesUp,
+      energiesDown: finalEnergiesDown,
+      occupationsUp: finalOccupationsUp,
+      occupationsDown: finalOccupationsDown,
       reciprocalCorrected,
+      ...(filteredScfKpoints > 0 ? { filteredScfKpoints } : {}),
     };
 
     return { projected, bandStructure };

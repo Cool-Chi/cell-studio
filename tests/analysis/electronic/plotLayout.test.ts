@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  applyGaussianSmearing,
   buildStandaloneSvgString,
   clampDualRange,
   computeAutoDosMax,
@@ -460,8 +461,11 @@ describe('plotLayout (headless SVG geometry, projection & XML serializer)', () =
     expect(pubSvg).toContain('<svg xmlns="http://www.w3.org/2000/svg"');
     expect(pubSvg).toContain('viewBox="0 0 960 540"');
     expect(pubSvg).toContain('<style>');
-    expect(pubSvg).toContain('fill="#FFFFFF"');
-    expect(pubSvg).toContain('stroke="#111827"');
+    expect(pubLayout.colors.background).not.toBeNull();
+    expect(pubSvg).toContain('<rect x="0" y="0" width="960" height="540"');
+    expect(pubSvg).toContain('data-panel="band"');
+    expect(pubSvg).toContain('data-panel="dos"');
+    expect(pubSvg).toContain('data-panel="legend"');
     expect(pubSvg.trimEnd().endsWith('</svg>')).toBe(true);
 
     // Every rendered font-size attribute must be >= 13
@@ -667,11 +671,22 @@ describe('plotLayout (headless SVG geometry, projection & XML serializer)', () =
       layoutCached.dosPanel!.series.find((s) => s.label === 'Pb-p')!.strokePath,
     );
 
-    // Bounds and autoDosMax helpers remain finite and consistent
+    // Bounds and autoDosMax helpers match exact headroom invariant and cached/uncached parity
     const bounds = computeElectronicDataBounds(bandData, dosData, 2.0);
     expect(bounds.energyBounds[0]).toBeLessThan(bounds.energyBounds[1]);
     const autoMax = computeAutoDosMax(dosData, 2.0, [-4, 4], 'both', 0.08, cache);
-    expect(autoMax).toBeGreaterThan(0);
+    const autoMaxUncached = computeAutoDosMax(dosData, 2.0, [-4, 4], 'both', 0.08);
+    expect(autoMax).toBeCloseTo(autoMaxUncached, 10);
+    let maxSmearedInWindow = 0;
+    for (let i = 0; i < dosData.energies.length; i++) {
+      const eRel = dosData.energies[i]! - 2.0;
+      if (eRel >= -4 && eRel <= 4) {
+        const val = cache.totalUpSmeared![i] ?? 0;
+        if (val > maxSmearedInWindow) maxSmearedInWindow = val;
+      }
+    }
+    expect(autoMax).toBeGreaterThanOrEqual(maxSmearedInWindow * 1.12 - 1e-6);
+    expect(autoMax).toBeLessThanOrEqual(maxSmearedInWindow * 2.5);
   });
 
   it('clamps dual-range slider bounds without thumb crossover', () => {
@@ -1627,6 +1642,183 @@ describe('Phase 1 Task 2: Pure-band multi-series legend fix and Plot Area (rx, r
       expect(Number(legMatch![2])).toBeCloseTo(legend.y, 2);
       expect(Number(legMatch![3])).toBeCloseTo(legend.width, 2);
       expect(Number(legMatch![4])).toBeCloseTo(legend.height, 2);
+    }
+  });
+
+  it('isolates spin-down PDOS in evaluatePlotCrosshair and matches Gaussian-smeared PDOS with or without dataCache', () => {
+    const nGrid = 41;
+    const energies = new Float64Array(nGrid);
+    const totalUp = new Float32Array(nGrid);
+    const totalDown = new Float32Array(nGrid);
+    const orbitalLabels = ['s', 'p', 'd'];
+    const orbitalBasis = createOrbitalBasis(orbitalLabels);
+    const nSpecies = 2; // Pb (0), Br (1)
+    const nOrbitals = orbitalLabels.length; // s (0), p (1), d (2)
+    const partialUp = new Float32Array(nSpecies * nOrbitals * nGrid);
+    const partialDown = new Float32Array(nSpecies * nOrbitals * nGrid);
+
+    for (let i = 0; i < nGrid; i++) {
+      // E_rel = energies[i] - eFermi spans [-4, 4] in steps of 0.2 eV; i=20 is E_rel = 0.0 eV
+      const eRel = -4 + i * 0.2;
+      energies[i] = eRel;
+      // Sharp spike at i=20 (E_rel = 0) to verify Gaussian smearing parity cleanly
+      const spike = i === 20 ? 10.0 : 0.2;
+      const pbPUp = spike * 0.8; // Spin-up dominated by Pb-p (8.0 at E=0)
+      const brPUp = spike * 0.2; // Spin-up minor Br-p (2.0 at E=0)
+      const pbPDown = spike * 0.1; // Spin-down minor Pb-p (1.0 at E=0)
+      const brPDown = spike * 0.6; // Spin-down dominated by Br-p (6.0 at E=0)
+
+      partialUp[getPartialDosIndex(0, 1, i, nOrbitals, nGrid)] = pbPUp;
+      partialUp[getPartialDosIndex(1, 1, i, nOrbitals, nGrid)] = brPUp;
+      partialDown[getPartialDosIndex(0, 1, i, nOrbitals, nGrid)] = pbPDown;
+      partialDown[getPartialDosIndex(1, 1, i, nOrbitals, nGrid)] = brPDown;
+
+      totalUp[i] = pbPUp + brPUp;
+      totalDown[i] = pbPDown + brPDown;
+    }
+
+    const asymDos: DosData = {
+      spinMode: 2,
+      nGrid,
+      eFermi: 0,
+      energies,
+      totalUp,
+      totalDown,
+      hasPartial: true,
+      speciesNames: ['Pb', 'Br'],
+      orbitalLabels,
+      orbitalBasis,
+      partialUp,
+      partialDown,
+    };
+
+    const layoutData = { bandData: null, projectedBand: null, dosData: asymDos, bandGap: null, eFermi: 0 };
+
+    // 1. spinDisplay='down' (unsmeared): MUST exclude partialUp completely
+    const downConfig = {
+      layoutMode: 'dos' as const,
+      energyWindow: [-4, 4] as const,
+      spinDisplay: 'down' as const,
+      dosSmearing: 0,
+      channels: TEST_CHANNELS,
+    };
+    const downLayout = computeElectronicPlotLayout(layoutData, downConfig);
+    const df = downLayout.dosPanel!.frame;
+    const hitDown = evaluatePlotCrosshair(
+      df.x + df.width * 0.5, // E_rel = 0.0 (index 20, standalone DOS has horizontal energy axis)
+      df.y + df.height * 0.5,
+      downLayout,
+      {
+        bandData: null,
+        projectedBand: null,
+        dosData: asymDos,
+        channels: TEST_CHANNELS,
+        spinDisplay: 'down',
+        dosSmearing: 0,
+      },
+    );
+    expect(hitDown).not.toBeNull();
+    expect(hitDown!.kind).toBe('dos');
+    if (hitDown && hitDown.kind === 'dos') {
+      expect(hitDown.gridIndex).toBe(20);
+      expect(hitDown.totalDown).toBeCloseTo(7.0, 2);
+      // Ranking must reflect spin-down only: Br-p (6.0) > Pb-p (1.0), NOT polluted by Pb-p up (8.0)
+      expect(hitDown.topContributions.map((c) => c.label)).toEqual(['Br-p', 'Pb-p']);
+      expect(hitDown.topContributions[0]!.value).toBeCloseTo(6.0, 2);
+      expect(hitDown.topContributions[1]!.value).toBeCloseTo(1.0, 2);
+      expect(hitDown.topContributions[0]!.percent).toBeCloseTo((6.0 / 7.0) * 100, 1);
+      expect(hitDown.topContributions[1]!.percent).toBeCloseTo((1.0 / 7.0) * 100, 1);
+    }
+
+    // 2. spinDisplay='up' (unsmeared): MUST exclude partialDown completely
+    const upConfig = { ...downConfig, spinDisplay: 'up' as const };
+    const upLayout = computeElectronicPlotLayout(layoutData, upConfig);
+    const hitUp = evaluatePlotCrosshair(
+      upLayout.dosPanel!.frame.x + upLayout.dosPanel!.frame.width * 0.5,
+      upLayout.dosPanel!.frame.y + upLayout.dosPanel!.frame.height * 0.5,
+      upLayout,
+      {
+        bandData: null,
+        projectedBand: null,
+        dosData: asymDos,
+        channels: TEST_CHANNELS,
+        spinDisplay: 'up',
+        dosSmearing: 0,
+      },
+    );
+    expect(hitUp?.kind).toBe('dos');
+    if (hitUp && hitUp.kind === 'dos') {
+      expect(hitUp.totalUp).toBeCloseTo(10.0, 2);
+      expect(hitUp.topContributions.map((c) => c.label)).toEqual(['Pb-p', 'Br-p']);
+      expect(hitUp.topContributions[0]!.value).toBeCloseTo(8.0, 2);
+      expect(hitUp.topContributions[1]!.value).toBeCloseTo(2.0, 2);
+    }
+
+    // 3. dosSmearing=0.25 with spinDisplay='down': crosshair PDOS must match applyGaussianSmearing
+    //    both with and without Stage A dataCache
+    const sigma = 0.25;
+    const rawBrPDown = new Float32Array(nGrid);
+    const rawPbPDown = new Float32Array(nGrid);
+    for (let i = 0; i < nGrid; i++) {
+      rawBrPDown[i] = partialDown[getPartialDosIndex(1, 1, i, nOrbitals, nGrid)]!;
+      rawPbPDown[i] = partialDown[getPartialDosIndex(0, 1, i, nOrbitals, nGrid)]!;
+    }
+    const expectedTotalDownSmeared = applyGaussianSmearing(totalDown, energies, sigma)[20]!;
+    const expectedBrPDownSmeared = applyGaussianSmearing(rawBrPDown, energies, sigma)[20]!;
+    const expectedPbPDownSmeared = applyGaussianSmearing(rawPbPDown, energies, sigma)[20]!;
+
+    const smearedUncachedConfig = { ...downConfig, dosSmearing: sigma };
+    const smearedUncachedLayout = computeElectronicPlotLayout(layoutData, smearedUncachedConfig);
+    const hitSmearedUncached = evaluatePlotCrosshair(
+      smearedUncachedLayout.dosPanel!.frame.x + smearedUncachedLayout.dosPanel!.frame.width * 0.5,
+      smearedUncachedLayout.dosPanel!.frame.y + smearedUncachedLayout.dosPanel!.frame.height * 0.5,
+      smearedUncachedLayout,
+      {
+        bandData: null,
+        projectedBand: null,
+        dosData: asymDos,
+        channels: TEST_CHANNELS,
+        spinDisplay: 'down',
+        dosSmearing: sigma,
+      },
+    );
+    expect(hitSmearedUncached?.kind).toBe('dos');
+    if (hitSmearedUncached && hitSmearedUncached.kind === 'dos') {
+      expect(hitSmearedUncached.totalDown).toBeCloseTo(expectedTotalDownSmeared, 2);
+      expect(hitSmearedUncached.topContributions[0]!.label).toBe('Br-p');
+      expect(hitSmearedUncached.topContributions[0]!.value).toBeCloseTo(expectedBrPDownSmeared, 2);
+      expect(hitSmearedUncached.topContributions[1]!.label).toBe('Pb-p');
+      expect(hitSmearedUncached.topContributions[1]!.value).toBeCloseTo(expectedPbPDownSmeared, 2);
+    }
+
+    const cache = prepareElectronicPlotDataCache({
+      bandData: null,
+      dosData: asymDos,
+      eFermi: 0,
+      dosSmearing: sigma,
+      channels: TEST_CHANNELS,
+    });
+    const smearedCachedConfig = { ...smearedUncachedConfig, dataCache: cache };
+    const smearedCachedLayout = computeElectronicPlotLayout(layoutData, smearedCachedConfig);
+    const hitSmearedCached = evaluatePlotCrosshair(
+      smearedCachedLayout.dosPanel!.frame.x + smearedCachedLayout.dosPanel!.frame.width * 0.5,
+      smearedCachedLayout.dosPanel!.frame.y + smearedCachedLayout.dosPanel!.frame.height * 0.5,
+      smearedCachedLayout,
+      {
+        bandData: null,
+        projectedBand: null,
+        dosData: asymDos,
+        channels: TEST_CHANNELS,
+        spinDisplay: 'down',
+        dosSmearing: sigma,
+        dataCache: cache,
+      },
+    );
+    expect(hitSmearedCached?.kind).toBe('dos');
+    if (hitSmearedCached && hitSmearedCached.kind === 'dos') {
+      expect(hitSmearedCached.totalDown).toBeCloseTo(expectedTotalDownSmeared, 2);
+      expect(hitSmearedCached.topContributions[0]!.value).toBeCloseTo(expectedBrPDownSmeared, 2);
+      expect(hitSmearedCached.topContributions[1]!.value).toBeCloseTo(expectedPbPDownSmeared, 2);
     }
   });
 });

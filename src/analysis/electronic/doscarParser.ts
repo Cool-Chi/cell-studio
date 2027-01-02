@@ -26,6 +26,11 @@ import {
   type SpinMode,
 } from './types';
 
+export interface DoscarParseOptions {
+  /** Explicit hint indicating a non-collinear SOC calculation (vasp_ncl). */
+  readonly isNonCollinear?: boolean;
+}
+
 interface PartialColumnLayout {
   readonly orbitalLabels: readonly string[];
   readonly stride: 1 | 2 | 4;
@@ -34,7 +39,11 @@ interface PartialColumnLayout {
 function detectPartialColumnLayout(
   dataCols: number,
   spinMode: SpinMode,
-  sampleIonLines: readonly string[],
+  lines: readonly string[],
+  firstIonHeaderLine: number,
+  nIons: number,
+  nGrid: number,
+  isNonCollinear?: boolean,
 ): PartialColumnLayout | null {
   if (dataCols <= 0) return null;
 
@@ -60,20 +69,28 @@ function detectPartialColumnLayout(
   if (dataCols === 64) return { orbitalLabels: ORBITAL_LABELS_LORBIT11_F, stride: 4 };
 
   if (dataCols === 16) {
-    // Disambiguate collinear LORBIT=11+f (16 orbitals, all >= 0) vs SOC LORBIT=10+f (4*4, mx/my/mz can be < 0)
-    let hasNegativeSpinComponent = false;
-    for (let i = 0; i < sampleIonLines.length; i++) {
-      const vals = extractFloats(sampleIonLines[i] ?? '');
-      for (let c = 1; c < vals.length; c++) {
-        if ((c - 1) % 4 !== 0 && (vals[c] ?? 0) < -1e-7) {
-          hasNegativeSpinComponent = true;
-          break;
+    // Disambiguate collinear LORBIT=11+f (16 orbitals, stride 1) vs SOC LORBIT=10+f (4*4, stride 4)
+    if (isNonCollinear === true) {
+      return { orbitalLabels: ORBITAL_LABELS_LORBIT10_F, stride: 4 };
+    }
+    if (isNonCollinear === false) {
+      return { orbitalLabels: ORBITAL_LABELS_LORBIT11_F, stride: 1 };
+    }
+    // Without an explicit hint, scan the full energy grid across complete ion blocks
+    const blockSpan = nGrid + 1;
+    for (let ion = 0; ion < nIons; ion++) {
+      const ionHeaderIdx = firstIonHeaderLine + ion * blockSpan;
+      if (ionHeaderIdx + blockSpan > lines.length) {
+        break;
+      }
+      for (let g = 0; g < nGrid; g++) {
+        const vals = extractFloats(lines[ionHeaderIdx + 1 + g] ?? '');
+        for (let c = 1; c < vals.length; c++) {
+          if ((c - 1) % 4 !== 0 && (vals[c] ?? 0) < -1e-7) {
+            return { orbitalLabels: ORBITAL_LABELS_LORBIT10_F, stride: 4 };
+          }
         }
       }
-      if (hasNegativeSpinComponent) break;
-    }
-    if (hasNegativeSpinComponent) {
-      return { orbitalLabels: ORBITAL_LABELS_LORBIT10_F, stride: 4 };
     }
     return { orbitalLabels: ORBITAL_LABELS_LORBIT11_F, stride: 1 };
   }
@@ -87,7 +104,9 @@ function detectPartialColumnLayout(
 export function parseDoscar(
   text: string,
   context?: ElectronicStructureContext,
+  options?: DoscarParseOptions,
 ): DosData {
+  const isNonCollinear = options?.isNonCollinear ?? context?.isNonCollinear;
   const lines = stripBom(text).split(/\r\n|\r|\n/);
   if (lines.length < 7) {
     throw new ElectronicParseError('DOSCAR is too short (fewer than 7 lines)', lines.length || 1);
@@ -191,11 +210,15 @@ export function parseDoscar(
     if (hasFirstIonBlock) {
       const firstPartialRow = extractFloats(lines[firstIonHeaderLine + 1] ?? '');
       const dataCols = firstPartialRow.length - 1;
-      const sampleLines = lines.slice(
-        firstIonHeaderLine + 1,
-        firstIonHeaderLine + 1 + Math.min(nGrid, 64),
+      const layout = detectPartialColumnLayout(
+        dataCols,
+        spinMode,
+        lines,
+        firstIonHeaderLine,
+        nIons,
+        nGrid,
+        isNonCollinear,
       );
-      const layout = detectPartialColumnLayout(dataCols, spinMode, sampleLines);
 
       if (layout) {
         const resolved = resolveElectronicContext(context);

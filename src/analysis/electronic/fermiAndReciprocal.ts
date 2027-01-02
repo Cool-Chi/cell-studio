@@ -21,15 +21,23 @@ import {
 
 const TWO_PI = 2 * Math.PI;
 const DISCONTINUITY_TOL = 1e-5;
-const VASP_FLOAT_RE = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eEdD][+-]?\d+)?$/;
-const FLOAT_SCAN_RE = /[+-]?(?:\d+\.\d*|\.\d+|\d+)(?:[eEdD][+-]?\d+)?/g;
-const OUTCAR_FERMI_RE = /E-fermi\s*:\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eEdD][+-]?\d+)?)/gi;
+export const HSE_ZERO_WEIGHT_TOL = 1e-12;
+const VASP_FLOAT_RE =
+  /^[+-]?(?:(?:\d+\.\d*|\.\d+)(?:[eEdD][+-]?\d+|[+-]\d{2,3})?|\d+(?:[eEdD][+-]?\d+)?)$/;
+const FLOAT_SCAN_RE =
+  /[+-]?(?:(?:\d+\.\d*|\.\d+)(?:[eEdD][+-]?\d+|[+-]\d{2,3}(?![\d.]))?|\d+(?:[eEdD][+-]?\d+)?)/g;
+const OUTCAR_FERMI_RE =
+  /E-fermi\s*:\s*([+-]?(?:(?:\d+\.\d*|\.\d+)(?:[eEdD][+-]?\d+|[+-]\d{2,3}(?![\d.]))?|\d+(?:[eEdD][+-]?\d+)?))/gi;
 
-/** Parse a VASP numeric token supporting Fortran D/d exponent notation. */
+/** Parse a VASP numeric token supporting Fortran D/d and omitted-E exponents (e.g. 0.1234-105). */
 export function parseVaspFloat(token: string): number | null {
   const trimmed = token.trim();
   if (!VASP_FLOAT_RE.test(trimmed)) return null;
-  const val = Number(trimmed.replace(/[dD]/, 'E'));
+  let normalized = trimmed.replace(/[dD]/, 'e');
+  if (!/[eE]/.test(normalized)) {
+    normalized = normalized.replace(/(\.\d*)([+-]\d{2,3})$/, '$1e$2');
+  }
+  const val = Number(normalized);
   return Number.isFinite(val) ? val : null;
 }
 
@@ -45,6 +53,47 @@ export function extractFloats(line: string): number[] {
     }
   }
   return out;
+}
+
+/**
+ * Detect hybrid-functional (e.g. HSE06) mixed-weight k-point lists containing both
+ * non-zero SCF mesh weights (`w > 1e-12`) and zero-weight high-symmetry path points
+ * (`|w| <= 1e-12`).
+ *
+ * Requires every k-point in `kWeights` to carry a finite parsed weight (callers should
+ * initialize `kWeights` with `NaN` and/or pass a `seenMask`), preventing sparse or
+ * partial inputs from mistaking uninitialized zeros for zero-weight path points.
+ * Returns kept zero-weight indices when mixed, or `null` when all weights are non-zero,
+ * all zero, or incomplete.
+ */
+export function findZeroWeightKpointIndices(
+  kWeights: Float64Array,
+  seenMask?: Uint8Array | null,
+): number[] | null {
+  const n = kWeights.length;
+  if (n === 0) return null;
+  if (seenMask && seenMask.length < n) return null;
+
+  let hasPositive = false;
+  let hasZero = false;
+  const zeroIndices: number[] = [];
+
+  for (let k = 0; k < n; k++) {
+    if (seenMask && seenMask[k] !== 1) return null;
+    const w = kWeights[k]!;
+    if (!Number.isFinite(w)) return null;
+    if (Math.abs(w) <= HSE_ZERO_WEIGHT_TOL) {
+      hasZero = true;
+      zeroIndices.push(k);
+    } else if (w > HSE_ZERO_WEIGHT_TOL) {
+      hasPositive = true;
+    }
+  }
+
+  if (!hasPositive || !hasZero || zeroIndices.length === 0) {
+    return null;
+  }
+  return zeroIndices;
 }
 
 /** Strip UTF-8 BOM if present. */
@@ -394,9 +443,10 @@ export function extractFermiFromOutcarText(text: string): number | null {
 export function extractFermiFromDoscarText(text: string): number | null {
   const lines = stripBom(text).split(/\r\n|\r|\n/);
   if (lines.length < 6) return null;
-  const tokens = (lines[5] ?? '').trim().split(/\s+/);
-  if (tokens.length < 4) return null;
-  return parseVaspFloat(tokens[3] ?? '');
+  const nums = extractFloats(lines[5] ?? '');
+  if (nums.length < 4) return null;
+  const fermi = nums[3];
+  return fermi !== undefined && Number.isFinite(fermi) ? fermi : null;
 }
 
 function normalizeCandidate(

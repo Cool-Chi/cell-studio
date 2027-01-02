@@ -65,6 +65,8 @@ export interface BandStructureData {
   readonly occupationsDown: Float32Array | null;
   /** True when kDistances were computed using the crystal reciprocal lattice matrix. */
   readonly reciprocalCorrected: boolean;
+  /** Number of non-zero-weight SCF k-points filtered out in hybrid (e.g. HSE06) mixed-weight mode. */
+  readonly filteredScfKpoints?: number;
 }
 
 export interface OrbitalBasis {
@@ -87,6 +89,8 @@ export interface ProjectedBandData {
   readonly weightsUp: Float32Array;
   /** Flat Float32Array indexed as [species][orbital][kpt][band] when spinMode === 2. */
   readonly weightsDown: Float32Array | null;
+  /** Number of non-zero-weight SCF k-points filtered out in hybrid (e.g. HSE06) mixed-weight mode. */
+  readonly filteredScfKpoints?: number;
 }
 
 export interface DosPartialTruncationWarning {
@@ -178,6 +182,8 @@ export interface ElectronicStructureContext {
   readonly poscarText?: string | null;
   readonly kpoints?: KpointsLineModeData | null;
   readonly kpointsText?: string | null;
+  /** Optional hint indicating a non-collinear SOC calculation (vasp_ncl). */
+  readonly isNonCollinear?: boolean;
 }
 
 export class ElectronicParseError extends Error {

@@ -46,11 +46,11 @@ import type {
   SpinDisplayFilter,
 } from './types';
 
-function buildPdosCacheKey(species: string, orbital: string): string {
+export function buildPdosCacheKey(species: string, orbital: string): string {
   return `${species.trim().toLowerCase()}:${normalizeOrbitalLabel(orbital)}`;
 }
 
-function extractPdosSeries(
+export function extractPdosSeries(
   partial: Float32Array,
   matcher: ResolvedChannelMatcher,
   nOrbitals: number,
