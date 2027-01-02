@@ -77,6 +77,7 @@ function makeDummyHotEntry(
       doscarMeta: null,
       outcarFermi: null,
       outcarIsSibling: false,
+      outcarIsNonCollinear: null,
       outcarMeta: null,
       structure: null,
       structureMeta: null,

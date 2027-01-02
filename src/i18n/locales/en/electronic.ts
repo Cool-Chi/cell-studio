@@ -67,6 +67,7 @@ export const enElectronic = {
   'electronic.projFatband': 'Fatband',
   'electronic.gapMarkersToggle': 'Gap markers',
   'electronic.energyAxisTitle': 'E - E_F (eV)',
+  'electronic.energyAxisTitleAbsolute': 'Absolute Energy (eV)',
   'electronic.dosAxisTitle': 'DOS (states/eV)',
   'electronic.totalDosLabel': 'Total DOS',
   'electronic.plotSvgAria': 'Interactive electronic band structure and density of states plot',

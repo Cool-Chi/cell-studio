@@ -8,6 +8,7 @@ import {
   extractFermiFromDoscarText,
   extractFermiFromOutcarText,
   extractFloats,
+  extractNonCollinearFromOutcarText,
   findZeroWeightKpointIndices,
   normalizeKLabel,
   parseKpointsLineMode,
@@ -296,5 +297,12 @@ describe('fermiAndReciprocal', () => {
     expect(findZeroWeightKpointIndices(sparse)).toBeNull();
     const partialMask = new Uint8Array([1, 0, 1]);
     expect(findZeroWeightKpointIndices(new Float64Array([0.5, 0, 0]), partialMask)).toBeNull();
+  });
+
+  it('extracts non-collinear SOC flags (LNONCOLLINEAR / LSORBIT) from OUTCAR text slices', () => {
+    expect(extractNonCollinearFromOutcarText('  LNONCOLLINEAR =      T    non collinear calculations')).toBe(true);
+    expect(extractNonCollinearFromOutcarText('  LSORBIT =      T    spin-orbit coupling')).toBe(true);
+    expect(extractNonCollinearFromOutcarText('  LNONCOLLINEAR =      F    collinear calculations')).toBe(false);
+    expect(extractNonCollinearFromOutcarText('  E-fermi :   3.4567     XC(G=0):  -5.1000')).toBeUndefined();
   });
 });

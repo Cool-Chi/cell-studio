@@ -91,6 +91,8 @@ export interface ProjectedBandData {
   readonly weightsDown: Float32Array | null;
   /** Number of non-zero-weight SCF k-points filtered out in hybrid (e.g. HSE06) mixed-weight mode. */
   readonly filteredScfKpoints?: number;
+  /** True when four-component non-collinear SOC blocks (or explicit SOC context) were detected. */
+  readonly isNonCollinear?: boolean;
 }
 
 export interface DosPartialTruncationWarning {

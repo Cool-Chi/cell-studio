@@ -266,6 +266,7 @@ export function useElectronicPlotLayout({
   const plotLabels = useMemo<NonNullable<ElectronicPlotOptions['labels']>>(
     () => ({
       energyAxisTitle: t('electronic.energyAxisTitle'),
+      absoluteEnergyAxisTitle: t('electronic.energyAxisTitleAbsolute'),
       dosAxisTitle: t('electronic.dosAxisTitle'),
       totalDosLabel: t('electronic.totalDosLabel'),
       spinUpLabel: t('electronic.gapSpinUp'),

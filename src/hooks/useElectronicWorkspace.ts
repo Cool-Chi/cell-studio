@@ -431,13 +431,18 @@ export function useElectronicWorkspace(
     }
     return resolved;
   }, [rawFermiInputs, preliminaryBandGap, manualEFermi, fermiMode, autoFermiForGap]);
-  const bandGap = useMemo(
-    () =>
-      effectiveBandForGap
-        ? computeBandGap(effectiveBandForGap, resolvedFermi.eFermi, gapOptions)
-        : null,
-    [effectiveBandForGap, resolvedFermi.eFermi, gapOptions],
-  );
+  const bandGap = useMemo(() => {
+    if (!effectiveBandForGap) return null;
+    const effectiveGapOptions =
+      fermiMode === 'manual'
+        ? { ...gapOptions, method: 'fermi' as const }
+        : gapOptions;
+    return computeBandGap(
+      effectiveBandForGap,
+      resolvedFermi.eFermi,
+      effectiveGapOptions,
+    );
+  }, [effectiveBandForGap, resolvedFermi.eFermi, fermiMode, gapOptions]);
 
   const statusRef = useLatestRef(status);
   const sourceModeRef = useLatestRef(sourceMode);

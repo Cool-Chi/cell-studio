@@ -643,6 +643,7 @@ function createProcarStateMachine(options?: ProcarParseOptions): ProcarStateMach
       weightsUp: finalWeightsUp,
       weightsDown: finalWeightsDown,
       ...(filteredScfKpoints > 0 ? { filteredScfKpoints } : {}),
+      ...(isNonCollinear ? { isNonCollinear: true } : {}),
     };
 
     const bandStructure: BandStructureData = {

@@ -335,6 +335,7 @@ export interface ElectronicRawStash {
   doscarMeta: ElectronicLoadedFileItem | null;
   outcarFermi: number | null;
   outcarIsSibling: boolean;
+  outcarIsNonCollinear: boolean | null;
   outcarMeta: ElectronicLoadedFileItem | null;
   structure: StructureState | null;
   structureMeta: ElectronicLoadedFileItem | null;

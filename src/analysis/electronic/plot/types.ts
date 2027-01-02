@@ -153,6 +153,7 @@ export interface ElectronicPlotOptions {
   /** Axis title strings (optional, defaults to standard physics journal English). */
   readonly labels?: {
     readonly energyAxisTitle?: string;
+    readonly absoluteEnergyAxisTitle?: string;
     readonly dosAxisTitle?: string;
     readonly totalDosLabel?: string;
     readonly spinUpLabel?: string;
@@ -412,6 +413,8 @@ export interface PlotLayoutResult {
   readonly axisBreak: PlotAxisBreakLayout;
   readonly dosMax: number;
   readonly eFermi: number;
+  /** True when a valid finite E_F source was resolved; false when plotting absolute energy (zero-shift fallback). */
+  readonly hasFermi: boolean;
   readonly theme: PlotThemeMode;
   readonly colors: PlotThemeColors;
   readonly fonts: PlotFontSizes;

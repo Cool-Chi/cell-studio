@@ -98,11 +98,20 @@ export function computeElectronicPlotLayout(
     unfoldedBand !== null &&
     unfoldedBand.nPrimKpoints > 0 &&
     unfoldedBand.nSuperBands > 0;
-  const eFermi =
-    input.eFermi ??
-    dosData?.eFermi ??
-    (isUnfoldedActive ? unfoldedBand?.eFermiFromWavecar : null) ??
-    0;
+  const rawEFermiCandidates = [
+    input.eFermi,
+    dosData?.eFermi,
+    isUnfoldedActive ? unfoldedBand?.eFermiFromWavecar : null,
+  ];
+  let resolvedRawEFermi: number | null = null;
+  for (const candidate of rawEFermiCandidates) {
+    if (typeof candidate === 'number' && Number.isFinite(candidate)) {
+      resolvedRawEFermi = candidate;
+      break;
+    }
+  }
+  const hasFermi = resolvedRawEFermi !== null;
+  const eFermi = resolvedRawEFermi ?? 0;
 
   const hasFoldedBand = bandData !== null && bandData.nKpoints > 0 && bandData.nBands > 0;
   const hasBand = isUnfoldedActive || hasFoldedBand;
@@ -151,7 +160,9 @@ export function computeElectronicPlotLayout(
   const resolvedEnergyAxisTitle = resolveEnergyAxisTitle({
     override: options.energyAxisTitleOverride,
     fermiSource: input.fermiSource,
+    hasFermi,
     fallbackLabel: options.labels?.energyAxisTitle,
+    absoluteFallbackLabel: options.labels?.absoluteEnergyAxisTitle,
   });
 
   const labels: ResolvedPlotLabels = {
@@ -318,6 +329,7 @@ export function computeElectronicPlotLayout(
     );
 
   const isZeroEnergyVisible =
+    hasFermi &&
     0 >= eMin - 1e-9 &&
     0 <= eMax + 1e-9 &&
     (!axisBreak.enabled || 0 <= axisBreak.lowCutEv + 1e-9 || 0 >= axisBreak.highCutEv - 1e-9);
@@ -510,6 +522,7 @@ export function computeElectronicPlotLayout(
     axisBreak,
     dosMax: resolvedDosMax,
     eFermi,
+    hasFermi,
     theme,
     colors,
     fonts,

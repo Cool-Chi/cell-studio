@@ -687,6 +687,16 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
               hasBandGap={workspace.bandGap !== null}
               hasLegendItems={hasLegendItems}
               fermiSource={workspace.resolvedFermi.source}
+              hasFermi={
+                (workspace.resolvedFermi.eFermi !== null &&
+                  Number.isFinite(workspace.resolvedFermi.eFermi)) ||
+                (workspace.dosData !== null &&
+                  Number.isFinite(workspace.dosData.eFermi)) ||
+                (workspace.plotSettings.showUnfolded &&
+                  workspace.unfoldedBand !== null &&
+                  workspace.unfoldedBand.eFermiFromWavecar !== null &&
+                  Number.isFinite(workspace.unfoldedBand.eFermiFromWavecar))
+              }
               activeSpinGap={activeSpinGap}
               plotSettings={workspace.plotSettings}
               activeEnergyWindow={activeEnergyWindow}

@@ -90,6 +90,7 @@ export interface ElectronicAxesSectionProps {
   readonly hasBandGap: boolean;
   readonly hasLegendItems?: boolean;
   readonly fermiSource?: FermiSource | null;
+  readonly hasFermi?: boolean;
   readonly activeSpinGap: SpinGapInfo | null;
   readonly plotSettings: ElectronicPlotSettings;
   readonly activeEnergyWindow: readonly [number, number];
@@ -117,6 +118,7 @@ export const ElectronicAxesSection = memo(function ElectronicAxesSection({
   hasBandGap,
   hasLegendItems = false,
   fermiSource = null,
+  hasFermi = true,
   activeSpinGap,
   plotSettings,
   activeEnergyWindow,
@@ -139,7 +141,9 @@ export const ElectronicAxesSection = memo(function ElectronicAxesSection({
 
   const autoEnergyAxisTitle = resolveEnergyAxisTitle({
     fermiSource,
+    hasFermi,
     fallbackLabel: t('electronic.energyAxisTitle'),
+    absoluteFallbackLabel: t('electronic.energyAxisTitleAbsolute'),
   });
   const trimmedAxisOverride = plotSettings.energyAxisTitleOverride.trim();
 

@@ -53,7 +53,7 @@
 | **ADR-034** | 渲染: 虛線鍵與多面體同步 | 單一 `InstancedMesh` 繪製偶數分段虛線鍵; 禁止獨立渲染器或逐鍵 Mesh, 禁相鄰段相連及恢復重複邊界開關. | ADR-034.md |
 | **ADR-035** | 能帶: 無頭SVG與剔除 | 自建 plotLayout 無頭 SVG 同源繪圖並剔除視窗外能帶; 禁止引 Plotly/D3/ECharts 或畫布與匯出拆雙座標. | ADR-035.md |
 | **ADR-036** | 解析: PROCAR串流防黏連 | PROCAR 串流壓 Float32Array 防負號黏連; 禁止 file.text() 整讀或僅 split(/\s+/) 切 k 點. | ADR-036.md |
-| **ADR-037** | 費米: OUTCAR尾讀優先序 | OUTCAR 尾讀 256KB 取 E-fermi(同級 dos/scf 優先); 禁止整讀或非自洽排 dos/scf 前. | ADR-037.md |
+| **ADR-037** | 費米: OUTCAR尾讀優先序 | OUTCAR 尾讀 256KB 依序輪詢多候選取 E-fermi(同級 dos/scf 優先, 全失配無 DOSCAR 備援時非阻斷告警); 禁止整讀或非自洽排 dos/scf 前. | ADR-037.md |
 | **ADR-038** | 快取: 電子三層留畫布 | IDB 存 <=4MB KPOINTS/EIGENVAL/DOSCAR; 禁止寫 PROCAR/OUTCAR 或切能帶卸載 ViewportCanvas. | ADR-038.md |
 | **ADR-039** | 匯出: 出版白底與高DPI | 出版匯出預設白底與 300/600 DPI 離屏點陣; 禁止預設改深底, SVG 字級 <13 或省略 revokeObjectURL. | ADR-039.md |
 | **ADR-040** | 專案: 電子群組與覆寫 | 群組區分主輔並持久化 `groupOverrides`; 禁止恢復 `slice(0,6)` 截斷, 禁將 `conv`/`test` 列 Primary 或移除覆寫. | ADR-040.md |

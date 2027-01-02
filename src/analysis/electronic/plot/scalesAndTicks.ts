@@ -207,7 +207,12 @@ export function computeElectronicDataBounds(
   readonly energyBounds: readonly [number, number];
   readonly defaultEnergyRange: readonly [number, number];
 } {
-  const ef = eFermi ?? dosData?.eFermi ?? 0;
+  const ef =
+    typeof eFermi === 'number' && Number.isFinite(eFermi)
+      ? eFermi
+      : dosData !== null && Number.isFinite(dosData.eFermi)
+        ? dosData.eFermi
+        : 0;
   const defaultEnergyRange = resolveEnergyRange(undefined, bandData, dosData, ef, unfoldedBand);
 
   let rawMin = Number.POSITIVE_INFINITY;
@@ -669,19 +674,26 @@ export function buildPanelClipAndBreakMarks(
 }
 
 /**
- * Resolve energy axis title with three-tier priority:
+ * Resolve energy axis title with four-tier priority:
  * 1. Non-empty custom `override` (after trim)
  * 2. Automatic `'E - E_VBM (eV)'` when `fermiSource === 'vbm'`
- * 3. Non-empty `fallbackLabel` (after trim) or `'E - E_F (eV)'`
+ * 3. Absolute energy label (`absoluteFallbackLabel` or `'Absolute Energy (eV)'`) when `hasFermi === false`
+ * 4. Non-empty `fallbackLabel` (after trim) or `'E - E_F (eV)'`
  */
 export function resolveEnergyAxisTitle(params: {
   readonly override?: string;
   readonly fermiSource?: FermiSource | null;
+  readonly hasFermi?: boolean;
   readonly fallbackLabel?: string;
+  readonly absoluteFallbackLabel?: string;
 }): string {
   const trimmedOverride = params.override?.trim();
   if (trimmedOverride) return trimmedOverride;
   if (params.fermiSource === 'vbm') return 'E - E_VBM (eV)';
+  if (params.hasFermi === false) {
+    const trimmedAbsolute = params.absoluteFallbackLabel?.trim();
+    return trimmedAbsolute || 'Absolute Energy (eV)';
+  }
   const trimmedFallback = params.fallbackLabel?.trim();
   return trimmedFallback || 'E - E_F (eV)';
 }

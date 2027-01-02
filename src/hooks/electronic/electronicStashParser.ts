@@ -1,5 +1,6 @@
 import {
   extractFermiFromOutcarText,
+  extractNonCollinearFromOutcarText,
   parseDoscar,
   parseEigenval,
   parseKpointsLineMode,
@@ -123,14 +124,13 @@ export async function readBundleFilesIntoStash(
   };
 
   const structSource = bundle.bandStructureFile ?? bundle.dosStructureFile;
-  const outcarCandidate =
-    bundle.fermiCandidates.find((c) => c.kind === 'outcar') ?? null;
+  const outcarCandidates = bundle.fermiCandidates.filter((c) => c.kind === 'outcar');
   const totalReadSteps =
     (structSource ? 1 : 0) +
     (bundle.kpoints ? 1 : 0) +
     (bundle.doscar ? 1 : 0) +
     (bundle.eigenval ? 1 : 0) +
-    (outcarCandidate ? 1 : 0) +
+    (outcarCandidates.length > 0 ? 1 : 0) +
     (bundle.procar ? 1 : 0);
   let completedReadSteps = 0;
 
@@ -228,26 +228,66 @@ export async function readBundleFilesIntoStash(
     }
   }
 
-  // 5. OUTCAR tail (256 KB) for Fermi reference
-  if (outcarCandidate) {
-    emitReadStageProgress(outcarCandidate.source.entry.name);
-    const res = await readProjectFileTailText(
-      outcarCandidate.source.nodeId,
-      outcarCandidate.source.entry.relativePath,
-      OUTCAR_TAIL_BYTES,
-    );
-    if (isStale()) return { aborted: true };
-    completedReadSteps += 1;
-    if (res.ok) {
-      const ef = extractFermiFromOutcarText(res.text);
-      if (ef !== null) {
-        nextStash.outcarFermi = ef;
-        nextStash.outcarIsSibling = outcarCandidate.source.isSibling;
-        nextStash.outcarMeta = makeLoadedFileMeta('outcar', res.fileEntry);
+  // 5. OUTCAR tail (256 KB, ADR-037) multi-candidate polling for Fermi reference & SOC hint
+  if (outcarCandidates.length > 0) {
+    let readableOutcarCount = 0;
+    const uncachedOutcars: Array<{
+      readonly entry: (typeof outcarCandidates)[number]['source']['entry'];
+      readonly message: string;
+    }> = [];
+
+    for (const candidate of outcarCandidates) {
+      emitReadStageProgress(candidate.source.entry.name);
+      const res = await readProjectFileTailText(
+        candidate.source.nodeId,
+        candidate.source.entry.relativePath,
+        OUTCAR_TAIL_BYTES,
+      );
+      if (isStale()) return { aborted: true };
+      if (res.ok) {
+        readableOutcarCount += 1;
+        const detectedNonCollinear = extractNonCollinearFromOutcarText(res.text);
+        if (detectedNonCollinear === true) {
+          nextStash.outcarIsNonCollinear = true;
+        } else if (
+          detectedNonCollinear === false &&
+          nextStash.outcarIsNonCollinear === null
+        ) {
+          nextStash.outcarIsNonCollinear = false;
+        }
+
+        const ef = extractFermiFromOutcarText(res.text);
+        if (ef !== null) {
+          nextStash.outcarFermi = ef;
+          nextStash.outcarIsSibling = candidate.source.isSibling;
+          nextStash.outcarMeta = makeLoadedFileMeta('outcar', res.fileEntry);
+          break;
+        }
+      } else if (res.code === 'uncached-after-reload') {
+        uncachedOutcars.push({
+          entry: candidate.source.entry,
+          message: res.message,
+        });
       }
-    } else if (res.code === 'uncached-after-reload') {
-      if (!nextStash.doscarText || !nextStash.doscarIsSibling) {
-        recordUncached('outcar', outcarCandidate.source.entry, res.message);
+    }
+
+    completedReadSteps += 1;
+
+    if (nextStash.outcarFermi === null) {
+      if (readableOutcarCount > 0 && !nextStash.doscarText) {
+        const primaryOutcar = outcarCandidates[0]?.source.entry;
+        const primaryName =
+          primaryOutcar?.relativePath || primaryOutcar?.name || 'OUTCAR';
+        warnings.push(
+          t('runtime.electronicNoFermiInOutcar', { name: primaryName }),
+        );
+      }
+      if (
+        uncachedOutcars.length > 0 &&
+        (!nextStash.doscarText || !nextStash.doscarIsSibling)
+      ) {
+        const firstUncached = uncachedOutcars[0]!;
+        recordUncached('outcar', firstUncached.entry, firstUncached.message);
       }
     }
   }
@@ -337,26 +377,14 @@ export async function parseElectronicStash(
     }
   }
 
+  const outcarNonCollinear =
+    stash.outcarIsNonCollinear === null ? undefined : stash.outcarIsNonCollinear;
   const context: ElectronicStructureContext = {
     structure: stash.structure,
     kpoints: parsedKpoints,
+    ...(outcarNonCollinear !== undefined ? { isNonCollinear: outcarNonCollinear } : {}),
   };
-  const contextKey = `${stash.structureMeta?.path ?? 'none'}|${stash.kpointsMeta?.path ?? 'none'}`;
-
-  // Parse DOSCAR (optional)
-  let nextDos: DosData | null = null;
-  if (stash.doscarText) {
-    try {
-      nextDos = parseDoscar(stash.doscarText, context);
-      warnings.push(...collectDosWarnings(nextDos, t));
-    } catch (err) {
-      warnings.push(
-        err instanceof Error
-          ? `DOSCAR: ${err.message}`
-          : t('runtime.electronicParseDoscarFailed'),
-      );
-    }
-  }
+  const contextKey = `${stash.structureMeta?.path ?? 'none'}|${stash.kpointsMeta?.path ?? 'none'}|${outcarNonCollinear ?? 'auto'}`;
 
   // Parse EIGENVAL (optional)
   let nextBand: BandStructureData | null = null;
@@ -372,7 +400,7 @@ export async function parseElectronicStash(
     }
   }
 
-  // Parse PROCAR stream if available and not yet parsed for current context
+  // Parse PROCAR stream before DOSCAR so 4-component SOC detection can disambiguate 16-column DOSCAR
   let nextProjected: ProjectedBandData | null = stash.procarProjected;
   let nextProcarBand: BandStructureData | null = stash.procarBandStructure;
 
@@ -466,6 +494,34 @@ export async function parseElectronicStash(
             : t('runtime.electronicParseProcarFailed'),
         );
       }
+    }
+  }
+
+  // Parse DOSCAR (optional) with merged OUTCAR + PROCAR non-collinear SOC hint
+  const resolvedIsNonCollinear: boolean | undefined =
+    stash.outcarIsNonCollinear === true || nextProjected?.isNonCollinear === true
+      ? true
+      : stash.outcarIsNonCollinear === false
+        ? false
+        : undefined;
+
+  let nextDos: DosData | null = null;
+  if (stash.doscarText) {
+    try {
+      nextDos = parseDoscar(
+        stash.doscarText,
+        context,
+        resolvedIsNonCollinear !== undefined
+          ? { isNonCollinear: resolvedIsNonCollinear }
+          : undefined,
+      );
+      warnings.push(...collectDosWarnings(nextDos, t));
+    } catch (err) {
+      warnings.push(
+        err instanceof Error
+          ? `DOSCAR: ${err.message}`
+          : t('runtime.electronicParseDoscarFailed'),
+      );
     }
   }
 

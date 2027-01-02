@@ -28,6 +28,8 @@ const FLOAT_SCAN_RE =
   /[+-]?(?:(?:\d+\.\d*|\.\d+)(?:[eEdD][+-]?\d+|[+-]\d{2,3}(?![\d.]))?|\d+(?:[eEdD][+-]?\d+)?)/g;
 const OUTCAR_FERMI_RE =
   /E-fermi\s*:\s*([+-]?(?:(?:\d+\.\d*|\.\d+)(?:[eEdD][+-]?\d+|[+-]\d{2,3}(?![\d.]))?|\d+(?:[eEdD][+-]?\d+)?))/gi;
+const OUTCAR_NONCOLLINEAR_TRUE_RE = /\b(?:LNONCOLLINEAR|LSORBIT)\s*=\s*T\b/i;
+const OUTCAR_NONCOLLINEAR_FALSE_RE = /\bLNONCOLLINEAR\s*=\s*F\b/i;
 
 /** Parse a VASP numeric token supporting Fortran D/d and omitted-E exponents (e.g. 0.1234-105). */
 export function parseVaspFloat(token: string): number | null {
@@ -435,6 +437,21 @@ export function extractFermiFromOutcarText(text: string): number | null {
     }
   }
   return lastVal;
+}
+
+/**
+ * Detect whether an OUTCAR text or tail slice explicitly indicates a non-collinear
+ * SOC calculation (`LNONCOLLINEAR = T` or `LSORBIT = T`). Returns `undefined` when
+ * the tag is absent from the slice so downstream PROCAR/DOSCAR hints remain active.
+ */
+export function extractNonCollinearFromOutcarText(text: string): boolean | undefined {
+  if (OUTCAR_NONCOLLINEAR_TRUE_RE.test(text)) {
+    return true;
+  }
+  if (OUTCAR_NONCOLLINEAR_FALSE_RE.test(text)) {
+    return false;
+  }
+  return undefined;
 }
 
 /**

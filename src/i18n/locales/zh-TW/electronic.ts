@@ -69,6 +69,7 @@ export const zhTWElectronic = {
   'electronic.projFatband': '粗細映射',
   'electronic.gapMarkersToggle': '能隙標註',
   'electronic.energyAxisTitle': 'E - E_F (eV)',
+  'electronic.energyAxisTitleAbsolute': '絕對能量 (eV)',
   'electronic.dosAxisTitle': 'DOS (states/eV)',
   'electronic.totalDosLabel': '總態密度',
   'electronic.plotSvgAria': '互動式能帶結構與態密度圖表',

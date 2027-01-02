@@ -77,7 +77,9 @@ type BundleTrackedEntry = {
 };
 
 function getBundleCoreEntries(bundle: ResolvedElectronicBundle): readonly (BundleTrackedEntry | undefined)[] {
-  const outcarCandidate = bundle.fermiCandidates.find((c) => c.kind === 'outcar');
+  const outcarEntries = bundle.fermiCandidates
+    .filter((c) => c.kind === 'outcar')
+    .map((c) => c.source.entry);
   return [
     bundle.eigenval?.entry,
     bundle.procar?.entry,
@@ -85,7 +87,7 @@ function getBundleCoreEntries(bundle: ResolvedElectronicBundle): readonly (Bundl
     bundle.doscar?.entry,
     bundle.bandStructureFile?.entry,
     bundle.dosStructureFile?.entry,
-    outcarCandidate?.source.entry,
+    ...outcarEntries,
     bundle.primaryFermiCandidate?.source.entry,
   ];
 }
@@ -195,6 +197,7 @@ export function createEmptyStash(): ElectronicRawStash {
     doscarMeta: null,
     outcarFermi: null,
     outcarIsSibling: false,
+    outcarIsNonCollinear: null,
     outcarMeta: null,
     structure: null,
     structureMeta: null,

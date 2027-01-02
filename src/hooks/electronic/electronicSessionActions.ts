@@ -1,4 +1,7 @@
-import { extractFermiFromOutcarText } from '../../analysis/electronic';
+import {
+  extractFermiFromOutcarText,
+  extractNonCollinearFromOutcarText,
+} from '../../analysis/electronic';
 import { invalidateElectronicCacheByPaths } from '../../project';
 import { planElectronicFolderBatch } from './electronicFolderBatch';
 import {
@@ -777,6 +780,15 @@ export function createElectronicSessionActionsController(
           const tail = await readBrowserFileTailText(file, OUTCAR_TAIL_BYTES);
           if (reqSeq !== refs.requestSeqRef.current || controller.signal.aborted) {
             return false;
+          }
+          const detectedNonCollinear = extractNonCollinearFromOutcarText(tail);
+          if (detectedNonCollinear === true) {
+            baseStash.outcarIsNonCollinear = true;
+          } else if (
+            detectedNonCollinear === false &&
+            baseStash.outcarIsNonCollinear === null
+          ) {
+            baseStash.outcarIsNonCollinear = false;
           }
           const ef = extractFermiFromOutcarText(tail);
           if (ef !== null) {

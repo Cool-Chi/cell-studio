@@ -1821,4 +1821,87 @@ describe('Phase 1 Task 2: Pure-band multi-series legend fix and Plot Area (rx, r
       expect(hitSmearedCached.topContributions[1]!.value).toBeCloseTo(expectedPbPDownSmeared, 2);
     }
   });
+
+  it('falls back safely to zero-shift absolute energy axis without NaN when eFermi is null or non-finite', () => {
+    const baseBand = createSyntheticBandData({ spinMode: 1 });
+    // Shift all raw band energies to [4.5, 9.5] eV to verify absolute energy auto-windowing
+    const shiftedEnergies = new Float64Array(baseBand.energiesUp.length);
+    for (let i = 0; i < baseBand.energiesUp.length; i++) {
+      shiftedEnergies[i] = baseBand.energiesUp[i]! + 6.0;
+    }
+    const metalBand: BandStructureData = {
+      ...baseBand,
+      energiesUp: shiftedEnergies,
+    };
+
+    const enLayout = computeElectronicPlotLayout(
+      { bandData: metalBand, projectedBand: null, dosData: null, bandGap: null, eFermi: null, fermiSource: null },
+      { layoutMode: 'band' },
+    );
+    expect(enLayout.hasFermi).toBe(false);
+    expect(enLayout.eFermi).toBe(0);
+    expect(enLayout.bandPanel).not.toBeNull();
+    expect(enLayout.bandPanel!.fermiY).toBeNull();
+    expect(enLayout.bandPanel!.energyAxisTitle).toBe('Absolute Energy (eV)');
+    expect(Number.isFinite(enLayout.energyRange[0])).toBe(true);
+    expect(Number.isFinite(enLayout.energyRange[1])).toBe(true);
+    for (const tick of enLayout.bandPanel!.yTicks) {
+      expect(Number.isFinite(tick.value)).toBe(true);
+      expect(Number.isFinite(tick.coord)).toBe(true);
+    }
+
+    const enSvg = buildStandaloneSvgString(enLayout);
+    expect(enSvg).toContain('Absolute Energy (eV)');
+    expect(enSvg).not.toContain('E - E_F');
+    expect(enSvg).not.toContain('NaN');
+
+    // Bilingual zh-TW label flows into both layout and standalone SVG
+    const zhLayout = computeElectronicPlotLayout(
+      { bandData: metalBand, projectedBand: null, dosData: null, bandGap: null, eFermi: null, fermiSource: null },
+      {
+        layoutMode: 'band',
+        labels: {
+          energyAxisTitle: 'E - E_F (eV)',
+          absoluteEnergyAxisTitle: '絕對能量 (eV)',
+        },
+      },
+    );
+    expect(zhLayout.hasFermi).toBe(false);
+    expect(zhLayout.bandPanel!.energyAxisTitle).toBe('絕對能量 (eV)');
+    const zhSvg = buildStandaloneSvgString(zhLayout);
+    expect(zhSvg).toContain('絕對能量 (eV)');
+    expect(zhSvg).not.toContain('NaN');
+
+    // Custom user override still takes highest priority even when hasFermi === false
+    const overrideLayout = computeElectronicPlotLayout(
+      { bandData: metalBand, projectedBand: null, dosData: null, bandGap: null, eFermi: null, fermiSource: null },
+      {
+        layoutMode: 'band',
+        energyAxisTitleOverride: 'Kohn-Sham Energy (eV)',
+        labels: { absoluteEnergyAxisTitle: '絕對能量 (eV)' },
+      },
+    );
+    expect(overrideLayout.bandPanel!.energyAxisTitle).toBe('Kohn-Sham Energy (eV)');
+
+    // Non-finite eFermi (NaN) degrades cleanly to absolute energy without NaN coordinates
+    const nanLayout = computeElectronicPlotLayout(
+      { bandData: metalBand, projectedBand: null, dosData: null, bandGap: null, eFermi: Number.NaN, fermiSource: null },
+      { layoutMode: 'band' },
+    );
+    expect(nanLayout.hasFermi).toBe(false);
+    expect(nanLayout.eFermi).toBe(0);
+    expect(nanLayout.bandPanel!.fermiY).toBeNull();
+    expect(nanLayout.bandPanel!.energyAxisTitle).toBe('Absolute Energy (eV)');
+    expect(buildStandaloneSvgString(nanLayout)).not.toContain('NaN');
+
+    // Direct helper priority verification
+    expect(
+      resolveEnergyAxisTitle({
+        hasFermi: false,
+        fermiSource: null,
+        fallbackLabel: 'E - E_F (eV)',
+        absoluteFallbackLabel: '絕對能量 (eV)',
+      }),
+    ).toBe('絕對能量 (eV)');
+  });
 });
