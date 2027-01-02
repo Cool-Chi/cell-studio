@@ -2,22 +2,22 @@
  * Streaming and synchronous headless VASP PROCAR parser.
  *
  * Key guarantees:
- * - Processes AsyncIterable<Uint8Array> chunk-by-chunk through a line state machine
- *   and accumulates weights straight into flat pre-allocated Float32Array buffers
+ * - Processes AsyncIterable<Uint8Array> chunk-by-chunk through a byte-level line state
+ *   machine and accumulates weights straight into flat pre-allocated Float32Array buffers
  *   ([species][orbital][kpt][band]) to prevent OOM on 100 MB+ files.
- * - Uses regex float extraction (/-?\d+\.\d+/g with optional Fortran exponent) to
- *   handle VASP glued negative signs (e.g. "0.50000000-0.50000000") without NaN.
- * - Supports ISPIN=1 and ISPIN=2, safely skips SOC magnetization (mx, my, mz) and
- *   LORBIT=12 phase sub-blocks, and reconstructs full BandStructureData when EIGENVAL
- *   is absent.
+ * - Uses zero-regex ASCII byte cursor scanning into a reusable Float64Array scratch row
+ *   for ion weight lines (handling glued negative signs such as "0.50000000-0.50000000",
+ *   "1-0.001", and Fortran omitted-E exponents such as "0.1234-105") with O(1) fast-skip
+ *   on SOC magnetization (mx, my, mz) sub-blocks.
+ * - Supports ISPIN=1 and ISPIN=2, safely skips SOC magnetization and LORBIT=12 phase
+ *   sub-blocks, normalizes collinear ISPIN=1 [0, 2] occupations, filters HSE06 mixed-weight
+ *   SCF k-points, and reconstructs full BandStructureData when EIGENVAL is absent.
  */
 import {
   buildKPathTicks,
   buildSpeciesIndexMap,
   computeReciprocalKDistances,
-  extractFloats,
   findZeroWeightKpointIndices,
-  parseVaspFloat,
   resolveElectronicContext,
 } from './fermiAndReciprocal';
 import {
@@ -31,6 +31,19 @@ import {
   type ProjectedBandData,
   type SpinMode,
 } from './types';
+import {
+  ByteLineScanner,
+  VaspFloatRowBuffer,
+  decodeUtf8Slice,
+  encodeUtf8,
+  isAsciiWhitespace,
+  isAsciiWordByte,
+  scanIonRowPrefix,
+  scanVaspDecimalFloats,
+  scanVaspFloats,
+  skipLeadingAsciiWhitespace,
+  trimTrailingAsciiWhitespace,
+} from './vaspNumberScanner';
 
 export interface ProcarParseOptions extends ElectronicStructureContext {
   readonly totalBytes?: number | null;
@@ -65,23 +78,60 @@ export const MAX_PROCAR_IONS = 1_000_000;
 
 const PROCAR_HEADER_RE =
   /#\s*of\s+k-points\s*:\s*(\d+).*?#\s*of\s+bands\s*:\s*(\d+).*?#\s*of\s+ions\s*:\s*(\d+)/i;
-const KPOINT_LINE_RE = /^k-point\s*(\d+)\s*:\s*(.*)$/i;
-const BAND_LINE_RE = /^band\s*(\d+)\s*#(.*)$/i;
-const ION_ROW_RE = /^(\d+)(?:\s+|(?=[+-]))(.*)$/;
-const DECIMAL_FLOAT_RE =
-  /[+-]?(?:\d+\.\d*|\.\d+)(?:[eEdD][+-]?\d+|[+-]\d{2,3}(?![\d.]))?/g;
+const KPOINT_LINE_RE = /^k-point\s*(\d+)\s*:/i;
+const BAND_LINE_RE = /^band\s*(\d+)\s*#/i;
 
-function extractDecimalFloats(segment: string): number[] {
-  DECIMAL_FLOAT_RE.lastIndex = 0;
-  const out: number[] = [];
-  let match: RegExpExecArray | null;
-  while ((match = DECIMAL_FLOAT_RE.exec(segment)) !== null) {
-    const val = parseVaspFloat(match[0]);
-    if (val !== null) {
-      out.push(val);
-    }
+/** Lowercase ASCII bytes for "weight" used in zero-allocation k-point line scanning. */
+const WEIGHT_KEYWORD_BYTES = new Uint8Array([119, 101, 105, 103, 104, 116]);
+
+function findAsciiByte(bytes: Uint8Array, start: number, end: number, target: number): number {
+  for (let i = start; i < end; i++) {
+    if (bytes[i] === target) return i;
   }
-  return out;
+  return -1;
+}
+
+function findAsciiCaseInsensitive(
+  bytes: Uint8Array,
+  start: number,
+  end: number,
+  lowerNeedle: Uint8Array,
+): number {
+  const nLen = lowerNeedle.byteLength;
+  const limit = end - nLen;
+  for (let i = start; i <= limit; i++) {
+    let matched = true;
+    for (let j = 0; j < nLen; j++) {
+      let b = bytes[i + j]!;
+      if (b >= 65 && b <= 90) b += 32;
+      if (b !== lowerNeedle[j]) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) return i;
+  }
+  return -1;
+}
+
+function matchesTotWordBoundary(bytes: Uint8Array, start: number, end: number): boolean {
+  if (start + 3 > end) return false;
+  const b1 = bytes[start + 1]!;
+  const b2 = bytes[start + 2]!;
+  if ((b1 !== 111 && b1 !== 79) || (b2 !== 116 && b2 !== 84)) {
+    return false;
+  }
+  return start + 3 === end || !isAsciiWordByte(bytes[start + 3]!);
+}
+
+function matchesIonHeaderPrefix(bytes: Uint8Array, start: number, end: number): boolean {
+  if (start + 4 > end) return false;
+  const b1 = bytes[start + 1]!;
+  const b2 = bytes[start + 2]!;
+  if ((b1 !== 111 && b1 !== 79) || (b2 !== 110 && b2 !== 78)) {
+    return false;
+  }
+  return isAsciiWhitespace(bytes[start + 3]!);
 }
 
 function createAbortError(): Error {
@@ -109,12 +159,13 @@ function allocateProcarBuffer<T extends Float64Array | Float32Array | Uint8Array
 }
 
 interface ProcarStateMachine {
-  feedLine(rawLine: string): void;
+  feedLineBytes(bytes: Uint8Array, start: number, end: number): void;
   finalize(): ProcarParseResult;
 }
 
 function createProcarStateMachine(options?: ProcarParseOptions): ProcarStateMachine {
   const resolved = resolveElectronicContext(options);
+  const rowBuf = new VaspFloatRowBuffer(64);
 
   let headerCount = 0;
   let spinMode: SpinMode = 1;
@@ -181,16 +232,97 @@ function createProcarStateMachine(options?: ProcarParseOptions): ProcarStateMach
     }
   }
 
-  function feedLine(rawLine: string): void {
+  function feedLineBytes(bytes: Uint8Array, rawStart: number, rawEnd: number): void {
     lineNumber++;
-    const line =
-      lineNumber === 1 && rawLine.startsWith('\uFEFF')
-        ? rawLine.slice(1).trim()
-        : rawLine.trim();
-    if (line === '') return;
+    const s = skipLeadingAsciiWhitespace(bytes, rawStart, rawEnd);
+    if (s >= rawEnd) return;
+    const e = trimTrailingAsciiWhitespace(bytes, s, rawEnd);
+    if (s >= e) return;
 
-    // 1. Header block: "# of k-points: ... # of bands: ... # of ions: ..."
-    if (line.charCodeAt(0) === 35 /* '#' */) {
+    const firstByte = bytes[s]!;
+
+    // 0. O(1) SOC fast-skip: once non-collinear SOC is detected and we are outside the first
+    //    ion block and outside a phase block, skip subsequent digit / tot rows without scanning floats.
+    if (
+      !inFirstIonBlock &&
+      !inPhaseBlock &&
+      detectedNonCollinear &&
+      ((firstByte >= 48 && firstByte <= 57) || firstByte === 116 || firstByte === 84)
+    ) {
+      return;
+    }
+
+    // 1. Hot path: Ion weight row (starts with '0'..'9', zero string allocation, zero regex)
+    if (firstByte >= 48 && firstByte <= 57 /* '0'..'9' */) {
+      if (headerCount === 0 || headerCount > 2 || currentKIndex < 0 || currentBandIndex < 0) {
+        return;
+      }
+
+      if (!inFirstIonBlock) {
+        // Subsequent ion rows after the first block (and outside LORBIT=12 phase blocks)
+        // indicate non-collinear SOC mx/my/mz sub-blocks (including single-ion SOC without 'tot').
+        if (hasSeenIonHeaderForBand && !inPhaseBlock) {
+          const socPrefix = scanIonRowPrefix(bytes, s, e);
+          if (socPrefix && socPrefix.ionOneBased >= 1 && socPrefix.ionOneBased <= nIons) {
+            detectedNonCollinear = true;
+          }
+        }
+        return;
+      }
+
+      const rowPrefix = scanIonRowPrefix(bytes, s, e);
+      if (!rowPrefix) return;
+
+      const ionOneBased = rowPrefix.ionOneBased;
+      if (ionOneBased < 1 || ionOneBased > nIons) {
+        return;
+      }
+      const ionIdx = ionOneBased - 1;
+      const valueCount = scanVaspDecimalFloats(bytes, rowPrefix.nextPos, e, rowBuf);
+      if (valueCount < nOrbitals) {
+        throw new ElectronicParseError(
+          `Expected at least ${nOrbitals} orbital weights for ion ${ionOneBased}, got ${valueCount}`,
+          lineNumber,
+        );
+      }
+
+      const targetWeights = currentSpin === 0 ? weightsUp : weightsDown;
+      if (targetWeights) {
+        const speciesIdx = ionToSpecies[ionIdx] ?? 0;
+        const vals = rowBuf.data;
+        for (let o = 0; o < nOrbitals; o++) {
+          const dst = getProjectedWeightIndex(
+            speciesIdx,
+            o,
+            currentKIndex,
+            currentBandIndex,
+            nOrbitals,
+            nKpoints,
+            nBands,
+          );
+          targetWeights[dst] = (targetWeights[dst] ?? 0) + (vals[o] ?? 0);
+        }
+      }
+
+      ionsReadInCurrentBand++;
+      if (ionsReadInCurrentBand >= nIons) {
+        // Also guards single-ion SOC files where VASP omits the 'tot' separator line
+        inFirstIonBlock = false;
+      }
+      return;
+    }
+
+    // 2. tot line ends the first (total intensity) ion sub-block (zero string allocation)
+    if (firstByte === 116 /* 't' */ || firstByte === 84 /* 'T' */) {
+      if (headerCount > 0 && headerCount <= 2 && matchesTotWordBoundary(bytes, s, e)) {
+        inFirstIonBlock = false;
+      }
+      return;
+    }
+
+    // 3. Header block: "# of k-points: ... # of bands: ... # of ions: ..."
+    if (firstByte === 35 /* '#' */) {
+      const line = decodeUtf8Slice(bytes, s, e);
       const headerMatch = PROCAR_HEADER_RE.exec(line);
       if (!headerMatch) return;
 
@@ -293,127 +425,133 @@ function createProcarStateMachine(options?: ProcarParseOptions): ProcarStateMach
 
     if (headerCount === 0 || headerCount > 2) return;
 
-    // 2. k-point line (handles glued negative signs via regex decimal float scan)
-    const firstChar = line.charCodeAt(0);
-    if (firstChar === 107 /* 'k' */ || firstChar === 75 /* 'K' */) {
-      const kMatch = KPOINT_LINE_RE.exec(line);
-      if (kMatch) {
-        const kOneBased = Number(kMatch[1]);
-        const kIdx =
-          Number.isSafeInteger(kOneBased) && kOneBased >= 1 && kOneBased <= nKpoints
-            ? kOneBased - 1
-            : currentKIndex + 1;
-        currentKIndex = kIdx;
-        currentBandIndex = -1;
-        hasSeenIonHeaderForBand = false;
-        inFirstIonBlock = false;
-        inPhaseBlock = false;
-        ionsReadInCurrentBand = 0;
+    // 4. k-point line (handles k-point1000: and glued negative coordinates via byte cursor)
+    if (firstByte === 107 /* 'k' */ || firstByte === 75 /* 'K' */) {
+      const colonPos = findAsciiByte(bytes, s, e, 58 /* ':' */);
+      if (colonPos < 0) return;
+      const prefixStr = decodeUtf8Slice(bytes, s, colonPos + 1);
+      const kMatch = KPOINT_LINE_RE.exec(prefixStr);
+      if (!kMatch) return;
 
-        if (kIdx >= 0 && kIdx < nKpoints) {
-          if (currentSpin === 0 && kPointsFrac) {
-            const rest = kMatch[2] ?? '';
-            const weightPos = rest.toLowerCase().indexOf('weight');
-            const coordSlice = weightPos >= 0 ? rest.slice(0, weightPos) : rest;
-            const coords = extractDecimalFloats(coordSlice);
-            if (coords.length < 3) {
-              throw new ElectronicParseError(
-                `Expected 3 k-point coordinates on k-point ${kIdx + 1}`,
-                lineNumber,
-              );
-            }
-            const kBase = kIdx * 3;
-            kPointsFrac[kBase] = coords[0]!;
-            kPointsFrac[kBase + 1] = coords[1]!;
-            kPointsFrac[kBase + 2] = coords[2]!;
-            if (weightPos >= 0 && kWeights && seenKWeights) {
-              const weightSlice = rest.slice(weightPos + 6);
-              const weightNums = extractFloats(weightSlice);
-              if (weightNums.length >= 1 && Number.isFinite(weightNums[0])) {
-                kWeights[kIdx] = weightNums[0]!;
-                seenKWeights[kIdx] = 1;
-              }
-            }
-            if (seenKpointsUp && seenKpointsUp[kIdx] === 0) {
-              seenKpointsUp[kIdx] = 1;
-              seenKpointsUpCount++;
-            }
-          } else if (currentSpin === 1 && seenKpointsDown && seenKpointsDown[kIdx] === 0) {
-            seenKpointsDown[kIdx] = 1;
-            seenKpointsDownCount++;
+      const kOneBased = Number(kMatch[1]);
+      const kIdx =
+        Number.isSafeInteger(kOneBased) && kOneBased >= 1 && kOneBased <= nKpoints
+          ? kOneBased - 1
+          : currentKIndex + 1;
+      currentKIndex = kIdx;
+      currentBandIndex = -1;
+      hasSeenIonHeaderForBand = false;
+      inFirstIonBlock = false;
+      inPhaseBlock = false;
+      ionsReadInCurrentBand = 0;
+
+      if (kIdx >= 0 && kIdx < nKpoints) {
+        if (currentSpin === 0 && kPointsFrac) {
+          const restStart = colonPos + 1;
+          const weightPos = findAsciiCaseInsensitive(bytes, restStart, e, WEIGHT_KEYWORD_BYTES);
+          const coordEnd = weightPos >= 0 ? weightPos : e;
+          const coordCount = scanVaspDecimalFloats(bytes, restStart, coordEnd, rowBuf);
+          if (coordCount < 3) {
+            throw new ElectronicParseError(
+              `Expected 3 k-point coordinates on k-point ${kIdx + 1}`,
+              lineNumber,
+            );
           }
-        }
-        return;
-      }
-    }
+          const kBase = kIdx * 3;
+          kPointsFrac[kBase] = rowBuf.data[0]!;
+          kPointsFrac[kBase + 1] = rowBuf.data[1]!;
+          kPointsFrac[kBase + 2] = rowBuf.data[2]!;
 
-    // 3. band line: "band   1 # energy   -10.12345678 # occ.  2.00000000"
-    if (firstChar === 98 /* 'b' */ || firstChar === 66 /* 'B' */) {
-      const bMatch = BAND_LINE_RE.exec(line);
-      if (bMatch) {
-        const bOneBased = Number(bMatch[1]);
-        const bIdx =
-          Number.isSafeInteger(bOneBased) && bOneBased >= 1 && bOneBased <= nBands
-            ? bOneBased - 1
-            : currentBandIndex + 1;
-        currentBandIndex = bIdx;
-        hasSeenIonHeaderForBand = false;
-        inFirstIonBlock = false;
-        inPhaseBlock = false;
-        ionsReadInCurrentBand = 0;
-
-        if (
-          currentKIndex >= 0 &&
-          currentKIndex < nKpoints &&
-          bIdx >= 0 &&
-          bIdx < nBands
-        ) {
-          const nums = extractDecimalFloats(bMatch[2] ?? '');
-          if (nums.length >= 1) {
-            const idx = getBandValueIndex(currentKIndex, bIdx, nBands);
-            if (currentSpin === 0) {
-              energiesUp![idx] = nums[0]!;
-              if (nums.length >= 2) {
-                occupationsUp![idx] = nums[1]!;
-              }
-              if (seenBandsUp && seenBandsUp[idx] === 0) {
-                seenBandsUp[idx] = 1;
-                seenBandsUpCount++;
-              }
-            } else {
-              energiesDown![idx] = nums[0]!;
-              if (nums.length >= 2) {
-                occupationsDown![idx] = nums[1]!;
-              }
-              if (seenBandsDown && seenBandsDown[idx] === 0) {
-                seenBandsDown[idx] = 1;
-                seenBandsDownCount++;
-              }
+          if (weightPos >= 0 && kWeights && seenKWeights) {
+            const weightCount = scanVaspFloats(bytes, weightPos + 6, e, rowBuf);
+            if (weightCount >= 1 && Number.isFinite(rowBuf.data[0])) {
+              kWeights[kIdx] = rowBuf.data[0]!;
+              seenKWeights[kIdx] = 1;
             }
           }
+          if (seenKpointsUp && seenKpointsUp[kIdx] === 0) {
+            seenKpointsUp[kIdx] = 1;
+            seenKpointsUpCount++;
+          }
+        } else if (currentSpin === 1 && seenKpointsDown && seenKpointsDown[kIdx] === 0) {
+          seenKpointsDown[kIdx] = 1;
+          seenKpointsDownCount++;
         }
-        return;
       }
+      return;
     }
 
-    // 4. ion orbital column header: "ion s py pz px dxy dyz dz2 dxz x2-y2 tot"
-    if (firstChar === 105 /* 'i' */ || firstChar === 73 /* 'I' */) {
-      if (/^ion\s+/i.test(line)) {
+    // 5. band line: "band   1 # energy   -10.12345678 # occ.  2.00000000" (or "band1000 # ...")
+    if (firstByte === 98 /* 'b' */ || firstByte === 66 /* 'B' */) {
+      const hashPos = findAsciiByte(bytes, s, e, 35 /* '#' */);
+      if (hashPos < 0) return;
+      const prefixStr = decodeUtf8Slice(bytes, s, hashPos + 1);
+      const bMatch = BAND_LINE_RE.exec(prefixStr);
+      if (!bMatch) return;
+
+      const bOneBased = Number(bMatch[1]);
+      const bIdx =
+        Number.isSafeInteger(bOneBased) && bOneBased >= 1 && bOneBased <= nBands
+          ? bOneBased - 1
+          : currentBandIndex + 1;
+      currentBandIndex = bIdx;
+      hasSeenIonHeaderForBand = false;
+      inFirstIonBlock = false;
+      inPhaseBlock = false;
+      ionsReadInCurrentBand = 0;
+
+      if (
+        currentKIndex >= 0 &&
+        currentKIndex < nKpoints &&
+        bIdx >= 0 &&
+        bIdx < nBands
+      ) {
+        const numCount = scanVaspDecimalFloats(bytes, hashPos + 1, e, rowBuf);
+        if (numCount >= 1) {
+          const idx = getBandValueIndex(currentKIndex, bIdx, nBands);
+          if (currentSpin === 0) {
+            energiesUp![idx] = rowBuf.data[0]!;
+            if (numCount >= 2) {
+              occupationsUp![idx] = rowBuf.data[1]!;
+            }
+            if (seenBandsUp && seenBandsUp[idx] === 0) {
+              seenBandsUp[idx] = 1;
+              seenBandsUpCount++;
+            }
+          } else {
+            energiesDown![idx] = rowBuf.data[0]!;
+            if (numCount >= 2) {
+              occupationsDown![idx] = rowBuf.data[1]!;
+            }
+            if (seenBandsDown && seenBandsDown[idx] === 0) {
+              seenBandsDown[idx] = 1;
+              seenBandsDownCount++;
+            }
+          }
+        }
+      }
+      return;
+    }
+
+    // 6. ion orbital column header: "ion s py pz px dxy dyz dz2 dxz x2-y2 tot"
+    if (firstByte === 105 /* 'i' */ || firstByte === 73 /* 'I' */) {
+      if (matchesIonHeaderPrefix(bytes, s, e)) {
         if (hasSeenIonHeaderForBand) {
           // Second ion header inside the same band belongs to LORBIT=12 phase sub-block: skip
           inFirstIonBlock = false;
           inPhaseBlock = true;
           return;
         }
-        const tokens = line.split(/\s+/).slice(1);
-        if (tokens.length > 0 && tokens[tokens.length - 1]!.toLowerCase() === 'tot') {
-          tokens.pop();
-        }
-        const normalized = tokens.map(normalizeOrbitalLabel);
-        if (normalized.length === 0) {
-          throw new ElectronicParseError('PROCAR ion header contains no orbital columns', lineNumber);
-        }
         if (nOrbitals === 0) {
+          const line = decodeUtf8Slice(bytes, s, e);
+          const tokens = line.split(/\s+/).slice(1);
+          if (tokens.length > 0 && tokens[tokens.length - 1]!.toLowerCase() === 'tot') {
+            tokens.pop();
+          }
+          const normalized = tokens.map(normalizeOrbitalLabel);
+          if (normalized.length === 0) {
+            throw new ElectronicParseError('PROCAR ion header contains no orbital columns', lineNumber);
+          }
           orbitalLabels = normalized;
           nOrbitals = normalized.length;
         }
@@ -422,76 +560,6 @@ function createProcarStateMachine(options?: ProcarParseOptions): ProcarStateMach
         inFirstIonBlock = true;
         inPhaseBlock = false;
         ionsReadInCurrentBand = 0;
-        return;
-      }
-    }
-
-    // 5. tot line ends the first (total intensity) ion sub-block; subsequent SOC mx/my/mz rows are skipped
-    if (firstChar === 116 /* 't' */ || firstChar === 84 /* 'T' */) {
-      if (/^tot\b/i.test(line)) {
-        inFirstIonBlock = false;
-        return;
-      }
-    }
-
-    // 6. Ion weight row: accumulate inside the first sub-block; detect SOC mx/my/mz sub-blocks
-    if (currentKIndex < 0 || currentBandIndex < 0) {
-      return;
-    }
-
-    if (firstChar >= 48 && firstChar <= 57 /* '0'..'9' */) {
-      if (!inFirstIonBlock) {
-        // Subsequent ion rows after the first block (and outside LORBIT=12 phase blocks)
-        // indicate non-collinear SOC mx/my/mz sub-blocks (including single-ion SOC without 'tot').
-        if (hasSeenIonHeaderForBand && !inPhaseBlock) {
-          const socMatch = ION_ROW_RE.exec(line);
-          if (socMatch) {
-            const socIon = Number(socMatch[1]);
-            if (Number.isSafeInteger(socIon) && socIon >= 1 && socIon <= nIons) {
-              detectedNonCollinear = true;
-            }
-          }
-        }
-        return;
-      }
-
-      const rowMatch = ION_ROW_RE.exec(line);
-      if (!rowMatch) return;
-
-      const ionOneBased = Number(rowMatch[1]);
-      if (!Number.isSafeInteger(ionOneBased) || ionOneBased < 1 || ionOneBased > nIons) {
-        return;
-      }
-      const ionIdx = ionOneBased - 1;
-      const values = extractDecimalFloats(rowMatch[2] ?? '');
-      if (values.length < nOrbitals) {
-        throw new ElectronicParseError(
-          `Expected at least ${nOrbitals} orbital weights for ion ${ionOneBased}, got ${values.length}`,
-          lineNumber,
-        );
-      }
-
-      const targetWeights = currentSpin === 0 ? weightsUp : weightsDown;
-      if (targetWeights) {
-        const speciesIdx = ionToSpecies[ionIdx] ?? 0;
-        for (let o = 0; o < nOrbitals; o++) {
-          const dst = getProjectedWeightIndex(
-            speciesIdx,
-            o,
-            currentKIndex,
-            currentBandIndex,
-            nOrbitals,
-            nKpoints,
-            nBands,
-          );
-          targetWeights[dst] = (targetWeights[dst] ?? 0) + (values[o] ?? 0);
-        }
-      }
-
-      ionsReadInCurrentBand++;
-      if (ionsReadInCurrentBand >= nIons) {
-        // Also guards single-ion SOC files where VASP omits the 'tot' separator line
-        inFirstIonBlock = false;
       }
     }
   }
@@ -666,7 +734,7 @@ function createProcarStateMachine(options?: ProcarParseOptions): ProcarStateMach
     return { projected, bandStructure };
   }
 
-  return { feedLine, finalize };
+  return { feedLineBytes, finalize };
 }
 
 const DEFAULT_PROCAR_PROGRESS_INTERVAL_MS = 55;
@@ -694,8 +762,12 @@ export async function parseProcarStream(
   chunks: AsyncIterable<Uint8Array>,
   options?: ProcarParseOptions,
 ): Promise<ProcarParseResult> {
+  if (options?.signal?.aborted) {
+    throw createAbortError();
+  }
+
   const machine = createProcarStateMachine(options);
-  const decoder = new TextDecoder('utf-8');
+  const lineScanner = new ByteLineScanner();
   const totalBytes = options?.totalBytes ?? null;
   const onProgress = options?.onProgress;
   const intervalMs =
@@ -708,30 +780,13 @@ export async function parseProcarStream(
   let bytesRead = 0;
   let lastReportedBytes = -1;
   let lastEmitMs = getMonotonicNowMs();
-  let carry = '';
 
   for await (const chunk of chunks) {
     if (options?.signal?.aborted) {
       throw createAbortError();
     }
     bytesRead += chunk.byteLength;
-    const decoded = decoder.decode(chunk, { stream: true });
-    let combined = carry + decoded;
-
-    let start = 0;
-    let newlineIdx = combined.indexOf('\n', start);
-    while (newlineIdx !== -1) {
-      const lineEnd =
-        newlineIdx > start && combined.charCodeAt(newlineIdx - 1) === 13 /* '\r' */
-          ? newlineIdx - 1
-          : newlineIdx;
-      machine.feedLine(combined.slice(start, lineEnd));
-      start = newlineIdx + 1;
-      newlineIdx = combined.indexOf('\n', start);
-    }
-
-    carry = start < combined.length ? combined.slice(start) : '';
-    combined = '';
+    lineScanner.feed(chunk, machine.feedLineBytes);
 
     const nowMs = getMonotonicNowMs();
     if (nowMs - lastEmitMs >= intervalMs) {
@@ -757,61 +812,35 @@ export async function parseProcarStream(
     onProgress(bytesRead, totalBytes);
   }
 
-  const tail = carry + decoder.decode();
-  if (tail.length > 0) {
-    let start = 0;
-    let newlineIdx = tail.indexOf('\n', start);
-    while (newlineIdx !== -1) {
-      const lineEnd =
-        newlineIdx > start && tail.charCodeAt(newlineIdx - 1) === 13
-          ? newlineIdx - 1
-          : newlineIdx;
-      machine.feedLine(tail.slice(start, lineEnd));
-      start = newlineIdx + 1;
-      newlineIdx = tail.indexOf('\n', start);
-    }
-    if (start < tail.length) {
-      const lastLine =
-        tail.charCodeAt(tail.length - 1) === 13
-          ? tail.slice(start, tail.length - 1)
-          : tail.slice(start);
-      machine.feedLine(lastLine);
-    }
-  }
-
+  lineScanner.flush(machine.feedLineBytes);
   return machine.finalize();
 }
 
 /**
- * Parse a PROCAR text synchronously using the same line-by-line state machine.
+ * Parse a PROCAR text synchronously using the same byte-level line state machine.
  */
 export function parseProcarText(
   text: string,
   options?: ProcarParseOptions,
 ): ProcarParseResult {
-  const machine = createProcarStateMachine(options);
-  const len = text.length;
-  let start = 0;
-
-  while (start < len) {
-    if (options?.signal?.aborted) {
-      throw createAbortError();
-    }
-    const newlineIdx = text.indexOf('\n', start);
-    if (newlineIdx === -1) {
-      const lastLine =
-        text.charCodeAt(len - 1) === 13 ? text.slice(start, len - 1) : text.slice(start);
-      machine.feedLine(lastLine);
-      break;
-    }
-    const lineEnd =
-      newlineIdx > start && text.charCodeAt(newlineIdx - 1) === 13
-        ? newlineIdx - 1
-        : newlineIdx;
-    machine.feedLine(text.slice(start, lineEnd));
-    start = newlineIdx + 1;
+  if (options?.signal?.aborted) {
+    throw createAbortError();
   }
+  const machine = createProcarStateMachine(options);
+  const lineScanner = new ByteLineScanner();
+  const signal = options?.signal;
+  const onLine = signal
+    ? (bytes: Uint8Array, start: number, end: number) => {
+        if (signal.aborted) {
+          throw createAbortError();
+        }
+        machine.feedLineBytes(bytes, start, end);
+      }
+    : machine.feedLineBytes;
 
-  options?.onProgress?.(len, options.totalBytes ?? len);
+  lineScanner.feed(encodeUtf8(text), onLine);
+  lineScanner.flush(onLine);
+
+  options?.onProgress?.(text.length, options.totalBytes ?? text.length);
   return machine.finalize();
 }

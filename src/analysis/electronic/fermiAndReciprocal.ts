@@ -455,12 +455,47 @@ export function extractNonCollinearFromOutcarText(text: string): boolean | undef
 }
 
 /**
- * Extract E_fermi from line 6 of a VASP DOSCAR file without parsing the full DOS grid.
+ * Extract E_fermi from line 6 of a VASP DOSCAR file by scanning only the first 6
+ * newline boundaries (avoiding full-file `.split()` allocations).
  */
 export function extractFermiFromDoscarText(text: string): number | null {
-  const lines = stripBom(text).split(/\r\n|\r|\n/);
-  if (lines.length < 6) return null;
-  const nums = extractFloats(lines[5] ?? '');
+  const len = text.length;
+  let pos = len > 0 && text.charCodeAt(0) === 0xfeff ? 1 : 0;
+
+  for (let lineIdx = 0; lineIdx < 5; lineIdx++) {
+    let foundNewline = false;
+    while (pos < len) {
+      const ch = text.charCodeAt(pos);
+      if (ch === 10 /* '\n' */) {
+        pos++;
+        foundNewline = true;
+        break;
+      }
+      if (ch === 13 /* '\r' */) {
+        pos++;
+        if (pos < len && text.charCodeAt(pos) === 10 /* '\n' */) {
+          pos++;
+        }
+        foundNewline = true;
+        break;
+      }
+      pos++;
+    }
+    if (!foundNewline || pos >= len) {
+      return null;
+    }
+  }
+
+  const line6Start = pos;
+  while (pos < len) {
+    const ch = text.charCodeAt(pos);
+    if (ch === 10 /* '\n' */ || ch === 13 /* '\r' */) {
+      break;
+    }
+    pos++;
+  }
+
+  const nums = extractFloats(text.slice(line6Start, pos));
   if (nums.length < 4) return null;
   const fermi = nums[3];
   return fermi !== undefined && Number.isFinite(fermi) ? fermi : null;

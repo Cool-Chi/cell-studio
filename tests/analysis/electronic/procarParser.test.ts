@@ -588,4 +588,104 @@ describe('procarParser', () => {
     expect(pro.projected.weightsUp[getProjectedWeightIndex(0, 1, 2, 1, 3, 3, 2)]).toBeCloseTo(0.36, 5);
     expect(pro.projected.weightsUp[getProjectedWeightIndex(1, 1, 2, 1, 3, 3, 2)]).toBeCloseTo(0.19, 5);
   });
+
+  it('preserves bit-exact parity across 7/13/23-byte chunk splits with BOM, CRLF, glued tokens, omitted-E, SOC fast-skip, and LORBIT=12 phase blocks', async () => {
+    // 1. Glued k-point1000:, band1000 #, omitted-E 0.1234-105, glued ion 2-0.050, plus 4-component SOC mx/my/mz rows
+    const complexSocProcar = [
+      'PROCAR lm decomposed',
+      '# of k-points:    1         # of bands:   2         # of ions:   2',
+      'k-point1000:   0.50000000-0.25000000 0.12500000     weight = 1.00000000',
+      'band1000 # energy   -0.45000000 # occ.  1.00000000',
+      'ion      s      p      d    tot',
+      '  1  0.1234-105  .500-100  0.350  0.350',
+      '  2-0.050  0.250  0.000  0.200',
+      'tot -0.050  0.250  0.350  0.550',
+      // mx, my, mz blocks (band 1 triggers detectedNonCollinear; subsequent rows hit O(1) fast-skip)
+      '  1 -0.100  0.200 -0.300 -0.200',
+      '  2  0.050 -0.150  0.100  0.000',
+      'tot -0.050  0.050 -0.200 -0.200',
+      '  1  0.010 -0.020  0.030  0.020',
+      '  2 -0.010  0.020 -0.030 -0.020',
+      'tot  0.000  0.000  0.000  0.000',
+      '  1  0.040  0.050  0.060  0.150',
+      '  2 -0.040 -0.050 -0.060 -0.150',
+      'tot  0.000  0.000  0.000  0.000',
+      'band1001 # energy    1.25000000 # occ.  0.80000000',
+      'ion      s      p      d    tot',
+      '  1  0.400  0.100  0.200  0.700',
+      '  2  0.050  0.150  0.100  0.300',
+      'tot  0.450  0.250  0.300  1.000',
+      // mx, my, mz blocks on band 2 (all skipped in O(1) with zero weight pollution)
+      '  1 -0.900 -0.900 -0.900 -2.700',
+      '  2 -0.900 -0.900 -0.900 -2.700',
+      'tot -1.800 -1.800 -1.800 -5.400',
+      '  1  0.800  0.800  0.800  2.400',
+      '  2  0.800  0.800  0.800  2.400',
+      'tot  1.600  1.600  1.600  4.800',
+      '  1 -0.700  0.700 -0.700 -0.700',
+      '  2  0.700 -0.700  0.700  0.700',
+      'tot  0.000  0.000  0.000  0.000',
+    ].join('\r\n');
+
+    const withBom = `\uFEFF${complexSocProcar}`;
+    const syncRes = parseProcarText(withBom, { speciesPerIon: ['Pb', 'Br'] });
+    expect(syncRes.projected.isNonCollinear).toBe(true);
+    // SOC occupations must stay [0, 1] without halving
+    expect(syncRes.bandStructure.occupationsUp![0]).toBeCloseTo(1.0, 6);
+    expect(syncRes.bandStructure.occupationsUp![1]).toBeCloseTo(0.8, 6);
+
+    for (const chunkSize of [7, 13, 23]) {
+      const streamRes = await parseProcarStream(chunkStringToStream(withBom, chunkSize), {
+        speciesPerIon: ['Pb', 'Br'],
+        yieldOnProgress: false,
+      });
+      expect(streamRes.projected.isNonCollinear).toBe(true);
+      expect(Array.from(streamRes.projected.weightsUp)).toEqual(
+        Array.from(syncRes.projected.weightsUp),
+      );
+      expect(Array.from(streamRes.bandStructure.kPointsFrac)).toEqual(
+        Array.from(syncRes.bandStructure.kPointsFrac),
+      );
+      expect(Array.from(streamRes.bandStructure.energiesUp)).toEqual(
+        Array.from(syncRes.bandStructure.energiesUp),
+      );
+      expect(Array.from(streamRes.bandStructure.occupationsUp!)).toEqual(
+        Array.from(syncRes.bandStructure.occupationsUp!),
+      );
+    }
+
+    // 2. LORBIT=12 phase block streamed across tiny 7-byte chunks with yieldOnProgress: false
+    const lorbit12Text = [
+      'PROCAR lm decomposed + phase',
+      '# of k-points:    1         # of bands:   1         # of ions:   2',
+      ' k-point    1 :    0.00000000 0.00000000 0.00000000     weight = 1.00000000',
+      'band   1 # energy   -0.60000000 # occ.  2.00000000',
+      'ion      s      p      d    tot',
+      '  1  0.300  0.100  0.000  0.400',
+      '  2  0.100  0.400  0.000  0.500',
+      'tot  0.400  0.500  0.000  0.900',
+      'ion      s      p      d',
+      '  1  0.999 -0.999  0.999',
+      '  2 -0.999  0.999 -0.999',
+    ].join('\r\n');
+
+    const syncLor12 = parseProcarText(lorbit12Text, { speciesPerIon: ['Si', 'O'] });
+    let timerFiredDuringNoYield = false;
+    const timer = setTimeout(() => {
+      timerFiredDuringNoYield = true;
+    }, 0);
+    const streamLor12 = await parseProcarStream(chunkStringToStream(lorbit12Text, 7), {
+      speciesPerIon: ['Si', 'O'],
+      progressIntervalMs: 0,
+      yieldOnProgress: false,
+    });
+    clearTimeout(timer);
+
+    expect(timerFiredDuringNoYield).toBe(false);
+    expect(streamLor12.projected.isNonCollinear).toBeUndefined();
+    expect(streamLor12.bandStructure.occupationsUp![0]).toBeCloseTo(1.0, 6);
+    expect(Array.from(streamLor12.projected.weightsUp)).toEqual(
+      Array.from(syncLor12.projected.weightsUp),
+    );
+  });
 });

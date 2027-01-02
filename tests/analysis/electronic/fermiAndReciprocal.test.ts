@@ -305,4 +305,26 @@ describe('fermiAndReciprocal', () => {
     expect(extractNonCollinearFromOutcarText('  LNONCOLLINEAR =      F    collinear calculations')).toBe(false);
     expect(extractNonCollinearFromOutcarText('  E-fermi :   3.4567     XC(G=0):  -5.1000')).toBeUndefined();
   });
+
+  it('extracts E_fermi from DOSCAR line 6 via early-exit scan across BOM, CRLF, standalone CR, and large trailing data', () => {
+    const header6 = [
+      ' 4 4 1 0',
+      ' 0 0 0 0 0',
+      ' 1.0e-04',
+      ' CAR',
+      ' Early-exit DOSCAR',
+      '  12.0000-12.0000  5000   3.2145D+00  1.0000',
+    ];
+
+    expect(extractFermiFromDoscarText(`\uFEFF${header6.join('\r\n')}\r\n-12.0 0.0 0.0\r\n`)).toBeCloseTo(3.2145, 10);
+    expect(extractFermiFromDoscarText(`${header6.join('\r')}\r-12.0 0.0 0.0`)).toBeCloseTo(3.2145, 10);
+
+    // Fewer than 6 lines or trailing newline after line 5 returns null
+    expect(extractFermiFromDoscarText(header6.slice(0, 5).join('\n'))).toBeNull();
+    expect(extractFermiFromDoscarText(`${header6.slice(0, 5).join('\n')}\n`)).toBeNull();
+
+    // Large trailing body after line 6 does not break early-exit extraction
+    const hugeTail = `${header6.join('\n')}\n${'-1.000 0.500 1.000\n'.repeat(20000)}`;
+    expect(extractFermiFromDoscarText(hugeTail)).toBeCloseTo(3.2145, 10);
+  });
 });
