@@ -35,11 +35,16 @@ import type {
   MutableBox,
   OpenProjectBinarySourceResult,
   OpenProjectFileStreamResult,
+  OpenProjectWorkerPayloadResult,
   ReadNodeFileTextResult,
   StateSetter,
 } from '../project/projectWorkspaceTypes';
 import type { TabGroup, TabGroupColorToken } from '../tabGroups';
 import type { StorageLike } from '../useViewportSettings';
+import type {
+  ElectronicParserWorkerClient,
+  ElectronicParserWorkerFactory,
+} from './electronicParserWorkerClient';
 import type {
   BandUnfoldingWorkerClient,
   UnfoldingWorkerFactory,
@@ -86,7 +91,7 @@ export interface ElectronicLoadedFileItem {
 
 export interface ElectronicParseProgress {
   readonly active: boolean;
-  readonly phase: 'pairing' | 'reading' | 'procar' | 'analyzing' | 'unfolding';
+  readonly phase: 'pairing' | 'reading' | 'procar' | 'doscar' | 'analyzing' | 'unfolding';
   readonly fileName: string | null;
   readonly bytesRead: number;
   readonly totalBytes: number | null;
@@ -330,13 +335,21 @@ export interface ElectronicRawStash {
   eigenvalMeta: ElectronicLoadedFileItem | null;
   kpointsText: string | null;
   kpointsMeta: ElectronicLoadedFileItem | null;
-  doscarText: string | null;
+  doscarFile: File | null;
+  doscarProjectSource: { readonly nodeId: string; readonly relativePath: string } | null;
   doscarIsSibling: boolean;
   doscarMeta: ElectronicLoadedFileItem | null;
+  doscarData: DosData | null;
+  /** Tracks whether DOSCAR must be re-parsed (e.g. structure or SOC hint changed). */
+  doscarContextKey: string | null;
   outcarFermi: number | null;
   outcarIsSibling: boolean;
   outcarIsNonCollinear: boolean | null;
   outcarMeta: ElectronicLoadedFileItem | null;
+  /** Deferred OUTCAR missing E-fermi warning target (emitted only when DOSCAR also unavailable). */
+  outcarNoFermiWarningName?: string | null;
+  /** Deferred uncached OUTCAR record (emitted when no sibling DOSCAR provides E-fermi). */
+  pendingUncachedOutcar?: ElectronicLoadedFileItem | null;
   structure: StructureState | null;
   structureMeta: ElectronicLoadedFileItem | null;
   procarFile: File | null;
@@ -406,6 +419,11 @@ export interface UseElectronicWorkspaceOptions {
     nodeId: string,
     fileRelativePath: string,
   ) => Promise<OpenProjectFileStreamResult>;
+  /** Zero-copy Worker payload opener (`blob`, `deflate-blob`, or `bytes`) for PROCAR / DOSCAR. */
+  readonly openProjectWorkerPayload?: (
+    nodeId: string,
+    fileRelativePath: string,
+  ) => Promise<OpenProjectWorkerPayloadResult>;
   /** Optional random-access binary slice opener for project WAVECAR band unfolding. */
   readonly openProjectBinarySource?: (
     nodeId: string,
@@ -435,6 +453,10 @@ export interface UseElectronicWorkspaceOptions {
   readonly disablePersistentElectronicCache?: boolean;
   /** Optional storage override for persisted plot style preferences (primarily for testing). */
   readonly plotPrefsStorage?: StorageLike | null;
+  /** Optional Web Worker factory override for DOSCAR/PROCAR parsing (primarily for deterministic tests). */
+  readonly parserWorkerFactory?: ElectronicParserWorkerFactory;
+  /** Optional flag forcing main-thread streaming fallback for DOSCAR/PROCAR (primarily for tests). */
+  readonly forceParserFallback?: boolean;
   /** Optional Web Worker factory override for band unfolding (primarily for deterministic tests). */
   readonly unfoldingWorkerFactory?: UnfoldingWorkerFactory;
   /** Optional flag forcing main-thread async unfolding fallback (primarily for tests). */
@@ -484,6 +506,10 @@ export interface ElectronicFolderTabSource {
     nodeId: string,
     fileRelativePath: string,
   ) => Promise<OpenProjectFileStreamResult>;
+  readonly openProjectWorkerPayload?: (
+    nodeId: string,
+    fileRelativePath: string,
+  ) => Promise<OpenProjectWorkerPayloadResult>;
   readonly openWavecarBinarySource: (
     wavecarRelativePath?: string | null,
   ) => Promise<OpenProjectBinarySourceResult>;
@@ -664,6 +690,10 @@ export interface ElectronicGroupTransition {
     nodeId: string,
     fileRelativePath: string,
   ) => Promise<OpenProjectFileStreamResult>;
+  readonly openWorkerPayloadOverride?: (
+    nodeId: string,
+    fileRelativePath: string,
+  ) => Promise<OpenProjectWorkerPayloadResult>;
 }
 
 export interface PreviewContainerSize {
@@ -688,9 +718,15 @@ export interface ElectronicWorkspaceRefs {
   readonly openProjectFileStreamRef: MutableBox<
     UseElectronicWorkspaceOptions['openProjectFileStream']
   >;
+  readonly openProjectWorkerPayloadRef?: MutableBox<
+    UseElectronicWorkspaceOptions['openProjectWorkerPayload']
+  >;
   readonly openProjectBinarySourceRef: MutableBox<
     UseElectronicWorkspaceOptions['openProjectBinarySource']
   >;
+  readonly parserWorkerFactoryRef?: MutableBox<ElectronicParserWorkerFactory | undefined>;
+  readonly forceParserFallbackRef?: MutableBox<boolean>;
+  readonly parserWorkerClientRef?: MutableBox<ElectronicParserWorkerClient | null>;
   readonly unfoldingWorkerFactoryRef: MutableBox<UnfoldingWorkerFactory | undefined>;
   readonly forceUnfoldingFallbackRef: MutableBox<boolean>;
   readonly isHandleMountedRef: MutableBox<boolean>;

@@ -40,6 +40,10 @@ import {
   snapshotEffectiveProjectionColors,
   syncProjectionChannelsList,
 } from './electronicPlotPrefs';
+import {
+  createElectronicParserWorkerClient,
+  type ElectronicParserWorkerClient,
+} from './electronicParserWorkerClient';
 import { parseElectronicStash, readBundleFilesIntoStash } from './electronicStashParser';
 import {
   cloneUnfoldingConfig,
@@ -600,14 +604,28 @@ export function createElectronicGroupLoaderController(
       groupTransition.targetTabId ??
       groupTransition.sessionMeta?.tabId ??
       refs.tabsStateRef.current.activeTabId;
-    const pendingStreamOpener = streamTabId
-      ? refs.pendingFolderSourcesRef.current.get(streamTabId)?.openProjectFileStream
+    const pendingFolderSource = streamTabId
+      ? refs.pendingFolderSourcesRef.current.get(streamTabId)
       : undefined;
+    const pendingStreamOpener = pendingFolderSource?.openProjectFileStream;
     const effectiveStreamOpener =
       groupTransition.openFileStreamOverride ??
       pendingStreamOpener ??
       ((nodeId: string, relPath: string) =>
         refs.openProjectFileStreamRef.current(nodeId, relPath));
+
+    const effectiveWorkerPayloadOpener =
+      groupTransition.openWorkerPayloadOverride ??
+      pendingFolderSource?.openProjectWorkerPayload ??
+      refs.openProjectWorkerPayloadRef?.current;
+
+    let parserWorkerClient: ElectronicParserWorkerClient | undefined;
+    if (refs.parserWorkerClientRef) {
+      if (!refs.parserWorkerClientRef.current) {
+        refs.parserWorkerClientRef.current = createElectronicParserWorkerClient();
+      }
+      parserWorkerClient = refs.parserWorkerClientRef.current;
+    }
 
     const parsed = await parseElectronicStash({
       stash,
@@ -616,6 +634,18 @@ export function createElectronicGroupLoaderController(
       signal,
       isStale: () => isRequestStale(reqSeq, signal),
       openProjectFileStream: effectiveStreamOpener,
+      ...(effectiveWorkerPayloadOpener
+        ? { openProjectWorkerPayload: effectiveWorkerPayloadOpener }
+        : {}),
+      readNodeFileText: (nodeId: string, overridePath?: string) =>
+        refs.readNodeFileTextRef.current(nodeId, overridePath),
+      ...(parserWorkerClient ? { parserWorkerClient } : {}),
+      ...(refs.parserWorkerFactoryRef?.current
+        ? { parserWorkerFactory: refs.parserWorkerFactoryRef.current }
+        : {}),
+      ...(refs.forceParserFallbackRef?.current
+        ? { forceParserFallback: refs.forceParserFallbackRef.current }
+        : {}),
       onProgress: setters.setProgress,
       t: refs.tRef.current,
     });
@@ -1181,6 +1211,9 @@ export function createElectronicGroupLoaderController(
           cacheProjectId: STANDALONE_ELECTRONIC_CACHE_PROJECT_ID,
           sessionMeta: pendingSessionMeta,
           openFileStreamOverride: folderSource.openProjectFileStream,
+          ...(folderSource.openProjectWorkerPayload
+            ? { openWorkerPayloadOverride: folderSource.openProjectWorkerPayload }
+            : {}),
         },
       );
     };

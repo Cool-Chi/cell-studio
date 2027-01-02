@@ -1,6 +1,7 @@
 import type { TranslationKey } from '../../i18n';
 import {
   HandleStorageError,
+  MAX_ZIP_INFLATE_BYTES,
   ZipReaderError,
   cacheSingleProjectFile,
   extractZipEntryStream,
@@ -23,6 +24,7 @@ import {
   type ProjectTreeNode,
   type ZipEntryRecord,
 } from '../../project';
+import type { ElectronicParserPayload } from '../../workers/electronicParserProtocol';
 import {
   findFallbackPoscarEntry,
   markNodeEmptyContcarFallback,
@@ -34,6 +36,7 @@ import type {
   LoadNodeStructureResult,
   OpenProjectBinarySourceResult,
   OpenProjectFileStreamResult,
+  OpenProjectWorkerPayloadResult,
   ProjectLiveSyncController,
   ProjectWorkspaceRefs,
   ProjectWorkspaceRuntimeContext,
@@ -227,6 +230,61 @@ async function openZipStoreBinarySlice(
   }
 }
 
+async function openZipWorkerPayload(
+  zipFile: File | FileSystemFileLike,
+  zipEntry: ZipEntryRecord,
+  node: ProjectTreeNode,
+  fileEntry: ProjectFileEntry,
+): Promise<OpenProjectWorkerPayloadResult> {
+  if (!zipEntry.readable) {
+    return {
+      ok: false,
+      code: 'read-failed',
+      message: `ZIP entry "${zipEntry.path}" is not readable (method ${zipEntry.compressionMethod}).`,
+    };
+  }
+  if (
+    zipEntry.compressionMethod !== ZIP_METHOD_STORE &&
+    zipEntry.compressionMethod !== ZIP_METHOD_DEFLATE
+  ) {
+    return {
+      ok: false,
+      code: 'read-failed',
+      message: `ZIP entry "${zipEntry.path}" uses unsupported compression method ${zipEntry.compressionMethod}.`,
+    };
+  }
+
+  try {
+    const { dataStart, dataEnd } = await resolveLocalEntryDataRange(zipFile, zipEntry);
+    const sliced = zipFile.slice(dataStart, dataEnd) as Blob;
+    const payload: ElectronicParserPayload =
+      zipEntry.compressionMethod === ZIP_METHOD_STORE
+        ? {
+            kind: 'blob',
+            blob: sliced,
+            totalBytes: Math.max(0, dataEnd - dataStart),
+          }
+        : {
+            kind: 'deflate-blob',
+            blob: sliced,
+            uncompressedSize: zipEntry.uncompressedSize,
+            maxInflateBytes: MAX_ZIP_INFLATE_BYTES,
+          };
+    return {
+      ok: true,
+      payload,
+      node,
+      fileEntry,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      code: 'read-failed',
+      message: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
 export interface ProjectFileAccessController {
   readonly readNodeFileText: (
     nodeId: string,
@@ -241,6 +299,10 @@ export interface ProjectFileAccessController {
     nodeId: string,
     fileRelativePath: string,
   ) => Promise<OpenProjectFileStreamResult>;
+  readonly openProjectWorkerPayload: (
+    nodeId: string,
+    fileRelativePath: string,
+  ) => Promise<OpenProjectWorkerPayloadResult>;
   readonly openProjectBinarySource: (
     nodeId: string,
     fileRelativePath: string,
@@ -505,6 +567,103 @@ export function createProjectFileAccessController(
     return makeUncachedFailure(refs, fileEntry.relativePath, true);
   };
 
+  /**
+   * Open a zero-copy Worker payload (`blob`, `deflate-blob`, or `bytes`) for
+   * streaming electronic parsers (PROCAR / DOSCAR).
+   *
+   * Never writes into `memoryTextCacheRef` or IndexedDB `files` read-through
+   * cache (ADR-038 / ADR-041), while preserving offline reload hits for
+   * `<= 4 MB` full-mode IDB cached files via UTF-8 Transferable `bytes`.
+   */
+  const openProjectWorkerPayload = async (
+    nodeId: string,
+    fileRelativePath: string,
+  ): Promise<OpenProjectWorkerPayloadResult> => {
+    const resolved = resolveCalculationFileTarget(refs, nodeId, fileRelativePath, 'exact-file');
+    if (!resolved.ok) return resolved;
+    const { node, fileEntry } = resolved;
+
+    // 1. Live mounted native handle (directory or local ZIP handle)
+    const handleAttempt = await tryHandleAccess(
+      fileEntry.name,
+      'runtime.projectStreamHandleFailed',
+      async (handleSource): Promise<OpenProjectWorkerPayloadResult> => {
+        if (handleSource.kind === 'directory') {
+          const file = await openHandleFile(handleSource.handle, fileEntry.sourcePath);
+          const safeSize = Number.isFinite(file.size) && file.size >= 0 ? file.size : 0;
+          const safeLastModified =
+            Number.isFinite(file.lastModified) && file.lastModified >= 0
+              ? file.lastModified
+              : undefined;
+          refs.watcherRef.current?.recordKnownFileStat(
+            fileEntry.relativePath,
+            safeSize,
+            safeLastModified,
+          );
+          return {
+            ok: true,
+            payload: {
+              kind: 'blob',
+              blob: file as unknown as Blob,
+              totalBytes: safeSize,
+            },
+            node,
+            fileEntry: resolveObservedEntryStat(fileEntry, safeSize, safeLastModified, false),
+          };
+        }
+
+        const { file, entry } = await resolveHandleZipEntry(handleSource, fileEntry.sourcePath);
+        return await openZipWorkerPayload(file, entry, node, fileEntry);
+      },
+    );
+    if (handleAttempt.status === 'error') return handleAttempt.failure;
+    if (handleAttempt.status === 'hit') return handleAttempt.value;
+
+    // 2. Session folder File map (zero-copy Blob handle)
+    const sessionFolderFile = refs.folderFilesBySourcePathRef.current.get(fileEntry.sourcePath);
+    if (sessionFolderFile) {
+      return {
+        ok: true,
+        payload: {
+          kind: 'blob',
+          blob: sessionFolderFile,
+          totalBytes: sessionFolderFile.size,
+        },
+        node,
+        fileEntry,
+      };
+    }
+
+    // 3. Session ZIP archive (STORE -> blob slice, DEFLATE -> deflate-blob slice)
+    const zipSession = refs.activeZipSessionRef.current;
+    const zipEntry = zipSession?.entryBySourcePath.get(fileEntry.sourcePath);
+    if (zipSession && zipEntry) {
+      return await openZipWorkerPayload(zipSession.file, zipEntry, node, fileEntry);
+    }
+
+    // 4. <= 4 MB full-mode IDB / memory cache offline hit -> Transferable bytes (ADR-038)
+    const cachedText =
+      refs.memoryTextCacheRef.current.get(fileEntry.relativePath) ??
+      (refs.isEphemeralProjectRef?.current
+        ? null
+        : await loadCachedProjectFile(fileEntry.relativePath, getScopedStorageOptions()));
+    if (cachedText !== null) {
+      const bytes = new TextEncoder().encode(cachedText);
+      return {
+        ok: true,
+        payload: {
+          kind: 'bytes',
+          bytes,
+          totalBytes: bytes.byteLength,
+        },
+        node,
+        fileEntry,
+      };
+    }
+
+    return makeUncachedFailure(refs, fileEntry.relativePath, true);
+  };
+
   const openProjectBinarySource = async (
     nodeId: string,
     fileRelativePath: string,
@@ -757,6 +916,7 @@ export function createProjectFileAccessController(
     readNodeFileText,
     readProjectFileTailText,
     openProjectFileStream,
+    openProjectWorkerPayload,
     openProjectBinarySource,
     loadNodeStructure,
   };

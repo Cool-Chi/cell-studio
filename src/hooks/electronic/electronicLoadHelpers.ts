@@ -192,13 +192,18 @@ export function createEmptyStash(): ElectronicRawStash {
     eigenvalMeta: null,
     kpointsText: null,
     kpointsMeta: null,
-    doscarText: null,
+    doscarFile: null,
+    doscarProjectSource: null,
     doscarIsSibling: false,
     doscarMeta: null,
+    doscarData: null,
+    doscarContextKey: null,
     outcarFermi: null,
     outcarIsSibling: false,
     outcarIsNonCollinear: null,
     outcarMeta: null,
+    outcarNoFermiWarningName: null,
+    pendingUncachedOutcar: null,
     structure: null,
     structureMeta: null,
     procarFile: null,
@@ -428,7 +433,9 @@ export function filterRemainingUncachedFiles(
   return currentUncached.filter((item) => {
     if (item.role === 'procar' && stash.procarFile) return false;
     if (item.role === 'outcar' && stash.outcarFermi !== null) return false;
-    if (item.role === 'doscar' && stash.doscarText !== null) return false;
+    if (item.role === 'doscar' && (stash.doscarFile !== null || stash.doscarData !== null)) {
+      return false;
+    }
     if (item.role === 'eigenval' && stash.eigenvalText !== null) return false;
     if (item.role === 'kpoints' && stash.kpointsText !== null) return false;
     if (item.role === 'structure' && stash.structure !== null) return false;

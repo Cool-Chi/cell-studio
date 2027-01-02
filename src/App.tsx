@@ -461,6 +461,7 @@ export function App() {
     readNodeFileText: projectWorkspace.readNodeFileText,
     readProjectFileTailText: projectWorkspace.readProjectFileTailText,
     openProjectFileStream: projectWorkspace.openProjectFileStream,
+    openProjectWorkerPayload: projectWorkspace.openProjectWorkerPayload,
     openProjectBinarySource: projectWorkspace.openProjectBinarySource,
     resolveEffectiveElementColor: viewportState.resolveEffectiveElementColor,
     electronicGroups: projectWorkspace.electronicGroups,

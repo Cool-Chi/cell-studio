@@ -1,6 +1,7 @@
 import type { StructureState } from '../../core';
 import type { TranslateFn } from '../../i18n';
 import type { IoWarning } from '../../io';
+import type { ElectronicParserPayload } from '../../workers/electronicParserProtocol';
 import {
   MAX_ELECTRONIC_CACHE_TOTAL_BYTES,
   MAX_PROJECT_CACHE_BYTES,
@@ -134,6 +135,19 @@ export type OpenProjectFileStreamResult =
       readonly ok: true;
       readonly stream: AsyncIterable<Uint8Array>;
       readonly totalBytes: number;
+      readonly node: ProjectTreeNode;
+      readonly fileEntry: ProjectFileEntry;
+    }
+  | {
+      readonly ok: false;
+      readonly code: LoadNodeStructureErrorCode;
+      readonly message: string;
+    };
+
+export type OpenProjectWorkerPayloadResult =
+  | {
+      readonly ok: true;
+      readonly payload: ElectronicParserPayload;
       readonly node: ProjectTreeNode;
       readonly fileEntry: ProjectFileEntry;
     }
@@ -380,6 +394,10 @@ export interface UseProjectWorkspaceReturn {
     nodeId: string,
     fileRelativePath: string,
   ) => Promise<OpenProjectFileStreamResult>;
+  readonly openProjectWorkerPayload: (
+    nodeId: string,
+    fileRelativePath: string,
+  ) => Promise<OpenProjectWorkerPayloadResult>;
   readonly openProjectBinarySource: (
     nodeId: string,
     fileRelativePath: string,

@@ -67,6 +67,7 @@ import {
   type UseElectronicWorkspaceOptions,
   type UseElectronicWorkspaceReturn,
 } from './electronic/electronicWorkspaceTypes';
+import type { ElectronicParserWorkerClient } from './electronic/electronicParserWorkerClient';
 import type { BandUnfoldingWorkerClient } from './electronic/unfoldingWorkerClient';
 
 export {
@@ -217,6 +218,7 @@ export function useElectronicWorkspace(
     readNodeFileText,
     readProjectFileTailText,
     openProjectFileStream,
+    openProjectWorkerPayload,
     openProjectBinarySource,
     resolveEffectiveElementColor,
     electronicGroups: providedElectronicGroups,
@@ -228,6 +230,8 @@ export function useElectronicWorkspace(
     electronicCacheOptions,
     disablePersistentElectronicCache = false,
     plotPrefsStorage,
+    parserWorkerFactory,
+    forceParserFallback = false,
     unfoldingWorkerFactory,
     forceUnfoldingFallback = false,
     onInfoNotice,
@@ -240,7 +244,10 @@ export function useElectronicWorkspace(
   const readNodeFileTextRef = useLatestRef(readNodeFileText);
   const readProjectFileTailTextRef = useLatestRef(readProjectFileTailText);
   const openProjectFileStreamRef = useLatestRef(openProjectFileStream);
+  const openProjectWorkerPayloadRef = useLatestRef(openProjectWorkerPayload);
   const openProjectBinarySourceRef = useLatestRef(openProjectBinarySource);
+  const parserWorkerFactoryRef = useLatestRef(parserWorkerFactory);
+  const forceParserFallbackRef = useLatestRef(forceParserFallback);
   const unfoldingWorkerFactoryRef = useLatestRef(unfoldingWorkerFactory);
   const forceUnfoldingFallbackRef = useLatestRef(forceUnfoldingFallback);
   const isHandleMountedRef = useLatestRef(isHandleMounted);
@@ -329,16 +336,19 @@ export function useElectronicWorkspace(
   const committedSessionSnapshotRef = useRef<CommittedSessionSnapshot | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const requestSeqRef = useRef(0);
+  const parserWorkerClientRef = useRef<ElectronicParserWorkerClient | null>(null);
   const unfoldingAbortControllerRef = useRef<AbortController | null>(null);
   const unfoldingSeqRef = useRef(0);
   const unfoldingWorkerClientRef = useRef<BandUnfoldingWorkerClient | null>(null);
   const committedUnfoldingSnapshotRef = useRef<CommittedUnfoldingSnapshot | null>(null);
 
-  // Abort any in-flight stream parse or band unfolding Worker and release retained folder refs on unmount
+  // Abort any in-flight parser / band unfolding Workers and release retained folder refs on unmount
   useEffect(() => {
     const folderSources = pendingFolderSourcesRef.current;
     return () => {
       abortControllerRef.current?.abort();
+      parserWorkerClientRef.current?.dispose();
+      parserWorkerClientRef.current = null;
       unfoldingAbortControllerRef.current?.abort();
       unfoldingWorkerClientRef.current?.dispose();
       unfoldingWorkerClientRef.current = null;
@@ -554,7 +564,11 @@ export function useElectronicWorkspace(
         readNodeFileTextRef,
         readProjectFileTailTextRef,
         openProjectFileStreamRef,
+        openProjectWorkerPayloadRef,
         openProjectBinarySourceRef,
+        parserWorkerFactoryRef,
+        forceParserFallbackRef,
+        parserWorkerClientRef,
         unfoldingWorkerFactoryRef,
         forceUnfoldingFallbackRef,
         isHandleMountedRef,

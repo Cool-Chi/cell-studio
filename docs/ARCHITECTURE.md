@@ -11,7 +11,7 @@ CellStudio 為純前端 VASP 晶體結構編輯與電子結構分析 PWA. `src/A
 2. 索引與動態同步: 無頭掃描與群組化建置 `ProjectIndex` 與雙軌側欄, 雙引擎監看器同步磁碟異動 (`src/project/`).
 3. 編輯與會話狀態: `useEditorSession` 以不可變 `EditorState` 與 `StructureState` 管理編輯, 撤銷與跨專案分頁會話 (`src/core/`, `src/editor/`).
 4. 視覺投影與結構分析: 無頭建置 `RenderSceneData` (`src/viewer/`), 並分流至定量結構分析與批次基準表 (`src/analysis/structure/`).
-5. 電子結構與反折疊: 無頭解析 VASP 電子檔與 SVG 版面 (`src/analysis/electronic/`), 大型 `WAVECAR` 交由 ES Worker 展開 (`src/workers/`).
+5. 電子結構與反折疊: 無頭解析 VASP 電子檔與 SVG 版面 (`src/analysis/electronic/`), 大型 `PROCAR` / `DOSCAR` 解析與 `WAVECAR` 反折疊交由專屬 ES Worker 執行 (`src/workers/`).
 6. 渲染與同源輸出: `CrystalViewport` 渲染 3D 場景與高解析截圖 (`src/renderer/`); 互動圖表與匯出共用同源無頭 SVG (`src/components/electronic/`).
 7. 裝置與物理動效: 雙軸 `deviceProfile` 決策跨裝置版面 (`src/hooks/deviceProfile.ts`), 手勢與彈簧動效由 `src/motion/` 經 DOM `ref` 直寫.
 
@@ -33,7 +33,7 @@ CellStudio 為純前端 VASP 晶體結構編輯與電子結構分析 PWA. `src/A
 - 僅 `src/symmetry/` 允許動態匯入 `@spglib/moyo-wasm` (ADR-064, Guard arch/moyo-wasm-boundary)
 - `src/hooks/` 零 JSX, 四大控制器子目錄零 React (ADR-067, Guard arch/hooks-submodules-zero-react)
 - `src/platform/` 僅 `webPlatform.ts` 接觸宿主 API, 零上層依賴 (ADR-063, ADR-067, Guard arch/platform-isolation)
-- `src/workers/` 僅匯入 `core/types` 與 `unfolding/*`, 禁改 `tsconfig.json` `lib` (ADR-076, Guard arch/workers-isolation)
+- `src/workers/` 僅匯入 `core/types`, `analysis/electronic/{doscarParser,procarParser,types}` 與 `unfolding/*`, 禁改 `tsconfig.json` `lib` (ADR-076, ADR-093, Guard arch/workers-isolation)
 - `src/project/` 僅宿主檔接觸 IDB/FS, 禁寫原始 PROCAR/OUTCAR/WAVECAR (ADR-029, ADR-038, ADR-075, ADR-077)
 - UI 遵 `docs/DESIGN_SYSTEM.md`; UI/動效/i18n 零外套件, 7 字典鍵值同步 (ADR-010, ADR-067)
 - 選檔禁設 `accept` 或 `types` 過濾 (ADR-002, ADR-043, Guard design/no-file-accept, Guard design/no-picker-extension-filter)
@@ -82,7 +82,7 @@ CellStudio 為純前端 VASP 晶體結構編輯與電子結構分析 PWA. `src/A
 - 多晶體與電子分頁共用單一常駐 WebGL Context 與分頁列 (見 ARCH §2), 切視圖採 CSS 隱藏嚴禁卸載重建 (ADR-012, ADR-030, ADR-038, ADR-073)
 - 對話框, 電子區與 `moyo-wasm` 維持延遲載入; 核心與輔助 Hook 維持 `useMemo` 並以 Props Slices 搭配 `React.memo` 隔離重繪 (ADR-064)
 - 大結構自動降載 (見 ARCH §2); 物理動效僅操作 DOM `ref` 合成屬性, 動畫期嚴禁 `setState` 並支援 reduced-motion (ADR-008, ADR-013, ADR-015, ADR-048)
-- 惰性解壓 ZIP 單檔, PROCAR 串流讓步壓 `Float32Array`, OUTCAR 僅讀檔尾並依序輪詢多候選 (全失配且無 DOSCAR 備援時發出非阻斷提示), 解析管線先 PROCAR 後 DOSCAR 以透傳 `isNonCollinear` 消歧 16 欄非磁 SOC, 維防 OOM 上限與 DOS 截斷保留 (ADR-028, ADR-036, ADR-037, ADR-055, ADR-068)
+- 惰性解壓 ZIP 單檔, PROCAR 與 DOSCAR 採零複製三源輸入 (`blob`, `deflate-blob`, `bytes`) 下沉至專屬 ES Worker (`src/workers/electronicParser.worker.ts`, 內建 `deflate-raw` 防炸彈上限與 ~50ms 節流進度, `Transferable` 回傳緩衝區), `electronicParserWorkerClient` 採單次任務即刻 `terminate()` 實現硬搶佔取消並支援主執行緒 `yieldOnProgress: true` 降級; 維持先 PROCAR 後 DOSCAR 透傳 `isNonCollinear`, OUTCAR 256KB 尾讀多候選輪詢, 4 槽熱池禁駐留原始 `doscarText`, 保留 `<= 4 MB` IDB 離線命中與 OOM / 截斷防線 (ADR-028, ADR-036, ADR-037, ADR-038, ADR-055, ADR-068, ADR-093)
 - IDB 多專案採命名空間鍵與動態配額三階段 LRU (見 ARCH §2), 禁寫原始 PROCAR/OUTCAR/WAVECAR, 滿額降級記憶體 (ADR-029, ADR-038, ADR-041, ADR-070, ADR-075)
 - 原生句柄採 `handle-lazy` 限流與雙引擎同步, 權限失效保留樹; WAVECAR 掃描零 `getFile()`, 僅 O(1) 切片與 diff 失效 (ADR-027, ADR-042, ADR-044, ADR-075)
 - 全模式共用 Cache-First 電子快取與 RAM 熱池 (見 ARCH §2), 切專案須停監看逐熱池; 檢視器大檔切片零 IDB 寫入 (ADR-056, ADR-070, ADR-072, ADR-073)

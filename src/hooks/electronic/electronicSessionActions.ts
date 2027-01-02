@@ -776,6 +776,22 @@ export function createElectronicSessionActionsController(
           continue;
         }
 
+        if (role === 'doscar') {
+          baseStash.doscarFile = file;
+          baseStash.doscarProjectSource = null;
+          baseStash.doscarData = null;
+          baseStash.doscarContextKey = null;
+          baseStash.doscarIsSibling = false;
+          baseStash.doscarMeta = {
+            role: 'doscar',
+            name: file.name,
+            path: file.name,
+            size: file.size,
+            status: 'loaded',
+          };
+          continue;
+        }
+
         if (role === 'outcar') {
           const tail = await readBrowserFileTailText(file, OUTCAR_TAIL_BYTES);
           if (reqSeq !== refs.requestSeqRef.current || controller.signal.aborted) {
@@ -845,16 +861,6 @@ export function createElectronicSessionActionsController(
           baseStash.eigenvalText = text;
           baseStash.eigenvalMeta = {
             role: 'eigenval',
-            name: file.name,
-            path: file.name,
-            size: file.size,
-            status: 'loaded',
-          };
-        } else if (role === 'doscar') {
-          baseStash.doscarText = text;
-          baseStash.doscarIsSibling = false;
-          baseStash.doscarMeta = {
-            role: 'doscar',
             name: file.name,
             path: file.name,
             size: file.size,

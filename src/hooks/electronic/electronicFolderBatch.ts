@@ -36,6 +36,7 @@ import {
 import type {
   OpenProjectBinarySourceResult,
   OpenProjectFileStreamResult,
+  OpenProjectWorkerPayloadResult,
   ReadNodeFileTextResult,
 } from '../project/projectWorkspaceTypes';
 import { readBrowserFileTailText, stripBom } from './electronicLoadHelpers';
@@ -399,12 +400,56 @@ function createDirectoryHandleTabSource(
     }
   };
 
+  const openProjectWorkerPayload = async (
+    _nodeId: string,
+    fileRelativePath: string,
+  ): Promise<OpenProjectWorkerPayloadResult> => {
+    const resolved = resolveEntryAndHandle(fileRelativePath);
+    if (!resolved) {
+      return {
+        ok: false,
+        code: 'file-not-found',
+        message: `File "${fileRelativePath}" not found in folder batch.`,
+      };
+    }
+    try {
+      const file = await openHandleFile(resolved.dirHandle, resolved.localSourcePath);
+      const safeSize = Number.isFinite(file.size) && file.size >= 0 ? file.size : 0;
+      const safeLastModified =
+        Number.isFinite(file.lastModified) && file.lastModified >= 0
+          ? file.lastModified
+          : undefined;
+      return {
+        ok: true,
+        payload: {
+          kind: 'blob',
+          blob: file as unknown as Blob,
+          totalBytes: safeSize,
+        },
+        node: resolved.node,
+        fileEntry: {
+          ...resolved.entry,
+          size: safeSize,
+          sizeKnown: true,
+          ...(safeLastModified !== undefined ? { lastModified: safeLastModified } : {}),
+        },
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        code: 'read-failed',
+        message: err instanceof Error ? err.message : String(err),
+      };
+    }
+  };
+
   return {
     group,
     bundle,
     readNodeFileText,
     readProjectFileTailText,
     openProjectFileStream,
+    openProjectWorkerPayload,
     openWavecarBinarySource,
   };
 }
@@ -570,12 +615,43 @@ function createMemoryFilesTabSource(
     };
   };
 
+  const openProjectWorkerPayload = async (
+    _nodeId: string,
+    fileRelativePath: string,
+  ): Promise<OpenProjectWorkerPayloadResult> => {
+    const entry = entriesByRelPath.get(fileRelativePath);
+    const file = tabFilesByRelPath.get(fileRelativePath);
+    if (!entry || !file) {
+      return {
+        ok: false,
+        code: 'file-not-found',
+        message: `File "${fileRelativePath}" not found in folder batch.`,
+      };
+    }
+    return {
+      ok: true,
+      payload: {
+        kind: 'blob',
+        blob: file,
+        totalBytes: file.size,
+      },
+      node: nodesByRelPath.get(fileRelativePath) ?? fallbackNode,
+      fileEntry: {
+        ...entry,
+        size: file.size,
+        sizeKnown: true,
+        ...(Number.isFinite(file.lastModified) ? { lastModified: file.lastModified } : {}),
+      },
+    };
+  };
+
   return {
     group,
     bundle,
     readNodeFileText,
     readProjectFileTailText,
     openProjectFileStream,
+    openProjectWorkerPayload,
     openWavecarBinarySource,
   };
 }

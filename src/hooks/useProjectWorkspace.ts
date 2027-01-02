@@ -511,6 +511,7 @@ export function useProjectWorkspace(
       readNodeFileText: controllers.fileAccess.readNodeFileText,
       readProjectFileTailText: controllers.fileAccess.readProjectFileTailText,
       openProjectFileStream: controllers.fileAccess.openProjectFileStream,
+      openProjectWorkerPayload: controllers.fileAccess.openProjectWorkerPayload,
       openProjectBinarySource: controllers.fileAccess.openProjectBinarySource,
       readProjectFilePreview: controllers.fileReader.readProjectFilePreview,
       loadNodeStructure: controllers.fileAccess.loadNodeStructure,
