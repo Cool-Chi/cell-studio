@@ -6,6 +6,8 @@ import type {
   ProjectedBandData,
   ResolvedFermiResult,
   UnfoldedBandData,
+  UnfoldingDiagnostics,
+  UnfoldingKpointsMetadata,
 } from '../../src/analysis/electronic';
 import {
   ELECTRONIC_CACHE_CODEC_VERSION,
@@ -408,7 +410,7 @@ describe('electronicCacheCodec (structured binary TypedArray codec)', () => {
     expect(decodeElectronicCachePayload(missingSpinDown)).toBeNull();
   });
 
-  it('computes deterministic unfolded cache keys sensitive to matrix, pathHash, wavecarPath, and energyWindow', () => {
+  it('computes deterministic unfolded cache keys sensitive to matrix, pathHash, wavecarPath, energyWindow, referenceEFermi, gammaHalfAxis, and scfKpointOffset', () => {
     const m222 = [
       [2, 0, 0],
       [0, 2, 0],
@@ -421,13 +423,150 @@ describe('electronicCacheCodec (structured binary TypedArray codec)', () => {
     ] as const;
 
     const k1 = computeUnfoldedCacheKey('Sn/band::sig1', m222, 'path-gxmr', 'Sn/band/WAVECAR', '-6,6');
-    const k1Repeat = computeUnfoldedCacheKey('Sn/band::sig1', m222, 'path-gxmr', 'Sn/band/WAVECAR', '-6,6');
+    const k1DefaultOpts = computeUnfoldedCacheKey(
+      'Sn/band::sig1',
+      m222,
+      'path-gxmr',
+      'Sn/band/WAVECAR',
+      '-6,6',
+      { referenceEFermi: null, gammaHalfAxis: 'auto', scfKpointOffset: 0 },
+    );
     const kDiffMatrix = computeUnfoldedCacheKey('Sn/band::sig1', m333, 'path-gxmr', 'Sn/band/WAVECAR', '-6,6');
     const kDiffPath = computeUnfoldedCacheKey('Sn/band::sig1', m222, 'path-glkw', 'Sn/band/WAVECAR', '-6,6');
     const kDiffWavecar = computeUnfoldedCacheKey('Sn/band::sig1', m222, 'path-gxmr', 'Sn/band_soc/WAVECAR', '-6,6');
     const kDiffWindow = computeUnfoldedCacheKey('Sn/band::sig1', m222, 'path-gxmr', 'Sn/band/WAVECAR', 'full');
 
-    expect(k1).toBe(k1Repeat);
-    expect(new Set([k1, kDiffMatrix, kDiffPath, kDiffWavecar, kDiffWindow]).size).toBe(5);
+    const kEf1 = computeUnfoldedCacheKey('Sn/band::sig1', m222, 'path-gxmr', 'Sn/band/WAVECAR', '-6,6', {
+      referenceEFermi: 2.12344,
+    });
+    const kEf1RoundedSame = computeUnfoldedCacheKey(
+      'Sn/band::sig1',
+      m222,
+      'path-gxmr',
+      'Sn/band/WAVECAR',
+      '-6,6',
+      { referenceEFermi: 2.12341 },
+    );
+    const kEf2 = computeUnfoldedCacheKey('Sn/band::sig1', m222, 'path-gxmr', 'Sn/band/WAVECAR', '-6,6', {
+      referenceEFermi: 2.1235,
+    });
+    const kGammaX = computeUnfoldedCacheKey('Sn/band::sig1', m222, 'path-gxmr', 'Sn/band/WAVECAR', '-6,6', {
+      gammaHalfAxis: 'x',
+    });
+    const kGammaZ = computeUnfoldedCacheKey('Sn/band::sig1', m222, 'path-gxmr', 'Sn/band/WAVECAR', '-6,6', {
+      gammaHalfAxis: 'z',
+    });
+    const kScf2 = computeUnfoldedCacheKey('Sn/band::sig1', m222, 'path-gxmr', 'Sn/band/WAVECAR', '-6,6', {
+      scfKpointOffset: 2,
+    });
+
+    expect(k1).toBe(k1DefaultOpts);
+    expect(kEf1).toBe(kEf1RoundedSame);
+    expect(
+      new Set([
+        k1,
+        kDiffMatrix,
+        kDiffPath,
+        kDiffWavecar,
+        kDiffWindow,
+        kEf1,
+        kEf2,
+        kGammaX,
+        kGammaZ,
+        kScf2,
+      ]).size,
+    ).toBe(10);
+  });
+
+  it('round-trips structured unfoldingDiagnostics (UnfoldingWarning[]) and lightweight unfoldingKpointsMeta with legacy v1 compatibility', () => {
+    const diagnostics: UnfoldingDiagnostics = {
+      warnings: [
+        {
+          code: 'TIME_REVERSAL_KPOINT_MATCH',
+          message: 'Matched 2 k-points via time-reversal -K0.',
+          details: { count: 2 },
+        },
+        {
+          code: 'FALLBACK_HSQDTM_USED',
+          message: 'Fallback WaveTrans constant was used.',
+        },
+      ],
+      matchedKpoints: 8,
+      missingKpoints: 1,
+      timeReversalKpoints: 2,
+      wavecarMode: 'gamma',
+      gammaHalfAxis: 'z',
+    };
+
+    const kpointsMeta: UnfoldingKpointsMetadata = {
+      version: 1,
+      transformMatrix: [
+        [2, 1, 0],
+        [0, 1, 0],
+        [0, 0, 1],
+      ],
+      pointsPerSegment: 10,
+      vertices: [
+        { label: 'Γ', frac: [0, 0, 0] },
+        { label: 'X', frac: [0.5, 0, 0] },
+        { label: 'M', frac: [0.5, 0.5, 0], breakBefore: true },
+        { label: 'Γ', frac: [0, 0, 0] },
+      ],
+      scfCount: 4,
+    };
+
+    const encoded = encodeElectronicCachePayload({
+      band: createSampleBand(1),
+      projected: null,
+      dos: null,
+      fermi: null,
+      unfoldingDiagnostics: diagnostics,
+      unfoldingKpointsMeta: kpointsMeta,
+      savedAt: 1710001111000,
+    });
+
+    const decoded = decodeElectronicCachePayload(encoded);
+    expect(decoded).not.toBeNull();
+    expect(decoded!.unfoldingDiagnostics).toEqual(diagnostics);
+    expect(decoded!.unfoldingKpointsMeta).toEqual(kpointsMeta);
+
+    // Byte estimate increases when diagnostics/kpointsMeta are attached
+    const baseBytes = estimateElectronicCacheBytes(
+      encodeElectronicCachePayload({
+        band: createSampleBand(1),
+        projected: null,
+        dos: null,
+        fermi: null,
+      }),
+    );
+    expect(estimateElectronicCacheBytes(encoded)).toBeGreaterThan(baseBytes);
+
+    // Legacy v1 record without either optional field decodes cleanly
+    const legacy = { ...encoded } as Record<string, unknown>;
+    delete legacy.unfoldingDiagnostics;
+    delete legacy.unfoldingKpointsMeta;
+    const decodedLegacy = decodeElectronicCachePayload(legacy);
+    expect(decodedLegacy).not.toBeNull();
+    expect(decodedLegacy!.unfoldingDiagnostics).toBeUndefined();
+    expect(decodedLegacy!.unfoldingKpointsMeta).toBeUndefined();
+
+    // Corrupt warning code or corrupt kpointsMeta fails validation cleanly
+    const badDiag = {
+      ...encoded,
+      unfoldingDiagnostics: {
+        ...diagnostics,
+        warnings: [{ code: 'UNKNOWN_CODE', message: 'bad' }],
+      },
+    };
+    expect(decodeElectronicCachePayload(badDiag)).toBeNull();
+
+    const badMeta = {
+      ...encoded,
+      unfoldingKpointsMeta: {
+        ...kpointsMeta,
+        version: 2,
+      },
+    };
+    expect(decodeElectronicCachePayload(badMeta)).toBeNull();
   });
 });

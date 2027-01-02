@@ -5,6 +5,9 @@ import {
   type ProjectedBandData,
   type ResolvedFermiResult,
   type UnfoldedBandData,
+  type UnfoldingDiagnostics,
+  type UnfoldingKpointsMetadata,
+  type WavecarMode,
 } from '../../analysis/electronic';
 import { parsePoscar, type StructureState } from '../../core';
 import type { TranslateFn } from '../../i18n';
@@ -201,6 +204,7 @@ export function createEmptyStash(): ElectronicRawStash {
     procarProjected: null,
     procarBandStructure: null,
     procarContextKey: null,
+    unfoldingKpointsMeta: null,
     wavecarFile: null,
     wavecarMeta: null,
   };
@@ -436,6 +440,7 @@ export interface GuardedCacheReadResult {
     readonly projected: ProjectedBandData | null;
     readonly dos: DosData | null;
     readonly fermi: ResolvedFermiResult | null;
+    readonly unfoldingKpointsMeta?: UnfoldingKpointsMetadata | null;
     readonly structureFormula?: string | null;
   };
 }
@@ -492,6 +497,7 @@ export function writeThroughGuardedElectronicCache(params: {
   readonly projected: ProjectedBandData | null;
   readonly dos: DosData | null;
   readonly rawFermiInputs: RawFermiInputs;
+  readonly unfoldingKpointsMeta?: UnfoldingKpointsMetadata | null;
   readonly structureFormula: string | null;
 }): void {
   const {
@@ -505,6 +511,7 @@ export function writeThroughGuardedElectronicCache(params: {
     projected,
     dos,
     rawFermiInputs,
+    unfoldingKpointsMeta,
     structureFormula,
   } = params;
 
@@ -519,7 +526,14 @@ export function writeThroughGuardedElectronicCache(params: {
 
   void saveElectronicCacheEntry(
     cacheKey,
-    { band, projected, dos, fermi: autoFermi, structureFormula },
+    {
+      band,
+      projected,
+      dos,
+      fermi: autoFermi,
+      ...(unfoldingKpointsMeta !== undefined ? { unfoldingKpointsMeta } : {}),
+      structureFormula,
+    },
     {
       ...cacheOptions,
       ...(cacheSourcePaths.length > 0 ? { sourcePaths: cacheSourcePaths } : {}),
@@ -533,9 +547,38 @@ export function writeThroughGuardedElectronicCache(params: {
     .catch(() => {});
 }
 
+export function deriveFallbackUnfoldingDiagnostics(
+  unfolded: UnfoldedBandData,
+): UnfoldingDiagnostics {
+  let matchedKpoints = 0;
+  let missingKpoints = 0;
+  for (let i = 0; i < unfolded.primToSuperKIndex.length; i++) {
+    if ((unfolded.primToSuperKIndex[i] ?? -1) >= 0) {
+      matchedKpoints++;
+    } else {
+      missingKpoints++;
+    }
+  }
+  const wavecarMode: WavecarMode = unfolded.isSpinorSoc
+    ? 'soc'
+    : unfolded.isGammaOnly
+      ? 'gamma'
+      : 'standard';
+
+  return {
+    warnings: [],
+    matchedKpoints,
+    missingKpoints,
+    timeReversalKpoints: 0,
+    wavecarMode,
+    gammaHalfAxis: unfolded.gammaHalfAxis,
+  };
+}
+
 export interface GuardedUnfoldedCacheReadResult {
   readonly status: 'hit' | 'miss' | 'aborted';
   readonly unfolded?: UnfoldedBandData;
+  readonly diagnostics?: UnfoldingDiagnostics;
 }
 
 function normalizeUnfoldingCoordForHash(value: number): string {
@@ -624,7 +667,13 @@ export async function tryReadGuardedUnfoldedCache(params: {
       guard.hasPathMutatedSince(cacheSourcePaths, cacheLookupEpoch));
 
   if (!cacheMutatedDuringLookup && cached.data?.unfolded) {
-    return { status: 'hit', unfolded: cached.data.unfolded };
+    return {
+      status: 'hit',
+      unfolded: cached.data.unfolded,
+      diagnostics:
+        cached.data.unfoldingDiagnostics ??
+        deriveFallbackUnfoldingDiagnostics(cached.data.unfolded),
+    };
   }
   return { status: 'miss' };
 }
@@ -641,6 +690,7 @@ export function writeThroughGuardedUnfoldedCache(params: {
   readonly guard: ElectronicCacheGuard | undefined;
   readonly cacheOptions: ElectronicCacheOptions | undefined;
   readonly unfolded: UnfoldedBandData;
+  readonly unfoldingDiagnostics?: UnfoldingDiagnostics | null;
   readonly structureFormula: string | null;
 }): void {
   const {
@@ -650,6 +700,7 @@ export function writeThroughGuardedUnfoldedCache(params: {
     guard,
     cacheOptions,
     unfolded,
+    unfoldingDiagnostics,
     structureFormula,
   } = params;
 
@@ -668,6 +719,7 @@ export function writeThroughGuardedUnfoldedCache(params: {
       dos: null,
       fermi: null,
       unfolded,
+      ...(unfoldingDiagnostics !== undefined ? { unfoldingDiagnostics } : {}),
       structureFormula,
     },
     {

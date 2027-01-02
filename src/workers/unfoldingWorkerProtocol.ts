@@ -37,6 +37,7 @@ export interface UnfoldingWorkerRunParams {
   readonly referenceEFermi?: number | null;
   readonly energyWindowRel?: readonly [number, number] | null;
   readonly gammaHalfAxis?: 'auto' | GammaHalfAxis;
+  readonly scfKpointOffset?: number;
   readonly kMatchTolerance?: number;
   readonly sourceLabel?: string;
   /** Minimum interval in ms between throttled progress callbacks (default: 40). */

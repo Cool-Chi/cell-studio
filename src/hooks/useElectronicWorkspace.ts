@@ -6,6 +6,7 @@ import {
   type DosData,
   type ProjectedBandData,
   type UnfoldedBandData,
+  type UnfoldingDiagnostics,
 } from '../analysis/electronic';
 import { useI18n } from '../i18n';
 import type { ElectronicGroup, ResolvedElectronicBundle } from '../project';
@@ -191,6 +192,7 @@ export type {
   UseElectronicWorkspaceOptions,
   UseElectronicWorkspaceReturn,
 } from './electronic/electronicWorkspaceTypes';
+export type { UnfoldingDiagnostics } from '../analysis/electronic';
 
 function useLatestRef<T>(value: T) {
   const ref = useRef(value);
@@ -286,6 +288,8 @@ export function useElectronicWorkspace(
   const [unfoldingError, setUnfoldingError] = useState<string | null>(null);
   const [unfoldingConfig, setUnfoldingConfigState] =
     useState<ElectronicTabUnfoldingConfig | null>(null);
+  const [unfoldingDiagnostics, setUnfoldingDiagnostics] =
+    useState<UnfoldingDiagnostics | null>(null);
 
   const [fermiMode, setFermiModeState] = useState<ElectronicFermiMode>('auto');
   const [manualEFermi, setManualEFermiState] = useState<number | null>(null);
@@ -448,6 +452,7 @@ export function useElectronicWorkspace(
   const unfoldingStatusRef = useLatestRef(unfoldingStatus);
   const unfoldingErrorRef = useLatestRef(unfoldingError);
   const unfoldingConfigRef = useLatestRef(unfoldingConfig);
+  const unfoldingDiagnosticsRef = useLatestRef(unfoldingDiagnostics);
   const rawFermiInputsRef = useLatestRef(rawFermiInputs);
   const structureFormulaRef = useLatestRef(structureFormula);
   const channelsStateRef = useLatestRef(channelsState);
@@ -584,6 +589,7 @@ export function useElectronicWorkspace(
         unfoldingStatusRef,
         unfoldingErrorRef,
         unfoldingConfigRef,
+        unfoldingDiagnosticsRef,
         rawFermiInputsRef,
         structureFormulaRef,
         channelsStateRef,
@@ -620,6 +626,7 @@ export function useElectronicWorkspace(
         setUnfoldingStatus,
         setUnfoldingError,
         setUnfoldingConfig: setUnfoldingConfigState,
+        setUnfoldingDiagnostics,
         setFermiMode: setFermiModeState,
         setManualEFermi: setManualEFermiState,
         setRawFermiInputs,
@@ -663,6 +670,7 @@ export function useElectronicWorkspace(
       unfoldingStatus,
       unfoldingError,
       unfoldingConfig,
+      unfoldingDiagnostics,
       bandGap,
       fermiMode,
       setFermiMode: controllers.sessionActions.setFermiMode,
@@ -703,6 +711,7 @@ export function useElectronicWorkspace(
       clearBandUnfolding: controllers.unfoldingActions.clearBandUnfolding,
       attachStandaloneWavecar: controllers.unfoldingActions.attachStandaloneWavecar,
       setUnfoldingConfig: controllers.unfoldingActions.setUnfoldingConfig,
+      setUnfoldingGammaHalfAxis: controllers.unfoldingActions.setUnfoldingGammaHalfAxis,
       cancelElectronicLoad: controllers.groupLoader.cancelElectronicLoad,
       clearElectronicWorkspace: controllers.sessionActions.clearElectronicWorkspace,
       toggleProjectionChannel: controllers.sessionActions.toggleProjectionChannel,
@@ -725,7 +734,7 @@ export function useElectronicWorkspace(
       loadedFromBinaryCache, needsHandleReconnect, loadedFiles, uncachedFiles,
       progress, errorMessage, warningMessages,
       bandData, projectedBand, dosData,
-      unfoldedBand, unfoldingStatus, unfoldingError, unfoldingConfig,
+      unfoldedBand, unfoldingStatus, unfoldingError, unfoldingConfig, unfoldingDiagnostics,
       bandGap,
       fermiMode, manualEFermi, resolvedFermi,
       availableSpecies, availableOrbitals, projectionChannels, activeProjectionPresetMode,

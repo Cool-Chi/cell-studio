@@ -119,6 +119,7 @@ export function createElectronicSessionActionsController(
     refs.unfoldingStatusRef.current = 'idle';
     refs.unfoldingErrorRef.current = null;
     refs.unfoldingConfigRef.current = null;
+    refs.unfoldingDiagnosticsRef.current = null;
     refs.rawFermiInputsRef.current = EMPTY_RAW_FERMI_INPUTS;
     refs.structureFormulaRef.current = null;
     refs.channelsStateRef.current = [];
@@ -147,6 +148,7 @@ export function createElectronicSessionActionsController(
     setters.setUnfoldingStatus('idle');
     setters.setUnfoldingError(null);
     setters.setUnfoldingConfig(null);
+    setters.setUnfoldingDiagnostics(null);
     setters.setFermiMode('auto');
     setters.setManualEFermi(null);
     setters.setRawFermiInputs(EMPTY_RAW_FERMI_INPUTS);
@@ -457,10 +459,12 @@ export function createElectronicSessionActionsController(
             refs.unfoldedBandRef.current = null;
             refs.unfoldingStatusRef.current = 'idle';
             refs.unfoldingErrorRef.current = null;
+            refs.unfoldingDiagnosticsRef.current = null;
             refs.committedUnfoldingSnapshotRef.current = null;
             setters.setUnfoldedBand(null);
             setters.setUnfoldingStatus('idle');
             setters.setUnfoldingError(null);
+            setters.setUnfoldingDiagnostics(null);
 
             const prevConfig = refs.unfoldingConfigRef.current;
             if (prevConfig && prevConfig.unfoldedCacheKey !== null) {
@@ -499,10 +503,12 @@ export function createElectronicSessionActionsController(
         refs.unfoldedBandRef.current = null;
         refs.unfoldingStatusRef.current = 'idle';
         refs.unfoldingErrorRef.current = null;
+        refs.unfoldingDiagnosticsRef.current = null;
         refs.committedUnfoldingSnapshotRef.current = null;
         setters.setUnfoldedBand(null);
         setters.setUnfoldingStatus('idle');
         setters.setUnfoldingError(null);
+        setters.setUnfoldingDiagnostics(null);
       }
 
       return evictedIds;

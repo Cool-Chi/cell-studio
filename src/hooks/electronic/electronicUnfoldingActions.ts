@@ -10,7 +10,10 @@ import {
   parseExplicitUnfoldingKpoints,
   resolveReferenceFermi,
   UnfoldingError,
+  type GammaHalfAxis,
   type UnfoldedBandData,
+  type UnfoldingDiagnostics,
+  type UnfoldingKpointsMetadata,
   type UnfoldingProgress,
 } from '../../analysis/electronic';
 import type { Mat3 } from '../../core';
@@ -25,7 +28,9 @@ import {
   computeBundleCacheKey,
   computeUnfoldingPathHash,
   createEmptyStash,
+  deriveFallbackUnfoldingDiagnostics,
   formatUnfoldingEnergyWindowKey,
+  stripBom,
   tryReadGuardedUnfoldedCache,
   writeThroughGuardedUnfoldedCache,
 } from './electronicLoadHelpers';
@@ -256,6 +261,7 @@ export function createElectronicUnfoldingActionsController(
   const syncHotCacheWithUnfolded = (
     tabId: string | null,
     nextUnfolded: UnfoldedBandData | null,
+    nextDiagnostics: UnfoldingDiagnostics | null,
     extraSourcePaths: readonly string[] = [],
   ): void => {
     if (!tabId) return;
@@ -269,6 +275,7 @@ export function createElectronicUnfoldingActionsController(
         ...existing,
         sourcePaths: mergedPaths,
         unfoldedBand: nextUnfolded,
+        unfoldingDiagnostics: nextDiagnostics,
         stash: refs.stashRef.current,
         channelsState: refs.channelsStateRef.current,
         colorOverrides: refs.colorOverridesRef.current,
@@ -289,6 +296,7 @@ export function createElectronicUnfoldingActionsController(
       projectedBand: refs.projectedBandRef.current,
       dosData: refs.dosDataRef.current,
       unfoldedBand: nextUnfolded,
+      unfoldingDiagnostics: nextDiagnostics,
       rawFermiInputs: refs.rawFermiInputsRef.current,
       structureFormula: refs.structureFormulaRef.current,
       stash: refs.stashRef.current,
@@ -300,28 +308,32 @@ export function createElectronicUnfoldingActionsController(
   const commitUnfoldingResult = (params: {
     readonly tabId: string | null;
     readonly unfolded: UnfoldedBandData;
+    readonly diagnostics: UnfoldingDiagnostics;
     readonly config: ElectronicTabUnfoldingConfig;
     readonly extraSourcePaths: readonly string[];
   }): void => {
-    const { tabId, unfolded, config, extraSourcePaths } = params;
+    const { tabId, unfolded, diagnostics, config, extraSourcePaths } = params;
     const clonedConfig = cloneUnfoldingConfig(config)!;
 
     refs.unfoldedBandRef.current = unfolded;
     refs.unfoldingStatusRef.current = 'ready';
     refs.unfoldingErrorRef.current = null;
     refs.unfoldingConfigRef.current = clonedConfig;
+    refs.unfoldingDiagnosticsRef.current = diagnostics;
     refs.committedUnfoldingSnapshotRef.current = {
       tabId,
       unfoldedBand: unfolded,
       unfoldingStatus: 'ready',
       unfoldingError: null,
       unfoldingConfig: clonedConfig,
+      unfoldingDiagnostics: diagnostics,
     };
 
     setters.setUnfoldedBand(unfolded);
     setters.setUnfoldingStatus('ready');
     setters.setUnfoldingError(null);
     setters.setUnfoldingConfig(clonedConfig);
+    setters.setUnfoldingDiagnostics(diagnostics);
     setters.setProgress(IDLE_PROGRESS);
 
     if (refs.statusRef.current === 'idle') {
@@ -341,7 +353,7 @@ export function createElectronicUnfoldingActionsController(
           }),
         );
       }
-      syncHotCacheWithUnfolded(tabId, unfolded, extraSourcePaths);
+      syncHotCacheWithUnfolded(tabId, unfolded, diagnostics, extraSourcePaths);
     }
 
     setShowUnfoldedPref(true);
@@ -370,11 +382,13 @@ export function createElectronicUnfoldingActionsController(
           refs.unfoldingStatusRef.current = snapshot.unfoldingStatus;
           refs.unfoldingErrorRef.current = snapshot.unfoldingError;
           refs.unfoldingConfigRef.current = restoredConfig;
+          refs.unfoldingDiagnosticsRef.current = snapshot.unfoldingDiagnostics;
 
           setters.setUnfoldedBand(snapshot.unfoldedBand);
           setters.setUnfoldingStatus(snapshot.unfoldingStatus);
           setters.setUnfoldingError(snapshot.unfoldingError);
           setters.setUnfoldingConfig(restoredConfig);
+          setters.setUnfoldingDiagnostics(snapshot.unfoldingDiagnostics);
 
           if (activeTabId) {
             commitTabsState(
@@ -411,6 +425,48 @@ export function createElectronicUnfoldingActionsController(
       }),
     );
   };
+
+  const setUnfoldingGammaHalfAxis: ElectronicUnfoldingActionsController['setUnfoldingGammaHalfAxis'] =
+    (axis) => {
+      const normalizedAxis: 'auto' | GammaHalfAxis =
+        axis === 'x' || axis === 'z' ? axis : 'auto';
+      const activeTab = getActiveElectronicTab(refs.tabsStateRef.current);
+      const prevConfig = refs.unfoldingConfigRef.current ?? activeTab?.unfoldingConfig ?? null;
+      const kpointsMeta =
+        refs.stashRef.current.unfoldingKpointsMeta ??
+        (refs.stashRef.current.kpointsText
+          ? (parseExplicitUnfoldingKpoints(refs.stashRef.current.kpointsText)?.metadata ?? null)
+          : null);
+
+      const nextKpathSpec: UnfoldingKPathSpec = prevConfig?.kpathSpec
+        ? {
+            ...prevConfig.kpathSpec,
+            gammaHalfAxis: normalizedAxis,
+          }
+        : kpointsMeta
+          ? {
+              vertices: kpointsMeta.vertices,
+              pointsPerSegment: kpointsMeta.pointsPerSegment,
+              ...(kpointsMeta.scfCount !== undefined
+                ? { scfKpointOffset: kpointsMeta.scfCount }
+                : {}),
+              gammaHalfAxis: normalizedAxis,
+            }
+          : {
+              vertices: [],
+              pointsPerSegment: 20,
+              gammaHalfAxis: normalizedAxis,
+            };
+
+      const nextConfig: ElectronicTabUnfoldingConfig = {
+        enabled: prevConfig?.enabled ?? false,
+        matrix: prevConfig?.matrix ?? kpointsMeta?.transformMatrix ?? IDENTITY_MAT3,
+        kpathSpec: nextKpathSpec,
+        wavecarPath: prevConfig?.wavecarPath ?? null,
+        unfoldedCacheKey: null,
+      };
+      setUnfoldingConfig(nextConfig);
+    };
 
   const attachStandaloneWavecar: ElectronicUnfoldingActionsController['attachStandaloneWavecar'] =
     (file) => {
@@ -498,7 +554,11 @@ export function createElectronicUnfoldingActionsController(
       });
       commitTabsState(updatedTabs);
 
-      syncHotCacheWithUnfolded(activeTab.id, refs.unfoldedBandRef.current);
+      syncHotCacheWithUnfolded(
+        activeTab.id,
+        refs.unfoldedBandRef.current,
+        refs.unfoldingDiagnosticsRef.current,
+      );
     };
 
   const clearBandUnfolding: ElectronicUnfoldingActionsController['clearBandUnfolding'] = () => {
@@ -517,18 +577,21 @@ export function createElectronicUnfoldingActionsController(
     refs.unfoldingStatusRef.current = 'idle';
     refs.unfoldingErrorRef.current = null;
     refs.unfoldingConfigRef.current = nextConfig;
+    refs.unfoldingDiagnosticsRef.current = null;
     refs.committedUnfoldingSnapshotRef.current = {
       tabId: refs.tabsStateRef.current.activeTabId,
       unfoldedBand: null,
       unfoldingStatus: 'idle',
       unfoldingError: null,
       unfoldingConfig: nextConfig,
+      unfoldingDiagnostics: null,
     };
 
     setters.setUnfoldedBand(null);
     setters.setUnfoldingStatus('idle');
     setters.setUnfoldingError(null);
     setters.setUnfoldingConfig(nextConfig);
+    setters.setUnfoldingDiagnostics(null);
 
     const activeTab = getActiveElectronicTab(refs.tabsStateRef.current);
     if (activeTab) {
@@ -537,7 +600,7 @@ export function createElectronicUnfoldingActionsController(
           unfoldingConfig: nextConfig,
         }),
       );
-      syncHotCacheWithUnfolded(activeTab.id, null);
+      syncHotCacheWithUnfolded(activeTab.id, null, null);
     }
 
     setShowUnfoldedPref(false);
@@ -562,30 +625,91 @@ export function createElectronicUnfoldingActionsController(
         unfoldingStatus: refs.unfoldingStatusRef.current,
         unfoldingError: refs.unfoldingErrorRef.current,
         unfoldingConfig: cloneUnfoldingConfig(refs.unfoldingConfigRef.current),
+        unfoldingDiagnostics: refs.unfoldingDiagnosticsRef.current,
       };
     }
 
-    const baseConfig = refs.unfoldingConfigRef.current ?? activeTab?.unfoldingConfig ?? null;
-    const kpointsMeta = refs.stashRef.current.kpointsText
-      ? parseExplicitUnfoldingKpoints(refs.stashRef.current.kpointsText)?.metadata ?? null
+    const activeBundle = refs.activeBundleRef.current ?? activeTab?.activeBundle ?? null;
+    const pendingFolderSource = targetTabId
+      ? refs.pendingFolderSourcesRef.current.get(targetTabId) ?? null
       : null;
 
+    const baseConfig = refs.unfoldingConfigRef.current ?? activeTab?.unfoldingConfig ?? null;
+    const hasValidBaseKpath = (baseConfig?.kpathSpec?.vertices.length ?? 0) >= 2;
+
+    let kpointsMeta: UnfoldingKpointsMetadata | null =
+      refs.stashRef.current.unfoldingKpointsMeta ??
+      (refs.stashRef.current.kpointsText
+        ? (parseExplicitUnfoldingKpoints(refs.stashRef.current.kpointsText)?.metadata ?? null)
+        : null);
+
+    // Fallback for legacy v1 IDB base cache entries that lacked `unfoldingKpointsMeta`:
+    // lazily read the small KPOINTS file on demand (never persisting raw text to IDB).
+    const needsAutoFillMeta =
+      !kpointsMeta &&
+      !hasValidBaseKpath &&
+      (input?.matrix === undefined || input?.kpathSpec === undefined);
+    if (needsAutoFillMeta && refs.stashRef.current.kpointsText === null) {
+      const kptSource = pendingFolderSource?.bundle.kpoints ?? activeBundle?.kpoints ?? null;
+      if (kptSource) {
+        const canReadProjectKpoints =
+          pendingFolderSource !== null || refs.handlePermissionRef.current !== 'prompt';
+        if (canReadProjectKpoints) {
+          try {
+            const readRes = pendingFolderSource
+              ? await pendingFolderSource.readNodeFileText(
+                  kptSource.nodeId,
+                  kptSource.entry.relativePath,
+                )
+              : await refs.readNodeFileTextRef.current(
+                  kptSource.nodeId,
+                  kptSource.entry.relativePath,
+                );
+            if (targetTabId !== null && refs.tabsStateRef.current.activeTabId !== targetTabId) {
+              return false;
+            }
+            if (readRes.ok) {
+              const parsedMeta =
+                parseExplicitUnfoldingKpoints(stripBom(readRes.text))?.metadata ?? null;
+              if (parsedMeta) {
+                kpointsMeta = parsedMeta;
+                refs.stashRef.current.unfoldingKpointsMeta = parsedMeta;
+              }
+            }
+          } catch {
+            // Non-fatal: fall through to standard missing-config error if metadata is required
+          }
+        }
+      }
+    }
+
     const effectiveMatrix: Mat3 | null =
-      input?.matrix ?? baseConfig?.matrix ?? kpointsMeta?.transformMatrix ?? null;
+      input?.matrix ??
+      (hasValidBaseKpath ? baseConfig?.matrix : null) ??
+      kpointsMeta?.transformMatrix ??
+      baseConfig?.matrix ??
+      null;
 
     const baseKpathSpec: UnfoldingKPathSpec | null =
       input?.kpathSpec !== undefined
         ? input.kpathSpec
-        : (baseConfig?.kpathSpec ??
-          (kpointsMeta
+        : hasValidBaseKpath
+          ? baseConfig!.kpathSpec!
+          : kpointsMeta
             ? {
                 vertices: kpointsMeta.vertices,
                 pointsPerSegment: kpointsMeta.pointsPerSegment,
                 ...(kpointsMeta.scfCount !== undefined
                   ? { scfKpointOffset: kpointsMeta.scfCount }
                   : {}),
+                ...(baseConfig?.kpathSpec?.energyWindowRel !== undefined
+                  ? { energyWindowRel: baseConfig.kpathSpec.energyWindowRel }
+                  : {}),
+                ...(baseConfig?.kpathSpec?.gammaHalfAxis !== undefined
+                  ? { gammaHalfAxis: baseConfig.kpathSpec.gammaHalfAxis }
+                  : {}),
               }
-            : null));
+            : (baseConfig?.kpathSpec ?? null);
 
     const effectiveKpathSpec: UnfoldingKPathSpec | null = baseKpathSpec
       ? {
@@ -610,6 +734,13 @@ export function createElectronicUnfoldingActionsController(
       : null;
 
     const failImmediate = (message: string): false => {
+      const snapshot = refs.committedUnfoldingSnapshotRef.current;
+      if (snapshot && (snapshot.tabId === null || snapshot.tabId === targetTabId)) {
+        refs.unfoldedBandRef.current = snapshot.unfoldedBand;
+        refs.unfoldingDiagnosticsRef.current = snapshot.unfoldingDiagnostics;
+        setters.setUnfoldedBand(snapshot.unfoldedBand);
+        setters.setUnfoldingDiagnostics(snapshot.unfoldingDiagnostics);
+      }
       refs.unfoldingStatusRef.current = 'error';
       refs.unfoldingErrorRef.current = message;
       setters.setUnfoldingStatus('error');
@@ -623,10 +754,6 @@ export function createElectronicUnfoldingActionsController(
     }
 
     // Resolve WAVECAR source without calling getFile() yet so Cache-First can hit at O(1)
-    const activeBundle = refs.activeBundleRef.current ?? activeTab?.activeBundle ?? null;
-    const pendingFolderSource = targetTabId
-      ? refs.pendingFolderSourcesRef.current.get(targetTabId) ?? null
-      : null;
     const standaloneFile: File | null =
       input?.wavecarFile !== undefined
         ? input.wavecarFile
@@ -723,6 +850,11 @@ export function createElectronicUnfoldingActionsController(
           ? (currentProjectId ?? 'project')
           : buildStandaloneElectronicCacheKey(targetTabId ?? 'standalone'));
 
+    const autoFermi = resolveReferenceFermi({
+      ...refs.rawFermiInputsRef.current,
+      preferredMode: 'auto',
+    });
+
     const pathHash = computeUnfoldingPathHash(effectiveKpathSpec);
     const energyWindowKey = formatUnfoldingEnergyWindowKey(
       effectiveKpathSpec.energyWindowRel,
@@ -741,6 +873,11 @@ export function createElectronicUnfoldingActionsController(
       pathHash,
       wavecarKeyPart,
       energyWindowKey,
+      {
+        referenceEFermi: autoFermi.eFermi,
+        gammaHalfAxis: effectiveKpathSpec.gammaHalfAxis ?? 'auto',
+        scfKpointOffset: effectiveKpathSpec.scfKpointOffset ?? 0,
+      },
     );
 
     const unfoldingSourcePaths = isProjectWavecar
@@ -804,6 +941,8 @@ export function createElectronicUnfoldingActionsController(
       commitUnfoldingResult({
         tabId: targetTabId,
         unfolded: cacheResult.unfolded,
+        diagnostics:
+          cacheResult.diagnostics ?? deriveFallbackUnfoldingDiagnostics(cacheResult.unfolded),
         config: nextConfig,
         extraSourcePaths: extraTabSourcePaths,
       });
@@ -868,11 +1007,6 @@ export function createElectronicUnfoldingActionsController(
       refs.unfoldingWorkerClientRef.current = createBandUnfoldingWorkerClient();
     }
 
-    const autoFermi = resolveReferenceFermi({
-      ...refs.rawFermiInputsRef.current,
-      preferredMode: 'auto',
-    });
-
     try {
       const computation = await refs.unfoldingWorkerClientRef.current.run({
         source: binarySource,
@@ -886,6 +1020,9 @@ export function createElectronicUnfoldingActionsController(
             : {}),
           ...(effectiveKpathSpec.gammaHalfAxis !== undefined
             ? { gammaHalfAxis: effectiveKpathSpec.gammaHalfAxis }
+            : {}),
+          ...(effectiveKpathSpec.scfKpointOffset !== undefined
+            ? { scfKpointOffset: effectiveKpathSpec.scfKpointOffset }
             : {}),
           sourceLabel: wavecarRelativePath,
         },
@@ -914,7 +1051,16 @@ export function createElectronicUnfoldingActionsController(
         refs.unfoldingAbortControllerRef.current = null;
       }
 
-      // Guarded Write-Through of compressed UnfoldedBandData (zero raw WAVECAR bytes)
+      const diagnostics: UnfoldingDiagnostics = {
+        warnings: computation.warnings,
+        matchedKpoints: computation.matchedKpoints,
+        missingKpoints: computation.missingKpoints,
+        timeReversalKpoints: computation.timeReversalKpoints,
+        wavecarMode: computation.wavecarMode,
+        gammaHalfAxis: computation.gammaHalfAxis,
+      };
+
+      // Guarded Write-Through of compressed UnfoldedBandData + structured diagnostics (zero raw WAVECAR bytes)
       writeThroughGuardedUnfoldedCache({
         cacheKey: unfoldedCacheKey,
         cacheSourcePaths: unfoldingSourcePaths,
@@ -922,12 +1068,14 @@ export function createElectronicUnfoldingActionsController(
         guard: cacheGuard,
         cacheOptions: scopedCacheOptions,
         unfolded: computation.unfolded,
+        unfoldingDiagnostics: diagnostics,
         structureFormula: refs.structureFormulaRef.current,
       });
 
       commitUnfoldingResult({
         tabId: targetTabId,
         unfolded: computation.unfolded,
+        diagnostics,
         config: nextConfig,
         extraSourcePaths: extraTabSourcePaths,
       });
@@ -950,5 +1098,6 @@ export function createElectronicUnfoldingActionsController(
     clearBandUnfolding,
     attachStandaloneWavecar,
     setUnfoldingConfig,
+    setUnfoldingGammaHalfAxis,
   };
 }

@@ -31,6 +31,7 @@ import {
   type UnfoldingComputationResult,
   type UnfoldingWarning,
   type UnfoldWavecarOptions,
+  type WavecarMode,
 } from './types';
 
 const G_MATCH_TOL = 1e-5;
@@ -262,6 +263,9 @@ export async function unfoldWavecar(
     {
       allowTimeReversal: !header.isSpinorSoc,
       tolerance: options.kMatchTolerance ?? DEFAULT_K_MATCH_TOLERANCE,
+      ...(options.scfKpointOffset !== undefined
+        ? { scfKpointOffset: options.scfKpointOffset }
+        : {}),
     },
   );
   warnings.push(...matchResult.warnings);
@@ -480,6 +484,12 @@ export async function unfoldWavecar(
     computedEnergyWindowRel,
   };
 
+  const wavecarMode: WavecarMode = header.isSpinorSoc
+    ? 'soc'
+    : header.isGammaOnly
+      ? 'gamma'
+      : 'standard';
+
   return {
     unfolded,
     header,
@@ -487,5 +497,7 @@ export async function unfoldWavecar(
     matchedKpoints: matchResult.matchedCount,
     missingKpoints: matchResult.missingCount,
     timeReversalKpoints: matchResult.timeReversalCount,
+    wavecarMode,
+    gammaHalfAxis: header.gammaHalfAxis,
   };
 }

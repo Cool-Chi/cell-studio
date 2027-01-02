@@ -417,11 +417,18 @@ export function matchPrimitivePathToSupercellKPoints(
   options: {
     readonly allowTimeReversal: boolean;
     readonly tolerance?: number;
+    readonly scfKpointOffset?: number;
   },
 ): SupercellKMatchResult {
   const tolerance = options.tolerance ?? DEFAULT_K_MATCH_TOLERANCE;
   const nPrim = Math.floor(kPointsPrimFrac.length / 3);
   const nSuper = Math.floor(superKPointsFrac.length / 3);
+  const rawOffset = options.scfKpointOffset ?? 0;
+  const scfOffset =
+    typeof rawOffset === 'number' && Number.isFinite(rawOffset) && rawOffset > 0
+      ? Math.trunc(rawOffset)
+      : 0;
+  const searchStart = scfOffset;
 
   const primToSuperKIndex = new Int32Array(nPrim).fill(-1);
   const matchedByTimeReversal = new Uint8Array(nPrim);
@@ -443,9 +450,9 @@ export function matchPrimitivePathToSupercellKPoints(
       transformMatrix,
     );
 
-    // 1. Direct periodic match: K_s == K_0 (mod Z^3)
+    // 1. Direct periodic match strictly within [searchStart, nSuper): K_s == K_0 (mod Z^3)
     let matchedIdx = -1;
-    for (let s = 0; s < nSuper; s++) {
+    for (let s = searchStart; s < nSuper; s++) {
       const sBase = s * 3;
       const ks: Vec3 = [
         superKPointsFrac[sBase] ?? 0,
@@ -467,10 +474,10 @@ export function matchPrimitivePathToSupercellKPoints(
       continue;
     }
 
-    // 2. Time-reversal fallback for non-SOC: -K_s == K_0 (mod Z^3)
+    // 2. Time-reversal fallback for non-SOC strictly within [searchStart, nSuper): -K_s == K_0 (mod Z^3)
     if (options.allowTimeReversal) {
       let trIdx = -1;
-      for (let s = 0; s < nSuper; s++) {
+      for (let s = searchStart; s < nSuper; s++) {
         const sBase = s * 3;
         const ks: Vec3 = [
           superKPointsFrac[sBase] ?? 0,
@@ -500,6 +507,13 @@ export function matchPrimitivePathToSupercellKPoints(
   }
 
   const warnings: UnfoldingWarning[] = [];
+  if (scfOffset > 0 && scfOffset >= nSuper) {
+    warnings.push({
+      code: 'SCF_OFFSET_OUT_OF_RANGE',
+      message: `SCF k-point offset (${scfOffset}) meets or exceeds WAVECAR k-point count (${nSuper}); 0-weight band section is empty.`,
+      details: { scfKpointOffset: scfOffset, totalSuperKpoints: nSuper },
+    });
+  }
   if (timeReversalCount > 0) {
     warnings.push({
       code: 'TIME_REVERSAL_KPOINT_MATCH',

@@ -1,10 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { mulMat3 } from '../../src/core/math';
 import type { Mat3, Vec3 } from '../../src/core/types';
 import {
   UnfoldingError,
-  generateGvectors,
-  generateUnfoldingKpoints,
   unfoldWavecar,
   type BinarySliceReader,
   type UnfoldingProgress,
@@ -19,6 +16,12 @@ import type {
   UnfoldingWorkerResponse,
   UnfoldingWorkerRunParams,
 } from '../../src/workers/unfoldingWorkerProtocol';
+import {
+  buildIndependentWavecar,
+  findGVectorIndex,
+  foldPrimitivePathIndependently,
+  mulMat3Independent,
+} from '../helpers/unfoldingTestFixture';
 
 const PRIM_CUBIC: Mat3 = [
   [3.0, 0, 0],
@@ -32,125 +35,53 @@ const M_2X2X2: Mat3 = [
   [0, 0, 2],
 ];
 
-const SUPER_CUBIC_2X2X2: Mat3 = mulMat3(M_2X2X2, PRIM_CUBIC);
+const ASYM_M: Mat3 = [
+  [2, 1, 0],
+  [0, 1, 0],
+  [0, 0, 1],
+];
 
-function buildSyntheticWavecarBuffer(options: {
-  readonly kPoints: ReadonlyArray<{
-    readonly kFrac: Vec3;
-    readonly energiesUp: readonly number[];
-  }>;
-  readonly lattice?: Mat3;
-  readonly encut?: number;
-  readonly eFermi?: number;
-}): ArrayBuffer {
-  const rtag = 45200;
-  const spinMode = 1;
-  const lattice = options.lattice ?? SUPER_CUBIC_2X2X2;
-  const encut = options.encut ?? 60;
-  const eFermi = options.eFermi ?? 2.5;
-  const bytesPerComplex = 8;
-
-  const nKpoints = options.kPoints.length;
-  const nBands = options.kPoints[0]!.energiesUp.length;
-
-  const gAllByK: Int32Array[] = [];
-  const nplws: number[] = [];
-  let maxNplw = 0;
-
-  for (let ik = 0; ik < nKpoints; ik++) {
-    const kSpec = options.kPoints[ik]!;
-    const gAll = generateGvectors(lattice, encut, kSpec.kFrac);
-    gAllByK.push(gAll);
-    const nplw = gAll.length / 3;
-    nplws.push(nplw);
-    if (nplw > maxNplw) maxNplw = nplw;
-  }
-
-  const headerBytes = Math.max(104, (4 + 3 * nBands) * 8);
-  const coeffBytes = maxNplw * bytesPerComplex;
-  const recl = Math.max(headerBytes, coeffBytes, 128);
-
-  const totalRecords = 2 + spinMode * nKpoints * (nBands + 1);
-  const buffer = new ArrayBuffer(totalRecords * recl);
-  const view = new DataView(buffer);
-
-  view.setFloat64(0, recl, true);
-  view.setFloat64(8, spinMode, true);
-  view.setFloat64(16, rtag, true);
-
-  const rec1 = recl;
-  view.setFloat64(rec1 + 0, nKpoints, true);
-  view.setFloat64(rec1 + 8, nBands, true);
-  view.setFloat64(rec1 + 16, encut, true);
-  let latOff = rec1 + 24;
-  for (let r = 0; r < 3; r++) {
-    for (let c = 0; c < 3; c++) {
-      view.setFloat64(latOff, lattice[r]![c]!, true);
-      latOff += 8;
-    }
-  }
-  view.setFloat64(rec1 + 96, eFermi, true);
-
-  for (let ik = 0; ik < nKpoints; ik++) {
-    const kSpec = options.kPoints[ik]!;
-    const nplw = nplws[ik]!;
-    const kHeaderRec = 2 + ik * (nBands + 1);
-    const kOff = kHeaderRec * recl;
-
-    view.setFloat64(kOff + 0, nplw, true);
-    view.setFloat64(kOff + 8, kSpec.kFrac[0], true);
-    view.setFloat64(kOff + 16, kSpec.kFrac[1], true);
-    view.setFloat64(kOff + 24, kSpec.kFrac[2], true);
-
-    for (let b = 0; b < nBands; b++) {
-      const bMetaOff = kOff + (4 + 3 * b) * 8;
-      view.setFloat64(bMetaOff, kSpec.energiesUp[b]!, true);
-      view.setFloat64(bMetaOff + 8, 0, true);
-      view.setFloat64(bMetaOff + 16, kSpec.energiesUp[b]! <= eFermi ? 1 : 0, true);
-
-      const bandOff = (kHeaderRec + 1 + b) * recl;
-      // Place normalized plane-wave weight on G = (0, 0, 0) (index 0) and a secondary component on index 1
-      view.setFloat32(bandOff + 0, Math.SQRT1_2, true);
-      view.setFloat32(bandOff + 4, 0, true);
-      if (nplw > 1) {
-        view.setFloat32(bandOff + 8, Math.SQRT1_2, true);
-        view.setFloat32(bandOff + 12, 0, true);
-      }
-    }
-  }
-
-  return buffer;
-}
+const SUPER_CUBIC_2X2X2: Mat3 = mulMat3Independent(M_2X2X2, PRIM_CUBIC);
 
 function createUnfoldingFixture() {
-  const kPath = generateUnfoldingKpoints({
-    primitiveLattice: PRIM_CUBIC,
-    transformMatrix: M_2X2X2,
-    vertices: [
-      { label: 'Γ', frac: [0, 0, 0] },
-      { label: 'X', frac: [0.5, 0, 0] },
-    ],
-    pointsPerSegment: 5,
-  });
+  const vertices = [
+    { label: 'Γ', frac: [0, 0, 0] as Vec3 },
+    { label: 'X', frac: [0.5, 0, 0] as Vec3 },
+  ];
+  const pointsPerSegment = 5;
+  const folded = foldPrimitivePathIndependently(vertices, pointsPerSegment, M_2X2X2);
 
-  const buffer = buildSyntheticWavecarBuffer({
-    kPoints: kPath.uniqueSuperKpoints.map((entry, idx) => ({
-      kFrac: entry.frac,
-      energiesUp: [-1.2 + idx * 0.25, 1.8 + idx * 0.15, 4.1 + idx * 0.1],
-    })),
+  const built = buildIndependentWavecar({
+    lattice: SUPER_CUBIC_2X2X2,
+    encut: 60,
     eFermi: 2.5,
+    rtag: 45200,
+    spinMode: 1,
+    kPoints: folded.uniqueSuperKpoints.map((kFrac, idx) => ({
+      kFrac,
+      energiesUp: [-1.2 + idx * 0.25, 1.8 + idx * 0.15, 4.1 + idx * 0.1],
+      buildCoeffs: (_ispin, _iband, _gAll, nplw) => {
+        const arr = new Float64Array(nplw * 2);
+        arr[0] = Math.SQRT1_2;
+        if (nplw > 1) {
+          arr[2] = Math.SQRT1_2;
+        }
+        return arr;
+      },
+    })),
   });
 
   const params: UnfoldingWorkerRunParams = {
     transformMatrix: M_2X2X2,
-    sampledPath: kPath.sampledPath,
+    vertices,
+    pointsPerSegment,
     primitiveLattice: PRIM_CUBIC,
     referenceEFermi: 2.5,
     energyWindowRel: [-6, 6],
     sourceLabel: 'synthetic/band/WAVECAR',
   };
 
-  return { buffer, blob: new Blob([buffer]), params };
+  return { buffer: built.buffer, blob: new Blob([built.buffer]), params };
 }
 
 describe('hooks/electronic/unfoldingWorkerClient', () => {
@@ -167,7 +98,8 @@ describe('hooks/electronic/unfoldingWorkerClient', () => {
     const expected = await unfoldWavecar({
       reader: directReader,
       transformMatrix: params.transformMatrix,
-      sampledPath: params.sampledPath,
+      vertices: params.vertices,
+      pointsPerSegment: params.pointsPerSegment,
       primitiveLattice: params.primitiveLattice,
       referenceEFermi: params.referenceEFermi,
       energyWindowRel: params.energyWindowRel,
@@ -262,7 +194,8 @@ describe('hooks/electronic/unfoldingWorkerClient', () => {
     const referenceResult = await unfoldWavecar({
       reader: directReader,
       transformMatrix: params.transformMatrix,
-      sampledPath: params.sampledPath,
+      vertices: params.vertices,
+      pointsPerSegment: params.pointsPerSegment,
       primitiveLattice: params.primitiveLattice,
       referenceEFermi: params.referenceEFermi,
       energyWindowRel: params.energyWindowRel,
@@ -388,5 +321,108 @@ describe('hooks/electronic/unfoldingWorkerClient', () => {
       (err: unknown) => err instanceof UnfoldingError && err.code === 'ABORTED',
     );
     expect(w4.terminateSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('forwards scfKpointOffset, gammaHalfAxis, and asymmetric M != M^T on both Worker and main-thread fallback paths', async () => {
+    const superLat = mulMat3Independent(ASYM_M, PRIM_CUBIC);
+    const built = buildIndependentWavecar({
+      lattice: superLat,
+      encut: 50,
+      eFermi: 0,
+      rtag: 45210,
+      kPoints: [
+        // SCF prefix Gamma (-8.5 eV)
+        { kFrac: [0, 0, 0], energiesUp: [-8.5, -7.5] },
+        // Band-section Gamma (+0.9 eV, +1.9 eV)
+        {
+          kFrac: [0, 0, 0],
+          energiesUp: [0.9, 1.9],
+          buildCoeffs: (_ispin, iband, gAll, nplw) => {
+            const arr = new Float64Array(nplw * 2);
+            const idx =
+              iband === 0
+                ? findGVectorIndex(gAll, [1, 1, 0])
+                : findGVectorIndex(gAll, [1, 0, 0]);
+            expect(idx).toBeGreaterThanOrEqual(0);
+            arr[idx * 2] = 1.0;
+            return arr;
+          },
+        },
+        { kFrac: [0.5, 0, 0], energiesUp: [0.4, 2.4] },
+      ],
+    });
+
+    const params: UnfoldingWorkerRunParams = {
+      transformMatrix: ASYM_M,
+      vertices: [
+        { label: 'Γ', frac: [0, 0, 0] },
+        { label: 'X', frac: [0.5, 0, 0] },
+      ],
+      pointsPerSegment: 2,
+      primitiveLattice: PRIM_CUBIC,
+      referenceEFermi: 0,
+      energyWindowRel: [-6, 6],
+      scfKpointOffset: 1,
+      gammaHalfAxis: 'auto',
+      sourceLabel: 'asym-hybrid/WAVECAR',
+    };
+
+    // 1. Fallback execution honors scfKpointOffset=1 and asymmetric M != M^T
+    const fallbackRes = await runBandUnfolding({
+      source: new Blob([built.buffer]),
+      params,
+      forceFallback: true,
+    });
+    expect(fallbackRes.wavecarMode).toBe('standard');
+    expect(fallbackRes.gammaHalfAxis).toBeUndefined();
+    expect(fallbackRes.matchedKpoints).toBe(3);
+    expect(fallbackRes.missingKpoints).toBe(0);
+    expect(fallbackRes.unfolded.primToSuperKIndex[0]).toBe(1);
+    expect(fallbackRes.unfolded.energiesUp[0]).toBeCloseTo(0.9, 6);
+    expect(fallbackRes.unfolded.weightsUp[0]).toBeCloseTo(1.0, 6);
+    expect(fallbackRes.unfolded.weightsUp[1]).toBeCloseTo(0.0, 6);
+    expect(fallbackRes.unfolded.weightsUp[4]).toBeCloseTo(0.0, 6);
+    expect(fallbackRes.unfolded.weightsUp[5]).toBeCloseTo(1.0, 6);
+
+    // 2. Worker client forwards scfKpointOffset and gammaHalfAxis verbatim in posted run message
+    const posted: UnfoldingWorkerRequest[] = [];
+    const client = createBandUnfoldingWorkerClient({
+      workerFactory: () => {
+        const worker: WorkerLike = {
+          onmessage: null,
+          onerror: null,
+          onmessageerror: null,
+          postMessage(msg: UnfoldingWorkerRequest) {
+            posted.push(msg);
+            if (msg.type === 'run') {
+              queueMicrotask(() => {
+                worker.onmessage?.({
+                  data: {
+                    type: 'result',
+                    seq: msg.seq,
+                    result: fallbackRes,
+                  },
+                } as MessageEvent<UnfoldingWorkerResponse>);
+              });
+            }
+          },
+          terminate: vi.fn(),
+        };
+        return worker;
+      },
+    });
+
+    const workerRes = await client.run({
+      source: new Blob([built.buffer]),
+      params: { ...params, gammaHalfAxis: 'z' },
+    });
+    expect(posted).toHaveLength(1);
+    const req = posted[0]!;
+    expect(req.type).toBe('run');
+    if (req.type === 'run') {
+      expect(req.params.scfKpointOffset).toBe(1);
+      expect(req.params.gammaHalfAxis).toBe('z');
+    }
+    expect(workerRes.wavecarMode).toBe('standard');
   });
 });

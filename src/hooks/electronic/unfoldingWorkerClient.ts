@@ -176,6 +176,7 @@ async function runFallbackUnfolding(
       ? { energyWindowRel: params.energyWindowRel }
       : {}),
     ...(params.gammaHalfAxis !== undefined ? { gammaHalfAxis: params.gammaHalfAxis } : {}),
+    ...(params.scfKpointOffset !== undefined ? { scfKpointOffset: params.scfKpointOffset } : {}),
     ...(params.kMatchTolerance !== undefined
       ? { kMatchTolerance: params.kMatchTolerance }
       : {}),

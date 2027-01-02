@@ -1,16 +1,17 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { mulMat3 } from '../../src/core/math';
 import type { Mat3, Vec3 } from '../../src/core/types';
-import {
-  generateGvectors,
-  generateUnfoldingKpoints,
-} from '../../src/analysis/electronic/unfolding';
 import type {
   UnfoldingWorkerRequest,
   UnfoldingWorkerResponse,
   UnfoldingWorkerRunParams,
 } from '../../src/workers/unfoldingWorkerProtocol';
 import { createDeferred } from '../helpers/deferred';
+import {
+  buildIndependentWavecar,
+  findGVectorIndex,
+  foldPrimitivePathIndependently,
+  mulMat3Independent,
+} from '../helpers/unfoldingTestFixture';
 
 interface PostedWorkerRecord {
   readonly message: UnfoldingWorkerResponse;
@@ -34,7 +35,13 @@ const M_2X2X2: Mat3 = [
   [0, 0, 2],
 ];
 
-const SUPER_CUBIC_2X2X2: Mat3 = mulMat3(M_2X2X2, PRIM_CUBIC);
+const ASYM_M: Mat3 = [
+  [2, 1, 0],
+  [0, 1, 0],
+  [0, 0, 1],
+];
+
+const SUPER_CUBIC_2X2X2: Mat3 = mulMat3Independent(M_2X2X2, PRIM_CUBIC);
 
 function buildValidWavecarBuffer(options?: {
   readonly rtag?: 45200 | 53300;
@@ -46,84 +53,31 @@ function buildValidWavecarBuffer(options?: {
   const rtag = options?.rtag ?? 45200;
   const eFermi = options?.eFermi ?? 2.0;
   const encut = 55;
-  const kPath = generateUnfoldingKpoints({
-    primitiveLattice: PRIM_CUBIC,
-    transformMatrix: M_2X2X2,
-    vertices: [
-      { label: 'Γ', frac: [0, 0, 0] },
-      { label: 'X', frac: [0.5, 0, 0] },
-    ],
-    pointsPerSegment: 4,
+  const vertices = [
+    { label: 'Γ', frac: [0, 0, 0] as Vec3 },
+    { label: 'X', frac: [0.5, 0, 0] as Vec3 },
+  ];
+  const pointsPerSegment = 4;
+  const folded = foldPrimitivePathIndependently(vertices, pointsPerSegment, M_2X2X2);
+
+  const built = buildIndependentWavecar({
+    lattice: SUPER_CUBIC_2X2X2,
+    encut,
+    eFermi,
+    rtag,
+    spinMode: 1,
+    kPoints: folded.uniqueSuperKpoints.map((kFrac, idx) => ({
+      kFrac,
+      energiesUp: [-1.0 + idx * 0.2, 2.4 + idx * 0.15],
+    })),
   });
 
-  const kPoints = kPath.uniqueSuperKpoints.map((entry, idx) => ({
-    kFrac: entry.frac as Vec3,
-    energiesUp: [-1.0 + idx * 0.2, 2.4 + idx * 0.15],
-  }));
-
-  const nKpoints = kPoints.length;
-  const nBands = 2;
-  const gAllByK: Int32Array[] = [];
-  const nplws: number[] = [];
-  let maxNplw = 0;
-
-  for (let ik = 0; ik < nKpoints; ik++) {
-    const gAll = generateGvectors(SUPER_CUBIC_2X2X2, encut, kPoints[ik]!.kFrac);
-    gAllByK.push(gAll);
-    const nplw = gAll.length / 3;
-    nplws.push(nplw);
-    if (nplw > maxNplw) maxNplw = nplw;
-  }
-
-  const recl = Math.max(128, (4 + 3 * nBands) * 8, maxNplw * 8);
-  const totalRecords = 2 + nKpoints * (nBands + 1);
-  const buffer = new ArrayBuffer(totalRecords * recl);
-  const view = new DataView(buffer);
-
-  view.setFloat64(0, recl, true);
-  view.setFloat64(8, 1, true);
-  view.setFloat64(16, rtag, true);
-
-  view.setFloat64(recl + 0, nKpoints, true);
-  view.setFloat64(recl + 8, nBands, true);
-  view.setFloat64(recl + 16, encut, true);
-  let off = recl + 24;
-  for (let r = 0; r < 3; r++) {
-    for (let c = 0; c < 3; c++) {
-      view.setFloat64(off, SUPER_CUBIC_2X2X2[r]![c]!, true);
-      off += 8;
-    }
-  }
-  view.setFloat64(recl + 96, eFermi, true);
-
-  for (let ik = 0; ik < nKpoints; ik++) {
-    const nplw = nplws[ik]!;
-    const kRec = 2 + ik * (nBands + 1);
-    const kOff = kRec * recl;
-    view.setFloat64(kOff + 0, nplw, true);
-    view.setFloat64(kOff + 8, kPoints[ik]!.kFrac[0], true);
-    view.setFloat64(kOff + 16, kPoints[ik]!.kFrac[1], true);
-    view.setFloat64(kOff + 24, kPoints[ik]!.kFrac[2], true);
-
-    for (let b = 0; b < nBands; b++) {
-      const bMeta = kOff + (4 + 3 * b) * 8;
-      const energy = kPoints[ik]!.energiesUp[b]!;
-      view.setFloat64(bMeta, energy, true);
-      view.setFloat64(bMeta + 8, 0, true);
-      view.setFloat64(bMeta + 16, energy <= eFermi ? 1 : 0, true);
-
-      // Pure G = (0,0,0) plane wave (index 0): unfolds with weight 1.0 at Gamma and 0.0 at X
-      const bandOff = (kRec + 1 + b) * recl;
-      view.setFloat32(bandOff, 1.0, true);
-      view.setFloat32(bandOff + 4, 0.0, true);
-    }
-  }
-
   return {
-    buffer,
+    buffer: built.buffer,
     params: {
       transformMatrix: M_2X2X2,
-      sampledPath: kPath.sampledPath,
+      vertices,
+      pointsPerSegment,
       primitiveLattice: PRIM_CUBIC,
       referenceEFermi: eFermi,
       energyWindowRel: [-6, 6],
@@ -349,5 +303,176 @@ describe('workers/bandUnfolding.worker (real worker entrypoint)', () => {
       expect(rtagRec.message.code).toBe('UNSUPPORTED_VASP5_RTAG');
       expect(rtagRec.message.message.length).toBeGreaterThan(0);
     }
+  });
+
+  it('unfolds an asymmetric non-diagonal matrix M != M^T accurately through the real Worker protocol', async () => {
+    const superLat = mulMat3Independent(ASYM_M, PRIM_CUBIC);
+    const built = buildIndependentWavecar({
+      lattice: superLat,
+      encut: 50,
+      eFermi: 0,
+      rtag: 45210,
+      kPoints: [
+        {
+          kFrac: [0, 0, 0],
+          energiesUp: [-1.1, 1.6],
+          buildCoeffs: (_ispin, iband, gAll, nplw) => {
+            const arr = new Float64Array(nplw * 2);
+            const idx =
+              iband === 0
+                ? findGVectorIndex(gAll, [1, 1, 0])
+                : findGVectorIndex(gAll, [1, 0, 0]);
+            expect(idx).toBeGreaterThanOrEqual(0);
+            arr[idx * 2] = 1.0;
+            return arr;
+          },
+        },
+        { kFrac: [0.5, 0, 0], energiesUp: [-0.3, 2.2] },
+      ],
+    });
+
+    dispatchWorkerMessage({
+      type: 'run',
+      seq: 41,
+      source: new Blob([built.buffer]),
+      params: {
+        transformMatrix: ASYM_M,
+        vertices: [
+          { label: 'Γ', frac: [0, 0, 0] },
+          { label: 'X', frac: [0.5, 0, 0] },
+        ],
+        pointsPerSegment: 2,
+        primitiveLattice: PRIM_CUBIC,
+        referenceEFermi: 0,
+        energyWindowRel: [-6, 6],
+        sourceLabel: 'asym/WAVECAR',
+        progressThrottleMs: 0,
+      },
+    });
+
+    const rec = await waitForPosted(
+      (r) => r.message.type === 'result' && r.message.seq === 41,
+    );
+    expect(rec.message.type).toBe('result');
+    if (rec.message.type !== 'result') return;
+
+    const { result } = rec.message;
+    expect(result.missingKpoints).toBe(0);
+    expect(result.matchedKpoints).toBe(3);
+    expect(result.wavecarMode).toBe('standard');
+    expect(result.gammaHalfAxis).toBeUndefined();
+    // p=0 (G): band 0 (G_S=(1,1,0)) = 1.0, band 1 (G_S=(1,0,0)) = 0.0
+    expect(result.unfolded.weightsUp[0]).toBeCloseTo(1.0, 6);
+    expect(result.unfolded.weightsUp[1]).toBeCloseTo(0.0, 6);
+    expect(result.unfolded.energiesUp[0]).toBeCloseTo(-1.1, 6);
+    // p=2 (X): band 0 = 0.0, band 1 = 1.0
+    expect(result.unfolded.weightsUp[4]).toBeCloseTo(0.0, 6);
+    expect(result.unfolded.weightsUp[5]).toBeCloseTo(1.0, 6);
+    expect(result.unfolded.energiesUp[5]).toBeCloseTo(1.6, 6);
+  });
+
+  it('forwards scfKpointOffset and gammaHalfAxis through Worker protocol and returns full diagnostics metadata', async () => {
+    // 1. scfKpointOffset skips SCF prefix Gamma (-9.9 eV) and matches band-section Gamma (+1.5 eV)
+    const hybrid = buildIndependentWavecar({
+      lattice: SUPER_CUBIC_2X2X2,
+      encut: 45,
+      eFermi: 0,
+      rtag: 45200,
+      kPoints: [
+        { kFrac: [0, 0, 0], energiesUp: [-9.9] },
+        { kFrac: [0, 0, 0], energiesUp: [1.5] },
+      ],
+    });
+
+    dispatchWorkerMessage({
+      type: 'run',
+      seq: 51,
+      source: new Blob([hybrid.buffer]),
+      params: {
+        transformMatrix: M_2X2X2,
+        vertices: [
+          { label: 'Γ', frac: [0, 0, 0] },
+          { label: 'X', frac: [0.5, 0, 0] },
+        ],
+        pointsPerSegment: 2, // midpoint folds to (0.5,0,0) -> missing
+        primitiveLattice: PRIM_CUBIC,
+        referenceEFermi: 0,
+        energyWindowRel: [-6, 6],
+        scfKpointOffset: 1,
+        progressThrottleMs: 0,
+      },
+    });
+
+    const hybridRec = await waitForPosted(
+      (r) => r.message.type === 'result' && r.message.seq === 51,
+    );
+    expect(hybridRec.message.type).toBe('result');
+    if (hybridRec.message.type !== 'result') return;
+    expect(hybridRec.message.result.unfolded.primToSuperKIndex[0]).toBe(1);
+    expect(hybridRec.message.result.unfolded.energiesUp[0]).toBeCloseTo(1.5, 6);
+    expect(hybridRec.message.result.matchedKpoints).toBe(2);
+    expect(hybridRec.message.result.missingKpoints).toBe(1);
+    expect(
+      hybridRec.message.result.warnings.some((w) => w.code === 'MISSING_SUPERCELL_KPOINT'),
+    ).toBe(true);
+    expect(hybridRec.message.result.wavecarMode).toBe('standard');
+
+    // 2. Explicit gammaHalfAxis: 'z' on an NGZhalf WAVECAR
+    const M_3X1X3: Mat3 = [
+      [3, 0, 0],
+      [0, 1, 0],
+      [0, 0, 3],
+    ];
+    const gammaZ = buildIndependentWavecar({
+      lattice: mulMat3Independent(M_3X1X3, PRIM_CUBIC),
+      encut: 45,
+      eFermi: 0,
+      rtag: 45210,
+      gammaHalfAxis: 'z',
+      kPoints: [
+        {
+          kFrac: [0, 0, 0],
+          energiesUp: [0.4],
+          buildCoeffs: (_ispin, _iband, gAll, nplw) => {
+            const arr = new Float64Array(nplw * 2);
+            const idx = findGVectorIndex(gAll, [-1, 0, 1]);
+            expect(idx).toBeGreaterThan(0);
+            arr[idx * 2] = 1.0;
+            return arr;
+          },
+        },
+      ],
+    });
+
+    dispatchWorkerMessage({
+      type: 'run',
+      seq: 52,
+      source: new Blob([gammaZ.buffer]),
+      params: {
+        transformMatrix: M_3X1X3,
+        sampledPath: {
+          nPrimKpoints: 3,
+          kPointsPrimFrac: Float64Array.from([0, 0, 0, 1 / 3, 0, 2 / 3, 2 / 3, 0, 1 / 3]),
+          kDistances: Float64Array.from([0, 1, 2]),
+          segmentBreaks: [],
+          ticks: [],
+          pointLabels: ['G', 'k1', 'k2'],
+        },
+        primitiveLattice: PRIM_CUBIC,
+        gammaHalfAxis: 'z',
+        progressThrottleMs: 0,
+      },
+    });
+
+    const gammaRec = await waitForPosted(
+      (r) => r.message.type === 'result' && r.message.seq === 52,
+    );
+    expect(gammaRec.message.type).toBe('result');
+    if (gammaRec.message.type !== 'result') return;
+    expect(gammaRec.message.result.wavecarMode).toBe('gamma');
+    expect(gammaRec.message.result.gammaHalfAxis).toBe('z');
+    expect(gammaRec.message.result.unfolded.weightsUp[0]).toBeCloseTo(0.0, 6);
+    expect(gammaRec.message.result.unfolded.weightsUp[1]).toBeCloseTo(0.5, 6);
+    expect(gammaRec.message.result.unfolded.weightsUp[2]).toBeCloseTo(0.5, 6);
   });
 });

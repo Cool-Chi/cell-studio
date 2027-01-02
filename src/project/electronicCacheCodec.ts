@@ -23,6 +23,12 @@ import type {
 import type {
   GammaHalfAxis,
   UnfoldedBandData,
+  UnfoldingDiagnostics,
+  UnfoldingKPathVertex,
+  UnfoldingKpointsMetadata,
+  UnfoldingWarning,
+  UnfoldingWarningCode,
+  WavecarMode,
 } from '../analysis/electronic/unfolding/types';
 
 export const ELECTRONIC_CACHE_CODEC_VERSION = 1;
@@ -33,6 +39,8 @@ export interface ElectronicCacheInput {
   readonly dos: DosData | null;
   readonly fermi: ResolvedFermiResult | null;
   readonly unfolded?: UnfoldedBandData | null;
+  readonly unfoldingDiagnostics?: UnfoldingDiagnostics | null;
+  readonly unfoldingKpointsMeta?: UnfoldingKpointsMetadata | null;
   readonly structureFormula?: string | null;
   readonly savedAt?: number;
 }
@@ -131,6 +139,8 @@ export interface SerializedElectronicCachePayload {
   readonly dos: SerializedDos | null;
   readonly fermi: SerializedFermiResult | null;
   readonly unfolded?: SerializedUnfoldedBand | null;
+  readonly unfoldingDiagnostics?: UnfoldingDiagnostics | null;
+  readonly unfoldingKpointsMeta?: UnfoldingKpointsMetadata | null;
   readonly structureFormula?: string | null;
 }
 
@@ -142,6 +152,8 @@ export interface DecodedElectronicCachePayload {
   readonly dos: DosData | null;
   readonly fermi: ResolvedFermiResult | null;
   readonly unfolded: UnfoldedBandData | null;
+  readonly unfoldingDiagnostics?: UnfoldingDiagnostics | null;
+  readonly unfoldingKpointsMeta?: UnfoldingKpointsMetadata | null;
   readonly structureFormula?: string | null;
 }
 
@@ -155,6 +167,16 @@ const VALID_FERMI_SOURCES = new Set<FermiSource>([
 ]);
 
 const VALID_ORBITAL_SHELLS = new Set<OrbitalShell>(['s', 'p', 'd', 'f', 'tot']);
+
+const VALID_WAVECAR_MODES = new Set<WavecarMode>(['standard', 'gamma', 'soc']);
+
+const VALID_UNFOLDING_WARNING_CODES = new Set<UnfoldingWarningCode>([
+  'NON_INTEGER_SUPERCELL_MATRIX',
+  'TIME_REVERSAL_KPOINT_MATCH',
+  'MISSING_SUPERCELL_KPOINT',
+  'FALLBACK_HSQDTM_USED',
+  'SCF_OFFSET_OUT_OF_RANGE',
+]);
 
 /**
  * Construct a deterministic cache key for the `electronic_cache` IndexedDB store.
@@ -200,10 +222,33 @@ function serializeTransformMatrixKey(matrix: UnfoldedTransformMatrixInput): stri
   return rows.join(';');
 }
 
+export interface UnfoldedCacheKeyOptions {
+  readonly referenceEFermi?: number | null;
+  readonly gammaHalfAxis?: 'auto' | GammaHalfAxis;
+  readonly scfKpointOffset?: number;
+}
+
+function normalizeFermiCacheKey(value: number | null | undefined): string {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 'none';
+  const rounded = Math.round(value * 10000) / 10000;
+  const clean = Object.is(rounded, -0) || rounded === 0 ? 0 : rounded;
+  return clean.toFixed(4);
+}
+
+function normalizeGammaAxisCacheKey(value: 'auto' | GammaHalfAxis | undefined): string {
+  return value === 'x' || value === 'z' ? value : 'auto';
+}
+
+function normalizeScfOffsetCacheKey(value: number | undefined): string {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return '0';
+  return String(Math.trunc(value));
+}
+
 /**
  * Construct a deterministic `electronic_cache` key for compressed unfolded band weights.
  * Incorporates the base group key, 3x3 supercell transformation matrix, primitive k-path
- * hash, normalized `WAVECAR` path, and energy window key.
+ * hash, normalized `WAVECAR` path, energy window key, normalized reference Fermi level,
+ * Gamma-only half-grid axis selection, and Hybrid/HSE06 SCF k-point offset.
  */
 export function computeUnfoldedCacheKey(
   baseKey: string,
@@ -211,10 +256,14 @@ export function computeUnfoldedCacheKey(
   pathHash: string,
   wavecarPath: string,
   energyWindowKey: string,
+  options?: UnfoldedCacheKeyOptions,
 ): string {
   const normalizedWavecarPath = wavecarPath.replace(/\\/g, '/').trim();
   const matrixKey = serializeTransformMatrixKey(transformMatrix);
-  return `${baseKey}::unfold::m=${matrixKey}::p=${pathHash.trim()}::w=${normalizedWavecarPath}::e=${energyWindowKey.trim()}`;
+  const fermiKey = normalizeFermiCacheKey(options?.referenceEFermi);
+  const gammaKey = normalizeGammaAxisCacheKey(options?.gammaHalfAxis);
+  const scfKey = normalizeScfOffsetCacheKey(options?.scfKpointOffset);
+  return `${baseKey}::unfold::m=${matrixKey}::p=${pathHash.trim()}::w=${normalizedWavecarPath}::e=${energyWindowKey.trim()}::ef=${fermiKey}::g=${gammaKey}::scf=${scfKey}`;
 }
 
 function cloneFloat64(arr: Float64Array): Float64Array {
@@ -245,6 +294,39 @@ function cloneTransformMatrix(
     [matrix[1][0], matrix[1][1], matrix[1][2]],
     [matrix[2][0], matrix[2][1], matrix[2][2]],
   ];
+}
+
+function cloneUnfoldingDiagnostics(
+  diag: UnfoldingDiagnostics,
+): UnfoldingDiagnostics {
+  return {
+    warnings: diag.warnings.map((w) => ({
+      code: w.code,
+      message: w.message,
+      ...(w.details ? { details: { ...w.details } } : {}),
+    })),
+    matchedKpoints: diag.matchedKpoints,
+    missingKpoints: diag.missingKpoints,
+    timeReversalKpoints: diag.timeReversalKpoints,
+    wavecarMode: diag.wavecarMode,
+    gammaHalfAxis: diag.gammaHalfAxis,
+  };
+}
+
+function cloneUnfoldingKpointsMeta(
+  meta: UnfoldingKpointsMetadata,
+): UnfoldingKpointsMetadata {
+  return {
+    version: 1,
+    transformMatrix: cloneTransformMatrix(meta.transformMatrix),
+    pointsPerSegment: meta.pointsPerSegment,
+    vertices: meta.vertices.map((v) => ({
+      label: v.label,
+      frac: [v.frac[0], v.frac[1], v.frac[2]],
+      ...(v.breakBefore ? { breakBefore: true } : {}),
+    })),
+    ...(meta.scfCount !== undefined ? { scfCount: meta.scfCount } : {}),
+  };
 }
 
 function cloneOrbitalBasis(basis: OrbitalBasis): SerializedOrbitalBasis {
@@ -396,6 +478,20 @@ export function encodeElectronicCachePayload(
               : null,
           };
 
+  const unfoldingDiagnostics: UnfoldingDiagnostics | null | undefined =
+    input.unfoldingDiagnostics === undefined
+      ? undefined
+      : input.unfoldingDiagnostics === null
+        ? null
+        : cloneUnfoldingDiagnostics(input.unfoldingDiagnostics);
+
+  const unfoldingKpointsMeta: UnfoldingKpointsMetadata | null | undefined =
+    input.unfoldingKpointsMeta === undefined
+      ? undefined
+      : input.unfoldingKpointsMeta === null
+        ? null
+        : cloneUnfoldingKpointsMeta(input.unfoldingKpointsMeta);
+
   const structureFormula =
     typeof input.structureFormula === 'string' && input.structureFormula.trim().length > 0
       ? input.structureFormula.trim()
@@ -411,6 +507,8 @@ export function encodeElectronicCachePayload(
     dos,
     fermi,
     ...(unfolded !== undefined ? { unfolded } : {}),
+    ...(unfoldingDiagnostics !== undefined ? { unfoldingDiagnostics } : {}),
+    ...(unfoldingKpointsMeta !== undefined ? { unfoldingKpointsMeta } : {}),
     ...(structureFormula !== undefined ? { structureFormula } : {}),
   };
 }
@@ -492,6 +590,25 @@ export function estimateElectronicCacheBytes(
     bytes += payload.unfolded.segmentBreaks.length * 8;
     for (const tick of payload.unfolded.ticks) {
       bytes += 32 + tick.label.length * 2;
+    }
+  }
+
+  if (payload.unfoldingDiagnostics) {
+    bytes += 96;
+    for (const warning of payload.unfoldingDiagnostics.warnings) {
+      bytes += 48 + warning.code.length * 2 + warning.message.length * 2;
+      if (warning.details) {
+        for (const [k, v] of Object.entries(warning.details)) {
+          bytes += 16 + k.length * 2 + String(v).length * 2;
+        }
+      }
+    }
+  }
+
+  if (payload.unfoldingKpointsMeta) {
+    bytes += 128;
+    for (const vertex of payload.unfoldingKpointsMeta.vertices) {
+      bytes += 48 + vertex.label.length * 2;
     }
   }
 
@@ -939,10 +1056,127 @@ function decodeUnfolded(raw: unknown): UnfoldedBandData | null {
   };
 }
 
+function decodeUnfoldingDiagnostics(raw: unknown): UnfoldingDiagnostics | null {
+  if (!isRecord(raw)) return null;
+  if (!Array.isArray(raw.warnings)) return null;
+  const warnings: UnfoldingWarning[] = [];
+  for (const item of raw.warnings) {
+    if (!isRecord(item)) return null;
+    if (
+      typeof item.code !== 'string' ||
+      !VALID_UNFOLDING_WARNING_CODES.has(item.code as UnfoldingWarningCode) ||
+      typeof item.message !== 'string'
+    ) {
+      return null;
+    }
+    let details: Record<string, number | string> | undefined;
+    if (item.details !== undefined) {
+      if (!isRecord(item.details)) return null;
+      details = {};
+      for (const [k, v] of Object.entries(item.details)) {
+        if (typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v))) {
+          details[k] = v;
+        } else {
+          return null;
+        }
+      }
+    }
+    warnings.push({
+      code: item.code as UnfoldingWarningCode,
+      message: item.message,
+      ...(details ? { details } : {}),
+    });
+  }
+
+  if (
+    !isNonNegativeInt(raw.matchedKpoints) ||
+    !isNonNegativeInt(raw.missingKpoints) ||
+    !isNonNegativeInt(raw.timeReversalKpoints)
+  ) {
+    return null;
+  }
+  if (
+    typeof raw.wavecarMode !== 'string' ||
+    !VALID_WAVECAR_MODES.has(raw.wavecarMode as WavecarMode)
+  ) {
+    return null;
+  }
+  if (
+    raw.gammaHalfAxis !== undefined &&
+    raw.gammaHalfAxis !== 'x' &&
+    raw.gammaHalfAxis !== 'z'
+  ) {
+    return null;
+  }
+
+  return {
+    warnings,
+    matchedKpoints: raw.matchedKpoints,
+    missingKpoints: raw.missingKpoints,
+    timeReversalKpoints: raw.timeReversalKpoints,
+    wavecarMode: raw.wavecarMode as WavecarMode,
+    gammaHalfAxis: raw.gammaHalfAxis,
+  };
+}
+
+function decodeUnfoldingKpointsMeta(raw: unknown): UnfoldingKpointsMetadata | null {
+  if (!isRecord(raw)) return null;
+  if (raw.version !== 1) return null;
+  const transformMatrix = decodeTransformMatrix(raw.transformMatrix);
+  if (!transformMatrix) return null;
+  if (
+    typeof raw.pointsPerSegment !== 'number' ||
+    !Number.isInteger(raw.pointsPerSegment) ||
+    raw.pointsPerSegment < 1
+  ) {
+    return null;
+  }
+  if (!Array.isArray(raw.vertices) || raw.vertices.length < 2) return null;
+  const vertices: UnfoldingKPathVertex[] = [];
+  for (const item of raw.vertices) {
+    if (!isRecord(item)) return null;
+    if (typeof item.label !== 'string') return null;
+    if (!Array.isArray(item.frac) || item.frac.length !== 3) return null;
+    const fx = item.frac[0];
+    const fy = item.frac[1];
+    const fz = item.frac[2];
+    if (
+      typeof fx !== 'number' ||
+      !Number.isFinite(fx) ||
+      typeof fy !== 'number' ||
+      !Number.isFinite(fy) ||
+      typeof fz !== 'number' ||
+      !Number.isFinite(fz)
+    ) {
+      return null;
+    }
+    if (item.breakBefore !== undefined && typeof item.breakBefore !== 'boolean') {
+      return null;
+    }
+    vertices.push({
+      label: item.label,
+      frac: [fx, fy, fz],
+      ...(item.breakBefore ? { breakBefore: true } : {}),
+    });
+  }
+  if (raw.scfCount !== undefined && !isNonNegativeInt(raw.scfCount)) {
+    return null;
+  }
+
+  return {
+    version: 1,
+    transformMatrix,
+    pointsPerSegment: raw.pointsPerSegment,
+    vertices,
+    ...(raw.scfCount !== undefined ? { scfCount: raw.scfCount } : {}),
+  };
+}
+
 /**
  * Validate and decode a persisted electronic cache payload back into immutable
  * typed domain objects. Returns `null` if the payload is corrupted or incompatible.
- * Backward compatible with v1 records omitting `unfolded` (decoded as `null`).
+ * Backward compatible with v1 records omitting `unfolded`, `unfoldingDiagnostics`,
+ * or `unfoldingKpointsMeta`.
  */
 export function decodeElectronicCachePayload(
   raw: unknown,
@@ -967,6 +1201,28 @@ export function decodeElectronicCachePayload(
   const unfolded = hasRawUnfolded ? decodeUnfolded(raw.unfolded) : null;
   if (hasRawUnfolded && !unfolded) return null;
 
+  let unfoldingDiagnostics: UnfoldingDiagnostics | null | undefined;
+  if (raw.unfoldingDiagnostics !== undefined) {
+    if (raw.unfoldingDiagnostics === null) {
+      unfoldingDiagnostics = null;
+    } else {
+      const decodedDiag = decodeUnfoldingDiagnostics(raw.unfoldingDiagnostics);
+      if (!decodedDiag) return null;
+      unfoldingDiagnostics = decodedDiag;
+    }
+  }
+
+  let unfoldingKpointsMeta: UnfoldingKpointsMetadata | null | undefined;
+  if (raw.unfoldingKpointsMeta !== undefined) {
+    if (raw.unfoldingKpointsMeta === null) {
+      unfoldingKpointsMeta = null;
+    } else {
+      const decodedMeta = decodeUnfoldingKpointsMeta(raw.unfoldingKpointsMeta);
+      if (!decodedMeta) return null;
+      unfoldingKpointsMeta = decodedMeta;
+    }
+  }
+
   if (
     raw.structureFormula !== undefined &&
     raw.structureFormula !== null &&
@@ -989,6 +1245,8 @@ export function decodeElectronicCachePayload(
     dos,
     fermi,
     unfolded,
+    ...(unfoldingDiagnostics !== undefined ? { unfoldingDiagnostics } : {}),
+    ...(unfoldingKpointsMeta !== undefined ? { unfoldingKpointsMeta } : {}),
     ...(structureFormula !== undefined ? { structureFormula } : {}),
   };
 }

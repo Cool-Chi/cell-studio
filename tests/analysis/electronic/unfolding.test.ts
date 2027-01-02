@@ -23,6 +23,13 @@ import {
   type UnfoldingProgress,
 } from '../../../src/analysis/electronic';
 
+import {
+  buildIndependentWavecar,
+  findGVectorIndex,
+  foldPrimitivePathIndependently,
+  mulMat3Independent,
+} from '../../helpers/unfoldingTestFixture';
+
 const PRIM_CUBIC: Mat3 = [
   [3.0, 0, 0],
   [0, 3.0, 0],
@@ -35,7 +42,7 @@ const M_2X2X2: Mat3 = [
   [0, 0, 2],
 ];
 
-const SUPER_CUBIC_2X2X2: Mat3 = mulMat3(M_2X2X2, PRIM_CUBIC);
+const SUPER_CUBIC_2X2X2: Mat3 = mulMat3Independent(M_2X2X2, PRIM_CUBIC);
 
 interface SyntheticKPointSpec {
   readonly kFrac: Vec3;
@@ -63,7 +70,7 @@ interface SyntheticWavecarOptions {
   readonly gammaHalfAxis?: GammaHalfAxis;
   readonly bigEndian?: boolean;
   readonly kPoints: readonly SyntheticKPointSpec[];
-  readonly forceNplwOverride?: number;
+  readonly corruptNplwOffset?: number;
 }
 
 interface TrackedMemoryReader extends BinarySliceReader {
@@ -87,7 +94,8 @@ function createMemorySliceReader(
 }
 
 /**
- * Construct a spec-compliant in-memory VASP WAVECAR binary for deterministic tests.
+ * Construct an independent in-memory VASP WAVECAR binary using brute-force G-vector
+ * enumeration (zero production `generateGvectors` calls per AGENTS.md §4.3(1)).
  */
 function buildSyntheticWavecar(options: SyntheticWavecarOptions): {
   readonly buffer: ArrayBuffer;
@@ -95,130 +103,32 @@ function buildSyntheticWavecar(options: SyntheticWavecarOptions): {
   readonly gAllByK: readonly Int32Array[];
   readonly recl: number;
 } {
-  const rtag = options.rtag ?? 45200;
-  const spinMode = options.spinMode ?? 1;
-  const lattice = options.lattice ?? SUPER_CUBIC_2X2X2;
-  const encut = options.encut ?? 60;
-  const eFermi = options.eFermi ?? 2.5;
-  const isSpinorSoc = options.isSpinorSoc ?? false;
-  const isGammaOnly = options.isGammaOnly ?? false;
-  const gammaHalfAxis: GammaHalfAxis = options.gammaHalfAxis ?? 'x';
-  const littleEndian = !(options.bigEndian ?? false);
-  const bytesPerComplex = rtag === 45210 || rtag === 53310 ? 16 : 8;
-
-  const nKpoints = options.kPoints.length;
-  const nBands = options.kPoints[0]!.energiesUp.length;
-
-  const gAllByK: Int32Array[] = [];
-  const nplws: number[] = [];
-  let maxNplw = 0;
-
-  for (let ik = 0; ik < nKpoints; ik++) {
-    const kSpec = options.kPoints[ik]!;
-    const gAll = generateGvectors(lattice, encut, kSpec.kFrac, {
-      gammaHalfAxis: isGammaOnly ? gammaHalfAxis : undefined,
-    });
-    gAllByK.push(gAll);
-    const nG = gAll.length / 3;
-    const nplw =
-      options.forceNplwOverride ?? (isSpinorSoc ? 2 * nG : nG);
-    nplws.push(nplw);
-    if (nplw > maxNplw) maxNplw = nplw;
-  }
-
-  const headerBytes = Math.max(104, (4 + 3 * nBands) * 8);
-  const coeffBytes = maxNplw * bytesPerComplex;
-  const recl = Math.max(headerBytes, coeffBytes, 128);
-
-  const totalRecords = 2 + spinMode * nKpoints * (nBands + 1);
-  const buffer = new ArrayBuffer(totalRecords * recl);
-  const view = new DataView(buffer);
-
-  // Record 0: [recl, nspin, rtag]
-  view.setFloat64(0, recl, littleEndian);
-  view.setFloat64(8, spinMode, littleEndian);
-  view.setFloat64(16, rtag, littleEndian);
-
-  // Record 1: [nkpts, nbands, encut, Acell(9), efermi]
-  const rec1 = recl;
-  view.setFloat64(rec1 + 0, nKpoints, littleEndian);
-  view.setFloat64(rec1 + 8, nBands, littleEndian);
-  view.setFloat64(rec1 + 16, encut, littleEndian);
-  let latOff = rec1 + 24;
-  for (let r = 0; r < 3; r++) {
-    for (let c = 0; c < 3; c++) {
-      view.setFloat64(latOff, lattice[r]![c]!, littleEndian);
-      latOff += 8;
-    }
-  }
-  view.setFloat64(rec1 + 96, eFermi, littleEndian);
-
-  for (let ispin = 0; ispin < spinMode; ispin++) {
-    for (let ik = 0; ik < nKpoints; ik++) {
-      const kSpec = options.kPoints[ik]!;
-      const nplw = nplws[ik]!;
-      const gAll = gAllByK[ik]!;
-      const kHeaderRec = 2 + ispin * nKpoints * (nBands + 1) + ik * (nBands + 1);
-      const kOff = kHeaderRec * recl;
-
-      view.setFloat64(kOff + 0, nplw, littleEndian);
-      view.setFloat64(kOff + 8, kSpec.kFrac[0], littleEndian);
-      view.setFloat64(kOff + 16, kSpec.kFrac[1], littleEndian);
-      view.setFloat64(kOff + 24, kSpec.kFrac[2], littleEndian);
-
-      const energies =
-        ispin === 0 ? kSpec.energiesUp : (kSpec.energiesDown ?? kSpec.energiesUp);
-      const occs =
-        ispin === 0
-          ? (kSpec.occupationsUp ?? energies.map((e) => (e <= eFermi ? 1 : 0)))
-          : (kSpec.occupationsDown ?? energies.map((e) => (e <= eFermi ? 1 : 0)));
-
-      for (let b = 0; b < nBands; b++) {
-        const bMetaOff = kOff + (4 + 3 * b) * 8;
-        view.setFloat64(bMetaOff, energies[b]!, littleEndian);
-        view.setFloat64(bMetaOff + 8, 0, littleEndian);
-        view.setFloat64(bMetaOff + 16, occs[b]!, littleEndian);
-
-        const bandOff = (kHeaderRec + 1 + b) * recl;
-        const coeffs = kSpec.buildCoeffs
-          ? kSpec.buildCoeffs(ispin, b, gAll, nplw)
-          : (() => {
-              const arr = new Float64Array(nplw * 2);
-              arr[0] = 1.0; // Pure G=(0,0,0) plane wave by default
-              return arr;
-            })();
-
-        if (bytesPerComplex === 8) {
-          for (let i = 0; i < nplw * 2; i++) {
-            view.setFloat32(bandOff + i * 4, coeffs[i] ?? 0, littleEndian);
-          }
-        } else {
-          for (let i = 0; i < nplw * 2; i++) {
-            view.setFloat64(bandOff + i * 8, coeffs[i] ?? 0, littleEndian);
-          }
-        }
-      }
-    }
-  }
+  const built = buildIndependentWavecar({
+    rtag: options.rtag ?? 45200,
+    spinMode: options.spinMode ?? 1,
+    lattice: options.lattice ?? SUPER_CUBIC_2X2X2,
+    encut: options.encut ?? 60,
+    eFermi: options.eFermi ?? 2.5,
+    isSpinorSoc: options.isSpinorSoc ?? false,
+    ...(options.isGammaOnly ? { gammaHalfAxis: options.gammaHalfAxis ?? 'x' } : {}),
+    littleEndian: !(options.bigEndian ?? false),
+    ...(options.corruptNplwOffset !== undefined
+      ? { corruptNplwOffset: options.corruptNplwOffset }
+      : {}),
+    kPoints: options.kPoints,
+  });
 
   return {
-    buffer,
-    reader: createMemorySliceReader(buffer),
-    gAllByK,
-    recl,
+    buffer: built.buffer,
+    reader: createMemorySliceReader(built.buffer),
+    gAllByK: built.gLists,
+    recl: built.recl,
   };
 }
 
 /** Find index of target integer G vector inside flat Int32Array gAll. */
 function findGIndex(gAll: Int32Array, gx: number, gy: number, gz: number): number {
-  const nG = gAll.length / 3;
-  for (let j = 0; j < nG; j++) {
-    const b = j * 3;
-    if (gAll[b] === gx && gAll[b + 1] === gy && gAll[b + 2] === gz) {
-      return j;
-    }
-  }
-  return -1;
+  return findGVectorIndex(gAll, [gx, gy, gz]);
 }
 
 describe('WAVECAR binary reader & OOM/error guards', () => {
@@ -298,7 +208,7 @@ describe('WAVECAR binary reader & OOM/error guards', () => {
 
     // 4. nplw mismatch
     const badNplw = buildSyntheticWavecar({
-      forceNplwOverride: 7,
+      corruptNplwOffset: 7,
       kPoints: [{ kFrac: [0, 0, 0], energiesUp: [0.0] }],
     });
     await expect(readWavecarHeader(badNplw.reader)).rejects.toMatchObject({
@@ -487,6 +397,8 @@ describe('Band unfolding core engine (Popescu & Zunger)', () => {
     });
 
     expect(res.unfolded.isSpinorSoc).toBe(true);
+    expect(res.wavecarMode).toBe('soc');
+    expect(res.gammaHalfAxis).toBeUndefined();
     // At k_p = (0,0,0) [idx 0]: spinor-up weight 0.6
     expect(res.unfolded.weightsUp[0]).toBeCloseTo(0.6, 6);
     // At k_p = (0.5,0,0) [idx 4]: spinor-down weight 0.4 -> total 1.0!
@@ -566,6 +478,8 @@ describe('Band unfolding core engine (Popescu & Zunger)', () => {
 
       expect(res.unfolded.isGammaOnly).toBe(true);
       expect(res.unfolded.gammaHalfAxis).toBe(axis);
+      expect(res.wavecarMode).toBe('gamma');
+      expect(res.gammaHalfAxis).toBe(axis);
 
       // Band 0: G=(0,0,0) -> k_p=(0,0,0) [0.25]; both +(1,0,0) and -(1,0,0) -> k_p=(0.5,0,0) [0.5+0.5 = 1.0 * 0.75]
       expect(res.unfolded.weightsUp[0 * 2 + 0]).toBeCloseTo(0.25, 6);
@@ -671,58 +585,183 @@ describe('Band unfolding core engine (Popescu & Zunger)', () => {
     expect(res.unfolded.weightsUp[1]).toBeCloseTo(1.0, 6);
   });
 
-  it('aligns deduplicated and Hybrid/HSE06 SCF-offset WAVECAR k-points via periodic coordinate matching', async () => {
-    const gen = generateUnfoldingKpoints({
-      transformMatrix: M_2X2X2,
-      vertices: [
-        { label: 'G', frac: [0, 0, 0] },
-        { label: 'X', frac: [0.5, 0, 0] },
-        { label: 'M', frac: [0.5, 0.5, 0] },
-      ],
-      pointsPerSegment: 4,
-      mode: 'hybrid',
-      scfKpoints: [
-        { frac: [0.1, 0.1, 0.1], weight: 4.0 },
-        { frac: [0.2, 0.2, 0.2], weight: 8.0 },
-      ],
-    });
+  it('aligns deduplicated and Hybrid/HSE06 SCF-offset WAVECAR k-points strictly within [scfKpointOffset, nSuper)', async () => {
+    const vertices = [
+      { label: 'G', frac: [0, 0, 0] as Vec3 },
+      { label: 'X', frac: [0.5, 0, 0] as Vec3 },
+      { label: 'M', frac: [0.5, 0.5, 0] as Vec3 },
+    ];
+    const pointsPerSegment = 4;
+    const folded = foldPrimitivePathIndependently(vertices, pointsPerSegment, M_2X2X2);
+    expect(folded.uniqueSuperKpoints.length).toBeLessThan(folded.primitivePoints.length);
 
-    expect(gen.nScfKpoints).toBe(2);
-    expect(gen.nUniqueSuperKpoints).toBeLessThan(gen.nPrimKpoints);
-
-    // Build WAVECAR with 2 SCF points first, then the deduplicated unfolding points
-    // Wrap one coordinate into [0, 1) to verify periodic G_eff = round(K_c - K_s) handling
-    const parsed = parseExplicitUnfoldingKpoints(gen.content)!;
-    const wavecarKSpecs: SyntheticKPointSpec[] = parsed.entries.map((entry, idx) => ({
-      kFrac:
-        idx === parsed.zeroWeightStartIndex + 1
-          ? [entry.frac[0] + 1, entry.frac[1], entry.frac[2]]
-          : entry.frac,
-      energiesUp: [-0.2 + idx * 0.05],
+    // Prepend 2 SCF k-points where SCF index 0 is ALSO Gamma (0,0,0) with a distinct
+    // eigenvalue (-9.5 eV) and SCF index 1 is an off-path point (0.1, 0.1, 0.1).
+    // Wrap one band-section coordinate by +1 to verify periodic G_eff = round(K_c - K_s).
+    const scfPrefix: SyntheticKPointSpec[] = [
+      { kFrac: [0, 0, 0], energiesUp: [-9.5] },
+      { kFrac: [0.1, 0.1, 0.1], energiesUp: [-8.0] },
+    ];
+    const bandSection: SyntheticKPointSpec[] = folded.uniqueSuperKpoints.map((kFrac, idx) => ({
+      kFrac: idx === 1 ? [kFrac[0] + 1, kFrac[1], kFrac[2]] : kFrac,
+      energiesUp: [1.25 + idx * 0.25],
     }));
 
     const { reader } = buildSyntheticWavecar({
       rtag: 45200,
       encut: 45,
       eFermi: 0,
-      kPoints: wavecarKSpecs,
+      kPoints: [...scfPrefix, ...bandSection],
     });
 
     const res = await unfoldWavecar({
       reader,
       transformMatrix: M_2X2X2,
-      vertices: parsed.metadata!.vertices,
-      pointsPerSegment: parsed.metadata!.pointsPerSegment,
+      vertices,
+      pointsPerSegment,
+      scfKpointOffset: scfPrefix.length,
     });
 
     expect(res.missingKpoints).toBe(0);
-    // Every primitive k-point must map past the 2 SCF prefix points (>= 2)
+    expect(res.matchedKpoints).toBe(res.unfolded.nPrimKpoints);
+    expect(res.wavecarMode).toBe('standard');
+    expect(res.gammaHalfAxis).toBeUndefined();
+
+    // Every primitive k-point must map into [2, nSuper) and pick band-section Gamma (+1.25 eV), NOT SCF Gamma (-9.5 eV)
     for (let p = 0; p < res.unfolded.nPrimKpoints; p++) {
       expect(res.unfolded.primToSuperKIndex[p]).toBeGreaterThanOrEqual(2);
     }
-    // Both G (idx 0) and X (idx 4) and M (idx 8) fold to supercell Gamma (same supercell index!)
+    expect(res.unfolded.energiesUp[0]).toBeCloseTo(1.25, 6);
     expect(res.unfolded.primToSuperKIndex[0]).toBe(res.unfolded.primToSuperKIndex[4]);
     expect(res.unfolded.primToSuperKIndex[0]).toBe(res.unfolded.primToSuperKIndex[8]);
+
+    // Strict Q1 contract: when a band-section k-point is missing even though it exists in the SCF
+    // prefix [0, scfKpointOffset), it MUST NOT fall back to the SCF prefix and must report missing.
+    const strictFixture = buildSyntheticWavecar({
+      rtag: 45200,
+      encut: 45,
+      eFermi: 0,
+      kPoints: [
+        // SCF prefix [0, 2): contains Gamma (0,0,0) and (0.5,0,0)
+        { kFrac: [0, 0, 0], energiesUp: [-9.5] },
+        { kFrac: [0.5, 0, 0], energiesUp: [-7.0] },
+        // Band section [2, 4): contains Gamma (0,0,0) and (0.25,0,0), deliberately missing (0.5,0,0)
+        { kFrac: [0, 0, 0], energiesUp: [1.25] },
+        { kFrac: [0.25, 0, 0], energiesUp: [2.0] },
+      ],
+    });
+
+    const strictRes = await unfoldWavecar({
+      reader: strictFixture.reader,
+      transformMatrix: M_2X2X2,
+      vertices: [
+        { label: 'G', frac: [0, 0, 0] },
+        { label: 'X', frac: [0.5, 0, 0] },
+      ],
+      pointsPerSegment: 4, // folds to: (0,0,0), (0.25,0,0), (0.5,0,0), (-0.25,0,0), (0,0,0)
+      scfKpointOffset: 2,
+    });
+
+    expect(strictRes.unfolded.primToSuperKIndex[0]).toBe(2);
+    expect(strictRes.unfolded.energiesUp[0]).toBeCloseTo(1.25, 6);
+    expect(strictRes.unfolded.primToSuperKIndex[1]).toBe(3);
+    // Index 2 folds to (0.5,0,0): must NOT pick SCF index 1
+    expect(strictRes.unfolded.primToSuperKIndex[2]).toBe(-1);
+    expect(Number.isNaN(strictRes.unfolded.energiesUp[2]!)).toBe(true);
+    expect(strictRes.matchedKpoints).toBe(4);
+    expect(strictRes.missingKpoints).toBe(1);
+    expect(strictRes.warnings.some((w) => w.code === 'MISSING_SUPERCELL_KPOINT')).toBe(true);
+
+    // Out-of-range scfKpointOffset (>= header.nKpoints) marks all points unmatched with structured warning
+    const oobRes = await unfoldWavecar({
+      reader: strictFixture.reader,
+      transformMatrix: M_2X2X2,
+      vertices: [
+        { label: 'G', frac: [0, 0, 0] },
+        { label: 'X', frac: [0.5, 0, 0] },
+      ],
+      pointsPerSegment: 2,
+      scfKpointOffset: 4,
+    });
+    expect(oobRes.matchedKpoints).toBe(0);
+    expect(oobRes.missingKpoints).toBe(3);
+    expect(Array.from(oobRes.unfolded.primToSuperKIndex)).toEqual([-1, -1, -1]);
+    expect(oobRes.warnings.some((w) => w.code === 'SCF_OFFSET_OUT_OF_RANGE')).toBe(true);
+  });
+
+  it('keeps vasp_gam auto priority on x (NGXhalf) and recovers exact spectral weight when explicitly overridden to z (NGZhalf)', async () => {
+    // Use an asymmetric M = [[2,1,0],[0,1,0],[0,0,1]] on a cubic 3 A primitive cell.
+    // For a Gamma-only WAVECAR generated with NGZhalf ('z'):
+    // G_S = (-1, 0, 1) has gz = +1 > 0 so it belongs to NGZhalf, whereas NGXhalf excludes gx < 0
+    // and instead stores its mirror (1, 0, -1). Under M, G_S = (-1, 0, 1) unfolds to
+    // k_p = (-0.5, 0, 1) == (0.5, 0, 0) [mod Z^3], while on an asymmetric 3x1x3 cell
+    // G_S = (-1, 0, 1) unfolds to k_p = (2/3, 0, 1/3) and -G_S = (1, 0, -1) unfolds to (1/3, 0, 2/3),
+    // cleanly distinguishing NGXhalf vs NGZhalf plane-wave indexing!
+    const M_3X1X3: Mat3 = [
+      [3, 0, 0],
+      [0, 1, 0],
+      [0, 0, 3],
+    ];
+    const superLat = mulMat3Independent(M_3X1X3, PRIM_CUBIC);
+    const { reader } = buildSyntheticWavecar({
+      rtag: 45210,
+      lattice: superLat,
+      encut: 45,
+      eFermi: 0,
+      isGammaOnly: true,
+      gammaHalfAxis: 'z',
+      kPoints: [
+        {
+          kFrac: [0, 0, 0],
+          energiesUp: [0.35],
+          buildCoeffs: (_ispin, _iband, gAll, nplw) => {
+            const arr = new Float64Array(nplw * 2);
+            const idxTarget = findGIndex(gAll, -1, 0, 1);
+            expect(idxTarget).toBeGreaterThan(0);
+            arr[idxTarget * 2] = 1.0;
+            return arr;
+          },
+        },
+      ],
+    });
+
+    const sampledPath = {
+      nPrimKpoints: 3,
+      kPointsPrimFrac: Float64Array.from([
+        0, 0, 0,
+        1 / 3, 0, 2 / 3,
+        2 / 3, 0, 1 / 3,
+      ]),
+      kDistances: Float64Array.from([0, 1, 2]),
+      segmentBreaks: [] as number[],
+      ticks: [],
+      pointLabels: ['G', 'k1', 'k2'],
+    };
+
+    // 1. Default 'auto' MUST preserve 'x' (NGXhalf) priority for vasp_gam when nG_x === nG_z
+    const autoRes = await unfoldWavecar({
+      reader,
+      transformMatrix: M_3X1X3,
+      sampledPath,
+      primitiveLattice: PRIM_CUBIC,
+      gammaHalfAxis: 'auto',
+    });
+    expect(autoRes.wavecarMode).toBe('gamma');
+    expect(autoRes.gammaHalfAxis).toBe('x');
+
+    // 2. Explicit 'z' override aligns the NGZhalf plane-wave basis and recovers exact 0.5 + 0.5 = 1.0 weight
+    const zRes = await unfoldWavecar({
+      reader,
+      transformMatrix: M_3X1X3,
+      sampledPath,
+      primitiveLattice: PRIM_CUBIC,
+      gammaHalfAxis: 'z',
+    });
+    expect(zRes.wavecarMode).toBe('gamma');
+    expect(zRes.gammaHalfAxis).toBe('z');
+    expect(zRes.unfolded.weightsUp[0]).toBeCloseTo(0.0, 6);
+    expect(zRes.unfolded.weightsUp[1]).toBeCloseTo(0.5, 6);
+    expect(zRes.unfolded.weightsUp[2]).toBeCloseTo(0.5, 6);
   });
 
   it('aborts cooperatively via AbortSignal before and during unfolding', async () => {
@@ -1088,6 +1127,8 @@ describe('Independent VASP physics constants, FFT G-vector ordering, and asymmet
     });
 
     expect(result.missingKpoints).toBe(0);
+    expect(result.wavecarMode).toBe('standard');
+    expect(result.gammaHalfAxis).toBeUndefined();
     // Prim k-points:
     //   0: G (0,0,0)     -> K_s[0] = (0,0,0)
     //   1: (0,0.25,0)    -> K_s[1] = (0.25,0.25,0)

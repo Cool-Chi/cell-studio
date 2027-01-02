@@ -1,12 +1,9 @@
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mulMat3 } from '../../src/core/math';
 import type { Mat3, Vec3 } from '../../src/core/types';
-import {
-  generateGvectors,
-  generateUnfoldingKpoints,
-  type UnfoldedBandData,
-  type WavecarHeader,
+import type {
+  UnfoldedBandData,
+  WavecarHeader,
 } from '../../src/analysis/electronic/unfolding';
 import {
   buildElectronicGroups,
@@ -54,6 +51,12 @@ import {
   renderHook,
   uninstallTestDomGlobals,
 } from '../helpers/reactHookHarness';
+import {
+  buildIndependentWavecar,
+  findGVectorIndex,
+  foldPrimitivePathIndependently,
+  mulMat3Independent,
+} from '../helpers/unfoldingTestFixture';
 
 const PRIM_CUBIC: Mat3 = [
   [3.0, 0, 0],
@@ -67,7 +70,13 @@ const M_2X2X2: Mat3 = [
   [0, 0, 2],
 ];
 
-const SUPER_CUBIC_2X2X2: Mat3 = mulMat3(M_2X2X2, PRIM_CUBIC);
+const ASYM_M: Mat3 = [
+  [2, 1, 0],
+  [0, 1, 0],
+  [0, 0, 1],
+];
+
+const SUPER_CUBIC_2X2X2: Mat3 = mulMat3Independent(M_2X2X2, PRIM_CUBIC);
 
 const SAMPLE_SUPER_POSCAR = [
   'CubicSuper',
@@ -124,114 +133,36 @@ function makeDoscarText(eFermi: number): string {
   ].join('\n');
 }
 
-function buildSyntheticWavecarBuffer(options: {
-  readonly kPoints: ReadonlyArray<{
-    readonly kFrac: Vec3;
-    readonly energiesUp: readonly number[];
-  }>;
-  readonly lattice?: Mat3;
-  readonly encut?: number;
-  readonly eFermi?: number;
-}): ArrayBuffer {
-  const rtag = 45200;
-  const spinMode = 1;
-  const lattice = options.lattice ?? SUPER_CUBIC_2X2X2;
-  const encut = options.encut ?? 60;
-  const eFermi = options.eFermi ?? 0.0;
-  const bytesPerComplex = 8;
-
-  const nKpoints = options.kPoints.length;
-  const nBands = options.kPoints[0]!.energiesUp.length;
-
-  const nplws: number[] = [];
-  let maxNplw = 0;
-
-  for (let ik = 0; ik < nKpoints; ik += 1) {
-    const kSpec = options.kPoints[ik]!;
-    const gAll = generateGvectors(lattice, encut, kSpec.kFrac);
-    const nplw = gAll.length / 3;
-    nplws.push(nplw);
-    if (nplw > maxNplw) maxNplw = nplw;
-  }
-
-  const headerBytes = Math.max(104, (4 + 3 * nBands) * 8);
-  const coeffBytes = maxNplw * bytesPerComplex;
-  const recl = Math.max(headerBytes, coeffBytes, 128);
-
-  const totalRecords = 2 + spinMode * nKpoints * (nBands + 1);
-  const buffer = new ArrayBuffer(totalRecords * recl);
-  const view = new DataView(buffer);
-
-  view.setFloat64(0, recl, true);
-  view.setFloat64(8, spinMode, true);
-  view.setFloat64(16, rtag, true);
-
-  const rec1 = recl;
-  view.setFloat64(rec1 + 0, nKpoints, true);
-  view.setFloat64(rec1 + 8, nBands, true);
-  view.setFloat64(rec1 + 16, encut, true);
-  let latOff = rec1 + 24;
-  for (let r = 0; r < 3; r += 1) {
-    for (let c = 0; c < 3; c += 1) {
-      view.setFloat64(latOff, lattice[r]![c]!, true);
-      latOff += 8;
-    }
-  }
-  view.setFloat64(rec1 + 96, eFermi, true);
-
-  for (let ik = 0; ik < nKpoints; ik += 1) {
-    const kSpec = options.kPoints[ik]!;
-    const nplw = nplws[ik]!;
-    const kHeaderRec = 2 + ik * (nBands + 1);
-    const kOff = kHeaderRec * recl;
-
-    view.setFloat64(kOff + 0, nplw, true);
-    view.setFloat64(kOff + 8, kSpec.kFrac[0], true);
-    view.setFloat64(kOff + 16, kSpec.kFrac[1], true);
-    view.setFloat64(kOff + 24, kSpec.kFrac[2], true);
-
-    for (let b = 0; b < nBands; b += 1) {
-      const bMetaOff = kOff + (4 + 3 * b) * 8;
-      view.setFloat64(bMetaOff, kSpec.energiesUp[b]!, true);
-      view.setFloat64(bMetaOff + 8, 0, true);
-      view.setFloat64(bMetaOff + 16, kSpec.energiesUp[b]! <= eFermi ? 1 : 0, true);
-
-      const bandOff = (kHeaderRec + 1 + b) * recl;
-      view.setFloat32(bandOff + 0, Math.SQRT1_2, true);
-      view.setFloat32(bandOff + 4, 0, true);
-      if (nplw > 1) {
-        view.setFloat32(bandOff + 8, Math.SQRT1_2, true);
-        view.setFloat32(bandOff + 12, 0, true);
-      }
-    }
-  }
-
-  return buffer;
-}
-
 function makeKPathAndWavecar(eFermi = 0.0) {
   const vertices = [
     { label: 'Γ', frac: [0, 0, 0] as Vec3 },
     { label: 'X', frac: [0.5, 0, 0] as Vec3 },
   ];
   const pointsPerSegment = 4;
-  const kPath = generateUnfoldingKpoints({
-    primitiveLattice: PRIM_CUBIC,
-    transformMatrix: M_2X2X2,
-    vertices,
-    pointsPerSegment,
-  });
-  const wavecarBuffer = buildSyntheticWavecarBuffer({
-    kPoints: kPath.uniqueSuperKpoints.map((entry, idx) => ({
-      kFrac: entry.frac,
-      energiesUp: [-1.0 + idx * 0.1, 1.6 + idx * 0.1, 3.0 + idx * 0.1],
-    })),
+  const folded = foldPrimitivePathIndependently(vertices, pointsPerSegment, M_2X2X2);
+  const built = buildIndependentWavecar({
+    lattice: SUPER_CUBIC_2X2X2,
+    encut: 60,
     eFermi,
+    rtag: 45200,
+    spinMode: 1,
+    kPoints: folded.uniqueSuperKpoints.map((kFrac, idx) => ({
+      kFrac,
+      energiesUp: [-1.0 + idx * 0.1, 1.6 + idx * 0.1, 3.0 + idx * 0.1],
+      buildCoeffs: (_ispin, _iband, _gAll, nplw) => {
+        const arr = new Float64Array(nplw * 2);
+        arr[0] = Math.SQRT1_2;
+        if (nplw > 1) {
+          arr[2] = Math.SQRT1_2;
+        }
+        return arr;
+      },
+    })),
   });
   return {
     kpathSpec: { vertices, pointsPerSegment },
-    kPath,
-    wavecarBuffer,
+    expectedPrimKpoints: folded.primitivePoints.length,
+    wavecarBuffer: built.buffer,
   };
 }
 
@@ -522,6 +453,11 @@ describe('hooks/useElectronicWorkspace band unfolding lifecycle, caching, ghost-
       pathHash,
       wavecarKeyPart,
       energyWindowKey,
+      {
+        referenceEFermi: 0.0,
+        gammaHalfAxis: 'auto',
+        scfKpointOffset: 0,
+      },
     );
 
     const cachedUnfolded = makeDummyUnfoldedBand();
@@ -603,7 +539,7 @@ describe('hooks/useElectronicWorkspace band unfolding lifecycle, caching, ghost-
   });
 
   it('computes via fallback on cache miss, writes compressed UnfoldedBandData without raw WAVECAR, and blocks stale Write-Through (DW-03)', async () => {
-    const { kpathSpec, kPath, wavecarBuffer } = makeKPathAndWavecar(0.0);
+    const { kpathSpec, expectedPrimKpoints, wavecarBuffer } = makeKPathAndWavecar(0.0);
     const fixture = buildProjectFixtureWithWavecar(['matA', 'matB'], wavecarBuffer);
     const { backend, savedRecords } = createSpyElectronicBackend();
     const cacheGuardHarness = makeStatefulElectronicCacheGuard();
@@ -684,7 +620,7 @@ describe('hooks/useElectronicWorkspace band unfolding lifecycle, caching, ghost-
 
     expect(mounted.result.current.unfoldingStatus).toBe('ready');
     expect(mounted.result.current.unfoldedBand).not.toBeNull();
-    expect(mounted.result.current.unfoldedBand?.nPrimKpoints).toBe(kPath.sampledPath.nPrimKpoints);
+    expect(mounted.result.current.unfoldedBand?.nPrimKpoints).toBe(expectedPrimKpoints);
     expect(mounted.result.current.plotSettings.showUnfolded).toBe(true);
     expect(savedRecords.length).toBe(initialRecordCount + 1);
     const ufRecord = savedRecords[savedRecords.length - 1]!;
@@ -800,6 +736,8 @@ describe('hooks/useElectronicWorkspace band unfolding lifecycle, caching, ghost-
           matchedKpoints: 2,
           missingKpoints: 0,
           timeReversalKpoints: 0,
+          wavecarMode: 'standard',
+          gammaHalfAxis: undefined,
         },
       });
       expect(await run1Promise).toBe(true);
@@ -1146,6 +1084,8 @@ describe('hooks/useElectronicWorkspace band unfolding lifecycle, caching, ghost-
           matchedKpoints: 2,
           missingKpoints: 0,
           timeReversalKpoints: 0,
+          wavecarMode: 'standard',
+          gammaHalfAxis: undefined,
         },
       });
       expect(await runPromise).toBe(true);
@@ -1434,6 +1374,8 @@ describe('hooks/useElectronicWorkspace band unfolding lifecycle, caching, ghost-
           matchedKpoints: 2,
           missingKpoints: 0,
           timeReversalKpoints: 0,
+          wavecarMode: 'standard',
+          gammaHalfAxis: undefined,
         },
       });
       await flushMicrotasks(8);
@@ -1488,6 +1430,8 @@ describe('hooks/useElectronicWorkspace band unfolding lifecycle, caching, ghost-
           matchedKpoints: 2,
           missingKpoints: 0,
           timeReversalKpoints: 0,
+          wavecarMode: 'standard',
+          gammaHalfAxis: undefined,
         },
       });
       await flushMicrotasks(8);
@@ -1498,5 +1442,595 @@ describe('hooks/useElectronicWorkspace band unfolding lifecycle, caching, ghost-
     expect(savedRecords.length).toBe(putsBeforeAbort);
 
     await mounted.unmount();
+  });
+
+  it('retains structured UnfoldingDiagnostics for asymmetric M, partial/total misses, cancel/error rollbacks, and IDB unfolded cache hits', async () => {
+    const superLat = mulMat3Independent(ASYM_M, PRIM_CUBIC);
+    const partialWavecar = buildIndependentWavecar({
+      lattice: superLat,
+      encut: 50,
+      eFermi: 0,
+      rtag: 45210,
+      kPoints: [
+        // Only Gamma (0,0,0) present; midpoint (0.5, 0, 0) along G->X is deliberately missing
+        {
+          kFrac: [0, 0, 0],
+          energiesUp: [-1.0, 1.5],
+          buildCoeffs: (_ispin, iband, gAll, nplw) => {
+            const arr = new Float64Array(nplw * 2);
+            const idx =
+              iband === 0
+                ? findGVectorIndex(gAll, [1, 1, 0])
+                : findGVectorIndex(gAll, [1, 0, 0]);
+            expect(idx).toBeGreaterThanOrEqual(0);
+            arr[idx * 2] = 1.0;
+            return arr;
+          },
+        },
+      ],
+    });
+    const fixture = buildProjectFixtureWithWavecar(['matA', 'matB'], partialWavecar.buffer);
+    const { backend } = createSpyElectronicBackend();
+    const kpathSpec = {
+      vertices: [
+        { label: 'Γ', frac: [0, 0, 0] as Vec3 },
+        { label: 'X', frac: [0.5, 0, 0] as Vec3 },
+      ],
+      pointsPerSegment: 2,
+    };
+
+    const mounted = await renderHook<UseElectronicWorkspaceReturn, UseElectronicWorkspaceOptions>(
+      (props) => useElectronicWorkspace(props),
+      {
+        initialProps: {
+          projectIndex: fixture.projectIndex,
+          electronicGroups: fixture.groups,
+          readNodeFileText: fixture.readNodeFileText,
+          readProjectFileTailText: async () => ({
+            ok: false,
+            code: 'file-not-found',
+            message: 'no outcar',
+          }),
+          openProjectFileStream: fixture.openProjectFileStream,
+          openProjectBinarySource: fixture.openProjectBinarySource,
+          resolveEffectiveElementColor: DEFAULT_COLOR_RESOLVER,
+          electronicCacheOptions: { backend },
+          plotPrefsStorage: null,
+          forceUnfoldingFallback: true,
+        },
+      },
+    );
+
+    const groupA = fixture.groups.find((g) => g.displayName === 'matA')!;
+    await act(async () => {
+      expect(await mounted.result.current.loadElectronicFromGroup(groupA)).toBe(true);
+      await flushMicrotasks(12);
+    });
+
+    // 1. Partial miss with asymmetric M != M^T: retains structured UnfoldingWarning[] & analytic weights
+    await act(async () => {
+      expect(
+        await mounted.result.current.runBandUnfolding({
+          matrix: ASYM_M,
+          kpathSpec,
+          energyWindowRel: [-6, 6],
+        }),
+      ).toBe(true);
+      await flushMicrotasks(12);
+    });
+
+    const partialDiag = mounted.result.current.unfoldingDiagnostics;
+    expect(partialDiag).not.toBeNull();
+    expect(partialDiag!.matchedKpoints).toBe(2);
+    expect(partialDiag!.missingKpoints).toBe(1);
+    expect(partialDiag!.wavecarMode).toBe('standard');
+    expect(partialDiag!.gammaHalfAxis).toBeUndefined();
+    expect(partialDiag!.warnings.some((w) => w.code === 'MISSING_SUPERCELL_KPOINT')).toBe(true);
+    expect(partialDiag!.warnings[0]!.message.length).toBeGreaterThan(0);
+    // Analytic unfolded weights for asymmetric M at G (p=0) and X (p=2)
+    expect(mounted.result.current.unfoldedBand?.weightsUp[0]).toBeCloseTo(1.0, 6);
+    expect(mounted.result.current.unfoldedBand?.weightsUp[1]).toBeCloseTo(0.0, 6);
+    expect(mounted.result.current.unfoldedBand?.weightsUp[4]).toBeCloseTo(0.0, 6);
+    expect(mounted.result.current.unfoldedBand?.weightsUp[5]).toBeCloseTo(1.0, 6);
+
+    // 2. IDB unfolded cache hit restores identical structured unfoldingDiagnostics without reading WAVECAR
+    fixture.openProjectBinarySource.mockClear();
+    await act(async () => {
+      mounted.result.current.clearBandUnfolding();
+      await flushMicrotasks(4);
+    });
+    expect(mounted.result.current.unfoldingDiagnostics).toBeNull();
+
+    await act(async () => {
+      expect(
+        await mounted.result.current.runBandUnfolding({
+          matrix: ASYM_M,
+          kpathSpec,
+          energyWindowRel: [-6, 6],
+        }),
+      ).toBe(true);
+      await flushMicrotasks(12);
+    });
+    expect(fixture.openProjectBinarySource).toHaveBeenCalledTimes(0);
+    expect(mounted.result.current.unfoldingDiagnostics).toEqual(partialDiag);
+
+    // 3. Total miss (scfKpointOffset >= nKpoints) retains SCF_OFFSET_OUT_OF_RANGE structured warning
+    await act(async () => {
+      expect(
+        await mounted.result.current.runBandUnfolding({
+          matrix: ASYM_M,
+          kpathSpec: { ...kpathSpec, scfKpointOffset: 5 },
+          energyWindowRel: [-6, 6],
+        }),
+      ).toBe(true);
+      await flushMicrotasks(12);
+    });
+    const totalMissDiag = mounted.result.current.unfoldingDiagnostics;
+    expect(totalMissDiag).not.toBeNull();
+    expect(totalMissDiag!.matchedKpoints).toBe(0);
+    expect(totalMissDiag!.missingKpoints).toBe(3);
+    expect(totalMissDiag!.warnings.some((w) => w.code === 'SCF_OFFSET_OUT_OF_RANGE')).toBe(true);
+
+    // 4. Cancel & Worker error rollback restore previously committed unfoldingDiagnostics
+    const workerHarness = createMockUnfoldingWorkerFactory();
+    await mounted.rerender({
+      projectIndex: fixture.projectIndex,
+      electronicGroups: fixture.groups,
+      readNodeFileText: fixture.readNodeFileText,
+      readProjectFileTailText: async () => ({
+        ok: false,
+        code: 'file-not-found',
+        message: 'no outcar',
+      }),
+      openProjectFileStream: fixture.openProjectFileStream,
+      openProjectBinarySource: fixture.openProjectBinarySource,
+      resolveEffectiveElementColor: DEFAULT_COLOR_RESOLVER,
+      electronicCacheOptions: { backend },
+      plotPrefsStorage: null,
+      unfoldingWorkerFactory: workerHarness.factory,
+      forceUnfoldingFallback: false,
+    });
+
+    let cancelRunPromise!: Promise<boolean>;
+    await act(async () => {
+      cancelRunPromise = mounted.result.current.runBandUnfolding({
+        matrix: ASYM_M,
+        kpathSpec,
+        energyWindowRel: [-4, 4],
+        forceRecompute: true,
+      });
+      await flushMicrotasks(12);
+    });
+    await act(async () => {
+      mounted.result.current.cancelBandUnfolding();
+      expect(await cancelRunPromise).toBe(false);
+      await flushMicrotasks(8);
+    });
+    expect(mounted.result.current.unfoldingDiagnostics).toEqual(totalMissDiag);
+
+    // Worker error also preserves previous committed diagnostics via snapshot rollback
+    let errorRunPromise!: Promise<boolean>;
+    await act(async () => {
+      errorRunPromise = mounted.result.current.runBandUnfolding({
+        matrix: ASYM_M,
+        kpathSpec,
+        energyWindowRel: [-3, 3],
+        forceRecompute: true,
+      });
+      await flushMicrotasks(12);
+    });
+    const wErr = workerHarness.spawned[workerHarness.spawned.length - 1]!;
+    await act(async () => {
+      wErr.emit({
+        type: 'error',
+        seq: wErr.posted[0]!.seq,
+        code: 'NPLW_MISMATCH',
+        message: 'Simulated worker failure',
+      });
+      expect(await errorRunPromise).toBe(false);
+      await flushMicrotasks(8);
+    });
+    expect(mounted.result.current.unfoldingStatus).toBe('error');
+    expect(mounted.result.current.unfoldingDiagnostics).toEqual(totalMissDiag);
+
+    await mounted.unmount();
+  });
+
+  it('switches Gamma-only half-grid axis via setUnfoldingGammaHalfAxis, invalidates cache key, and recovers NGZhalf weight', async () => {
+    const M_3X1X3: Mat3 = [
+      [3, 0, 0],
+      [0, 1, 0],
+      [0, 0, 3],
+    ];
+    const gammaZBuilt = buildIndependentWavecar({
+      lattice: mulMat3Independent(M_3X1X3, PRIM_CUBIC),
+      encut: 45,
+      eFermi: 0,
+      rtag: 45210,
+      gammaHalfAxis: 'z',
+      kPoints: [
+        {
+          kFrac: [0, 0, 0],
+          energiesUp: [0.4],
+          buildCoeffs: (_ispin, _iband, gAll, nplw) => {
+            const arr = new Float64Array(nplw * 2);
+            const idx = findGVectorIndex(gAll, [-1, 0, 1]);
+            expect(idx).toBeGreaterThan(0);
+            arr[idx * 2] = 1.0;
+            return arr;
+          },
+        },
+      ],
+    });
+    const fixture = buildProjectFixtureWithWavecar(['matZ', 'matZ2'], gammaZBuilt.buffer);
+    const { backend } = createSpyElectronicBackend();
+    const kpathSpec = {
+      vertices: [
+        { label: 'G', frac: [0, 0, 0] as Vec3 },
+        { label: 'K1', frac: [1 / 3, 0, 2 / 3] as Vec3 },
+        { label: 'K2', frac: [2 / 3, 0, 1 / 3] as Vec3 },
+      ],
+      pointsPerSegment: 1,
+    };
+
+    const mounted = await renderHook<UseElectronicWorkspaceReturn, UseElectronicWorkspaceOptions>(
+      (props) => useElectronicWorkspace(props),
+      {
+        initialProps: {
+          projectIndex: fixture.projectIndex,
+          electronicGroups: fixture.groups,
+          readNodeFileText: fixture.readNodeFileText,
+          readProjectFileTailText: async () => ({
+            ok: false,
+            code: 'file-not-found',
+            message: 'no outcar',
+          }),
+          openProjectFileStream: fixture.openProjectFileStream,
+          openProjectBinarySource: fixture.openProjectBinarySource,
+          resolveEffectiveElementColor: DEFAULT_COLOR_RESOLVER,
+          electronicCacheOptions: { backend },
+          plotPrefsStorage: null,
+          forceUnfoldingFallback: true,
+        },
+      },
+    );
+
+    const groupZ = fixture.groups.find((g) => g.displayName === 'matZ')!;
+    await act(async () => {
+      expect(await mounted.result.current.loadElectronicFromGroup(groupZ)).toBe(true);
+      await flushMicrotasks(12);
+    });
+
+    // 1. Default 'auto' selects 'x' priority
+    await act(async () => {
+      expect(
+        await mounted.result.current.runBandUnfolding({
+          matrix: M_3X1X3,
+          kpathSpec,
+          energyWindowRel: [-6, 6],
+        }),
+      ).toBe(true);
+      await flushMicrotasks(12);
+    });
+    const keyAuto = mounted.result.current.unfoldingConfig?.unfoldedCacheKey;
+    expect(mounted.result.current.unfoldingDiagnostics?.wavecarMode).toBe('gamma');
+    expect(mounted.result.current.unfoldingDiagnostics?.gammaHalfAxis).toBe('x');
+
+    // 2. Explicit switch via setUnfoldingGammaHalfAxis('z') produces a distinct cache key and recovers 0.5 + 0.5 = 1.0
+    await act(async () => {
+      mounted.result.current.setUnfoldingGammaHalfAxis('z');
+      await flushMicrotasks(4);
+    });
+    expect(mounted.result.current.unfoldingConfig?.kpathSpec?.gammaHalfAxis).toBe('z');
+    expect(mounted.result.current.unfoldingConfig?.unfoldedCacheKey).toBeNull();
+
+    await act(async () => {
+      expect(await mounted.result.current.runBandUnfolding()).toBe(true);
+      await flushMicrotasks(12);
+    });
+    const keyZ = mounted.result.current.unfoldingConfig?.unfoldedCacheKey;
+    expect(keyZ).toBeDefined();
+    expect(keyZ).not.toBe(keyAuto);
+    expect(mounted.result.current.unfoldingDiagnostics?.wavecarMode).toBe('gamma');
+    expect(mounted.result.current.unfoldingDiagnostics?.gammaHalfAxis).toBe('z');
+    expect(mounted.result.current.unfoldedBand?.weightsUp[0]).toBeCloseTo(0.0, 6);
+    expect(mounted.result.current.unfoldedBand?.weightsUp[1]).toBeCloseTo(0.5, 6);
+    expect(mounted.result.current.unfoldedBand?.weightsUp[2]).toBeCloseTo(0.5, 6);
+
+    await mounted.unmount();
+  });
+
+  it('invalidates unfolded cache key when standalone mode later attaches DOSCAR with a shifted referenceEFermi', async () => {
+    const built = buildIndependentWavecar({
+      lattice: SUPER_CUBIC_2X2X2,
+      encut: 50,
+      eFermi: 0.0,
+      rtag: 45200,
+      kPoints: [
+        { kFrac: [0, 0, 0], energiesUp: [-1.0, 8.0] },
+        { kFrac: [0.5, 0, 0], energiesUp: [-0.8, 8.2] },
+      ],
+    });
+    const { backend } = createSpyElectronicBackend();
+    const kpathSpec = {
+      vertices: [
+        { label: 'Γ', frac: [0, 0, 0] as Vec3 },
+        { label: 'X', frac: [0.5, 0, 0] as Vec3 },
+      ],
+      pointsPerSegment: 2,
+    };
+
+    const mounted = await renderHook<UseElectronicWorkspaceReturn, UseElectronicWorkspaceOptions>(
+      (props) => useElectronicWorkspace(props),
+      {
+        initialProps: {
+          projectIndex: null,
+          electronicGroups: [],
+          readNodeFileText: async () => ({
+            ok: false,
+            code: 'file-not-found',
+            message: 'standalone',
+          }),
+          readProjectFileTailText: async () => ({
+            ok: false,
+            code: 'file-not-found',
+            message: 'standalone',
+          }),
+          openProjectFileStream: async () => ({
+            ok: false,
+            code: 'file-not-found',
+            message: 'standalone',
+          }),
+          openProjectBinarySource: async () => ({
+            ok: false,
+            reason: 'not-found',
+            message: 'standalone',
+          }),
+          resolveEffectiveElementColor: DEFAULT_COLOR_RESOLVER,
+          electronicCacheOptions: { backend },
+          plotPrefsStorage: null,
+          forceUnfoldingFallback: true,
+        },
+      },
+    );
+
+    const wavecarFile = new File([built.buffer], 'WAVECAR', {
+      lastModified: 1_730_000_000_777,
+    });
+    await act(async () => {
+      expect(await mounted.result.current.loadStandaloneElectronicFiles([wavecarFile])).toBe(true);
+      await flushMicrotasks(12);
+    });
+
+    // Run 1 (no DOSCAR yet, E_F = WAVECAR 0.0 eV, window [-3, 3]): band 1 (+8.0 eV) is pruned (weight 0)
+    await act(async () => {
+      expect(
+        await mounted.result.current.runBandUnfolding({
+          matrix: M_2X2X2,
+          kpathSpec,
+          energyWindowRel: [-3, 3],
+        }),
+      ).toBe(true);
+      await flushMicrotasks(12);
+    });
+    const keyBeforeDoscar = mounted.result.current.unfoldingConfig?.unfoldedCacheKey;
+    expect(mounted.result.current.unfoldedBand?.weightsUp[0]).toBeCloseTo(1.0, 5);
+    expect(mounted.result.current.unfoldedBand?.weightsUp[1]).toBeCloseTo(0.0, 5);
+
+    // Attach DOSCAR shifting referenceEFermi to 7.5 eV -> band 1 (+8.0 eV) is now +0.5 eV inside [-3, 3]
+    const doscarFile = new File([makeDoscarText(7.5)], 'DOSCAR', {
+      lastModified: 1_730_000_000_888,
+    });
+    await act(async () => {
+      expect(await mounted.result.current.loadStandaloneElectronicFiles([doscarFile])).toBe(true);
+      await flushMicrotasks(12);
+    });
+
+    // Re-run with same [-3, 3] window MUST miss stale cache and include band 1 (+8.0 eV)
+    await act(async () => {
+      expect(
+        await mounted.result.current.runBandUnfolding({
+          matrix: M_2X2X2,
+          kpathSpec,
+          energyWindowRel: [-3, 3],
+        }),
+      ).toBe(true);
+      await flushMicrotasks(12);
+    });
+    const keyAfterDoscar = mounted.result.current.unfoldingConfig?.unfoldedCacheKey;
+    expect(keyAfterDoscar).not.toBe(keyBeforeDoscar);
+    expect(mounted.result.current.unfoldedBand?.weightsUp[1]).toBeCloseTo(1.0, 5);
+
+    await mounted.unmount();
+  });
+
+  it('preserves lightweight # CellStudio-Unfold v1 KPOINTS metadata across IDB base cache hits and falls back on legacy v1 records', async () => {
+    const superLat = mulMat3Independent(ASYM_M, PRIM_CUBIC);
+    const hybridWavecar = buildIndependentWavecar({
+      lattice: superLat,
+      encut: 50,
+      eFermi: 0,
+      rtag: 45210,
+      kPoints: [
+        // SCF prefix Gamma (-9.5 eV)
+        { kFrac: [0, 0, 0], energiesUp: [-9.5] },
+        // Band section [1, 3): Gamma (+1.25 eV) and (0.5, 0, 0) (+2.1 eV)
+        { kFrac: [0, 0, 0], energiesUp: [1.25] },
+        { kFrac: [0.5, 0, 0], energiesUp: [2.1] },
+      ],
+    });
+
+    const unfoldKpointsText = [
+      '# CellStudio-Unfold v1 M=2,1,0;0,1,0;0,0,1 nseg=2 path=G:0,0,0|X:0.5,0,0 scf=1',
+      '3',
+      'Reciprocal',
+      '  0.00000000  0.00000000  0.00000000  1.0',
+      '  0.00000000  0.00000000  0.00000000  0.0',
+      '  0.50000000  0.00000000  0.00000000  0.0',
+    ].join('\n');
+
+    const encoder = new TextEncoder();
+    const textByPath = new Map<string, string>([
+      ['matH/band/POSCAR', SAMPLE_SUPER_POSCAR],
+      ['matH/band/KPOINTS', unfoldKpointsText],
+      ['matH/band/EIGENVAL', makeEigenvalText(1.5)],
+      ['matH/dos/DOSCAR', makeDoscarText(0.0)],
+      ['matOther/band/POSCAR', SAMPLE_SUPER_POSCAR],
+      ['matOther/band/EIGENVAL', makeEigenvalText(1.8)],
+    ]);
+    const entries = [
+      ...Array.from(textByPath.entries()).map(([path, text]) => ({
+        path,
+        size: encoder.encode(text).byteLength,
+        lastModified: 1_730_000_000_000,
+      })),
+      {
+        path: 'matH/band/WAVECAR',
+        size: hybridWavecar.buffer.byteLength,
+        lastModified: 1_730_000_000_000,
+      },
+    ];
+    const projectIndex = scanProjectFiles(entries, {
+      projectName: 'HybridMetaProject',
+      sourceType: 'folder',
+      projectId: 'proj-hybrid-meta',
+    });
+    const groups = buildElectronicGroups(projectIndex);
+    const groupH = groups.find((g) => g.displayName === 'matH')!;
+
+    const findEntry = (nodeId: string, filePath: string) => {
+      const node = findProjectNodeById(projectIndex.rootNodes, nodeId);
+      if (!node) return null;
+      const wf = node.calculation?.wavecarFile ?? null;
+      if (wf && (wf.relativePath === filePath || wf.sourcePath === filePath)) {
+        return { node, fileEntry: wf };
+      }
+      const entry = node.calculation?.files.find(
+        (f) => f.relativePath === filePath || f.sourcePath === filePath,
+      );
+      return entry ? { node, fileEntry: entry } : null;
+    };
+
+    const readNodeFileText = vi.fn(
+      async (nodeId: string, overrideFilePath?: string): Promise<ReadNodeFileTextResult> => {
+        const path = overrideFilePath ?? '';
+        const resolved = findEntry(nodeId, path);
+        const text = textByPath.get(path);
+        if (!resolved || text === undefined) {
+          return { ok: false, code: 'file-not-found', message: `Missing ${path}` };
+        }
+        return { ok: true, text, node: resolved.node, fileEntry: resolved.fileEntry };
+      },
+    );
+
+    const openProjectBinarySource = vi.fn(
+      async (nodeId: string, fileRelativePath: string): Promise<OpenProjectBinarySourceResult> => {
+        const resolved = findEntry(nodeId, fileRelativePath);
+        if (!resolved) {
+          return { ok: false, reason: 'not-found', message: `Missing ${fileRelativePath}` };
+        }
+        return {
+          ok: true,
+          kind: 'zip-store-slice',
+          blob: new Blob([hybridWavecar.buffer]),
+          size: hybridWavecar.buffer.byteLength,
+          node: resolved.node,
+          fileEntry: resolved.fileEntry,
+        };
+      },
+    );
+
+    const { backend, savedRecords } = createSpyElectronicBackend();
+
+    const makeHookOptions = (): UseElectronicWorkspaceOptions => ({
+      projectIndex,
+      electronicGroups: groups,
+      readNodeFileText,
+      readProjectFileTailText: async () => ({
+        ok: false,
+        code: 'file-not-found',
+        message: 'no outcar',
+      }),
+      openProjectFileStream: async () => ({
+        ok: false,
+        code: 'file-not-found',
+        message: 'no procar',
+      }),
+      openProjectBinarySource,
+      resolveEffectiveElementColor: DEFAULT_COLOR_RESOLVER,
+      electronicCacheOptions: { backend },
+      plotPrefsStorage: null,
+      forceUnfoldingFallback: true,
+    });
+
+    // Session 1: cold load writes base cache entry with lightweight unfoldingKpointsMeta (zero raw KPOINTS text)
+    const session1 = await renderHook<UseElectronicWorkspaceReturn, UseElectronicWorkspaceOptions>(
+      (props) => useElectronicWorkspace(props),
+      { initialProps: makeHookOptions() },
+    );
+    await act(async () => {
+      expect(await session1.result.current.loadElectronicFromGroup(groupH)).toBe(true);
+      await flushMicrotasks(12);
+    });
+    const baseRecord = savedRecords.find((r) => r.payload.band !== null)!;
+    expect(baseRecord).toBeDefined();
+    expect(baseRecord.payload.unfoldingKpointsMeta?.transformMatrix).toEqual(ASYM_M);
+    expect(baseRecord.payload.unfoldingKpointsMeta?.scfCount).toBe(1);
+    expect(JSON.stringify(baseRecord.payload)).not.toContain('Reciprocal');
+    await session1.unmount();
+
+    // Session 2: fresh mount hits IDB base cache (0 file reads) -> runBandUnfolding() auto-fills matrix & scfKpointOffset=1
+    readNodeFileText.mockClear();
+    const session2 = await renderHook<UseElectronicWorkspaceReturn, UseElectronicWorkspaceOptions>(
+      (props) => useElectronicWorkspace(props),
+      { initialProps: makeHookOptions() },
+    );
+    await act(async () => {
+      expect(await session2.result.current.loadElectronicFromGroup(groupH)).toBe(true);
+      await flushMicrotasks(12);
+    });
+    expect(readNodeFileText).toHaveBeenCalledTimes(0);
+
+    await act(async () => {
+      expect(await session2.result.current.runBandUnfolding()).toBe(true);
+      await flushMicrotasks(12);
+    });
+    expect(readNodeFileText).toHaveBeenCalledTimes(0);
+    expect(session2.result.current.unfoldingConfig?.matrix).toEqual(ASYM_M);
+    expect(session2.result.current.unfoldingConfig?.kpathSpec?.scfKpointOffset).toBe(1);
+    // Band-section Gamma (+1.25 eV) matched, NOT SCF prefix Gamma (-9.5 eV)
+    expect(session2.result.current.unfoldedBand?.energiesUp[0]).toBeCloseTo(1.25, 6);
+    await session2.unmount();
+
+    // Session 3: simulate legacy v1 IDB base cache record lacking unfoldingKpointsMeta -> lazy fallback reads KPOINTS on demand
+    const legacyBasePayload = { ...baseRecord.payload };
+    delete (legacyBasePayload as Record<string, unknown>).unfoldingKpointsMeta;
+    await backend.putElectronicCache?.({
+      ...baseRecord,
+      payload: legacyBasePayload,
+    });
+
+    readNodeFileText.mockClear();
+    const session3 = await renderHook<UseElectronicWorkspaceReturn, UseElectronicWorkspaceOptions>(
+      (props) => useElectronicWorkspace(props),
+      { initialProps: makeHookOptions() },
+    );
+    await act(async () => {
+      expect(await session3.result.current.loadElectronicFromGroup(groupH)).toBe(true);
+      await flushMicrotasks(12);
+    });
+    expect(readNodeFileText).toHaveBeenCalledTimes(0);
+
+    await act(async () => {
+      expect(await session3.result.current.runBandUnfolding({ forceRecompute: true })).toBe(true);
+      await flushMicrotasks(12);
+    });
+    // Lazily read ONLY KPOINTS on demand (not EIGENVAL/DOSCAR)
+    expect(readNodeFileText).toHaveBeenCalledTimes(1);
+    expect(readNodeFileText.mock.calls[0]?.[1]).toBe('matH/band/KPOINTS');
+    expect(session3.result.current.unfoldingConfig?.matrix).toEqual(ASYM_M);
+    expect(session3.result.current.unfoldingConfig?.kpathSpec?.scfKpointOffset).toBe(1);
+    expect(session3.result.current.unfoldedBand?.energiesUp[0]).toBeCloseTo(1.25, 6);
+    await session3.unmount();
   });
 });

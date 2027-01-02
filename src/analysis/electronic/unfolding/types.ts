@@ -10,6 +10,8 @@ export type UnfoldingColorMode = 'monochrome' | 'weight-colormap' | 'projected';
 
 export type GammaHalfAxis = 'x' | 'z';
 
+export type WavecarMode = 'standard' | 'gamma' | 'soc';
+
 export type WavecarPrecision = 'single' | 'double';
 
 export type UnfoldingErrorCode =
@@ -34,12 +36,22 @@ export type UnfoldingWarningCode =
   | 'NON_INTEGER_SUPERCELL_MATRIX'
   | 'TIME_REVERSAL_KPOINT_MATCH'
   | 'MISSING_SUPERCELL_KPOINT'
-  | 'FALLBACK_HSQDTM_USED';
+  | 'FALLBACK_HSQDTM_USED'
+  | 'SCF_OFFSET_OUT_OF_RANGE';
 
 export interface UnfoldingWarning {
   readonly code: UnfoldingWarningCode;
   readonly message: string;
   readonly details?: Readonly<Record<string, number | string>>;
+}
+
+export interface UnfoldingDiagnostics {
+  readonly warnings: readonly UnfoldingWarning[];
+  readonly matchedKpoints: number;
+  readonly missingKpoints: number;
+  readonly timeReversalKpoints: number;
+  readonly wavecarMode: WavecarMode;
+  readonly gammaHalfAxis: GammaHalfAxis | undefined;
 }
 
 /**
@@ -188,6 +200,8 @@ export interface UnfoldWavecarOptions {
   readonly energyWindowRel?: readonly [number, number] | null;
   /** Gamma-only half-grid axis selection ('auto' | 'x' | 'z'). Default 'auto'. */
   readonly gammaHalfAxis?: 'auto' | GammaHalfAxis;
+  /** Hybrid/HSE06 SCF mesh prefix length; when > 0, restricts matching to [offset, nSuper). */
+  readonly scfKpointOffset?: number;
   readonly signal?: AbortSignal;
   readonly onProgress?: (progress: UnfoldingProgress) => void;
   readonly kMatchTolerance?: number;
@@ -200,6 +214,8 @@ export interface UnfoldingComputationResult {
   readonly matchedKpoints: number;
   readonly missingKpoints: number;
   readonly timeReversalKpoints: number;
+  readonly wavecarMode: WavecarMode;
+  readonly gammaHalfAxis: GammaHalfAxis | undefined;
 }
 
 export interface ExplicitKpointEntry {

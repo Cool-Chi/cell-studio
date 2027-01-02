@@ -13,7 +13,9 @@ import type {
   SpinDisplayFilter,
   UnfoldedBandData,
   UnfoldingColorMode,
+  UnfoldingDiagnostics,
   UnfoldingKPathVertex,
+  UnfoldingKpointsMetadata,
 } from '../../analysis/electronic';
 import type { Mat3, StructureState } from '../../core';
 import type { TranslateFn } from '../../i18n';
@@ -343,6 +345,8 @@ export interface ElectronicRawStash {
   procarBandStructure: BandStructureData | null;
   /** Tracks whether PROCAR must be re-parsed (e.g. structure or KPOINTS changed). */
   procarContextKey: string | null;
+  /** Lightweight parsed `# CellStudio-Unfold v1` KPOINTS metadata (never raw text). */
+  unfoldingKpointsMeta: UnfoldingKpointsMetadata | null;
   /** Standalone RAM-only WAVECAR File reference (never persisted to IndexedDB). */
   wavecarFile: File | null;
   wavecarMeta: ElectronicLoadedFileItem | null;
@@ -358,6 +362,7 @@ export interface ElectronicHotCacheEntry {
   readonly projectedBand: ProjectedBandData | null;
   readonly dosData: DosData | null;
   readonly unfoldedBand: UnfoldedBandData | null;
+  readonly unfoldingDiagnostics?: UnfoldingDiagnostics | null;
   readonly rawFermiInputs: RawFermiInputs;
   readonly structureFormula: string | null;
   readonly stash: ElectronicRawStash;
@@ -511,6 +516,7 @@ export interface UseElectronicWorkspaceReturn {
   readonly unfoldingStatus: UnfoldingStatus;
   readonly unfoldingError: string | null;
   readonly unfoldingConfig: ElectronicTabUnfoldingConfig | null;
+  readonly unfoldingDiagnostics: UnfoldingDiagnostics | null;
   readonly bandGap: BandGapResult | null;
   readonly fermiMode: ElectronicFermiMode;
   readonly setFermiMode: (mode: ElectronicFermiMode) => void;
@@ -577,6 +583,7 @@ export interface UseElectronicWorkspaceReturn {
   readonly clearBandUnfolding: () => void;
   readonly attachStandaloneWavecar: (file: File) => void;
   readonly setUnfoldingConfig: (config: ElectronicTabUnfoldingConfig | null) => void;
+  readonly setUnfoldingGammaHalfAxis: (axis: 'auto' | GammaHalfAxis) => void;
   readonly cancelElectronicLoad: () => void;
   readonly clearElectronicWorkspace: () => void;
   readonly toggleProjectionChannel: (channelId: string) => void;
@@ -724,6 +731,7 @@ export interface ElectronicWorkspaceRefs {
   readonly unfoldingStatusRef: MutableBox<UnfoldingStatus>;
   readonly unfoldingErrorRef: MutableBox<string | null>;
   readonly unfoldingConfigRef: MutableBox<ElectronicTabUnfoldingConfig | null>;
+  readonly unfoldingDiagnosticsRef: MutableBox<UnfoldingDiagnostics | null>;
   readonly rawFermiInputsRef: MutableBox<RawFermiInputs>;
   readonly structureFormulaRef: MutableBox<string | null>;
   readonly channelsStateRef: MutableBox<readonly ElectronicProjectionChannel[]>;
@@ -762,6 +770,7 @@ export interface ElectronicWorkspaceSetters {
   readonly setUnfoldingStatus: StateSetter<UnfoldingStatus>;
   readonly setUnfoldingError: StateSetter<string | null>;
   readonly setUnfoldingConfig: StateSetter<ElectronicTabUnfoldingConfig | null>;
+  readonly setUnfoldingDiagnostics: StateSetter<UnfoldingDiagnostics | null>;
   readonly setFermiMode: StateSetter<ElectronicFermiMode>;
   readonly setManualEFermi: StateSetter<number | null>;
   readonly setRawFermiInputs: StateSetter<RawFermiInputs>;
@@ -843,6 +852,7 @@ export interface CommittedUnfoldingSnapshot {
   readonly unfoldingStatus: UnfoldingStatus;
   readonly unfoldingError: string | null;
   readonly unfoldingConfig: ElectronicTabUnfoldingConfig | null;
+  readonly unfoldingDiagnostics: UnfoldingDiagnostics | null;
 }
 
 export interface ElectronicUnfoldingActionsController {
@@ -852,6 +862,7 @@ export interface ElectronicUnfoldingActionsController {
   readonly clearBandUnfolding: UseElectronicWorkspaceReturn['clearBandUnfolding'];
   readonly attachStandaloneWavecar: UseElectronicWorkspaceReturn['attachStandaloneWavecar'];
   readonly setUnfoldingConfig: UseElectronicWorkspaceReturn['setUnfoldingConfig'];
+  readonly setUnfoldingGammaHalfAxis: UseElectronicWorkspaceReturn['setUnfoldingGammaHalfAxis'];
 }
 
 export interface CommitElectronicPayloadParams {
@@ -861,6 +872,7 @@ export interface CommitElectronicPayloadParams {
   readonly dos: DosData | null;
   readonly unfoldedBand?: UnfoldedBandData | null;
   readonly unfoldingConfig?: ElectronicTabUnfoldingConfig | null;
+  readonly unfoldingDiagnostics?: UnfoldingDiagnostics | null;
   readonly rawFermiInputs: RawFermiInputs;
   readonly structureFormula: string | null;
   readonly loadedFromBinaryCache: boolean;

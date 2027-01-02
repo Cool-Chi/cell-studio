@@ -1,4 +1,8 @@
 import {
+  parseExplicitUnfoldingKpoints,
+  type UnfoldingDiagnostics,
+} from '../../analysis/electronic';
+import {
   applyManualGroupOverride,
   resolveElectronicBundle,
   resolveElectronicBundleForGroup,
@@ -16,6 +20,7 @@ import {
   collectUnfoldingSourcePaths,
   computeBundleCacheKey,
   createEmptyStash,
+  deriveFallbackUnfoldingDiagnostics,
   extractAvailableOrbitals,
   extractSpeciesForChannels,
   findMatchingGroupForNodeId,
@@ -137,6 +142,7 @@ export function createElectronicGroupLoaderController(
     refs.hotCacheRef.current.set(activeLoadedId, {
       ...existing,
       unfoldedBand: refs.unfoldedBandRef.current,
+      unfoldingDiagnostics: refs.unfoldingDiagnosticsRef.current,
       stash: refs.stashRef.current,
       channelsState: refs.channelsStateRef.current,
       // While color lock is active, keep each hot-cached tab's original un-locked overrides intact.
@@ -160,6 +166,7 @@ export function createElectronicGroupLoaderController(
     refs.unfoldingStatusRef.current = 'idle';
     refs.unfoldingErrorRef.current = null;
     refs.unfoldingConfigRef.current = null;
+    refs.unfoldingDiagnosticsRef.current = null;
     refs.rawFermiInputsRef.current = EMPTY_RAW_FERMI_INPUTS;
     refs.structureFormulaRef.current = null;
     refs.channelsStateRef.current = [];
@@ -171,6 +178,7 @@ export function createElectronicGroupLoaderController(
     setters.setUnfoldingStatus('idle');
     setters.setUnfoldingError(null);
     setters.setUnfoldingConfig(null);
+    setters.setUnfoldingDiagnostics(null);
     setters.setStructureFormula(null);
     setters.setRawFermiInputs(EMPTY_RAW_FERMI_INPUTS);
     setters.setChannelsState([]);
@@ -197,6 +205,9 @@ export function createElectronicGroupLoaderController(
     const nextUnfoldedBand = entry.unfoldedBand ?? null;
     const nextUnfoldingStatus = nextUnfoldedBand ? 'ready' : 'idle';
     const nextUnfoldingConfig = cloneUnfoldingConfig(tab.unfoldingConfig);
+    const nextUnfoldingDiagnostics: UnfoldingDiagnostics | null = nextUnfoldedBand
+      ? (entry.unfoldingDiagnostics ?? deriveFallbackUnfoldingDiagnostics(nextUnfoldedBand))
+      : null;
 
     refs.stashRef.current = entry.stash;
     refs.activeLoadedTabIdRef.current = tab.id;
@@ -210,12 +221,14 @@ export function createElectronicGroupLoaderController(
     refs.unfoldingStatusRef.current = nextUnfoldingStatus;
     refs.unfoldingErrorRef.current = null;
     refs.unfoldingConfigRef.current = nextUnfoldingConfig;
+    refs.unfoldingDiagnosticsRef.current = nextUnfoldingDiagnostics;
     refs.committedUnfoldingSnapshotRef.current = {
       tabId: tab.id,
       unfoldedBand: nextUnfoldedBand,
       unfoldingStatus: nextUnfoldingStatus,
       unfoldingError: null,
       unfoldingConfig: nextUnfoldingConfig,
+      unfoldingDiagnostics: nextUnfoldingDiagnostics,
     };
     refs.rawFermiInputsRef.current = entry.rawFermiInputs;
     refs.structureFormulaRef.current = entry.structureFormula ?? tab.structureFormula;
@@ -266,6 +279,7 @@ export function createElectronicGroupLoaderController(
     setters.setUnfoldingStatus(nextUnfoldingStatus);
     setters.setUnfoldingError(null);
     setters.setUnfoldingConfig(nextUnfoldingConfig);
+    setters.setUnfoldingDiagnostics(nextUnfoldingDiagnostics);
     setters.setRawFermiInputs(entry.rawFermiInputs);
     setters.setFermiMode(tab.fermiOverride.mode);
     setters.setManualEFermi(tab.fermiOverride.manualEFermi);
@@ -335,6 +349,13 @@ export function createElectronicGroupLoaderController(
       p.unfoldingConfig !== undefined
         ? cloneUnfoldingConfig(p.unfoldingConfig)
         : cloneUnfoldingConfig(existingTab?.unfoldingConfig ?? null);
+    const nextUnfoldingDiagnostics: UnfoldingDiagnostics | null = nextUnfoldedBand
+      ? (p.unfoldingDiagnostics !== undefined
+          ? p.unfoldingDiagnostics
+          : p.isSameGroup && targetTabId !== null && targetTabId === refs.activeLoadedTabIdRef.current
+            ? refs.unfoldingDiagnosticsRef.current
+            : deriveFallbackUnfoldingDiagnostics(nextUnfoldedBand))
+      : null;
 
     refs.bandDataRef.current = p.band;
     refs.projectedBandRef.current = p.projected;
@@ -343,12 +364,14 @@ export function createElectronicGroupLoaderController(
     refs.unfoldingStatusRef.current = nextUnfoldingStatus;
     refs.unfoldingErrorRef.current = null;
     refs.unfoldingConfigRef.current = nextUnfoldingConfig;
+    refs.unfoldingDiagnosticsRef.current = nextUnfoldingDiagnostics;
     refs.committedUnfoldingSnapshotRef.current = {
       tabId: targetTabId,
       unfoldedBand: nextUnfoldedBand,
       unfoldingStatus: nextUnfoldingStatus,
       unfoldingError: null,
       unfoldingConfig: nextUnfoldingConfig,
+      unfoldingDiagnostics: nextUnfoldingDiagnostics,
     };
     refs.rawFermiInputsRef.current = p.rawFermiInputs;
     refs.structureFormulaRef.current = p.structureFormula;
@@ -370,6 +393,7 @@ export function createElectronicGroupLoaderController(
     setters.setUnfoldingStatus(nextUnfoldingStatus);
     setters.setUnfoldingError(null);
     setters.setUnfoldingConfig(nextUnfoldingConfig);
+    setters.setUnfoldingDiagnostics(nextUnfoldingDiagnostics);
     setters.setLoadedFiles(p.loadedFiles);
     setters.setUncachedFiles(p.uncachedFiles);
     setters.setWarningMessages(p.warnings);
@@ -475,6 +499,7 @@ export function createElectronicGroupLoaderController(
         projectedBand: p.projected,
         dosData: p.dos,
         unfoldedBand: nextUnfoldedBand,
+        unfoldingDiagnostics: nextUnfoldingDiagnostics,
         rawFermiInputs: p.rawFermiInputs,
         structureFormula: p.structureFormula,
         stash: refs.stashRef.current,
@@ -675,6 +700,13 @@ export function createElectronicGroupLoaderController(
       refs.disablePersistentElectronicCacheRef?.current === true &&
       activeProjectId !== STANDALONE_ELECTRONIC_CACHE_PROJECT_ID;
 
+    const parsedUnfoldingKpointsMeta = stash.kpointsText
+      ? (parseExplicitUnfoldingKpoints(stash.kpointsText)?.metadata ?? null)
+      : stash.unfoldingKpointsMeta;
+    if (parsedUnfoldingKpointsMeta) {
+      stash.unfoldingKpointsMeta = parsedUnfoldingKpointsMeta;
+    }
+
     if (!skipPersistentCacheWrite) {
       writeThroughGuardedElectronicCache({
         cacheKey: binaryCacheWriteKey,
@@ -690,6 +722,7 @@ export function createElectronicGroupLoaderController(
         projected: nextProjected,
         dos: nextDos,
         rawFermiInputs: nextRawFermiInputs,
+        unfoldingKpointsMeta: parsedUnfoldingKpointsMeta,
         structureFormula: resolvedFormula,
       });
     }
@@ -812,6 +845,7 @@ export function createElectronicGroupLoaderController(
       }
 
       let restoredUnfolded = null;
+      let restoredUnfoldingDiagnostics: UnfoldingDiagnostics | null = null;
       const existingTargetTab = targetTabId
         ? refs.tabsStateRef.current.tabs.find((t) => t.id === targetTabId) ?? null
         : null;
@@ -832,10 +866,16 @@ export function createElectronicGroupLoaderController(
         if (unfoldedHit.status === 'aborted') return false;
         if (unfoldedHit.status === 'hit' && unfoldedHit.unfolded) {
           restoredUnfolded = unfoldedHit.unfolded;
+          restoredUnfoldingDiagnostics =
+            unfoldedHit.diagnostics ?? deriveFallbackUnfoldingDiagnostics(unfoldedHit.unfolded);
         }
       }
 
-      refs.stashRef.current = createEmptyStash();
+      const cachedStash = createEmptyStash();
+      if (cachedData.unfoldingKpointsMeta) {
+        cachedStash.unfoldingKpointsMeta = cachedData.unfoldingKpointsMeta;
+      }
+      refs.stashRef.current = cachedStash;
       const isSameGroup =
         refs.loadedGroupIdRef.current !== null &&
         refs.loadedGroupIdRef.current === bundle.groupId;
@@ -845,6 +885,7 @@ export function createElectronicGroupLoaderController(
         projected: cachedData.projected,
         dos: cachedData.dos,
         unfoldedBand: restoredUnfolded,
+        unfoldingDiagnostics: restoredUnfoldingDiagnostics,
         rawFermiInputs: buildRawFermiInputsFromCachedEntry(
           cachedData.fermi,
           cachedData.dos,
@@ -1053,6 +1094,7 @@ export function createElectronicGroupLoaderController(
 
         if (cacheResult.status === 'hit' && cacheResult.data) {
           let restoredUnfolded = null;
+          let restoredUnfoldingDiagnostics: UnfoldingDiagnostics | null = null;
           const unfoldedKey = tab.unfoldingConfig?.unfoldedCacheKey ?? null;
           if (unfoldedKey) {
             const unfoldedHit = await tryReadGuardedUnfoldedCache({
@@ -1066,20 +1108,28 @@ export function createElectronicGroupLoaderController(
             if (unfoldedHit.status === 'aborted') return false;
             if (unfoldedHit.status === 'hit' && unfoldedHit.unfolded) {
               restoredUnfolded = unfoldedHit.unfolded;
+              restoredUnfoldingDiagnostics =
+                unfoldedHit.diagnostics ??
+                deriveFallbackUnfoldingDiagnostics(unfoldedHit.unfolded);
             }
           }
 
           const cachedData = cacheResult.data;
-          refs.stashRef.current = createEmptyStash();
-          if (bundle.wavecar) {
-            refs.stashRef.current.wavecarMeta = makeLoadedFileMeta('wavecar', bundle.wavecar.entry);
+          const cachedStash = createEmptyStash();
+          if (cachedData.unfoldingKpointsMeta) {
+            cachedStash.unfoldingKpointsMeta = cachedData.unfoldingKpointsMeta;
           }
+          if (bundle.wavecar) {
+            cachedStash.wavecarMeta = makeLoadedFileMeta('wavecar', bundle.wavecar.entry);
+          }
+          refs.stashRef.current = cachedStash;
           commitReadyPayload({
             targetTabId: tab.id,
             band: cachedData.band,
             projected: cachedData.projected,
             dos: cachedData.dos,
             unfoldedBand: restoredUnfolded,
+            unfoldingDiagnostics: restoredUnfoldingDiagnostics,
             rawFermiInputs: buildRawFermiInputsFromCachedEntry(
               cachedData.fermi,
               cachedData.dos,
@@ -1275,6 +1325,7 @@ export function createElectronicGroupLoaderController(
     if (cacheResult.status === 'aborted') return false;
 
     let restoredStandaloneUnfolded = null;
+    let restoredStandaloneUnfoldingDiagnostics: UnfoldingDiagnostics | null = null;
     const standaloneUnfoldedKey = tab.unfoldingConfig?.unfoldedCacheKey ?? null;
     if (standaloneUnfoldedKey && !bypassCache) {
       const unfoldedHit = await tryReadGuardedUnfoldedCache({
@@ -1288,6 +1339,8 @@ export function createElectronicGroupLoaderController(
       if (unfoldedHit.status === 'aborted') return false;
       if (unfoldedHit.status === 'hit' && unfoldedHit.unfolded) {
         restoredStandaloneUnfolded = unfoldedHit.unfolded;
+        restoredStandaloneUnfoldingDiagnostics =
+          unfoldedHit.diagnostics ?? deriveFallbackUnfoldingDiagnostics(unfoldedHit.unfolded);
       }
     }
 
@@ -1315,13 +1368,18 @@ export function createElectronicGroupLoaderController(
                 : null,
           }
         : EMPTY_RAW_FERMI_INPUTS;
-      refs.stashRef.current = createEmptyStash();
+      const cachedStash = createEmptyStash();
+      if (cachedData?.unfoldingKpointsMeta) {
+        cachedStash.unfoldingKpointsMeta = cachedData.unfoldingKpointsMeta;
+      }
+      refs.stashRef.current = cachedStash;
       commitReadyPayload({
         targetTabId: tab.id,
         band: cachedData?.band ?? null,
         projected: cachedData?.projected ?? null,
         dos: cachedData?.dos ?? null,
         unfoldedBand: restoredStandaloneUnfolded,
+        unfoldingDiagnostics: restoredStandaloneUnfoldingDiagnostics,
         rawFermiInputs,
         structureFormula: cachedData?.structureFormula ?? tab.structureFormula,
         loadedFromBinaryCache: true,
