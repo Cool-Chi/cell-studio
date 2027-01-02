@@ -13,6 +13,7 @@ import {
   Circle,
   Flame,
   FolderOpen,
+  Info,
   Palette,
   Play,
   Plus,
@@ -29,9 +30,11 @@ import {
   inferTransformMatrix,
   validateTransformMatrix,
   type BravaisPresetId,
+  type GammaHalfAxis,
   type MatrixInferenceResult,
   type UnfoldedBandData,
   type UnfoldingColorMode,
+  type UnfoldingDiagnostics,
   type UnfoldingKPathVertex,
 } from '../../../analysis/electronic';
 import { parsePoscar, type Mat3, type Vec3 } from '../../../core';
@@ -73,6 +76,7 @@ export interface ElectronicUnfoldingSectionProps {
   readonly unfoldingStatus: UnfoldingStatus;
   readonly unfoldingError: string | null;
   readonly unfoldingConfig: ElectronicTabUnfoldingConfig | null;
+  readonly unfoldingDiagnostics?: UnfoldingDiagnostics | null;
   readonly progress: ElectronicParseProgress;
   readonly plotSettings: ElectronicPlotSettings;
   readonly activeUnfoldMinWeight: number;
@@ -83,12 +87,107 @@ export interface ElectronicUnfoldingSectionProps {
   ) => Promise<LoadNodeStructureResult>;
   readonly onAttachWavecar: (file: File) => void;
   readonly onSetUnfoldingConfig: (config: ElectronicTabUnfoldingConfig | null) => void;
+  readonly onSetGammaHalfAxis?: (axis: 'auto' | GammaHalfAxis) => void;
   readonly onRunUnfolding: (input?: RunBandUnfoldingInput) => Promise<boolean>;
   readonly onCancelUnfolding: () => void;
   readonly onClearUnfolding: () => void;
   readonly onSchedulePlotSettingsPatch: (patch: Partial<ElectronicPlotSettings>) => void;
   readonly onUpdatePlotSettings: (patch: Partial<ElectronicPlotSettings>) => void;
   readonly onOpenUnfoldingKpoints?: (initialMatrix?: Mat3 | null) => void;
+}
+
+export interface UnfoldingDiagnosticsBannerModel {
+  readonly kind: 'all-missing' | 'partial-missing' | 'info-only';
+  readonly role: 'alert' | 'status';
+  readonly matchedKpoints: number;
+  readonly missingKpoints: number;
+  readonly totalKpoints: number;
+  readonly hasTimeReversal: boolean;
+  readonly timeReversalCount: number;
+  readonly hasFallbackHsqdtm: boolean;
+  readonly scfOffsetDetail: {
+    readonly offset: number;
+    readonly total: number;
+  } | null;
+}
+
+export function classifyUnfoldingDiagnosticsBanner(
+  diagnostics: UnfoldingDiagnostics | null | undefined,
+): UnfoldingDiagnosticsBannerModel | null {
+  if (!diagnostics) return null;
+
+  const scfWarn =
+    diagnostics.warnings.find((w) => w.code === 'SCF_OFFSET_OUT_OF_RANGE') ?? null;
+  const trWarn =
+    diagnostics.warnings.find((w) => w.code === 'TIME_REVERSAL_KPOINT_MATCH') ?? null;
+  const hasFallbackHsqdtm = diagnostics.warnings.some(
+    (w) => w.code === 'FALLBACK_HSQDTM_USED',
+  );
+  const rawTrCount =
+    diagnostics.timeReversalKpoints > 0
+      ? diagnostics.timeReversalKpoints
+      : typeof trWarn?.details?.timeReversalCount === 'number'
+        ? trWarn.details.timeReversalCount
+        : 0;
+  const hasTimeReversal = rawTrCount > 0 || trWarn !== null;
+
+  const scfOffsetDetail =
+    scfWarn &&
+    typeof scfWarn.details?.scfKpointOffset === 'number' &&
+    typeof scfWarn.details?.totalSuperKpoints === 'number'
+      ? {
+          offset: scfWarn.details.scfKpointOffset,
+          total: scfWarn.details.totalSuperKpoints,
+        }
+      : null;
+
+  const matchedKpoints = Math.max(0, diagnostics.matchedKpoints);
+  const missingKpoints = Math.max(0, diagnostics.missingKpoints);
+  const totalKpoints = matchedKpoints + missingKpoints;
+
+  if (missingKpoints > 0 && matchedKpoints === 0) {
+    return {
+      kind: 'all-missing',
+      role: 'alert',
+      matchedKpoints,
+      missingKpoints,
+      totalKpoints,
+      hasTimeReversal,
+      timeReversalCount: rawTrCount,
+      hasFallbackHsqdtm,
+      scfOffsetDetail,
+    };
+  }
+
+  if (missingKpoints > 0 && matchedKpoints > 0) {
+    return {
+      kind: 'partial-missing',
+      role: 'status',
+      matchedKpoints,
+      missingKpoints,
+      totalKpoints,
+      hasTimeReversal,
+      timeReversalCount: rawTrCount,
+      hasFallbackHsqdtm,
+      scfOffsetDetail,
+    };
+  }
+
+  if (hasTimeReversal || hasFallbackHsqdtm) {
+    return {
+      kind: 'info-only',
+      role: 'status',
+      matchedKpoints,
+      missingKpoints: 0,
+      totalKpoints,
+      hasTimeReversal,
+      timeReversalCount: rawTrCount,
+      hasFallbackHsqdtm,
+      scfOffsetDetail: null,
+    };
+  }
+
+  return null;
 }
 
 interface VertexDraft {
@@ -233,6 +332,7 @@ export const ElectronicUnfoldingSection = memo(function ElectronicUnfoldingSecti
   unfoldingStatus,
   unfoldingError,
   unfoldingConfig,
+  unfoldingDiagnostics = null,
   progress,
   plotSettings,
   activeUnfoldMinWeight,
@@ -240,6 +340,7 @@ export const ElectronicUnfoldingSection = memo(function ElectronicUnfoldingSecti
   loadNodeStructure,
   onAttachWavecar,
   onSetUnfoldingConfig,
+  onSetGammaHalfAxis,
   onRunUnfolding,
   onCancelUnfolding,
   onClearUnfolding,
@@ -275,13 +376,20 @@ export const ElectronicUnfoldingSection = memo(function ElectronicUnfoldingSecti
   const [inferenceInfo, setInferenceInfo] = useState<MatrixInferenceResult | null>(null);
   const [inferenceError, setInferenceError] = useState<string | null>(null);
   const [seededFromMetadata, setSeededFromMetadata] = useState<boolean>(false);
+  const [gammaAxisDraft, setGammaAxisDraft] = useState<'auto' | GammaHalfAxis>(
+    () => unfoldingConfig?.kpathSpec?.gammaHalfAxis ?? 'auto',
+  );
+  const [pendingGammaRecompute, setPendingGammaRecompute] = useState<boolean>(false);
 
-  // Sync draft when active tab/config changes externally (e.g. tab switch or # CellStudio-Unfold seed)
+  // Sync draft when active tab/config changes externally (e.g. tab switch or # CellStudio-Unfold seed).
+  // Intentionally excludes gammaHalfAxis so switching vasp_gam axis never clobbers unsaved drafts
+  // or falsely marks the form as seeded from KPOINTS metadata.
   const configSyncKey = useMemo(() => {
     if (!unfoldingConfig) return 'none';
     return JSON.stringify({
       m: unfoldingConfig.matrix,
-      k: unfoldingConfig.kpathSpec,
+      v: unfoldingConfig.kpathSpec?.vertices ?? null,
+      n: unfoldingConfig.kpathSpec?.pointsPerSegment ?? null,
       w: unfoldingConfig.wavecarPath,
     });
   }, [unfoldingConfig]);
@@ -302,6 +410,14 @@ export const ElectronicUnfoldingSection = memo(function ElectronicUnfoldingSecti
       setSeededFromMetadata(true);
     }
   }, [configSyncKey, unfoldingConfig]);
+
+  useEffect(() => {
+    setGammaAxisDraft(unfoldingConfig?.kpathSpec?.gammaHalfAxis ?? 'auto');
+  }, [unfoldingConfig?.kpathSpec?.gammaHalfAxis, unfoldingConfig?.wavecarPath]);
+
+  useEffect(() => {
+    setPendingGammaRecompute(false);
+  }, [unfoldingDiagnostics, unfoldingStatus, unfoldedBand]);
 
   const wavecarInfo = useMemo(
     () => resolveWavecarSourceStatus(activeBundle, loadedFiles, unfoldingConfig),
@@ -377,14 +493,15 @@ export const ElectronicUnfoldingSection = memo(function ElectronicUnfoldingSecti
       ...(unfoldingConfig?.kpathSpec?.energyWindowRel !== undefined
         ? { energyWindowRel: unfoldingConfig.kpathSpec.energyWindowRel }
         : {}),
-      ...(unfoldingConfig?.kpathSpec?.gammaHalfAxis !== undefined
-        ? { gammaHalfAxis: unfoldingConfig.kpathSpec.gammaHalfAxis }
+      ...(unfoldingConfig?.kpathSpec?.gammaHalfAxis !== undefined ||
+      gammaAxisDraft !== 'auto'
+        ? { gammaHalfAxis: gammaAxisDraft }
         : {}),
       ...(unfoldingConfig?.kpathSpec?.scfKpointOffset !== undefined
         ? { scfKpointOffset: unfoldingConfig.kpathSpec.scfKpointOffset }
         : {}),
     };
-  }, [parsedVertices, parsedNseg, unfoldingConfig?.kpathSpec]);
+  }, [gammaAxisDraft, parsedVertices, parsedNseg, unfoldingConfig?.kpathSpec]);
 
   const commitConfigDraft = useCallback(
     (nextMatrix: Mat3, nextKpathSpec: UnfoldingKPathSpec | null) => {
@@ -401,7 +518,8 @@ export const ElectronicUnfoldingSection = memo(function ElectronicUnfoldingSecti
       };
       lastSyncedKeyRef.current = JSON.stringify({
         m: nextConfig.matrix,
-        k: nextConfig.kpathSpec,
+        v: nextConfig.kpathSpec?.vertices ?? null,
+        n: nextConfig.kpathSpec?.pointsPerSegment ?? null,
         w: nextConfig.wavecarPath,
       });
       onSetUnfoldingConfig(nextConfig);
@@ -547,13 +665,39 @@ export const ElectronicUnfoldingSection = memo(function ElectronicUnfoldingSecti
     [],
   );
 
+  const isGammaOnlyMode = unfoldingDiagnostics?.wavecarMode === 'gamma';
+
+  const diagnosticsBanner = useMemo(
+    () =>
+      unfoldingStatus === 'ready'
+        ? classifyUnfoldingDiagnosticsBanner(unfoldingDiagnostics)
+        : null,
+    [unfoldingDiagnostics, unfoldingStatus],
+  );
+
+  const handleGammaHalfAxisChange = useCallback(
+    (e: ChangeEvent<HTMLSelectElement>) => {
+      const raw = e.target.value;
+      const nextAxis: 'auto' | GammaHalfAxis =
+        raw === 'x' || raw === 'z' ? raw : 'auto';
+      setGammaAxisDraft(nextAxis);
+      onSetGammaHalfAxis?.(nextAxis);
+      if (unfoldingStatus === 'ready') {
+        setPendingGammaRecompute(true);
+      }
+    },
+    [onSetGammaHalfAxis, unfoldingStatus],
+  );
+
   const handleRun = useCallback(() => {
     if (!matrixCheck.valid || !currentKpathSpec) return;
+    setPendingGammaRecompute(false);
     void onRunUnfolding({
       matrix: matrixCheck.matrix,
       kpathSpec: currentKpathSpec,
+      ...(isGammaOnlyMode ? { gammaHalfAxis: gammaAxisDraft } : {}),
     });
-  }, [currentKpathSpec, matrixCheck, onRunUnfolding]);
+  }, [currentKpathSpec, gammaAxisDraft, isGammaOnlyMode, matrixCheck, onRunUnfolding]);
 
   const errorGuidanceKind = useMemo(
     () =>
@@ -1041,6 +1185,131 @@ export const ElectronicUnfoldingSection = memo(function ElectronicUnfoldingSecti
               {errorGuidanceKind === 'permission' && (
                 <p className="text-[var(--color-text-muted)]">
                   {t('electronic.unfoldingPermissionHint')}
+                </p>
+              )}
+            </div>
+          )}
+
+          {diagnosticsBanner?.kind === 'all-missing' && (
+            <div
+              role="alert"
+              data-testid="unfolding-diag-alert"
+              className="flex items-start gap-2 border-l-2 border-[var(--color-danger)] bg-[var(--color-danger-subtle)] px-2.5 py-2 text-[length:var(--text-sm)] leading-[1.45] text-[var(--color-text)]"
+            >
+              <AlertTriangle
+                className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--color-danger)]"
+                aria-hidden="true"
+              />
+              <div className="min-w-0 flex-1 space-y-1 break-words">
+                <p className="font-semibold text-[var(--color-danger)] tabular-nums">
+                  {t('electronic.unfoldingDiagAllMissingTitle', {
+                    missing: diagnosticsBanner.missingKpoints,
+                    total: diagnosticsBanner.totalKpoints,
+                  })}
+                </p>
+                <p>{t('electronic.unfoldingDiagAllMissingHint')}</p>
+                {diagnosticsBanner.scfOffsetDetail && (
+                  <p className="text-[var(--color-text-muted)] tabular-nums">
+                    {t('electronic.unfoldingDiagScfOffsetDetail', {
+                      offset: diagnosticsBanner.scfOffsetDetail.offset,
+                      total: diagnosticsBanner.scfOffsetDetail.total,
+                    })}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+
+          {diagnosticsBanner?.kind === 'partial-missing' && (
+            <div
+              role="status"
+              data-testid="unfolding-diag-warning"
+              className="flex items-start gap-2 border-l-2 border-[var(--color-warning)] bg-[var(--color-warning-subtle)] px-2.5 py-2 text-[length:var(--text-sm)] leading-[1.45] text-[var(--color-text)]"
+            >
+              <AlertTriangle
+                className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--color-warning)]"
+                aria-hidden="true"
+              />
+              <div className="min-w-0 flex-1 space-y-1 break-words">
+                <p className="font-semibold text-[var(--color-warning)] tabular-nums">
+                  {t('electronic.unfoldingDiagPartialMissingTitle', {
+                    matched: diagnosticsBanner.matchedKpoints,
+                    total: diagnosticsBanner.totalKpoints,
+                    missing: diagnosticsBanner.missingKpoints,
+                  })}
+                </p>
+                <p>{t('electronic.unfoldingDiagPartialMissingHint')}</p>
+                {diagnosticsBanner.scfOffsetDetail && (
+                  <p className="text-[var(--color-text-muted)] tabular-nums">
+                    {t('electronic.unfoldingDiagScfOffsetDetail', {
+                      offset: diagnosticsBanner.scfOffsetDetail.offset,
+                      total: diagnosticsBanner.scfOffsetDetail.total,
+                    })}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+
+          {diagnosticsBanner?.kind === 'info-only' && (
+            <div
+              role="status"
+              data-testid="unfolding-diag-info"
+              className="flex items-start gap-1.5 border-l-2 border-[var(--color-accent)] bg-[var(--color-surface-subtle)] px-2.5 py-1.5 text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-text-muted)]"
+            >
+              <Info
+                className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]"
+                aria-hidden="true"
+              />
+              <p className="min-w-0 flex-1 break-words tabular-nums">
+                {diagnosticsBanner.hasTimeReversal &&
+                diagnosticsBanner.hasFallbackHsqdtm &&
+                diagnosticsBanner.timeReversalCount > 0
+                  ? t('electronic.unfoldingDiagCombinedInfoNote', {
+                      count: diagnosticsBanner.timeReversalCount,
+                    })
+                  : diagnosticsBanner.hasTimeReversal &&
+                      diagnosticsBanner.hasFallbackHsqdtm
+                    ? `${t('electronic.unfoldingDiagTimeReversalFallbackNote')} ${t('electronic.unfoldingDiagFallbackHsqdtmNote')}`
+                    : diagnosticsBanner.hasTimeReversal
+                      ? diagnosticsBanner.timeReversalCount > 0
+                        ? t('electronic.unfoldingDiagTimeReversalNote', {
+                            count: diagnosticsBanner.timeReversalCount,
+                          })
+                        : t('electronic.unfoldingDiagTimeReversalFallbackNote')
+                      : t('electronic.unfoldingDiagFallbackHsqdtmNote')}
+              </p>
+            </div>
+          )}
+
+          {isGammaOnlyMode && (
+            <div
+              data-testid="unfolding-gamma-axis-control"
+              className="space-y-1.5 border-t border-[var(--color-border)] pt-2"
+            >
+              <label className="block space-y-1">
+                <span className="block text-[length:var(--text-sm)] font-medium text-[var(--color-text)]">
+                  {t('electronic.unfoldingGammaAxisLabel')}
+                </span>
+                <select
+                  data-testid="unfolding-gamma-axis-select"
+                  aria-label={t('electronic.unfoldingGammaAxisAria')}
+                  value={gammaAxisDraft}
+                  onChange={handleGammaHalfAxisChange}
+                  className={SELECT_CLASS}
+                >
+                  <option value="auto">{t('electronic.unfoldingGammaAxisAuto')}</option>
+                  <option value="x">{t('electronic.unfoldingGammaAxisX')}</option>
+                  <option value="z">{t('electronic.unfoldingGammaAxisZ')}</option>
+                </select>
+              </label>
+              {pendingGammaRecompute && unfoldingStatus === 'ready' && (
+                <p
+                  role="status"
+                  data-testid="unfolding-gamma-recompute-hint"
+                  className="text-[length:var(--text-sm)] leading-[1.4] text-[var(--color-accent)] break-words"
+                >
+                  {t('electronic.unfoldingGammaRecomputeHint')}
                 </p>
               )}
             </div>
