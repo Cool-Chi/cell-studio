@@ -12,6 +12,7 @@ import {
   computeAutoDosMax,
   computeElectronicDataBounds,
   prepareElectronicPlotDataCache,
+  resolveActiveSpinGap,
   resolveEnergySliderTrack,
   type EnergySliderTrackMode,
   type PlotLayoutMode,
@@ -475,16 +476,10 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
   const activeUnfoldPointScale =
     sliderDrafts.unfoldPointScale ?? workspace.plotSettings.unfoldPointScale;
 
-  const activeSpinGap =
-    isSpinPolarized &&
-    workspace.plotSettings.spinDisplay === 'up' &&
-    workspace.bandGap?.spinUp
-      ? workspace.bandGap.spinUp
-      : isSpinPolarized &&
-          workspace.plotSettings.spinDisplay === 'down' &&
-          workspace.bandGap?.spinDown
-        ? workspace.bandGap.spinDown
-        : workspace.bandGap?.overall ?? null;
+  const activeSpinGap = useMemo(
+    () => resolveActiveSpinGap(workspace.bandGap, workspace.plotSettings.spinDisplay),
+    [workspace.bandGap, workspace.plotSettings.spinDisplay],
+  );
 
   const skipBandGapHint = useMemo<string | null>(() => {
     if (!workspace.plotSettings.skipBandGap) return null;
@@ -780,6 +775,7 @@ export const ElectronicControlPanel = memo(function ElectronicControlPanel({
               groupName={workspace.groupName}
               bandGap={workspace.bandGap}
               activeSpinGap={activeSpinGap}
+              bandEdgeAnalysis={workspace.bandEdgeAnalysis ?? null}
               activeGapPairIndex={workspace.plotSettings.activeGapPairIndex}
               showGapMarkers={workspace.plotSettings.showGapMarkers}
               eFermi={workspace.resolvedFermi.eFermi}

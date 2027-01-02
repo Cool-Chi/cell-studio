@@ -89,6 +89,7 @@ CellStudio 為純前端 VASP 晶體結構編輯與電子結構分析 PWA. `src/A
 - 嚴禁 `setState` updater 含 I/O 或通知副作用; 保留世代/Abort 回滾, 寫穿守衛, IDB 自癒與 `openNodeSeqRef` 防護 (ADR-065, ADR-068)
 - 反折疊採 ES Worker 零複製回傳與降級執行, 診斷結果寫穿壓縮快取並於控制面板分級呈現 (僅 Gamma-only 顯示 `NGXhalf / NGZhalf` 覆寫); 共用出圖比例與解析度解耦矩陣 (ADR-076, ADR-077, ADR-081)
 - 繪圖與出版匯出採單源無頭 SVG (動態邊距, `E_VBM` 下標, `eFermi === null` 安全零點回退並切換雙語絕對能量軸且隱藏無效 `E_F` 虛線, 圖例零重渲染拖曳); 工作區於 `fermiMode === 'manual'` 改採 `method: 'fermi'` 即時重算能隙並維持 `'auto'` 預設相容 (ADR-035, ADR-039, ADR-082, Guard design/svg-min-font-size-13)
+- 帶邊分析無頭引擎 (`src/analysis/electronic/bandEdgeAnalysis.ts`) 以純函式計算拋物線載子有效質量 (`m_e*`, `m_h*`, 嚴守倒空間 k 軸校正與斷點/轉向支路隔離) 與 VBM/CBM 三階軌域歸屬 (簡併帶平均與反折疊零複製 PROCAR 查表); `useElectronicWorkspace` 以獨立 `useMemo` 解耦繪圖滑桿重算並統一以 `resolveActiveSpinGap` 解析作用中自旋能隙, 分析結果純記憶體衍生嚴禁寫入 IndexedDB `electronic_cache` (ADR-029, ADR-038, ADR-056, ADR-094)
 - 雙軸 `deviceProfile` 代固定斷點, 桌機窄窗與平板不入 bottom-sheet, 覆蓋抽屜互斥並區分 mouse/pen/touch 互動 (ADR-049, ADR-050, ADR-051, ADR-052, ADR-053)
 - PWA 採 prompt 更新並攔截未存檔頁與單次 unload 放行; 快捷鍵分視圖隔離 (`B` 框選, `H`/`Shift+H` 非破壞顯隱, `M` 循環量測, 量測 `Esc` 清待選點與 `Shift+S` 截圖限 3D), 錯誤常駐, 資訊提示首載淡出 (ADR-045, ADR-046, ADR-060, ADR-062, ADR-066, ADR-081, ADR-084, ADR-085, ADR-086)
 - 3D 拾取於多候選重疊時預設直選最上層原子且僅 `Alt+點擊` 開啟重疊選單 (支援 `1-9` 快選), 2D 框選由 DOM `ref` 零重渲染繪框並鎖定相機; 多筆量測 2D 標籤委由 `MeasurementOverlayLayer` 以 DOM `ref` 零重渲染更新座標並阻斷關閉鈕事件穿透, 清空鈕置於左上角維持頂列右側 0px 位移 (ADR-014, ADR-015, ADR-026, ADR-053, ADR-057, ADR-084, ADR-085)

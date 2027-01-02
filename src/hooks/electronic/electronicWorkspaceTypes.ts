@@ -1,4 +1,5 @@
 import type {
+  BandEdgeAnalysisResult,
   BandGapResult,
   BandProjectionStyle,
   BandStructureData,
@@ -545,6 +546,7 @@ export interface UseElectronicWorkspaceReturn {
   readonly unfoldingConfig: ElectronicTabUnfoldingConfig | null;
   readonly unfoldingDiagnostics: UnfoldingDiagnostics | null;
   readonly bandGap: BandGapResult | null;
+  readonly bandEdgeAnalysis?: BandEdgeAnalysisResult | null;
   readonly fermiMode: ElectronicFermiMode;
   readonly setFermiMode: (mode: ElectronicFermiMode) => void;
   readonly manualEFermi: number | null;

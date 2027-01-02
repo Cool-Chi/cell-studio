@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  analyzeBandEdges,
   computeBandGap,
+  resolveActiveSpinGap,
   resolveReferenceFermi,
+  type BandEdgeAnalysisResult,
   type BandStructureData,
   type DosData,
   type ProjectedBandData,
@@ -193,7 +196,7 @@ export type {
   UseElectronicWorkspaceOptions,
   UseElectronicWorkspaceReturn,
 } from './electronic/electronicWorkspaceTypes';
-export type { UnfoldingDiagnostics } from '../analysis/electronic';
+export type { BandEdgeAnalysisResult, UnfoldingDiagnostics } from '../analysis/electronic';
 
 function useLatestRef<T>(value: T) {
   const ref = useRef(value);
@@ -454,6 +457,28 @@ export function useElectronicWorkspace(
     );
   }, [effectiveBandForGap, resolvedFermi.eFermi, fermiMode, gapOptions]);
 
+  // Independent memo strictly decoupled from plotting sliders (energyWindow, dosSmearing, lineWidth).
+  const bandEdgeAnalysis = useMemo<BandEdgeAnalysisResult | null>(() => {
+    if (!effectiveBandForGap || !bandGap) return null;
+    return analyzeBandEdges({
+      bandData: effectiveBandForGap,
+      bandGap,
+      projectedBand,
+      unfoldedBand,
+      showUnfolded: useUnfoldedForGap,
+      spinDisplay: plotSettings.spinDisplay,
+      activeGapPairIndex: plotSettings.activeGapPairIndex,
+    });
+  }, [
+    effectiveBandForGap,
+    projectedBand,
+    unfoldedBand,
+    useUnfoldedForGap,
+    bandGap,
+    plotSettings.spinDisplay,
+    plotSettings.activeGapPairIndex,
+  ]);
+
   const statusRef = useLatestRef(status);
   const sourceModeRef = useLatestRef(sourceMode);
   const groupIdRef = useLatestRef(groupId);
@@ -504,14 +529,8 @@ export function useElectronicWorkspace(
   // Safeguard restored activeGapPairIndex against resolved bandGap.degeneratePairs.length
   // strictly outside any React setState updater (ADR-067).
   useEffect(() => {
-    if (!bandGap) return;
-    const isSpinPol = bandData?.spinMode === 2 || dosData?.spinMode === 2;
-    const activeGap =
-      isSpinPol && plotSettings.spinDisplay === 'up' && bandGap.spinUp
-        ? bandGap.spinUp
-        : isSpinPol && plotSettings.spinDisplay === 'down' && bandGap.spinDown
-          ? bandGap.spinDown
-          : bandGap.overall;
+    const activeGap = resolveActiveSpinGap(bandGap, plotSettings.spinDisplay);
+    if (!activeGap) return;
     const clampedIdx = clampActiveGapPairIndex(
       plotSettings.activeGapPairIndex,
       activeGap.degeneratePairs.length,
@@ -544,8 +563,6 @@ export function useElectronicWorkspace(
     }
   }, [
     bandGap,
-    bandData,
-    dosData,
     plotSettings.spinDisplay,
     plotSettings.activeGapPairIndex,
     activeElectronicTabId,
@@ -691,6 +708,7 @@ export function useElectronicWorkspace(
       unfoldingConfig,
       unfoldingDiagnostics,
       bandGap,
+      bandEdgeAnalysis,
       fermiMode,
       setFermiMode: controllers.sessionActions.setFermiMode,
       manualEFermi,
@@ -754,7 +772,7 @@ export function useElectronicWorkspace(
       progress, errorMessage, warningMessages,
       bandData, projectedBand, dosData,
       unfoldedBand, unfoldingStatus, unfoldingError, unfoldingConfig, unfoldingDiagnostics,
-      bandGap,
+      bandGap, bandEdgeAnalysis,
       fermiMode, manualEFermi, resolvedFermi,
       availableSpecies, availableOrbitals, projectionChannels, activeProjectionPresetMode,
       electronicTabs, electronicTabGroups, activeElectronicTabId, canAddElectronicTab,

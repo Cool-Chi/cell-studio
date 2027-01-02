@@ -62,12 +62,12 @@
 | 八面體畸變與傾角區段 | `src/components/analysis/AnalysisOctahedraSection.tsx` | 呈現八面體鍵長畸變, 鍵角變異與傾斜角, 點擊可與 3D 選取雙向聯動 | ADR-019 |
 | 分析區段共用原語 | `src/components/analysis/AnalysisSectionPrimitives.tsx` | 提供定量分析各區段共用之公式折疊器, 小數草稿輸入框與統一樣式常數 | 無 |
 | 定量分析格式化工具 | `src/components/analysis/analysisFormatters.ts` | 提供數值百分比格式化, 鍵長分區, 摘要產生與經 platform 觸發之 CSV 下載 | ADR-063 |
-| 電子結構控制面板 | `src/components/electronic/ElectronicControlPanel.tsx` | 顯示配對化學式並組合 5 個折疊子區段, 持久化手動開合且不含重複下拉 | ADR-047, ADR-062, ADR-064 |
+| 電子結構控制面板 | `src/components/electronic/ElectronicControlPanel.tsx` | 顯示配對化學式並組合 5 個折疊子區段, 以 `resolveActiveSpinGap` 統一自旋能隙解析並透傳 `bandEdgeAnalysis`, 持久化手動開合且不含重複下拉 | ADR-047, ADR-062, ADR-064, ADR-094 |
 | 電子版面與座標軸區段 | `src/components/electronic/sections/ElectronicAxesSection.tsx` | 控制並排/單圖, 精細能量雙滑桿, 固定整數 DOS 滑桿, 能量軸標題覆寫, 圖例四角定位與字級 | ADR-054, ADR-058, ADR-082 |
 | 能帶反折疊控制區段 | `src/components/electronic/sections/ElectronicUnfoldingSection.tsx` | 控制反折疊開關, 矩陣, 路徑註解, 門檻縮放, 分級診斷橫幅, 條件式 Gamma-only 半網格軸向覆寫與零 accept 掛載 | ADR-075, ADR-076, ADR-077, Guard design/no-file-accept |
 | 電子軌域與自旋區段 | `src/components/electronic/sections/ElectronicProjectionSection.tsx` | 單一預設切換, 跨頁鎖色, 依元素預設摺疊全開關分組 (LORBIT=11 次展開) 與色盤彈窗連動 | ADR-023, ADR-051, ADR-074, ADR-083 |
 | 電子色盤彈窗 | `src/components/electronic/sections/ElectronicColorPopover.tsx` | 以 body Portal 掛載 z-[60] 並視口夾限, 供 12 色雙底通用色盤 (點選不關) 與防誤關原生自訂選色入口 | ADR-051, ADR-074, ADR-083 |
-| 能隙摘要區段 | `src/components/electronic/sections/ElectronicBandGapSection.tsx` | 展示整體與雙自旋能隙及 VBM/CBM, 反折疊時過濾鬼態並記憶每圖簡併配對 | ADR-063, ADR-077, ADR-082 |
+| 能隙摘要區段 | `src/components/electronic/sections/ElectronicBandGapSection.tsx` | 展示整體與雙自旋能隙及 VBM/CBM, 內嵌載子有效質量 (`m_h*`/`m_e*`, `R^2` 與退化提示) 與帶邊主導軌域 (`LORBIT=11` `lm` 平面展開) 兩組平面子區, 反折疊時過濾鬼態, 記憶簡併配對並擴充剪貼簿摘要 | ADR-063, ADR-077, ADR-082, ADR-094 |
 | 電子來源與費米區段 | `src/components/electronic/sections/ElectronicSourceFermiSection.tsx` | 呈現群組名稱, 已載入電子檔案狀態, 手動配對覆寫與費米能階來源微調 | ADR-037, ADR-040 |
 
 ## 3. 互動對話框
