@@ -6,10 +6,10 @@
 | 欄 | 值 |
 | :--- | :--- |
 | **專案名稱** | CellStudio (Repo: `cell-studio`) |
-| **目前版本** | `v1.3.8` |
-| **當前階段** | `v1.3.8` 內建 VASP 專案範本載入管線, 無頭截圖就緒訊號與實機 GPU 截圖重排 (Phase 1~3) 已完成並直交 `main` |
-| **現行實測基準** | 原始碼 293 TS/TSX + 1 CSS (`src/` 294 檔); 測試 101 測試檔 / 919 測試案例; `npm run guard` 0 違規 / 0 循環依賴; 主包 460.24 kB / gzip 103.53 kB (`< 500 kB`, 0 警告); ADR 92 筆 |
-| **最後更新** | 2027-01-01 |
+| **目前版本** | `v1.3.9` |
+| **當前階段** | `v1.3.9` 超胞能帶反折疊實測收斂修復與防呆強化 (Phase 1~2) 已完成並直交 `main` |
+| **現行實測基準** | 原始碼 293 TS/TSX + 1 CSS (`src/` 294 檔); 測試 102 測試檔 / 936 測試案例; `npm run guard` 0 違規 / 0 循環依賴; 主包 460.43 kB / gzip 103.59 kB (`< 500 kB`, 0 警告); ADR 92 筆 |
+| **最後更新** | 2027-01-02 |
 
 ---
 
@@ -46,6 +46,7 @@
 | **v1.3.6** | `v1.3.6` | 行動端介面精修與電子結構匯入重構 (Phase 1~2): 窄窗正交/透視純圖示與量測單行橫捲條, 行動端頂列外顯檢視/量測切換且維持右側零位移, 電子頂列移除重複能隙與上傳鈕, 電子頁籤列 `+` 能力偵測分流選單與多計算子目錄自動拆頁擷取 (暫態記憶體索引隔離, 冷分頁懶載與 4 槽 LRU) | 已完成 | `docs/V1_3_6_MOBILE_AND_ELECTRONIC_AUDIT_REPORT.md` |
 | **v1.3.7** | `v1.3.7` | 晶軸指示器視角面板與零捲動出圖/匯出重排 (Phase 1~2): 左下角可點擊 `AxisGizmo` 懸浮視角面板 (歐拉角編輯, 角度+縮放複製貼上與手動貼上降級, 一鍵套用全部 3D 分頁相對框景對齊, 步進微調, 反向晶軸與 180 度翻轉, 3 組視角書籤), 截圖預設關閉晶軸指示器, `ModalShell` 桌機寬幅檔位與 `SnapshotModal` / `ExportModal` 全 4 分頁左右雙欄零外層捲動佈局 | 已完成 | `docs/archive/V1_3_7_GIZMO_AND_EXPORT_UI_AUDIT_REPORT.md` (local-only) |
 | **v1.3.8** | `v1.3.8` | 內建 VASP 專案範本與無頭 GPU 截圖重排 (Phase 1~3): `cspbbr3-demo` 清單契約與純記憶體零 IDB 載入管線, 冷啟動四重防覆蓋守衛與行動端不遮擋, `ImportModal` 內建專案範本入口與雙語同步, 總覽項目 `CsPbBr3` 與資料夾名稱分離, 無頭截圖穩定測試識別碼與零重渲染就緒訊號, PWA 範本快取規則與 4 張桌機/行動硬體 GPU 實機截圖更新 | 已完成 | `docs/archive/V1_3_8_SAMPLE_AND_SCREENSHOT_AUDIT_REPORT.md` (local-only) |
+| **v1.3.9** | `v1.3.9` | 超胞能帶反折疊實測收斂修復與防呆強化 (Phase 1~2): Hybrid/HSE06 `scfKpointOffset` 嚴格能帶區段匹配與越界警告, 結構化 `UnfoldingDiagnostics` 保留/回滾與 IDB 快取鍵強化 (`referenceEFermi`/`gammaHalfAxis`/`scfKpointOffset` 與輕量標頭還原), 獨立暴力 `WAVECAR` 測試夾具重構, `ElectronicUnfoldingSection` 分級診斷橫幅與條件式 `vasp_gam` (`NGXhalf / NGZhalf`) 單行下拉覆寫 | 已完成 | `docs/archive/V1_3_9_BAND_UNFOLDING_AUDIT_REPORT.md` (local-only) |
 
 ## 3. 檔案結構索引
 
@@ -71,5 +72,5 @@
 
 ## 4. 下一步
 
-1. **完成 `v1.3.8` 線上驗收與 Draft Release 發布**: 推送 `main` 與 `v1.3.8` Tag 後, 確認 GitHub Actions `deploy.yml` 完成 GitHub Pages 部署與繁中 Draft Release 建立, 經人工核對後正式發布.
+1. **完成 `v1.3.9` 線上驗收與 Draft Release 發布**: 推送 `main` 與 `v1.3.9` Tag 後, 確認 GitHub Actions `deploy.yml` 完成 GitHub Pages 部署與繁中 Draft Release 建立, 經人工核對後正式發布.
 2. **規劃下一里程碑**: 後續 Feature Phase 啟動前同步 AI Studio 副本並切出對應開發分支.
