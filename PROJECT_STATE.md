@@ -6,8 +6,8 @@
 | 欄 | 值 |
 | :--- | :--- |
 | **專案名稱** | CellStudio (Repo: `cell-studio`) |
-| **目前版本** | `v1.3.10` |
-| **當前階段** | `v1.3.11` 大型 `DOSCAR` 串流化與 `DOSCAR`/`PROCAR` 專屬 Web Worker 下沉重構 (Phase 1~2) 已實作並完成本機差分與 100 MB 基準驗收, 待確認後正式發版 |
+| **目前版本** | `v1.3.11` |
+| **當前階段** | `v1.3.11` 大型 `DOSCAR` 串流化與 `DOSCAR`/`PROCAR` 專屬 Web Worker 下沉重構 (Phase 1~2) 已完成並直交 `main` |
 | **現行實測基準** | 原始碼 297 TS/TSX + 1 CSS (`src/` 298 檔); 測試 106 測試檔 / 976 測試案例; `npm run guard` 0 違規 / 0 循環依賴; 主包 460.90 kB / gzip 103.76 kB (`< 500 kB`, 0 警告, 專屬解析 Worker 36.75 kB); ADR 93 筆 |
 | **最後更新** | 2027-01-02 |
 
@@ -48,7 +48,7 @@
 | **v1.3.8** | `v1.3.8` | 內建 VASP 專案範本與無頭 GPU 截圖重排 (Phase 1~3): `cspbbr3-demo` 清單契約與純記憶體零 IDB 載入管線, 冷啟動四重防覆蓋守衛與行動端不遮擋, `ImportModal` 內建專案範本入口與雙語同步, 總覽項目 `CsPbBr3` 與資料夾名稱分離, 無頭截圖穩定測試識別碼與零重渲染就緒訊號, PWA 範本快取規則與 4 張桌機/行動硬體 GPU 實機截圖更新 | 已完成 | `docs/archive/V1_3_8_SAMPLE_AND_SCREENSHOT_AUDIT_REPORT.md` (local-only) |
 | **v1.3.9** | `v1.3.9` | 超胞能帶反折疊實測收斂修復與防呆強化 (Phase 1~2): Hybrid/HSE06 `scfKpointOffset` 嚴格能帶區段匹配與越界警告, 結構化 `UnfoldingDiagnostics` 保留/回滾與 IDB 快取鍵強化 (`referenceEFermi`/`gammaHalfAxis`/`scfKpointOffset` 與輕量標頭還原), 獨立暴力 `WAVECAR` 測試夾具重構, `ElectronicUnfoldingSection` 分級診斷橫幅與條件式 `vasp_gam` (`NGXhalf / NGZhalf`) 單行下拉覆寫 | 已完成 | `docs/archive/V1_3_9_BAND_UNFOLDING_AUDIT_REPORT.md` (local-only) |
 | **v1.3.10** | `v1.3.10` | 電子結構解析器極端格式加固與能隙契約修正 (Phase 1~2): Fortran 缺 `E` 指數與標頭/離子編號黏連修復, HSE06 混合權重 0-權重濾波對齊, `PROCAR` `ISPIN=1` `[0,2]` 佔據數歸一化, 非磁 16 欄 SOC `DOSCAR` 消歧與 `OUTCAR`/`PROCAR` `isNonCollinear` 端對端透傳, `fermiMode='manual'` 切入 `method='fermi'` 即時重算能隙, `OUTCAR` 256 KB 檔尾多候選輪詢與非阻斷提示, 無 `E_F` 絕對能量軸雙語回退及 `evaluatePlotCrosshair` Spin-down 隔離 | 已完成 | `docs/archive/V1_3_10_ELECTRONIC_PARSERS_AUDIT_REPORT.md` (local-only) |
-| **v1.3.11** | `v1.3.11` | 大型 `DOSCAR` 串流化與電子解析 Web Worker 下沉重構 (Phase 1~2): 無頭 `Uint8Array` 切行與零正則數值掃描器 (`vaspNumberScanner.ts`), `parseDoscarStream` 單趟串流與 `ADR-068` 防 OOM 上限, `PROCAR` 位元組掃描與 SOC O(1) 跳列, `electronicParser.worker.ts` 專屬 ES Worker 與 `worker.terminate()` 硬搶佔取消, 三源零複製 (`blob` / `deflate-blob` 炸彈防護 / `bytes`) 接線, `phase: 'doscar'` 進度回報與 4 槽 `hotCacheRef` 去除 `doscarText` 駐留 | 已實作待發版 | `docs/archive/V1_3_11_ELECTRONIC_WORKER_AUDIT_REPORT.md` (local-only) |
+| **v1.3.11** | `v1.3.11` | 大型 `DOSCAR` 串流化與電子解析 Web Worker 下沉重構 (Phase 1~2): 無頭 `Uint8Array` 切行與零正則數值掃描器 (`vaspNumberScanner.ts`), `parseDoscarStream` 單趟串流與 `ADR-068` 防 OOM 上限, `PROCAR` 位元組掃描與 SOC O(1) 跳列, `electronicParser.worker.ts` 專屬 ES Worker 與 `worker.terminate()` 硬搶佔取消, 三源零複製 (`blob` / `deflate-blob` 炸彈防護 / `bytes`) 接線, `phase: 'doscar'` 進度回報與 4 槽 `hotCacheRef` 去除 `doscarText` 駐留 | 已完成 | `docs/archive/V1_3_11_ELECTRONIC_WORKER_AUDIT_REPORT.md` (local-only) |
 
 ## 3. 檔案結構索引
 
@@ -74,5 +74,5 @@
 
 ## 4. 下一步
 
-1. **等待使用者確認 `v1.3.11` 量化驗收與實機測試**: 確認無誤後再依 `docs/PLAYBOOKS.md` SOP 5 獨立執行 `v1.3.11` 正式發版 (`CHANGELOG.md` 整理, `scripts/release.mjs`, 雙路徑建置與 `origin` 兩段式推送).
+1. **完成 `v1.3.11` 線上驗收與 Draft Release 發布**: 推送 `main` 與 `v1.3.11` Tag 後, 確認 GitHub Actions `deploy.yml` 完成 GitHub Pages 部署與繁中 Draft Release 建立, 經人工核對後正式發布.
 2. **規劃下一里程碑**: 後續 Feature Phase 啟動前同步 AI Studio 副本並切出對應開發分支.
